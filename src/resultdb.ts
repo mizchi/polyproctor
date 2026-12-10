@@ -1,7 +1,9 @@
 // The results database: every attempt of every test of every run, in SQLite (node:sqlite), after the
 // data model of Chromium's ResultDB (notes/flaky-tests.md):
 //
-//   invocations   a run of pts (or one shard of it): when, what config, which shard, the sources
+//   invocations   a run of pts (or one shard of it): when, what config, which shard, the sources;
+//                 in CI the run's number in its sequence, its job, its lane and the runs before it
+//                 its copy of the database did not have (src/flaky.ts, ciLaneOf)
 //   tests         a test's identity: test_id (suite, file, names) and its variant (key-value pairs,
 //                 hashed like ResultDB's variant_hash: sha256 of the sorted "k:v\n")
 //   results       one row per attempt (result_id = attempt): status PASSED / FAILED / SKIPPED, the
@@ -33,12 +35,12 @@ import { dirname, join, relative } from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import type { TestCase } from './results.ts';
 import type { TestVerdict } from './verdict.ts';
-import { mergeWatches, streamOf, type Twice, type WatchRecord, type WatchStream } from './flaky.ts';
+import { mergeWatches, streamOf, type CiRunRecord, type Twice, type WatchRecord, type WatchStream } from './flaky.ts';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS invocations (
   id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, wall_ms REAL, config TEXT, shard TEXT, host TEXT,
-  git_commit TEXT, ok INTEGER, retries INTEGER, label TEXT
+  git_commit TEXT, ok INTEGER, retries INTEGER, label TEXT, ci_run INTEGER, ci_job INTEGER, lane INTEGER, lanes INTEGER, unseen TEXT
 );
 CREATE TABLE IF NOT EXISTS tests (
   test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, suite TEXT NOT NULL, file TEXT, name TEXT NOT NULL, variant TEXT NOT NULL,
@@ -193,7 +195,12 @@ export interface InvocationRecord {
   retries: number;
   label?: string;
   gitCommit?: string;
+  /** a CI run: its number, its job (from 1), its lane of lanes, and the runs before it its copy did not have (src/flaky.ts, CiLane) */
+  ci?: { run: number; job?: number; lane?: number; lanes?: number; unseen: number[] | null };
 }
+
+/** the invocations' columns, in order */
+const INVOCATION_COLUMNS = ['id', 'started_at', 'wall_ms', 'config', 'shard', 'host', 'git_commit', 'ok', 'retries', 'label', 'ci_run', 'ci_job', 'lane', 'lanes', 'unseen'];
 
 export interface VerdictRow {
   invocation_id: string;
@@ -224,6 +231,10 @@ export class ResultDb {
     if (!wc.includes('share')) this.db.exec('ALTER TABLE watches ADD COLUMN share REAL');
     if (!wc.includes('period')) this.db.exec('ALTER TABLE watches ADD COLUMN period INTEGER');
     for (const c of ['lane', 'lanes', 'moved_from']) if (!wc.includes(c)) this.db.exec(`ALTER TABLE watches ADD COLUMN ${c} INTEGER`);
+    // and before lanes from the CI's run sequence
+    const ic = this.columns('main', 'invocations');
+    for (const c of ['ci_run', 'ci_job', 'lane', 'lanes']) if (!ic.includes(c)) this.db.exec(`ALTER TABLE invocations ADD COLUMN ${c} INTEGER`);
+    if (!ic.includes('unseen')) this.db.exec('ALTER TABLE invocations ADD COLUMN unseen TEXT');
   }
 
   private columns(schema: string, table: string): string[] {
@@ -254,8 +265,9 @@ export class ResultDb {
     const db = this.db;
     db.exec('BEGIN');
     try {
-      db.prepare('INSERT OR REPLACE INTO invocations (id, started_at, wall_ms, config, shard, host, git_commit, ok, retries, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      db.prepare(`INSERT OR REPLACE INTO invocations (${INVOCATION_COLUMNS.join(', ')}) VALUES (${INVOCATION_COLUMNS.map(() => '?').join(', ')})`).run(
         inv.id, inv.startedAt, inv.wallMs, inv.config, inv.shard ?? null, process.env.HOSTNAME ?? null, inv.gitCommit ?? null, inv.ok ? 1 : 0, inv.retries, inv.label ?? null,
+        inv.ci?.run ?? null, inv.ci ? (inv.ci.job ?? 1) : null, inv.ci?.lane ?? null, inv.ci?.lanes ?? null, inv.ci?.unseen ? JSON.stringify(inv.ci.unseen) : null,
       );
       const vh = new Map<string, { hash: string; variant: Record<string, string> }>();
       const variantOf = (suite: string) => {
@@ -332,6 +344,21 @@ export class ResultDb {
 
   release(testId: string, vh: string, seq: number) {
     this.db.prepare('UPDATE quarantine SET released_seq = ?, released_at = ? WHERE test_id = ? AND variant_hash = ? AND released_seq IS NULL').run(seq, Date.now(), testId, vh);
+  }
+
+  /**
+   * The CI runs the database has (of a job: jobs of a run run at once and take lanes of their own),
+   * by number, and what each one's copy did not have (src/flaky.ts, ciLaneOf).
+   */
+  ciRuns(job = 1): { history: CiRunRecord[]; has: Set<number>; empty: boolean } {
+    const rows = this.db.prepare('SELECT ci_run, unseen FROM invocations WHERE ci_run IS NOT NULL AND COALESCE(ci_job, 1) = ?').all(job) as { ci_run: number; unseen: string | null }[];
+    const empty = !(this.db.prepare('SELECT COUNT(*) AS n FROM invocations').get() as { n: number }).n;
+    return { history: rows.map((r) => ({ run: r.ci_run, unseen: r.unseen ? (JSON.parse(r.unseen) as number[]) : null })), has: new Set(rows.map((r) => r.ci_run)), empty };
+  }
+
+  /** the CI runs, most recent first: number, job, lane of lanes, what their copy did not have */
+  ciInvocations(limit = 30): { id: string; ci_run: number; ci_job: number | null; lane: number | null; lanes: number | null; unseen: string | null; started_at: number }[] {
+    return this.db.prepare('SELECT id, ci_run, ci_job, lane, lanes, unseen, started_at FROM invocations WHERE ci_run IS NOT NULL ORDER BY ci_run DESC, started_at DESC LIMIT ?').all(limit) as never;
   }
 
   /** the runs recorded: a run in n shards counts once (each shard 1 / n) */
@@ -433,7 +460,9 @@ export class ResultDb {
         this.db.exec('BEGIN');
         const ids = (schema: string) => new Set((this.db.prepare(`SELECT id FROM ${schema}.invocations`).all() as { id: string }[]).map((r) => r.id));
         const known = { existing: ids('main'), incoming: ids('other') };
-        this.db.exec('INSERT OR IGNORE INTO invocations SELECT * FROM other.invocations');
+        // by name: an older database has fewer columns
+        const has = new Set(this.columns('other', 'invocations'));
+        this.db.exec(`INSERT OR IGNORE INTO invocations (${INVOCATION_COLUMNS.join(', ')}) SELECT ${INVOCATION_COLUMNS.map((c) => (has.has(c) ? c : 'NULL')).join(', ')} FROM other.invocations`);
         this.db.exec('INSERT OR IGNORE INTO tests SELECT * FROM other.tests');
         this.db.exec('INSERT OR IGNORE INTO results SELECT * FROM other.results');
         const note = this.columns('other', 'verdicts').includes('note') ? 'note' : 'NULL';

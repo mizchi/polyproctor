@@ -20,14 +20,21 @@
 // a watch c runs went on with c times) against what the rows account for (gamma of their slots, or
 // a period's 1).
 //
+// With --bursts C: at most C runs at once, as many as a round has: C each round (steady), 1 to C
+// (bursty), or 200 rounds of 1 and 200 of 1 to C in turn (phases). The runs are numbered in order
+// (the CI's run number), and each way to take a lane is merged with repair: repair (no lanes), pr
+// (a lane of C at random: by pull request number), lanes (run n in lane (n - 1) mod C + 1 of C),
+// auto (W learned from which earlier runs each run's copy did not have: ciLaneOf; auto0: no run may
+// share a lane with one at once). Watches per break: the watches opened on a broken test's code.
+//
 //   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 10] [--seed 1]
-//     [--periods 1000,250] [--upfront 0.1] [--concurrent 1,2,4] [--alpha 0.01] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
+//     [--periods 1000,250] [--upfront 0.1] [--concurrent 1,2,4] [--bursts 4] [--alpha 0.01] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { Correction, RunWatch, WatchPolicy, WatchProfile, WatchRecord, WatchStream } from '../src/flaky.ts';
-import { DEFAULT_WATCH, gammaAt, mergeWatches, streamOf, triageOf, wilsonUpper } from '../src/flaky.ts';
+import type { CiRunRecord, Correction, RunWatch, WatchPolicy, WatchProfile, WatchRecord, WatchStream } from '../src/flaky.ts';
+import { ciLaneOf, DEFAULT_WATCH, gammaAt, mergeWatches, streamOf, triageOf, wilsonUpper } from '../src/flaky.ts';
 import { failureCluster } from '../src/resultdb.ts';
 import type { TestCase } from '../src/results.ts';
 
@@ -47,6 +54,8 @@ const { values: a } = parseArgs({
     upfront: { type: 'string', default: '0.1' },
     // c runs at once per round, each value a table of its own (merged: none, repair, lanes)
     concurrent: { type: 'string', default: '' },
+    // at most C runs at once, as many as a round has (steady, bursty, phases): the ways to take a lane
+    bursts: { type: 'string', default: '' },
     alpha: { type: 'string', default: String(DEFAULT_WATCH.alpha) },
     // results/watch-online-mc-<date>[-<tag>].{json,md}
     tag: { type: 'string', default: '' },
@@ -62,6 +71,7 @@ const date = new Date().toISOString().slice(0, 10);
 const PERIODS = a.periods ? a.periods.split(',').map(Number) : [];
 const UPFRONT = Number(a.upfront);
 const CONCURRENT = a.concurrent ? a.concurrent.split(',').map(Number) : [];
+const BURSTS = a.bursts ? Number(a.bursts) : 0;
 const ALPHA = Number(a.alpha);
 /** the corrections, and spend and lond over each period */
 interface Method {
@@ -247,8 +257,14 @@ function simulate(w: World, method: Method): Outcome {
 }
 
 const quantile = (xs: number[], q: number) => (xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * q))] : NaN);
-type Merge = 'none' | 'repair' | 'lanes';
+type Merge = 'none' | 'repair' | 'lanes' | 'pr' | 'auto' | 'auto0';
 interface ConcurrentOutcome {
+  /** runs, all rounds' */
+  runs: number;
+  /** with auto: the lanes, summed over rounds */
+  laneSum: number;
+  /** watches opened on a broken test's code */
+  brokenWatches: number;
   falseAlarms: number;
   trueAlarms: number;
   breaks: number;
@@ -269,7 +285,8 @@ const drawsOf = (w: World, seed: number, r: number, k: number) => {
   const u = Float64Array.from({ length: M * MAX }, () => random());
   return (i: number, j: number) => u[i * MAX + j];
 };
-function simulateConcurrent(w: World, seed: number, method: Method, c: number, merge: Merge): ConcurrentOutcome {
+/** cs: the runs at once of each round; C: the most there are (the lanes of pr and lanes) */
+function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLike<number>, merge: Merge, C: number): ConcurrentOutcome {
   const P = method.period;
   const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha: ALPHA, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}) };
   const version = Array.from({ length: M }, () => 0);
@@ -282,7 +299,12 @@ function simulateConcurrent(w: World, seed: number, method: Method, c: number, m
   const rows = new Map<number, WatchRecord>();
   const known = new Set<string>();
   let runs = 0;
-  const o: ConcurrentOutcome = { falseAlarms: 0, trueAlarms: 0, breaks: 0, delays: [], levels: [], used: [], ledger: [], twice: 0 };
+  // the CI's runs as the database has them (the recent ones: lanes look at the last 50), by number
+  let history: CiRunRecord[] = [];
+  const present = new Set<number>();
+  let numbered = 0;
+  const pr = rng((seed ^ 0x51ed27) >>> 0);
+  const o: ConcurrentOutcome = { runs: 0, laneSum: 0, brokenWatches: 0, falseAlarms: 0, trueAlarms: 0, breaks: 0, delays: [], levels: [], used: [], ledger: [], twice: 0 };
   const use = (x: RunWatch, k = 1) => {
     const b = x.period ?? 0;
     o.used[b] = (o.used[b] ?? 0) + k * x.share;
@@ -293,6 +315,7 @@ function simulateConcurrent(w: World, seed: number, method: Method, c: number, m
     before[i] = [];
   };
   for (let r = 0; r < N; r++) {
+    const c = cs[r];
     for (let i = 0; i < M; i++) {
       if (fixNext[i]) {
         fixNext[i] = false;
@@ -320,9 +343,20 @@ function simulateConcurrent(w: World, seed: number, method: Method, c: number, m
     const failures: string[][] = Array.from({ length: M }, () => []);
     const caught = Array.from({ length: M }, () => false);
     const wentOn = new Map<number, { x: RunWatch; n: number }>();
+    const round: CiRunRecord[] = [];
     for (let k = 1; k <= c; k++) {
       const inv = `r${r}.${k}`;
-      const lane = merge === 'lanes' && c > 1 ? { index: k, count: c } : undefined;
+      const n = numbered + k;
+      // the run's lane: by its number (lanes: of C; auto: of W learned from the database as the round began), or at random (pr)
+      let lane: { index: number; count: number } | undefined;
+      if (merge === 'lanes' && C > 1) lane = { index: ((n - 1) % C) + 1, count: C };
+      if (merge === 'pr' && C > 1) lane = { index: 1 + Math.floor(pr() * C), count: C };
+      if (merge === 'auto' || merge === 'auto0') {
+        const got = ciLaneOf({ run: n, from: 'mc' }, history, present, merge === 'auto0' ? { tolerance: 0 } : {});
+        lane = got.lane;
+        round.push({ run: n, unseen: got.unseen });
+        if (k === 1) o.laneSum += got.count;
+      }
       const stream = streamOf(snapshot, { runs, ...(P ? { period: P } : {}), ...(lane ? { lane } : {}) });
       const t = triageOf(profiles, { key: (x) => `${x.name[0]}\u0000v`, sources: (x) => src(Number(x.name[0].slice(1))), policy, family: M, stream });
       const u = drawsOf(w, seed, r, k);
@@ -370,6 +404,7 @@ function simulateConcurrent(w: World, seed: number, method: Method, c: number, m
         }
         use(x);
         o.levels.push(x.alpha);
+        if (broken[Number(x.testId.slice(1))] !== null) o.brokenWatches++;
         copy.push({
           slot: x.slot,
           testId: x.testId,
@@ -424,13 +459,90 @@ function simulateConcurrent(w: World, seed: number, method: Method, c: number, m
       known.add(inv);
     }
     runs += c;
+    numbered += c;
+    for (const h of round) present.add(h.run);
+    history = [...history, ...round].slice(-100);
   }
+  o.runs = runs;
   // what the rows account for
   for (const y of rows.values()) {
     const b = y.period ?? 0;
     o.ledger[b] = (o.ledger[b] ?? 0) + (y.period === null ? gammaAt(y.slot) : (y.share ?? 0));
   }
   return o;
+}
+
+if (BURSTS) {
+  // the runs at once of each round, by pattern (drawn per replicate, the same for every way to take a lane)
+  const patterns: [string, (random: () => number) => Int32Array][] = [
+    ['steady', () => new Int32Array(N).fill(BURSTS)],
+    ['bursty', (random) => Int32Array.from({ length: N }, () => 1 + Math.floor(random() * BURSTS))],
+    ['phases', (random) => Int32Array.from({ length: N }, (_, r) => (Math.floor(r / 200) % 2 ? 1 + Math.floor(random() * BURSTS) : 1))],
+  ];
+  const merges: Merge[] = ['repair', 'pr', 'lanes', 'auto', 'auto0'];
+  const ms = METHODS.filter((m) => online(m.correction));
+  const rows = BREAKS.flatMap((b) =>
+    patterns.flatMap(([pattern, draw]) => {
+      const outs = new Map<string, ConcurrentOutcome[]>();
+      let atOnce = 0;
+      for (let rep = 0; rep < REPS; rep++) {
+        const seed = (Number(a.seed) * 1_000_003 + rep * 7919 + Math.round(b * 1e6)) >>> 0;
+        const w = world(seed, b);
+        const cs = draw(rng((seed ^ 0x2545f491) >>> 0));
+        atOnce += cs.reduce((s, x) => s + x, 0) / N / REPS;
+        for (const m of ms) for (const g of merges) (outs.get(`${m.name}\u0000${g}`) ?? outs.set(`${m.name}\u0000${g}`, []).get(`${m.name}\u0000${g}`)!).push(simulateConcurrent(w, seed, m, cs, g, BURSTS));
+      }
+      return [...outs].map(([key, os]) => {
+        const [name, g] = key.split('\u0000');
+        const m = ms.find((x) => x.name === name)!;
+        const mean = (f: (o: ConcurrentOutcome) => number) => os.reduce((s, o) => s + f(o), 0) / os.length;
+        const delays = os.flatMap((o) => o.delays.map((d) => d.runs ?? Infinity)).sort((x, y) => x - y);
+        const same = os.flatMap((o) => o.delays.filter((d) => !d.novel).map((d) => d.runs ?? Infinity)).sort((x, y) => x - y);
+        // the periods: whole ones only; without a period, the one stream
+        const per = (o: ConcurrentOutcome, f: (k: number) => number) => Array.from({ length: m.period ? Math.floor(o.runs / m.period) : 1 }, (_, k) => f(k));
+        const used = os.flatMap((o) => per(o, (k) => o.used[k] ?? 0));
+        const over = os.flatMap((o) => per(o, (k) => (o.used[k] ?? 0) - (o.ledger[k] ?? 0)));
+        return {
+          breakRate: b,
+          pattern,
+          atOnce: +atOnce.toFixed(2),
+          correction: name,
+          merge: g,
+          falseAlarmsPer1000Runs: +((mean((o) => o.falseAlarms) / mean((o) => o.runs)) * 1000).toFixed(3),
+          anyFalseAlarm: +mean((o) => (o.falseAlarms ? 1 : 0)).toFixed(3),
+          fdr: +mean((o) => o.falseAlarms / Math.max(1, o.falseAlarms + o.trueAlarms)).toFixed(4),
+          caught: delays.length ? +(delays.filter((d) => d !== Infinity).length / delays.length).toFixed(3) : null,
+          sameReason: same.length ? { median: quantile(same, 0.5), p90: quantile(same, 0.9), inFirstRun: +(same.filter((d) => d === 1).length / same.length).toFixed(3) } : null,
+          levelMedian: quantile(os.flatMap((o) => o.levels).sort((x, y) => x - y), 0.5),
+          usedMean: +(used.reduce((s, x) => s + x, 0) / used.length).toFixed(4),
+          usedMax: +Math.max(...used).toFixed(4),
+          overLedgerMax: +Math.max(...over).toFixed(4),
+          twicePerRound: +(mean((o) => o.twice) / N).toFixed(4),
+          // auto: the lanes, on average over rounds; the watches opened on a broken test's code, per break
+          lanesMean: g.startsWith('auto') ? +(mean((o) => o.laneSum) / N).toFixed(2) : null,
+          watchesPerBreak: +(mean((o) => o.brokenWatches) / Math.max(1e-9, mean((o) => o.breaks))).toFixed(2),
+        };
+      });
+    }),
+  );
+  const out = join(root, `results/watch-online-mc-${date}-${a.tag || 'bursts'}`);
+  writeFileSync(`${out}.json`, JSON.stringify({ date, m: M, rounds: N, reps: REPS, change: CHANGE, alpha: ALPHA, maxAttempts: MAX, periods: PERIODS, upfront: UPFRONT, bursts: BURSTS, rows }, null, 2) + '\n');
+  const fmt = (x: number | null) => (x === null ? '-' : x === Infinity ? 'not in 20' : String(x));
+  const md = [
+    `# watch-online-mc ${date} (lanes from the run sequence)`,
+    '',
+    `${M} quarantined flakes, ${N} rounds of up to ${BURSTS} runs at once on the same code (steady: ${BURSTS} each round; bursty: 1 to ${BURSTS}; phases: 200 rounds of 1, 200 of 1 to ${BURSTS}, in turn), the runs numbered in order, each on a copy of the results database as the round began, merged after it with repair; ${REPS} replicates. alpha ${ALPHA}, up to ${MAX} attempts a run. Lanes: repair (none), pr (one of ${BURSTS} at random), lanes (run n in (n - 1) mod ${BURSTS} + 1), auto (W learned, at most 5% of the last 50 runs sharing a lane with one at once), auto0 (none sharing). Used, over the ledger, as in the runs-at-once table; lanes: auto's W on average; watches per break: watches opened on a broken test's code.`,
+    '',
+    '| breaks per round | pattern | runs at once (mean) | correction | lanes | false alarms per 1000 runs | FDR | caught | same reason: median, p90, in its first round | median level | used (mean) | used (max) | over the ledger (max) | found spent twice per round | lanes (auto) | watches per break |',
+    '|---:|---|---:|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|',
+    ...rows.map(
+      (r) =>
+        `| ${r.breakRate} | ${r.pattern} | ${r.atOnce} | ${r.correction} | ${r.merge} | ${r.falseAlarmsPer1000Runs} | ${r.fdr} | ${fmt(r.caught)} | ${r.sameReason ? `${fmt(r.sameReason.median)}, ${fmt(r.sameReason.p90)}, ${(r.sameReason.inFirstRun * 100).toFixed(0)}%` : '-'} | ${r.levelMedian.toExponential(1)} | ${r.usedMean} | ${r.usedMax} | ${r.overLedgerMax} | ${r.twicePerRound} | ${r.lanesMean ?? '-'} | ${r.breakRate ? r.watchesPerBreak : '-'} |`,
+    ),
+  ];
+  writeFileSync(`${out}.md`, md.join('\n') + '\n');
+  console.log(md.join('\n'));
+  process.exit(0);
 }
 
 if (CONCURRENT.length) {
@@ -442,7 +554,8 @@ if (CONCURRENT.length) {
       for (let rep = 0; rep < REPS; rep++) {
         const seed = (Number(a.seed) * 1_000_003 + rep * 7919 + Math.round(b * 1e6)) >>> 0;
         const w = world(seed, b);
-        for (const m of ms) for (const g of c === 1 ? (['none'] as Merge[]) : merges) (outs.get(`${m.name}\u0000${g}`) ?? outs.set(`${m.name}\u0000${g}`, []).get(`${m.name}\u0000${g}`)!).push(simulateConcurrent(w, seed, m, c, g));
+        const cs = new Int32Array(N).fill(c);
+        for (const m of ms) for (const g of c === 1 ? (['none'] as Merge[]) : merges) (outs.get(`${m.name}\u0000${g}`) ?? outs.set(`${m.name}\u0000${g}`, []).get(`${m.name}\u0000${g}`)!).push(simulateConcurrent(w, seed, m, cs, g, c));
       }
       return [...outs].map(([key, os]) => {
         const [name, g] = key.split('\u0000');

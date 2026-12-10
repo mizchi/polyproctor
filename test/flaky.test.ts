@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,8 +9,11 @@ import {
   accruedAt,
   analyze,
   attemptCounts,
+  ciLaneOf,
+  ciRunOf,
   DEFAULT_WATCH,
   gammaAt,
+  laneCountOf,
   laneSlot,
   levelOf,
   mergeWatches,
@@ -18,6 +22,7 @@ import {
   storeQuarantine,
   streamOf,
   triageOf,
+  unseenOf,
   watchAlpha,
   watchProfiles,
   wilsonUpper,
@@ -669,6 +674,102 @@ test('the database merges copies of itself that ran at once: lanes take no slot 
     const s = main.watchStream();
     assert.deepEqual([s.last, s.alarms, [...s.open.values()].map((w) => w.slot)], [ws.at(-1)!.slot, 0, [1, 4, 5]]);
     main.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a CI run's number, job and attempt come from its environment: PTS_ first, then the CI services'", () => {
+  assert.equal(ciRunOf({}), undefined);
+  assert.equal(ciRunOf({ GITHUB_RUN_NUMBER: '0' }), undefined);
+  assert.deepEqual(ciRunOf({ GITHUB_RUN_NUMBER: '57', GITHUB_RUN_ATTEMPT: '1' }), { run: 57, from: 'GITHUB_RUN_NUMBER' });
+  assert.deepEqual(ciRunOf({ GITHUB_RUN_NUMBER: '57', GITHUB_RUN_ATTEMPT: '2' }), { run: 57, from: 'GITHUB_RUN_NUMBER', attempt: 2 });
+  assert.deepEqual(ciRunOf({ PTS_RUN_NUMBER: '9', GITHUB_RUN_NUMBER: '57' }), { run: 9, from: 'PTS_RUN_NUMBER' });
+  // GitLab counts jobs from 1, CircleCI and Buildkite from 0; a run of one job has none
+  assert.deepEqual(ciRunOf({ CI_PIPELINE_IID: '3', CI_NODE_INDEX: '2', CI_NODE_TOTAL: '3' }), { run: 3, from: 'CI_PIPELINE_IID', job: { index: 2, total: 3 } });
+  assert.deepEqual(ciRunOf({ CIRCLE_BUILD_NUM: '8', CIRCLE_NODE_INDEX: '0', CIRCLE_NODE_TOTAL: '2' }), { run: 8, from: 'CIRCLE_BUILD_NUM', job: { index: 1, total: 2 } });
+  assert.deepEqual(ciRunOf({ BUILDKITE_BUILD_NUMBER: '8', BUILDKITE_PARALLEL_JOB: '0', BUILDKITE_PARALLEL_JOB_COUNT: '1' }), { run: 8, from: 'BUILDKITE_BUILD_NUMBER' });
+  // PTS_JOB_INDEX from 0, as GitHub's strategy.job-index
+  assert.deepEqual(ciRunOf({ PTS_RUN_NUMBER: '4', PTS_JOB_INDEX: '1', PTS_JOB_TOTAL: '2' })?.job, { index: 2, total: 2 });
+});
+
+test('lanes from the run sequence: W is the fewest lanes under which runs at once (an earlier run not in the copy, in the database now) would not share one', () => {
+  const has = (...ns: number[]) => new Set(ns);
+  assert.deepEqual(unseenOf(5, has(1, 3)), [2, 4]);
+  assert.deepEqual(unseenOf(70, has(), 3), [67, 68, 69]);
+  // no runs at once: one lane
+  const seq = Array.from({ length: 20 }, (_, k) => ({ run: k + 1, unseen: [] }));
+  assert.equal(laneCountOf(seq, has(...seq.map((h) => h.run))).count, 1);
+  // pull requests two at a time (2k with 2k - 1): 2 lanes
+  const two = Array.from({ length: 20 }, (_, k) => ({ run: k + 1, unseen: k % 2 ? [k] : [] }));
+  assert.deepEqual([laneCountOf(two, has(...two.map((h) => h.run))).count, laneCountOf(two, has(...two.map((h) => h.run))).pairs.length], [2, 10]);
+  // a run not in the database now did not run at once with anyone (cancelled, another sequence)
+  assert.equal(laneCountOf(two, has(...two.filter((h) => h.run % 2 === 0).map((h) => h.run))).count, 1);
+  // run 10 at once with 9 and 7 (it had 8): 2 lanes keep them apart, 3 would not
+  const gaps = [{ run: 10, unseen: [7, 9] }];
+  assert.equal(laneCountOf(gaps, has(7, 8, 9, 10)).count, 2);
+  // three at a time: 3 lanes
+  const three = Array.from({ length: 30 }, (_, k) => ({ run: k + 1, unseen: Array.from({ length: k % 3 }, (_, j) => k - j) }));
+  assert.equal(laneCountOf(three, has(...three.map((h) => h.run))).count, 3);
+  // one stale copy (it had none of the 30 runs before it) in 40 is let be (the merge pays it back), unless no run may share a lane
+  const stale = [...Array.from({ length: 39 }, (_, k) => ({ run: k + 1, unseen: [] })), { run: 40, unseen: Array.from({ length: 30 }, (_, j) => 10 + j) }];
+  const all = has(...stale.map((h) => h.run));
+  assert.deepEqual([laneCountOf(stale, all).count, laneCountOf(stale, all, { tolerance: 0 }).count], [1, 31]);
+  // only the recent runs count
+  const old = [...three.map((h) => ({ ...h })), ...Array.from({ length: 50 }, (_, k) => ({ run: 31 + k, unseen: [] }))];
+  assert.equal(laneCountOf(old, has(...old.map((h) => h.run))).count, 1);
+});
+
+test("a CI run's lane: (n - 1) mod W + 1, times its jobs; the runs of its lane its copy does not have may run at once", () => {
+  const history = Array.from({ length: 20 }, (_, k) => ({ run: k + 1, unseen: k % 2 ? [k] : [] }));
+  const has = new Set(history.map((h) => h.run));
+  const c = ciLaneOf({ run: 22, from: 'GITHUB_RUN_NUMBER' }, history, has);
+  assert.deepEqual([c.count, c.lane, c.unseen, c.mates, c.learned], [2, { index: 2, count: 2 }, [21], [], { runs: 20, atOnce: 10, shared: 0 }]);
+  // run 21 is not in the copy, nor 19 of its lane: it may run at once with it
+  const d = ciLaneOf({ run: 21, from: 'GITHUB_RUN_NUMBER' }, history, new Set([...has].filter((n) => n !== 19)));
+  assert.deepEqual([d.lane, d.mates], [{ index: 1, count: 2 }, [19]]);
+  // jobs: lane ((n - 1) mod W) J + j of W J; one lane, none
+  assert.deepEqual(ciLaneOf({ run: 22, from: 'x', job: { index: 2, total: 3 } }, history, has).lane, { index: 5, count: 6 });
+  assert.equal(ciLaneOf({ run: 22, from: 'x' }, history, has, { count: 1 }).lane, undefined);
+  assert.deepEqual(ciLaneOf({ run: 7, from: 'x' }, [], new Set(), { count: 4 }).lane, { index: 3, count: 4 });
+  // an empty copy: what it did not have is not known
+  assert.equal(ciLaneOf({ run: 7, from: 'x' }, [], new Set(), { empty: true }).unseen, null);
+});
+
+test("the database keeps a CI run's number, lane and what its copy did not have, and merges a database from before them", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-ci-'));
+  try {
+    // a database from before them: its invocations without the columns
+    const before = new ResultDb(join(dir, 'old.db'));
+    before.record({ id: 'old', startedAt: 1, wallMs: 1, config: 'c', ok: true, retries: 0 }, [], [], { variant: () => ({}), sources: () => undefined });
+    before.close();
+    const old = new DatabaseSync(join(dir, 'old.db'));
+    for (const c of ['ci_run', 'ci_job', 'lane', 'lanes', 'unseen']) old.exec(`ALTER TABLE invocations DROP COLUMN ${c}`);
+    old.close();
+    const db = new ResultDb(join(dir, 'main.db'));
+    const inv = (id: string, ci: { run: number; job?: number; lane?: number; lanes?: number; unseen: number[] | null }) => db.record({ id, startedAt: 2, wallMs: 1, config: 'c', ok: true, retries: 0, ci }, [], [], { variant: () => ({}), sources: () => undefined });
+    inv('r1', { run: 1, unseen: [] });
+    inv('r2', { run: 2, lane: 2, lanes: 2, unseen: [1] });
+    inv('r3', { run: 3, job: 2, unseen: null });
+    assert.deepEqual(db.ciRuns(), { history: [{ run: 1, unseen: [] }, { run: 2, unseen: [1] }], has: new Set([1, 2]), empty: false });
+    assert.deepEqual(db.ciRuns(2).history, [{ run: 3, unseen: null }]);
+    assert.deepEqual(
+      db.ciInvocations().map((r) => [r.ci_run, r.ci_job, r.lane, r.lanes, r.unseen]),
+      [
+        [3, 2, null, null, null],
+        [2, 1, 2, 2, '[1]'],
+        [1, 1, null, null, '[]'],
+      ],
+    );
+    db.merge([join(dir, 'old.db')]);
+    const got = db.db.prepare("SELECT id, ci_run, unseen FROM invocations WHERE id = 'old'").get() as { id: string; ci_run: number | null; unseen: string | null };
+    assert.deepEqual({ ...got }, { id: 'old', ci_run: null, unseen: null });
+    db.close();
+    const fresh = new ResultDb(join(dir, 'fresh.db'));
+    assert.equal(fresh.ciRuns().empty, true);
+    fresh.merge([join(dir, 'main.db')]);
+    assert.deepEqual(fresh.ciRuns().history.length, 2);
+    fresh.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

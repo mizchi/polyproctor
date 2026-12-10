@@ -52,6 +52,12 @@
 //   another watch on a slot (it moves to a free slot) or a watch two runs went on with at once (each
 //   went on after an invocation the other has not seen), and pays it back with the slots after
 //   (debts, gamma of them at least the share spent twice) or out of the period.
+// - Lanes from the CI's run sequence (ciLaneOf): run n takes lane (n - 1) mod W + 1 of W, so runs
+//   close in the sequence, the ones that run at once, take different lanes. Each run records the
+//   runs before it its copy did not have (unseen); one of them that is in the database now ran at
+//   once with it. W is the fewest lanes under which the recent runs would have shared a lane with
+//   such a run at most a few times (what the merge then pays back): more lanes than that only cost
+//   (each lane opens its own watch on a break, and has 1 / W of a period).
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -490,6 +496,121 @@ export interface RunWatch {
 
 /** the n-th slot after last (n from 1) of lane i of L: the slots t > last with t = i mod L */
 export const laneSlot = (last: number, n: number, i = 1, L = 1) => last + ((((i - last - 1) % L) + L) % L) + 1 + (n - 1) * L;
+
+/** a CI run as its environment names it: its number in the sequence of runs, a job of it (not a shard), a rerun's attempt */
+export interface CiRun {
+  run: number;
+  /** the variable the number came from */
+  from: string;
+  /** a job of the run that runs at once with its others (index from 1, of total) */
+  job?: { index: number; total: number };
+  /** a rerun (attempt from 1): it keeps the run's number and lane, though it runs later */
+  attempt?: number;
+}
+
+/** the run numbers CI services set, in this order (PTS_RUN_NUMBER: one sequence over workflows that share a database) */
+export const RUN_NUMBERS = ['PTS_RUN_NUMBER', 'GITHUB_RUN_NUMBER', 'CI_PIPELINE_IID', 'BUILDKITE_BUILD_NUMBER', 'CIRCLE_BUILD_NUM', 'BUILD_NUMBER'];
+/** a run's parallel jobs: index, total, and what the index counts from (PTS_JOB_INDEX from 0, as GitHub's strategy.job-index) */
+const JOBS: [string, string, number][] = [
+  ['PTS_JOB_INDEX', 'PTS_JOB_TOTAL', 0],
+  ['CI_NODE_INDEX', 'CI_NODE_TOTAL', 1],
+  ['CIRCLE_NODE_INDEX', 'CIRCLE_NODE_TOTAL', 0],
+  ['BUILDKITE_PARALLEL_JOB', 'BUILDKITE_PARALLEL_JOB_COUNT', 0],
+];
+
+/** the CI run this process is part of, from its environment (undefined: none, a local run) */
+export function ciRunOf(env: Record<string, string | undefined>): CiRun | undefined {
+  const whole = (x: string | undefined) => (x !== undefined && /^\d+$/.test(x.trim()) ? Number(x) : undefined);
+  const from = RUN_NUMBERS.find((k) => (whole(env[k]) ?? 0) >= 1);
+  if (!from) return undefined;
+  const ci: CiRun = { run: whole(env[from])!, from };
+  for (const [i, t, base] of JOBS) {
+    const index = whole(env[i]);
+    const total = whole(env[t]);
+    if (index === undefined || total === undefined) continue;
+    if (total > 1 && index - base + 1 >= 1 && index - base + 1 <= total) ci.job = { index: index - base + 1, total };
+    break;
+  }
+  const attempt = whole(env.PTS_RUN_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT);
+  if (attempt !== undefined && attempt > 1) ci.attempt = attempt;
+  return ci;
+}
+
+/** a run of the database's, as lanes see it: its number, and the runs before it its copy did not have (null: not known, an empty copy) */
+export interface CiRunRecord {
+  run: number;
+  unseen: number[] | null;
+}
+
+/** the runs before run (up to window of them) its copy does not have */
+export const unseenOf = (run: number, has: { has(n: number): boolean }, window = 64) => {
+  const out: number[] = [];
+  for (let n = Math.max(1, run - window); n < run; n++) if (!has.has(n)) out.push(n);
+  return out;
+};
+
+/** the run pairs (later, earlier) that ran at once: the earlier was not in the later's copy, and is in the database now */
+export const ranAtOnce = (history: CiRunRecord[], present: { has(n: number): boolean }) =>
+  history.flatMap((h) => (h.unseen ?? []).filter((n) => n < h.run && present.has(n)).map((n): [number, number] => [h.run, n]));
+
+/**
+ * The fewest lanes W for runs by their number ((n - 1) mod W): the smallest W under which at most
+ * tolerance of the recent runs (the last `recent` the history has) would have shared a lane with a
+ * run at once with them. 1 (no lanes) with no such runs.
+ */
+export function laneCountOf(history: CiRunRecord[], present: { has(n: number): boolean }, opts: { recent?: number; tolerance?: number; max?: number } = {}) {
+  const recent = opts.recent ?? 50;
+  const runs = [...new Set(history.map((h) => h.run))].sort((x, y) => y - x).slice(0, recent);
+  const keep = new Set(runs);
+  const pairs = ranAtOnce(
+    history.filter((h) => keep.has(h.run)),
+    present,
+  );
+  const allowed = Math.floor((opts.tolerance ?? 0.05) * runs.length);
+  const max = opts.max ?? 65;
+  for (let w = 1; w <= max; w++) {
+    const shared = new Set(pairs.filter(([m, n]) => (m - n) % w === 0).map(([m]) => m));
+    if (shared.size <= allowed) return { count: w, runs: runs.length, pairs, shared: shared.size };
+  }
+  return { count: max, runs: runs.length, pairs, shared: NaN };
+}
+
+/** the lane of a CI run: what it does not have, the lanes and its lane, and the runs of its lane it does not have (they may run at once with it) */
+export interface CiLane {
+  ci: CiRun;
+  /** the runs before it its copy does not have (null: an empty copy) */
+  unseen: number[] | null;
+  /** the lanes over the run numbers (W), and whether given or learned from how many runs */
+  count: number;
+  learned?: { runs: number; atOnce: number; shared: number };
+  /** its lane (undefined: one lane, none) */
+  lane?: { index: number; count: number };
+  /** runs of its lane it does not have, past the database's first CI run, nearest first */
+  mates: number[];
+}
+
+/**
+ * A CI run's lane (src/cli.ts, --watch-lane auto): from its number, of W lanes (count, or learned
+ * from the history: laneCountOf), times its jobs when it has some (not shards: they split a lane's
+ * slots). The history and has are the database's as the run starts.
+ */
+export function ciLaneOf(ci: CiRun, history: CiRunRecord[], has: { has(n: number): boolean }, opts: { count?: number; window?: number; recent?: number; tolerance?: number; empty?: boolean } = {}): CiLane {
+  const unseen = opts.empty ? null : unseenOf(ci.run, has, opts.window);
+  const learned = opts.count === undefined ? laneCountOf(history, has, opts) : undefined;
+  const W = opts.count ?? learned!.count;
+  const J = ci.job?.total ?? 1;
+  const index = ((ci.run - 1) % W) * J + (ci.job?.index ?? 1);
+  const first = history.reduce((m, h) => Math.min(m, h.run), Infinity);
+  return {
+    ci,
+    unseen,
+    count: W,
+    ...(learned ? { learned: { runs: learned.runs, atOnce: new Set(learned.pairs.map(([m]) => m)).size, shared: learned.shared } } : {}),
+    ...(W * J > 1 ? { lane: { index, count: W * J } } : {}),
+    // past the database's first CI run: the runs before it were not recorded, not at once
+    mates: (unseen ?? []).filter((n) => (ci.run - n) % W === 0 && n > first).reverse(),
+  };
+}
 
 /** a watch as the results database keeps it (debt: slots that pay back what runs at once spent twice) */
 export interface WatchRecord {

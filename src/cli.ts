@@ -21,6 +21,7 @@
 //   node src/cli.ts flaky [--json]                 flaky tests from the results database: evidence, flake and flip
 //                                                  rates, changepoints, quarantine, failure clusters (src/flaky.ts)
 //   node src/cli.ts db merge FILE ...              other results databases (the shards', runs' at once) into this one
+//   node src/cli.ts db lanes [--json]              the CI runs the database has, which ran at once, and the lanes learned
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
@@ -48,7 +49,12 @@
 //          runs, a sharded run once), not over all the watches to come: alpha holds for each period
 // --watch-lane i/L: runs that may run at once (CI runs of pull requests on copies of the results
 //          database) each take another lane: lane i takes the slots i mod L, 1 / L of a period, and goes
-//          on only with its own watches; `db merge` pays back what runs at once spent twice anyway
+//          on only with its own watches; `db merge` pays back what runs at once spent twice anyway.
+//          auto: from the CI's run number (PTS_RUN_NUMBER, GITHUB_RUN_NUMBER, CI_PIPELINE_IID, ...),
+//          run n in lane (n - 1) mod W + 1 of W, W learned from which earlier runs each run's copy did
+//          not have (`db lanes`), times the run's parallel jobs (PTS_JOB_INDEX from 0/PTS_JOB_TOTAL,
+//          CI_NODE_INDEX/CI_NODE_TOTAL, ...) without --shard; auto/W: W lanes. Every CI run records
+//          its number and what its copy did not have, auto or not
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
@@ -87,8 +93,23 @@ import { verdictCounts, verdictsOf } from './verdict.ts';
 import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
 import type { SourcesOf } from './sources.ts';
 import { testSourcesOf } from './sources.ts';
-import type { Correction, WatchStream } from './flaky.ts';
-import { analyze as analyzeFlaky, attemptCounts, CORRECTIONS, clusters as flakyClusters, DEFAULT_WATCH, flakyReport, online, storeQuarantine, triageOf, watchProfiles } from './flaky.ts';
+import type { CiLane, CiRun, Correction, WatchStream } from './flaky.ts';
+import {
+  analyze as analyzeFlaky,
+  attemptCounts,
+  ciLaneOf,
+  ciRunOf,
+  CORRECTIONS,
+  clusters as flakyClusters,
+  DEFAULT_WATCH,
+  flakyReport,
+  laneCountOf,
+  online,
+  RUN_NUMBERS,
+  storeQuarantine,
+  triageOf,
+  watchProfiles,
+} from './flaky.ts';
 import type { RunResult } from './executor.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -321,7 +342,9 @@ async function runOnce(
   mark('plan.json');
   const epoch = Date.now();
   const sources = flags['no-record'] && (flags['no-quarantine'] || !existsSync(dbPath())) ? () => undefined : sourcesOfRun(st);
-  const q = quarantineOf(st, sources);
+  const ciLane = ciLaneOfRun();
+  if (!opts.quiet && laneSpec()?.auto) console.error(laneNote(ciLane));
+  const q = quarantineOf(st, sources, ciLane);
   const result = await execute({
     root,
     runId,
@@ -352,7 +375,7 @@ async function runOnce(
   writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
   const verdicts = verdictsOf(allCases, q);
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
-  if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q);
+  if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q, ciLane);
   writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
@@ -407,16 +430,91 @@ const variantOfSuite = (st: Setup) => (suite: string) => ({ runner: st.config.su
  * excused, or watched for a break (src/flaky.ts, triageOf; not with --no-watch). None without a
  * quarantine.
  */
-/** --watch-lane i/L */
-function parseLane(spec: string): { index: number; count: number } {
+/** --watch-lane i/L, auto (W learned) or auto/W */
+function parseLane(spec: string): { index: number; count: number; auto?: undefined } | { auto: true; count?: number } {
+  const a = /^auto(?:\/(\d+))?$/.exec(spec);
+  if (a) {
+    if (a[1] !== undefined && !(Number(a[1]) >= 1)) throw new Error(`--watch-lane: expected auto/W with W at least 1, not ${spec}`);
+    return { auto: true, ...(a[1] !== undefined ? { count: Number(a[1]) } : {}) };
+  }
   const m = /^(\d+)\/(\d+)$/.exec(spec);
   const index = Number(m?.[1]);
   const count = Number(m?.[2]);
-  if (!m || !(index >= 1 && index <= count)) throw new Error(`--watch-lane: expected i/L with i from 1 to L, not ${spec}`);
+  if (!m || !(index >= 1 && index <= count)) throw new Error(`--watch-lane: expected i/L with i from 1 to L, auto or auto/W, not ${spec}`);
   return { index, count };
 }
+const laneSpec = () => (flags['watch-lane'] === undefined ? undefined : parseLane(flags['watch-lane']));
 
-function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageOf> & { correction: Correction }) | undefined {
+/**
+ * This CI run's lane by its number (--watch-lane auto), and what it records for later runs to learn
+ * from (every CI run, auto or not): the runs before it the database does not have as it starts.
+ */
+function ciLaneOfRun(): CiLane | undefined {
+  const spec = laneSpec();
+  if (flags['no-record'] && !spec?.auto) return undefined;
+  const ci = ciRunOf(process.env);
+  if (!ci) return undefined;
+  // shards split a lane's slots; other jobs of the run take lanes of their own
+  const run: CiRun = flags.shard ? { run: ci.run, from: ci.from, ...(ci.attempt ? { attempt: ci.attempt } : {}) } : ci;
+  const db =existsSync(dbPath()) ? new ResultDb(dbPath()) : undefined;
+  const got = db?.ciRuns(run.job?.index ?? 1) ?? { history: [], has: new Set<number>(), empty: true };
+  db?.close();
+  return ciLaneOf(run, got.history, got.has, { ...(spec?.auto ? (spec.count ? { count: spec.count } : {}) : { count: 1 }), empty: got.empty });
+}
+
+/** the lane this run's watches take: --watch-lane i/L, or auto's (none: one lane) */
+function laneOfRun(ciLane?: CiLane): { index: number; count: number } | undefined {
+  const spec = laneSpec();
+  return spec?.auto ? ciLane?.lane : spec;
+}
+
+/** what --watch-lane auto made of this run */
+function laneNote(c?: CiLane): string {
+  if (!c) return `watch lane: no CI run number (${RUN_NUMBERS.join(', ')}): one lane`;
+  const lane = c.lane ? `${c.lane.index}/${c.lane.count}` : '1/1 (one lane)';
+  const how = !c.learned
+    ? 'given'
+    : c.learned.runs
+      ? `learned: of the last ${c.learned.runs} runs, ${c.learned.atOnce} ran at once with an earlier one, ${c.learned.shared} would share a lane with it`
+      : 'no CI runs in the database yet';
+  const parts = [`watch lane ${lane}: run ${c.ci.run} (${c.ci.from})${c.ci.job ? `, job ${c.ci.job.index}/${c.ci.job.total}` : ''}, ${c.count} lane${c.count === 1 ? '' : 's'} (${how})`];
+  if (c.unseen === null) parts.push('the database had no runs: later runs cannot tell what this one did not have');
+  if (c.mates.length) parts.push(`run ${c.mates[0]} of its lane is not in the database (it may run at once: db merge pays back what both spend)`);
+  if (c.ci.attempt) parts.push(`a rerun (attempt ${c.ci.attempt}): it keeps run ${c.ci.run}'s lane, later runs of that lane may run at once`);
+  return parts.join('; ');
+}
+
+/** `db lanes`: the CI runs the database has, which earlier ones each ran at once with, and the lanes that keeps apart */
+function lanesReport(): string {
+  const db = new ResultDb(dbPath());
+  const recent = db.ciInvocations(30);
+  const jobs = [...new Set(recent.map((r) => r.ci_job ?? 1))].sort((x, y) => x - y);
+  const byJob = jobs.map((j) => {
+    const got = db.ciRuns(j);
+    const learned = laneCountOf(got.history, got.has);
+    // how many of the recent runs would share a lane with a run at once, by lane count
+    const shared = Array.from({ length: Math.max(4, learned.count + 1) }, (_, k) => ({ lanes: k + 1, shared: new Set(learned.pairs.filter(([m, n]) => (m - n) % (k + 1) === 0).map(([m]) => m)).size }));
+    return { job: j, runs: learned.runs, lanes: learned.count, atOnce: new Set(learned.pairs.map(([m]) => m)).size, shared };
+  });
+  const has = new Map(jobs.map((j) => [j, db.ciRuns(j).has]));
+  db.close();
+  const rows = recent.map((r) => {
+    const unseen = r.unseen ? (JSON.parse(r.unseen) as number[]) : null;
+    return { run: r.ci_run, job: r.ci_job ?? 1, lane: r.lane && r.lanes ? `${r.lane}/${r.lanes}` : null, atOnce: unseen?.filter((n) => has.get(r.ci_job ?? 1)!.has(n)) ?? null, id: r.id };
+  });
+  if (flags.json) return JSON.stringify({ jobs: byJob, runs: rows }, null, 2);
+  if (!recent.length) return `no CI runs in ${dbPath()} (a run records its number from ${RUN_NUMBERS.join(', ')})`;
+  const out: string[] = [];
+  for (const j of byJob) {
+    out.push(`${jobs.length > 1 ? `job ${j.job}: ` : ''}${j.lanes} lane${j.lanes === 1 ? '' : 's'} (--watch-lane auto): of the last ${j.runs} runs, ${j.atOnce} ran at once with an earlier one`);
+    out.push(`  runs that would share a lane with one at once: ${j.shared.map((s) => `${s.lanes} lane${s.lanes === 1 ? '' : 's'} ${s.shared}`).join(', ')}`);
+  }
+  out.push('', 'run    job  lane    ran at once with (earlier runs its copy did not have, in the database now)');
+  for (const r of rows) out.push(`${String(r.run).padEnd(6)} ${String(r.job).padEnd(4)} ${(r.lane ?? '-').padEnd(7)} ${r.atOnce === null ? '(an empty copy)' : r.atOnce.join(', ') || '-'}`);
+  return out.join('\n');
+}
+
+function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane): (ReturnType<typeof triageOf> & { correction: Correction }) | undefined {
   if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
   const alpha = flags['watch-alpha'] === undefined ? DEFAULT_WATCH.alpha : Number(flags['watch-alpha']);
   if (!(alpha > 0 && alpha < 1)) throw new Error(`--watch-alpha must be between 0 and 1, not ${flags['watch-alpha']}`);
@@ -428,8 +526,8 @@ function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageO
   const period = flags['watch-period'] === undefined ? undefined : Number(flags['watch-period']);
   if (period !== undefined && !(Number.isInteger(period) && period >= 1)) throw new Error(`--watch-period must be a whole number of runs, not ${flags['watch-period']}`);
   if (period !== undefined && !online(correction)) throw new Error(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
-  const lane = flags['watch-lane'] === undefined ? undefined : parseLane(flags['watch-lane']);
-  if (lane && !online(correction)) throw new Error(`--watch-lane needs --watch-correction spend or lond, not ${correction}`);
+  if (laneSpec() && !online(correction)) throw new Error(`--watch-lane needs --watch-correction spend or lond, not ${correction}`);
+  const lane = laneOfRun(ciLane);
   const db = new ResultDb(dbPath());
   const profiles = watchProfiles(db);
   // over all runs: the watches' stream as the database has it (a shard takes every n-th slot of its lane)
@@ -473,7 +571,17 @@ function sourcesOfRun(st: Setup): SourcesOf {
 }
 
 /** The run into the results database, and the quarantine worked out again from the whole history. */
-function recordResults(st: Setup, runId: string, epoch: number, result: RunResult, cases: (TestCase & { batch?: string })[], verdicts: ReturnType<typeof verdictsOf>, sources: SourcesOf, q?: ReturnType<typeof quarantineOf>) {
+function recordResults(
+  st: Setup,
+  runId: string,
+  epoch: number,
+  result: RunResult,
+  cases: (TestCase & { batch?: string })[],
+  verdicts: ReturnType<typeof verdictsOf>,
+  sources: SourcesOf,
+  q?: ReturnType<typeof quarantineOf>,
+  ciLane?: CiLane,
+) {
   let commit: string | undefined;
   try {
     commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
@@ -483,7 +591,18 @@ function recordResults(st: Setup, runId: string, epoch: number, result: RunResul
   const db = new ResultDb(dbPath());
   try {
     db.record(
-      { id: runId, startedAt: epoch, wallMs: result.wallMs, config: basename(flags.config!), ...(flags.shard ? { shard: flags.shard } : {}), ok: result.ok, retries: flags.retries !== undefined ? Number(flags.retries) : -1, gitCommit: commit },
+      {
+        id: runId,
+        startedAt: epoch,
+        wallMs: result.wallMs,
+        config: basename(flags.config!),
+        ...(flags.shard ? { shard: flags.shard } : {}),
+        ok: result.ok,
+        retries: flags.retries !== undefined ? Number(flags.retries) : -1,
+        gitCommit: commit,
+        // the run's place in the CI's sequence, for later runs' lanes
+        ...(ciLane ? { ci: { run: ciLane.ci.run, ...(ciLane.ci.job ? { job: ciLane.ci.job.index } : {}), ...((l) => (l ? { lane: l.index, lanes: l.count } : {}))(laneOfRun(ciLane)), unseen: ciLane.unseen } } : {}),
+      },
       cases,
       verdicts,
       { variant: variantOfSuite(st), sources },
@@ -670,7 +789,11 @@ async function main() {
   }
 
   if (cmd === 'db') {
-    if (positionals[1] !== 'merge') throw new Error('db: expected `db merge FILE ...`');
+    if (positionals[1] === 'lanes') {
+      console.log(lanesReport());
+      return;
+    }
+    if (positionals[1] !== 'merge') throw new Error('db: expected `db merge FILE ...` or `db lanes`');
     const db = new ResultDb(dbPath());
     const m = db.merge(positionals.slice(2));
     storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
