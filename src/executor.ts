@@ -21,7 +21,8 @@ import { join } from 'node:path';
 import type { Adapter, UnitResult } from './adapters.ts';
 import { grepOf } from './affected.ts';
 import { unitOfCase } from './adapters.ts';
-import { verdictsOf } from './verdict.ts';
+import type { Triage } from './verdict.ts';
+import { caseKey, verdictsOf } from './verdict.ts';
 import type { BatchCpu, CpuSample, Share } from './cpu.ts';
 import { mark } from './profile.ts';
 import { addShare, CpuSampler, ioStallMs, killTree, procAvailable, readWrappedCpuMs, shareOf, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
@@ -155,11 +156,16 @@ export interface ExecOptions {
    * without a failed test (a crash). It holds the batch's cores, and nothing learns from it.
    */
   retries?: (suite: string) => number;
-  /** why a failing test is excused (quarantined: src/flaky.ts), if it is; it then does not fail the run */
-  exonerate?: (c: TestCase) => string | undefined;
+  /**
+   * what becomes of a failed test (src/verdict.ts): a quarantined one (src/flaky.ts) is excused, or
+   * watched (retried past the suite's retries, then excused or failed); the rest are ordinary
+   */
+  triage?: Triage;
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
+/** retries a watched test may get past its suite's (the triage decides sooner: src/flaky.ts) */
+const WATCH_RETRIES_MAX = 10;
 // The measured rate stays accurate under heavy contention (weights within a few % at
 // rates 0.3-0.5); below this there is no data.
 const MIN_RATE_FOR_WEIGHT = 0.25;
@@ -294,11 +300,23 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const first = await runAttempt(b, 0);
     const n = o.retries?.(b.suite) ?? suiteOf(b).retries ?? 0;
     let last = first;
-    for (let i = 1; i <= n; i++) {
-      const r = retryOf(b, last, i, o.exonerate);
+    // every attempt of each test so far, for the triage
+    const seen = new Map<string, TestCase[]>();
+    const note = (r: BatchRun) => {
+      for (const c of r.cases ?? []) seen.set(caseKey(c), [...(seen.get(caseKey(c)) ?? []), c]);
+    };
+    note(first);
+    for (let i = 1; i <= n + WATCH_RETRIES_MAX; i++) {
+      // a failed test runs again while its suite's retries last; past them only when the triage says so
+      const pick = (c: TestCase) => {
+        const t = o.triage?.(c, seen.get(caseKey(c)) ?? [c]);
+        return t === 'retry' || (t === undefined && i <= n);
+      };
+      const r = retryOf(b, last, i, pick, i <= n);
       if (!r) break;
       o.log(`retry ${r.id}: ${r.units.map((u) => (u.tests ? `${u.path} [${u.tests.length}]` : u.path)).join(', ')}`);
       last = await runAttempt(r, i);
+      note(last);
       (first.retries ??= []).push(last);
     }
     await release(b);
@@ -438,7 +456,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     strategy: o.plan.strategy,
     cores: o.config.cores,
     wallMs: now(),
-    ok: runOk(results, o.exonerate),
+    ok: runOk(results, o.triage),
     batches: results,
     services: [...serviceRuns.values()],
     cpuSamples: sampler?.samples,
@@ -687,15 +705,16 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
 }
 
 /**
- * The retry after an attempt of batch b: its failed tests, grouped by unit, in a new batch; the whole
- * batch when it failed without a failed test, or with one that belongs to no unit of it; none when
- * it did not fail (or every failure is exonerated: a quarantined test is not retried).
+ * The retry after an attempt of batch b: its failed tests that pick takes (default all; not one that
+ * is excused: a quarantined test is not retried unless watched), grouped by unit, in a new batch; the
+ * whole batch when it failed without a failed test (if crashes are retried), or with one that belongs
+ * to no unit of it; none when nothing is left to run.
  */
-export function retryOf(b: Batch, last: BatchRun, attempt: number, exonerate?: (c: TestCase) => string | undefined): Batch | undefined {
-  const failed = (last.cases ?? []).filter((c) => c.status === 'failed' && !exonerate?.(c));
+export function retryOf(b: Batch, last: BatchRun, attempt: number, pick: (c: TestCase) => boolean = () => true, crashes = true): Batch | undefined {
+  const failed = (last.cases ?? []).filter((c) => c.status === 'failed' && pick(c));
   const crashed = (last.code !== 0 || !!last.error) && !(last.cases ?? []).some((c) => c.status === 'failed');
   const id = `${b.id}.retry${attempt}`;
-  if (crashed) return { ...b, id, units: last.batch.units };
+  if (crashed) return crashes ? { ...b, id, units: last.batch.units } : undefined;
   if (!failed.length) return undefined;
   const paths = b.units.map((u) => u.path);
   const tests = new Map<string, Map<string, string[]>>();
@@ -718,14 +737,14 @@ export const attemptsOf = (r: BatchRun): BatchRun[] => [r, ...(r.retries ?? [])]
  * A run passes when no test failed for good (a flaky one passed on a retry; an exonerated one is
  * excused) and every batch's last attempt ran its tests to the end (a crash with no failed test fails it).
  */
-export function runOk(results: BatchRun[], exonerate?: (c: TestCase) => string | undefined): boolean {
+export function runOk(results: BatchRun[], triage?: Triage): boolean {
   for (const r of results) {
     const all = attemptsOf(r);
     const last = all[all.length - 1];
     const failedCases = (last.cases ?? []).filter((c) => c.status === 'failed');
     if (last.error && !failedCases.length) return false;
     if (last.code !== 0 && !failedCases.length) return false;
-    const vs = verdictsOf(all.flatMap((a) => a.cases ?? []), exonerate);
+    const vs = verdictsOf(all.flatMap((a) => a.cases ?? []), triage);
     if (vs.some((v) => v.verdict === 'failed')) return false;
   }
   return true;

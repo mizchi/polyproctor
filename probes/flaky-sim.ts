@@ -1,20 +1,28 @@
 // Does the flaky detection (src/flaky.ts) find what fixtures/flaky/truth.json says is flaky, how
-// soon, and does the quarantine keep flakes from failing runs without hiding a real break?
+// soon, and does the quarantine keep flakes from failing runs without hiding a real break, even of
+// a quarantined test (the watch)?
 //
 // N runs of pts.flaky.json (node:test, pytest, cargo test and Playwright, pts retrying every failed
 // test up to twice), with a schedule of changes to the fixtures:
 //   run K      a stale-price cache goes into py/shop.py lookup() (flakiness a change brings in)
 //   run F      node's debounce deadline goes from 12ms to 30ms (the fix of a flaky test)
-//   runs M..   rust's RESTOCK changes for B runs, then goes back (a real break, not a flake)
-// Two arms run in turn on each state of the code, each with its own results DB:
-//   quarantine   pts's default: a quarantined test's failure is exonerated and not retried
-//   retries      --no-quarantine: every failure is retried, a failure after the retries fails the run
+//   runs Q..   node's reserveUnderLoad loses the last item every time for B runs: the flaky cart test,
+//              quarantined by then, breaks for real, with the flake's own failure message
+//   runs M..   rust's RESTOCK changes for B runs, then goes back (a real break of tests not quarantined)
+//   run H      a comment in node's cart.mjs (new code, nothing broken: the watch must not cry wolf)
+//   runs W..   the web menu's Sencha is renamed for B runs: the flaky menu test, quarantined, breaks
+//              for real, with a new failure
+// Three arms run in turn on each state of the code, each with its own results DB:
+//   quarantine           pts's default: a quarantined test's failure is excused, unless the watch
+//                        sees a break (new code or a new reason, and too many failures in a row)
+//   quarantine-nowatch   --no-watch: a quarantined test's failure is always excused, not retried
+//   retries              --no-quarantine: every failure is retried, a failure after the retries fails the run
 // Then, offline on the retries arm, three detectors with the same quarantine policy: evidence from
 // retries only (FLAKY verdicts), from first attempts across runs on the same code only (like Meta's
 // PFS: no retries needed), and both (pts).
 //
-//   node probes/flaky-sim.ts [--runs 50] [--K 15] [--F 25] [--M 35] [--B 5]
-//     writes results/flaky-sim-<date>.{json,md}; the fixtures are put back at the end
+//   node probes/flaky-sim.ts [--runs 55] [--K 15] [--F 25] [--Q 30] [--M 35] [--H 42] [--W 46] [--B 5]
+//     [--tag watch]: writes results/flaky-sim-<date>[-<tag>].{json,md}; the fixtures are put back at the end
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,12 +34,26 @@ import type { VerdictRow } from '../src/resultdb.ts';
 import { ResultDb } from '../src/resultdb.ts';
 
 const { values: a } = parseArgs({
-  options: { runs: { type: 'string', default: '50' }, K: { type: 'string', default: '15' }, F: { type: 'string', default: '25' }, M: { type: 'string', default: '35' }, B: { type: 'string', default: '5' } },
+  options: {
+    runs: { type: 'string', default: '55' },
+    K: { type: 'string', default: '15' },
+    F: { type: 'string', default: '25' },
+    Q: { type: 'string', default: '30' },
+    M: { type: 'string', default: '35' },
+    H: { type: 'string', default: '42' },
+    W: { type: 'string', default: '46' },
+    B: { type: 'string', default: '5' },
+    // results/flaky-sim-<date>-<tag>.{json,md}
+    tag: { type: 'string', default: '' },
+  },
 });
 const N = Number(a.runs);
 const K = Number(a.K);
 const F = Number(a.F);
+const Q = Number(a.Q);
 const M = Number(a.M);
+const H = Number(a.H);
+const W = Number(a.W);
 const B = Number(a.B);
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const config = join(root, 'pts.flaky.json');
@@ -54,7 +76,22 @@ const CHANGES: Change[] = [
     on: (r) => r >= K,
   },
   { name: `node: deadline fixed from run ${F}`, file: 'fixtures/flaky/node/src/debounce.mjs', from: 'export const DEADLINE_MS = 12;', to: 'export const DEADLINE_MS = 30;', on: (r) => r >= F },
+  {
+    name: `node: cart broken in runs ${Q}-${Q + B - 1}`,
+    file: 'fixtures/flaky/node/src/cart.mjs',
+    from: 'const seen = Math.random() < 0.15 ? stock - 1 : stock;',
+    to: 'const seen = stock - 1;',
+    on: (r) => r >= Q && r < Q + B,
+  },
   { name: `rust: RESTOCK broken in runs ${M}-${M + B - 1}`, file: 'fixtures/flaky/rust/src/lib.rs', from: 'pub const RESTOCK: u32 = 10;', to: 'pub const RESTOCK: u32 = 11;', on: (r) => r >= M && r < M + B },
+  {
+    name: `node: a harmless change from run ${H}`,
+    file: 'fixtures/flaky/node/src/cart.mjs',
+    from: 'export function total(items) {',
+    to: '// in the smallest unit of the currency\nexport function total(items) {',
+    on: (r) => r >= H,
+  },
+  { name: `web: menu broken in runs ${W}-${W + B - 1}`, file: 'fixtures/flaky/web/index.html', from: '<li>Sencha</li>', to: '<li>Matcha</li>', on: (r) => r >= W && r < W + B },
 ];
 
 // the fixtures as they are now, and a check that they have none of the changes
@@ -72,15 +109,15 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const)
     process.exit(130);
   });
 
-/** the code as it is at run r; a file is written only when it changes (cargo rebuilds on mtime) */
+/** the code as it is at run r, the changes to a file one after another; a file is written only when it changes (cargo rebuilds on mtime) */
 function apply(r: number) {
-  for (const c of CHANGES) {
-    const want = c.on(r) ? original.get(c.file)!.replace(c.from, c.to) : original.get(c.file)!;
-    if (readFileSync(join(root, c.file), 'utf8') !== want) writeFileSync(join(root, c.file), want);
+  for (const [f, s] of original) {
+    const want = CHANGES.filter((c) => c.file === f && c.on(r)).reduce((x, c) => x.replace(c.from, c.to), s);
+    if (readFileSync(join(root, f), 'utf8') !== want) writeFileSync(join(root, f), want);
   }
 }
 
-const ARMS = { quarantine: [] as string[], retries: ['--no-quarantine'] };
+const ARMS = { quarantine: [] as string[], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
 type Arm = keyof typeof ARMS;
 const dbOf = (arm: Arm) => join(out, `${arm}.db`);
 const runs: { run: number; arm: Arm; code: number | null; wallMs: number }[] = [];
@@ -94,8 +131,10 @@ try {
       const p = spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), 'run', '--config', config, '--quiet', '--db', dbOf(arm), ...ARMS[arm]], { cwd: root, encoding: 'utf8', timeout: 300_000 });
       const wallMs = Math.round(performance.now() - t0);
       runs.push({ run: r, arm, code: p.status, wallMs });
-      const vline = `${p.stdout}\n${p.stderr}`.split('\n').find((l) => l.startsWith('verdicts:')) ?? '';
-      console.error(`run ${String(r).padStart(2)} ${arm.padEnd(10)} exit ${p.status} ${(wallMs / 1000).toFixed(1)}s  ${vline}`);
+      const lines = `${p.stdout}\n${p.stderr}`.split('\n');
+      const vline = lines.find((l) => l.startsWith('verdicts:')) ?? '';
+      const alarms = lines.filter((l) => /^ {2}failed .*\(quarantined since/.test(l)).map((l) => l.trim().split(' (')[0]);
+      console.error(`run ${String(r).padStart(2)} ${arm.padEnd(18)} exit ${p.status} ${(wallMs / 1000).toFixed(1)}s  ${vline}${alarms.length ? `  WATCH: ${alarms.join('; ')}` : ''}`);
     }
   }
 } finally {
@@ -106,19 +145,35 @@ try {
 
 const truth = JSON.parse(readFileSync(join(root, 'fixtures/flaky/truth.json'), 'utf8')) as {
   flaky: Record<string, { p: number; from: number | string; until?: string }>;
-  broken: Record<string, { from: string; until: string }>;
+  broken: Record<string, { from: string; until: string; why: string }>;
 };
-const SYM: Record<string, number> = { K, F, M, B };
+const SYM: Record<string, number> = { K, F, Q, M, H, W, B };
 /** a run number in truth.json: a number, or a sum of the schedule's names ("M+B") */
 const at = (x: number | string | undefined) => (x === undefined ? undefined : typeof x === 'number' ? x : x.split('+').reduce((s, t) => s + (SYM[t.trim()] ?? Number(t)), 0));
-const inBreak = (r: number) => r >= M && r < M + B;
+/** the breaks: the runs from..until-1, and the tests they break */
+const WINDOWS: { name: string; from: number; until: number; tests: string[] }[] = [];
+for (const [id, b] of Object.entries(truth.broken)) {
+  const from = at(b.from)!;
+  const until = at(b.until)!;
+  const w = WINDOWS.find((x) => x.from === from && x.until === until);
+  if (w) w.tests.push(id);
+  else WINDOWS.push({ name: id.replace(/^flaky-/, '').replace(/:\/\/.*/, ''), from, until, tests: [id] });
+}
+WINDOWS.sort((x, y) => x.from - y.from);
+const inBreak = (r: number) => WINDOWS.some((w) => r >= w.from && r < w.until);
+const brokenAt = (id: string, r: number) => WINDOWS.some((w) => w.tests.includes(id) && r >= w.from && r < w.until);
 
 interface Rows {
   verdicts: VerdictRow[];
   firstAttempts: VerdictRow[];
   /** invocation -> run number (one invocation per run in each DB) */
   runOf: Map<string, number>;
+  /** run number -> verdict seq */
+  seqs: number[];
   results: { invocation_id: string; test_id: string; attempt: number; status: string }[];
+  exonerations: { invocation_id: string; test_id: string; explanation: string | null }[];
+  /** the quarantine as it went, replayed (the same as the run saw it: it is worked out after each run from the history) */
+  quarantinedAt: (testId: string, run: number) => boolean;
   db: ResultDb;
 }
 function load(arm: Arm): Rows {
@@ -132,7 +187,14 @@ function load(arm: Arm): Rows {
   const firstAttempts: VerdictRow[] = results
     .filter((x) => x.attempt === 0)
     .map((x) => ({ invocation_id: x.invocation_id, seq: seqOf.get(x.invocation_id)!, test_id: x.test_id, variant_hash: x.variant_hash, verdict: x.status, attempts: 1, sources: x.sources, started_at: 0 }));
-  return { verdicts, firstAttempts, runOf, results, db };
+  const exonerations = db.db.prepare('SELECT invocation_id, test_id, explanation FROM exonerations').all() as unknown as Rows['exonerations'];
+  const logs = new Map(analyze(verdicts, attemptCounts(db)).map((t) => [t.testId, t.quarantineLog]));
+  // in quarantine for the run after the verdict that put it there, up to the one that let it out
+  const quarantinedAt = (id: string, run: number) => {
+    const s = seqs[run - 1];
+    return (logs.get(id) ?? []).some((q) => q.since < s && (q.released === undefined || s <= q.released));
+  };
+  return { verdicts, firstAttempts, runOf, seqs, results, exonerations, quarantinedAt, db };
 }
 
 interface Detection {
@@ -158,37 +220,61 @@ function detect(name: string, rows: VerdictRow[], counts: ReturnType<typeof atte
 }
 
 const arms = Object.fromEntries((Object.keys(ARMS) as Arm[]).map((arm) => [arm, load(arm)])) as Record<Arm, Rows>;
-const summary: Record<string, unknown> = { date, runs: N, schedule: { K, F, M, B }, changes: CHANGES.map((c) => c.name) };
+const summary: Record<string, unknown> = { date, runs: N, schedule: { K, F, Q, M, H, W, B }, changes: CHANGES.map((c) => c.name), breaks: WINDOWS };
 
-// run outcomes: failed runs inside and outside the break, retries, time
+// run outcomes: runs failed by the breaks and by flakes, retries, time
 const outcome = (arm: Arm) => {
   const rs = runs.filter((x) => x.arm === arm);
   const R = arms[arm];
-  const failedFirst = new Set(R.results.filter((x) => x.attempt === 0 && x.status === 'FAILED').map((x) => R.runOf.get(x.invocation_id)!));
+  const run = (v: { invocation_id: string }) => R.runOf.get(v.invocation_id)!;
+  // a FAILED verdict of a test the code did not break at the time: a flake failed the run
+  const byFlakes = R.verdicts.filter((v) => v.verdict === 'FAILED' && !brokenAt(v.test_id, run(v)));
+  const failedFirst = new Set(R.results.filter((x) => x.attempt === 0 && x.status === 'FAILED' && !brokenAt(x.test_id, run(x))).map(run));
   return {
-    failedRuns: rs.filter((x) => x.code !== 0 && !inBreak(x.run)).length,
-    failedRunsInBreak: rs.filter((x) => x.code !== 0 && inBreak(x.run)).length,
+    failedRunsOutsideBreaks: rs.filter((x) => x.code !== 0 && !inBreak(x.run)).length,
+    failedRunsByFlakes: new Set(byFlakes.map(run)).size,
     // without retries a run fails when any first attempt fails
-    failedRunsWithoutRetries: [...failedFirst].filter((r) => !inBreak(r)).length,
-    // the tests whose failure (after the retries) failed a run outside the break
+    failedRunsByFlakesWithoutRetries: failedFirst.size,
     failedBy: Object.fromEntries(
-      Object.entries(
-        R.verdicts
-          .filter((v) => v.verdict === 'FAILED' && !inBreak(R.runOf.get(v.invocation_id)!))
-          .reduce((m, v) => ({ ...m, [v.test_id]: [...(m[v.test_id] ?? []), R.runOf.get(v.invocation_id)!] }), {} as Record<string, number[]>),
-      ).map(([k, rs]) => [k, rs.sort((x, y) => x - y)]),
+      Object.entries(byFlakes.reduce((m, v) => ({ ...m, [v.test_id]: [...(m[v.test_id] ?? []), run(v)] }), {} as Record<string, number[]>)).map(([k, xs]) => [k, xs.sort((x, y) => x - y)]),
     ),
+    breaks: WINDOWS.map((w) => {
+      const caught = [...new Set(R.verdicts.filter((v) => v.verdict === 'FAILED' && w.tests.includes(v.test_id) && brokenAt(v.test_id, run(v))).map(run))].sort((x, y) => x - y);
+      return {
+        name: w.name,
+        quarantinedAtStart: w.tests.filter((id) => R.quarantinedAt(id, w.from)),
+        failedRuns: rs.filter((x) => x.code !== 0 && x.run >= w.from && x.run < w.until).length,
+        caughtRuns: caught.length,
+        firstCaught: caught.length ? caught[0] - w.from + 1 : null,
+      };
+    }),
     retryAttempts: R.results.filter((x) => x.attempt > 0).length,
-    exonerated: R.verdicts.filter((v) => v.verdict === 'EXONERATED').length,
+    // attempts past the suites' 2 retries: only the watch makes them
+    beyondRetries: R.results.filter((x) => x.attempt > 2).length,
+    quarantinedRetries: R.verdicts.filter((v) => R.quarantinedAt(v.test_id, run(v))).reduce((s, v) => s + v.attempts - 1, 0),
+    exonerated: R.exonerations.length,
+    notEnoughToTell: R.exonerations.filter((x) => /not enough to tell/.test(x.explanation ?? '')).length,
     wallS: Math.round(rs.reduce((s, x) => s + x.wallMs, 0) / 100) / 10,
   };
 };
-summary.outcomes = Object.fromEntries((Object.keys(ARMS) as Arm[]).map((arm) => [arm, outcome(arm)]));
+const outcomes = Object.fromEntries((Object.keys(ARMS) as Arm[]).map((arm) => [arm, outcome(arm)])) as Record<Arm, ReturnType<typeof outcome>>;
+summary.outcomes = outcomes;
+
+// the watch's alarms: verdicts with a note, a real break or a false alarm
+summary.alarms = (Object.keys(ARMS) as Arm[]).flatMap((arm) =>
+  arms[arm].verdicts
+    .filter((v) => v.note)
+    .map((v) => {
+      const run = arms[arm].runOf.get(v.invocation_id)!;
+      const w = WINDOWS.find((x) => x.tests.includes(v.test_id) && run >= x.from && run < x.until);
+      return { arm, run, test: v.test_id, real: !!w, sinceBreak: w ? run - w.from + 1 : null, attempts: v.attempts, note: v.note };
+    }),
+);
 
 // the quarantine as it went in the quarantine arm, the changepoints, the broken tests
-const Q = arms.quarantine;
-const seqRunQ = (s: number) => [...new Set(Q.verdicts.map((v) => v.seq))].sort((x, y) => x - y).indexOf(s) + 1;
-const testsQ = analyze(Q.verdicts, attemptCounts(Q.db));
+const QA = arms.quarantine;
+const seqRunQ = (s: number) => QA.seqs.indexOf(s) + 1;
+const testsQ = analyze(QA.verdicts, attemptCounts(QA.db));
 const byId = new Map(testsQ.map((t) => [t.testId, t]));
 summary.quarantine = testsQ
   .filter((t) => t.quarantineLog.length)
@@ -208,7 +294,7 @@ summary.fixReleased = (() => {
 
 // detectors, offline on the retries arm (nothing exonerated there, every failure retried)
 const R = arms.retries;
-const seqRunR = (s: number) => [...new Set(R.verdicts.map((v) => v.seq))].sort((x, y) => x - y).indexOf(s) + 1;
+const seqRunR = (s: number) => R.seqs.indexOf(s) + 1;
 const countsR = attemptCounts(R.db);
 const detections: Detection[] = [];
 for (const policy of [DEFAULT_POLICY, { ...DEFAULT_POLICY, activate: 3 }]) {
@@ -219,17 +305,34 @@ for (const policy of [DEFAULT_POLICY, { ...DEFAULT_POLICY, activate: 3 }]) {
 summary.detections = detections;
 summary.runsLog = runs;
 
-const json = join(root, `results/flaky-sim-${date}.json`);
+const json = join(root, `results/flaky-sim-${date}${a.tag ? `-${a.tag}` : ''}.json`);
 writeFileSync(json, JSON.stringify(summary, null, 2) + '\n');
 
 // ---- markdown
 const short = (id: string) => id.replace(/^flaky-/, '').replace(/:\/\/.*#/, ': ');
 const md: string[] = [`# flaky-sim ${date}`, '', `${N} runs per arm; ${CHANGES.map((c) => c.name).join('; ')}.`, ''];
-md.push('## Runs', '', '| arm | failed runs outside the break | failed runs in the break | without retries, failed outside the break | retry attempts | exonerated verdicts | total time |', '|---|---:|---:|---:|---:|---:|---:|');
-for (const [arm, o] of Object.entries(summary.outcomes as Record<string, ReturnType<typeof outcome>>))
-  md.push(`| ${arm} | ${o.failedRuns} | ${o.failedRunsInBreak} / ${B} | ${o.failedRunsWithoutRetries} | ${o.retryAttempts} | ${o.exonerated} | ${o.wallS}s |`);
-for (const [arm, o] of Object.entries(summary.outcomes as Record<string, ReturnType<typeof outcome>>))
-  md.push('', `${arm}: failed after the retries, outside the break: ${Object.entries(o.failedBy).map(([id, rs]) => `${short(id)} (runs ${rs.join(', ')})`).join('; ') || 'none'}`);
+md.push(
+  '## Runs',
+  '',
+  'Failed by flakes: runs with a FAILED verdict of a test the code did not break at the time.',
+  '',
+  '| arm | failed by flakes | without retries, failed by flakes | failed runs outside the breaks | retry attempts | past the suites\' retries | retries of quarantined tests | exonerated | of those, not enough to tell | total time |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+);
+for (const [arm, o] of Object.entries(outcomes))
+  md.push(`| ${arm} | ${o.failedRunsByFlakes} | ${o.failedRunsByFlakesWithoutRetries} | ${o.failedRunsOutsideBreaks} | ${o.retryAttempts} | ${o.beyondRetries} | ${o.quarantinedRetries} | ${o.exonerated} | ${o.notEnoughToTell} | ${o.wallS}s |`);
+for (const [arm, o] of Object.entries(outcomes)) md.push('', `${arm}: failed by flakes: ${Object.entries(o.failedBy).map(([id, rs]) => `${short(id)} (runs ${rs.join(', ')})`).join('; ') || 'none'}`);
+md.push('', '## The breaks', '', 'Runs the break failed (a FAILED verdict of a broken test), of the runs it lasted; first caught: 1 = its first run.', '');
+md.push('| break | runs | tests | arm | quarantined at its start | runs it failed | first caught |', '|---|---|---|---|---|---:|---:|');
+WINDOWS.forEach((w, i) => {
+  for (const [arm, o] of Object.entries(outcomes)) {
+    const b = o.breaks[i];
+    md.push(`| ${w.name} | ${w.from}–${w.until - 1} | ${w.tests.map(short).join(', ')} | ${arm} | ${b.quarantinedAtStart.map(short).join(', ') || 'no'} | ${b.caughtRuns} / ${w.until - w.from} | ${b.firstCaught ?? '-'} |`);
+  }
+});
+md.push('', "## The watch's alarms", '', '| arm | run | test | a real break | attempts | note |', '|---|---:|---|---|---:|---|');
+for (const x of summary.alarms as { arm: string; run: number; test: string; real: boolean; sinceBreak: number | null; attempts: number; note: string }[])
+  md.push(`| ${x.arm} | ${x.run} | ${short(x.test)} | ${x.real ? `yes (its run ${x.sinceBreak})` : '**no**'} | ${x.attempts} | ${x.note.replace(/\|/g, '\\|')} |`);
 md.push('', '## Detection (offline, retries arm)', '', `Runs from the onset to the first quarantine (1 = the onset run); - = never.`, '');
 const ids = Object.keys(truth.flaky);
 md.push(`| detector | activate | ${ids.map(short).join(' | ')} | recall | precision | false positives |`, `|---|---:|${ids.map(() => '---:').join('|')}|---:|---:|---|`);
@@ -241,7 +344,7 @@ md.push('', `The fixed debounce test came out at run ${fr.releasedAtRun ?? '-'} 
 md.push('', '## Changepoints (quarantine arm)', '', '| test | at run | found at run | before → after | sources changed |', '|---|---:|---:|---|---|');
 for (const c of summary.changepoints as { test: string; run: number; foundAtRun: number; before: number; after: number; sourcesChanged: boolean }[])
   md.push(`| ${short(c.test)} | ${c.run} | ${c.foundAtRun} | ${c.before} → ${c.after} | ${c.sourcesChanged ? 'yes' : 'no'} |`);
-md.push('', '## The real break', '', '| test | quarantined | evidence | segments |', '|---|---|---:|---|');
+md.push('', '## The broken tests (quarantine arm)', '', '| test | quarantined | evidence | segments |', '|---|---|---:|---|');
 for (const b of summary.broken as { test: string; quarantined: boolean; evidence: number; segments?: string[] }[]) md.push(`| ${short(b.test)} | ${b.quarantined ? 'yes' : 'no'} | ${b.evidence} | ${(b.segments ?? []).join('; ')} |`);
 writeFileSync(json.replace(/\.json$/, '.md'), md.join('\n') + '\n');
 for (const r of Object.values(arms)) r.db.close();

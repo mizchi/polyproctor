@@ -1,5 +1,5 @@
 {
-  "about": "What is flaky in fixtures/flaky, and when, for probes/flaky-sim.ts. Runs count from 1; K, F and M are the probe's schedule. p is the chance that one attempt fails.",
+  "about": "What is flaky in fixtures/flaky, and when, for probes/flaky-sim.ts. Runs count from 1; K, F, Q, M, H, W and B are the probe's schedule. p is the chance that one attempt fails.",
   "flaky": {
     "flaky-node://tests/cart.test.mjs#reserves the last items under load": { "p": 0.15, "from": 1, "why": "a lost update under concurrency (src/cart.mjs)" },
     "flaky-node://tests/debounce.test.mjs#debounces the search input": { "p": 0.3, "from": 1, "until": "F", "why": "a timing race: the work takes 5-15ms, the deadline is 12ms; the probe raises it to 30ms at run F (the fix)" },
@@ -10,7 +10,9 @@
     "flaky-web://e2e/menu.spec.ts#opens the menu": { "p": 0.25, "from": 1, "why": "the menu button appears after 0-600ms, the click waits 450ms" }
   },
   "broken": {
+    "flaky-node://tests/cart.test.mjs#reserves the last items under load": { "from": "Q", "until": "Q+B", "why": "the probe makes reserveUnderLoad lose the last item every time for B runs: the flaky test, quarantined by then, breaks for real, with the flake's own failure (only 2 left)" },
     "flaky-rust://src/lib.rs#tests > restock_adds": { "from": "M", "until": "M+B", "why": "the probe changes RESTOCK for B runs, then puts it back: a real break, not a flake" },
-    "flaky-rust://tests/stock.rs#restock_twice": { "from": "M", "until": "M+B", "why": "the same break" }
+    "flaky-rust://tests/stock.rs#restock_twice": { "from": "M", "until": "M+B", "why": "the same break" },
+    "flaky-web://e2e/menu.spec.ts#opens the menu": { "from": "W", "until": "W+B", "why": "the probe renames Sencha on the menu for B runs: the flaky test, quarantined, breaks for real, with a failure it has not had (toBeVisible)" }
   }
 }

@@ -7,7 +7,8 @@
 //   results       one row per attempt (result_id = attempt): status PASSED / FAILED / SKIPPED, the
 //                 time, the failure reason (first line) and its cluster, and the sources digest of the
 //                 code the attempt ran on
-//   verdicts      per invocation and test, the attempts added up (src/verdict.ts)
+//   verdicts      per invocation and test, the attempts added up (src/verdict.ts), with a note when a
+//                 quarantined test failed anyway (the watch took its failures for a break)
 //   exonerations  a failure that does not fail the run, and why (QUARANTINED)
 //   quarantine    tests off the critical path: since when, why, and when released (src/flaky.ts)
 //
@@ -41,7 +42,7 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE TABLE IF NOT EXISTS verdicts (
   invocation_id TEXT NOT NULL, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, seq INTEGER NOT NULL,
-  verdict TEXT NOT NULL, attempts INTEGER NOT NULL, sources TEXT,
+  verdict TEXT NOT NULL, attempts INTEGER NOT NULL, sources TEXT, note TEXT,
   PRIMARY KEY (invocation_id, test_id, variant_hash)
 );
 CREATE TABLE IF NOT EXISTS exonerations (
@@ -154,6 +155,8 @@ export interface VerdictRow {
   verdict: string;
   attempts: number;
   sources: string | null;
+  /** a quarantined test that failed anyway: why (src/flaky.ts, the watch) */
+  note?: string | null;
   started_at: number;
 }
 
@@ -166,6 +169,12 @@ export class ResultDb {
     this.db = openSqlite(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
     this.db.exec(SCHEMA);
+    // a database from before the note
+    if (!this.columns('main', 'verdicts').includes('note')) this.db.exec('ALTER TABLE verdicts ADD COLUMN note TEXT');
+  }
+
+  private columns(schema: string, table: string): string[] {
+    return (this.db.prepare(`PRAGMA ${schema}.table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
   }
 
   close() {
@@ -215,12 +224,12 @@ export class ResultDb {
         result.run(inv.id, id, v.hash, c.attempt ?? 0, status, c.ms ?? null, reason, reason ? failureCluster(reason).id : null, opts.sources(c.suite) ?? null, c.batch ?? null);
       }
       const seq = this.nextSeq();
-      const verdict = db.prepare('INSERT OR REPLACE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      const verdict = db.prepare('INSERT OR REPLACE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
       const exo = db.prepare('INSERT OR REPLACE INTO exonerations (invocation_id, test_id, variant_hash, reason, explanation) VALUES (?, ?, ?, ?, ?)');
       for (const v of verdicts) {
         const id = testIdOf(v);
         const h = variantOf(v.suite).hash;
-        verdict.run(inv.id, id, h, seq, v.verdict.toUpperCase(), v.attempts.length, opts.sources(v.suite) ?? null);
+        verdict.run(inv.id, id, h, seq, v.verdict.toUpperCase(), v.attempts.length, opts.sources(v.suite) ?? null, v.note ?? null);
         if (v.exonerated) exo.run(inv.id, id, h, 'QUARANTINED', v.exonerated);
       }
       db.exec('COMMIT');
@@ -233,7 +242,7 @@ export class ResultDb {
   /** every verdict, oldest first, with its invocation's time */
   verdicts(): VerdictRow[] {
     return this.db
-      .prepare('SELECT v.invocation_id, v.seq, v.test_id, v.variant_hash, v.verdict, v.attempts, v.sources, i.started_at FROM verdicts v JOIN invocations i ON i.id = v.invocation_id ORDER BY v.seq, v.test_id')
+      .prepare('SELECT v.invocation_id, v.seq, v.test_id, v.variant_hash, v.verdict, v.attempts, v.sources, v.note, i.started_at FROM verdicts v JOIN invocations i ON i.id = v.invocation_id ORDER BY v.seq, v.test_id')
       .all() as unknown as VerdictRow[];
   }
 
@@ -247,6 +256,14 @@ export class ResultDb {
   }
 
   /** tests in quarantine now */
+  /** one test's attempts, oldest first, with the verdict order (seq) of their run */
+  attemptsOf(testId: string, vh: string): { seq: number; attempt: number; status: string; failure_cluster: string | null; sources: string | null }[] {
+    return this.db
+      .prepare(
+        'SELECT v.seq, r.attempt, r.status, r.failure_cluster, r.sources FROM results r JOIN verdicts v ON v.invocation_id = r.invocation_id AND v.test_id = r.test_id AND v.variant_hash = r.variant_hash WHERE r.test_id = ? AND r.variant_hash = ? ORDER BY v.seq, r.attempt',
+      )
+      .all(testId, vh) as never;
+  }
   quarantined(): { test_id: string; variant_hash: string; since_seq: number; reason: string }[] {
     return this.db.prepare('SELECT test_id, variant_hash, since_seq, reason FROM quarantine WHERE released_seq IS NULL').all() as never;
   }
@@ -274,7 +291,10 @@ export class ResultDb {
         this.db.exec('INSERT OR IGNORE INTO invocations SELECT * FROM other.invocations');
         this.db.exec('INSERT OR IGNORE INTO tests SELECT * FROM other.tests');
         this.db.exec('INSERT OR IGNORE INTO results SELECT * FROM other.results');
-        const r = this.db.prepare('INSERT OR IGNORE INTO verdicts SELECT invocation_id, test_id, variant_hash, seq + ?, verdict, attempts, sources FROM other.verdicts').run(offset);
+        const note = this.columns('other', 'verdicts').includes('note') ? 'note' : 'NULL';
+        const r = this.db
+          .prepare(`INSERT OR IGNORE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources, note) SELECT invocation_id, test_id, variant_hash, seq + ?, verdict, attempts, sources, ${note} FROM other.verdicts`)
+          .run(offset);
         this.db.exec('INSERT OR IGNORE INTO exonerations SELECT * FROM other.exonerations');
         this.db.exec('COMMIT');
         n += Number(r.changes);

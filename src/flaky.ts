@@ -11,6 +11,17 @@
 //   was counted before the release does not count again). A quarantined test still runs, and
 //   its failure is exonerated: it does not fail the run, and it is not retried (Google: off the
 //   critical path).
+// - The watch on a quarantined test (triageOf): a quarantine must not hide a real break. A failure
+//   on code the test has passed on, with a reason it has failed with before, is the flake: excused.
+//   One on code it has not passed on (the sources changed), or with a new reason (a failure cluster
+//   it has not failed with), is retried, past the suite's retries, until it passes (the flake) or
+//   until its failed attempts in a row are too many for the flake: the product of p over them is
+//   below alpha, p the chance per attempt that the flake fails that way (one-sided upper bounds,
+//   Wilson, over its attempts on code it passed on): with a reason it has failed with, its failure
+//   rate; with a new one, the rate at which new reasons came up (each it knows was new once). The
+//   attempts are this run's and earlier runs' on the same sources. Then it is a break: it fails the
+//   run, with a note. Up to maxAttempts, else excused, and the next run on the same code starts from
+//   the failures counted so far.
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -21,8 +32,10 @@
 // - Flip rate (Apple): how often the outcome changes from one run to the next, on the same code.
 // - Failure clusters (LUCI Analysis): the failure reasons with numbers and hex masked, hashed.
 
+import type { TestCase } from './results.ts';
 import type { ResultDb, VerdictRow } from './resultdb.ts';
 import { failureCluster } from './resultdb.ts';
+import type { Triage } from './verdict.ts';
 
 export interface FlakyPolicy {
   /** verdicts of a test that the evidence is counted over */
@@ -85,6 +98,8 @@ export interface TestFlakiness {
   quarantineLog: { since: number; released?: number; reason: string }[];
   /** the first verdict at which the history held evidence (as known then) */
   firstEvidenceSeq?: number;
+  /** runs in which it was quarantined and the watch took its failures for a break */
+  breaks: { seq: number; invocation: string; note: string }[];
 }
 
 /** log of the Beta function */
@@ -195,7 +210,8 @@ export function analyze(verdicts: VerdictRow[], counts: AttemptCounts, policy: F
     vs.sort((a, b) => a.seq - b.seq);
     // sources digests under which the test passed (in a verdict of its own: PASSED or FLAKY)
     const passedOn = new Set(vs.filter((v) => (v.verdict === 'PASSED' || v.verdict === 'FLAKY') && v.sources).map((v) => v.sources!));
-    const isEvidence = (v: VerdictRow) => v.verdict === 'FLAKY' || (FAILING.has(v.verdict) && !!v.sources && passedOn.has(v.sources));
+    // a failure the watch took for a break (a note) is not the flake, whatever code it ran on
+    const isEvidence = (v: VerdictRow) => v.verdict === 'FLAKY' || (FAILING.has(v.verdict) && !v.note && !!v.sources && passedOn.has(v.sources));
     const ev = vs.map(isEvidence);
     // quarantine, replayed online: at each verdict, the evidence it knows of then (a failure turns
     // into evidence when its code passes later, in its window)
@@ -212,7 +228,7 @@ export function analyze(verdicts: VerdictRow[], counts: AttemptCounts, policy: F
       let inWindow = 0;
       for (let k = lo; k <= i; k++) {
         const w = vs[k];
-        if (w.verdict === 'FLAKY' || (FAILING.has(w.verdict) && !!w.sources && passedSoFar.has(w.sources))) inWindow++;
+        if (w.verdict === 'FLAKY' || (FAILING.has(w.verdict) && !w.note && !!w.sources && passedSoFar.has(w.sources))) inWindow++;
       }
       if (inWindow && firstSeen === undefined) firstSeen = v.seq;
       if (inQ) {
@@ -275,6 +291,7 @@ export function analyze(verdicts: VerdictRow[], counts: AttemptCounts, policy: F
       changepoints,
       quarantined: inQ,
       quarantineLog: log,
+      breaks: vs.filter((v) => v.note).map((v) => ({ seq: v.seq, invocation: v.invocation_id, note: v.note! })),
       ...(firstSeen !== undefined ? { firstEvidenceSeq: firstSeen } : {}),
     });
   }
@@ -319,7 +336,7 @@ export function clusters(db: ResultDb): Cluster[] {
 /** A text report: the flaky and broken tests, their changepoints, the quarantine, the clusters. */
 export function flakyReport(tests: TestFlakiness[], cs: Cluster[]): string {
   const out: string[] = [];
-  const shown = tests.filter((t) => t.evidence || t.segments.some((s) => s.kind !== 'clean'));
+  const shown = tests.filter((t) => t.evidence || t.breaks.length || t.segments.some((s) => s.kind !== 'clean'));
   out.push(`| test | runs | verdicts | evidence (window) | flake rate | flip rate | quarantine | segments (runs with an unexpected result) |`, '|---|---:|---|---:|---:|---:|---|---|');
   for (const t of shown) {
     const v = Object.entries(t.verdicts).map(([k, n]) => `${k.toLowerCase()} ${n}`).join(', ');
@@ -332,9 +349,120 @@ export function flakyReport(tests: TestFlakiness[], cs: Cluster[]): string {
     out.push('', 'changepoints:');
     for (const { t, c } of cps) out.push(`  ${t.testId}: at #${c.seq} (${c.invocation}) ${c.before.toFixed(2)} -> ${c.after.toFixed(2)}, found at #${c.foundSeq}${c.sourcesChanged ? ', the sources changed there' : ''}`);
   }
+  const bs = shown.flatMap((t) => t.breaks.map((b) => ({ t, b })));
+  if (bs.length) {
+    out.push('', 'breaks the watch caught (quarantined, failed anyway):');
+    for (const { t, b } of bs) out.push(`  ${t.testId}: #${b.seq} (${b.invocation}) ${b.note}`);
+  }
   if (cs.length) {
     out.push('', 'failure clusters:');
     for (const c of cs.slice(0, 10)) out.push(`  ${c.failures}x ${c.pattern} (${c.tests.length} tests)`);
   }
   return out.join('\n');
+}
+
+export interface WatchPolicy {
+  /** a quarantined test's failures are a break when the flake would fail that many attempts in a row with less than this probability */
+  alpha: number;
+  /** attempts of a watched test in one run (the suite's retries count in) */
+  maxAttempts: number;
+  /** z of the one-sided upper bound on the test's failure rate per attempt */
+  z: number;
+}
+
+export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, maxAttempts: 6, z: 1.645 };
+
+/** what the watch knows of a quarantined test, from its history */
+export interface WatchProfile {
+  testId: string;
+  variantHash: string;
+  /** quarantined since this verdict */
+  since: number;
+  /** its attempts on code it passed on, and of those the failed ones */
+  attempts: number;
+  failed: number;
+  /** an upper bound on its failure rate per attempt (the flake's) */
+  pFlake: number;
+  /** failure clusters it has failed with, on code it passed on */
+  clusters: Set<string>;
+  /** an upper bound on the chance per attempt that it fails with a reason it had not failed with (each of clusters was new once) */
+  pNovel: number;
+  /** sources digests it has passed on */
+  passedOn: Set<string>;
+  /** the failure clusters of its failed attempts on code it has not passed on, per sources digest */
+  failedOn: Map<string, string[]>;
+}
+
+/** Wilson's score interval, its upper end: the failure rate the flake has at most (z = 1.645: 95%) */
+export function wilsonUpper(x: number, n: number, z: number): number {
+  if (n === 0) return 1;
+  const p = x / n;
+  const z2 = z * z;
+  return Math.min(1, (p + z2 / (2 * n) + z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n));
+}
+
+/** the cluster of a failure without a message (the database has none for it) */
+const NO_REASON = failureCluster('failed').id;
+const clusterOf = (c: TestCase) => failureCluster((c.message ?? 'failed').slice(0, 1024));
+
+/** The watch's profile of every quarantined test, from the database. */
+export function watchProfiles(db: ResultDb, policy: WatchPolicy = DEFAULT_WATCH): Map<string, WatchProfile> {
+  const out = new Map<string, WatchProfile>();
+  for (const q of db.quarantined()) {
+    const rows = db.attemptsOf(q.test_id, q.variant_hash).filter((r) => r.status !== 'SKIPPED');
+    const passedOn = new Set(rows.filter((r) => r.status === 'PASSED' && r.sources).map((r) => r.sources!));
+    const known = rows.filter((r) => r.sources && passedOn.has(r.sources));
+    const failed = known.filter((r) => r.status === 'FAILED');
+    const failedOn = new Map<string, string[]>();
+    for (const r of rows) if (r.status === 'FAILED' && r.sources && !passedOn.has(r.sources)) failedOn.set(r.sources, [...(failedOn.get(r.sources) ?? []), r.failure_cluster ?? NO_REASON]);
+    const clusters = new Set(failed.map((r) => r.failure_cluster ?? NO_REASON));
+    out.set(`${q.test_id}\u0000${q.variant_hash}`, {
+      testId: q.test_id,
+      variantHash: q.variant_hash,
+      since: q.since_seq,
+      attempts: known.length,
+      failed: failed.length,
+      pFlake: wilsonUpper(failed.length, known.length, policy.z),
+      clusters,
+      pNovel: wilsonUpper(clusters.size, known.length, policy.z),
+      passedOn,
+      failedOn,
+    });
+  }
+  return out;
+}
+
+/**
+ * The triage of a run's failures (src/verdict.ts) from the quarantine: a test not quarantined is
+ * ordinary; a quarantined one is excused, or, with watch, watched (see the top of this file).
+ * key: a case's test and variant, as the profiles are keyed; sources: the suite's sources digest now.
+ */
+export function triageOf(
+  profiles: Map<string, WatchProfile>,
+  opts: { key: (c: TestCase) => string; sources: (suite: string) => string | undefined; watch?: boolean; policy?: WatchPolicy },
+): Triage {
+  const policy = opts.policy ?? DEFAULT_WATCH;
+  return (c, attempts) => {
+    const p = profiles.get(opts.key(c));
+    if (!p) return undefined;
+    const since = `quarantined since #${p.since}`;
+    if (opts.watch === false) return { exonerate: since };
+    const src = opts.sources(c.suite);
+    const newCode = src !== undefined && !p.passedOn.has(src);
+    const now = attempts.filter((a) => a.status === 'failed').map(clusterOf);
+    const novelNow = now.filter((x) => !p.clusters.has(x.id));
+    if (!newCode && !novelNow.length) return { exonerate: since };
+    // the failed attempts on this code, earlier runs' first, and the chance the flake fails each way
+    const ids = [...(src !== undefined ? (p.failedOn.get(src) ?? []) : []), ...now.map((x) => x.id)];
+    const n = ids.length;
+    const novel = ids.filter((id) => !p.clusters.has(id)).length;
+    const pn = Math.min(p.pNovel, p.pFlake);
+    const pf = p.pFlake ** (n - novel) * pn ** novel;
+    const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
+    const why = `${newCode ? ' on code it has not passed on' : ''}${novel ? `, ${novel} with a reason it has not failed with${novelNow.length ? ` (${novelNow[novelNow.length - 1].pattern.slice(0, 60)})` : ''}` : ''}`;
+    const rate = `at most ${pct(p.pFlake)} per attempt, from ${p.failed}/${p.attempts}${novel ? `; with a new reason at most ${pct(pn)}, from ${p.clusters.size} reason${p.clusters.size === 1 ? '' : 's'}` : ''}`;
+    if (pf < policy.alpha) return { fail: `${since}, but ${n} attempts failed in a row${why}: the flake (${rate}) would do that with p = ${pf.toExponential(1)}` };
+    if (attempts.length < policy.maxAttempts) return 'retry';
+    return { exonerate: `${since}; watched: ${n} attempts failed${why}, p = ${pf.toFixed(3)} for the flake (${rate}): not enough to tell` };
+  };
 }

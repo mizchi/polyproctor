@@ -16,7 +16,7 @@ test('verdicts follow the ResultDB v2 rules', () => {
   assert.equal(verdictOf(['failed', 'failed']), 'failed');
   assert.equal(verdictOf(['failed', 'passed']), 'flaky');
   assert.equal(verdictOf(['skipped']), 'skipped');
-  const vs = verdictsOf([tc('a', 'x', 'failed'), tc('a', 'x', 'passed', 1), tc('a', 'y', 'failed'), tc('b', 'x', 'passed')], (c) => (c.name[0] === 'y' ? 'quarantined' : undefined));
+  const vs = verdictsOf([tc('a', 'x', 'failed'), tc('a', 'x', 'passed', 1), tc('a', 'y', 'failed'), tc('b', 'x', 'passed')], (c) => (c.name[0] === 'y' ? { exonerate: 'quarantined' } : undefined));
   const by = Object.fromEntries(vs.map((v) => [`${v.file}:${v.name[0]}`, v]));
   assert.equal(by['a:x'].verdict, 'flaky');
   assert.deepEqual(by['a:x'].attempts, ['failed', 'passed']);
@@ -44,7 +44,7 @@ test('a crash without a failed test retries the whole batch; a passing batch is 
   // a failure that names no unit of the batch: the whole batch again
   assert.deepEqual(retryOf(b, run(b, 1, [tc('elsewhere.test', 'x', 'failed')]), 1)!.units, b.units);
   // an exonerated (quarantined) failure is not retried
-  assert.equal(retryOf(b, run(b, 1, [tc('a.test', 'x', 'failed')]), 1, () => 'quarantined'), undefined);
+  assert.equal(retryOf(b, run(b, 1, [tc('a.test', 'x', 'failed')]), 1, () => false), undefined);
 });
 
 test('a run passes when every failure passed on a retry, and fails on a crash or a failure for good', () => {
@@ -53,7 +53,8 @@ test('a run passes when every failure passed on a retry, and fails on a crash or
   assert.equal(runOk([flaky]), true);
   const broken = run(b, 1, [tc('a.test', 'x', 'failed')], { retries: [run(b, 1, [tc('a.test', 'x', 'failed', 1)], { attempt: 1 })] });
   assert.equal(runOk([broken]), false);
-  assert.equal(runOk([run(b, 1, [tc('a.test', 'x', 'failed')])], () => 'quarantined'), true);
+  assert.equal(runOk([run(b, 1, [tc('a.test', 'x', 'failed')])], () => ({ exonerate: 'quarantined' })), true);
+  assert.equal(runOk([run(b, 1, [tc('a.test', 'x', 'failed')])], () => ({ fail: 'broke while quarantined' })), false);
   assert.equal(runOk([run(b, 139, [tc('a.test', 'x', 'passed')])]), false);
   assert.equal(runOk([run(b, 0, [tc('a.test', 'x', 'passed')])]), true);
 });

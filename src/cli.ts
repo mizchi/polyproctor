@@ -34,6 +34,9 @@
 // --db FILE: the results database (default .pts/<config>/results.db, src/resultdb.ts): every run that records
 //          (no --no-record) adds its attempts, verdicts and exonerations, and the quarantine is worked out again
 // --no-quarantine: a quarantined test's failure fails the run (by default it is exonerated: src/flaky.ts)
+// --no-watch: a quarantined test's failure is always exonerated (by default one on code it has not
+//          passed on, or with a new reason, is retried until it passes or is taken for a break, which
+//          fails the run: src/flaky.ts, triageOf)
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
@@ -68,9 +71,10 @@ import { adapterFor } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
+import type { Triage } from './verdict.ts';
 import { verdictCounts, verdictsOf } from './verdict.ts';
 import { ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
-import { analyze as analyzeFlaky, attemptCounts, clusters as flakyClusters, flakyReport, storeQuarantine } from './flaky.ts';
+import { analyze as analyzeFlaky, attemptCounts, clusters as flakyClusters, flakyReport, storeQuarantine, triageOf, watchProfiles } from './flaky.ts';
 import type { RunResult } from './executor.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -139,6 +143,7 @@ const { values: flags, positionals } = parseArgs({
     out: { type: 'string' },
     db: { type: 'string' },
     'no-quarantine': { type: 'boolean', default: false },
+    'no-watch': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
@@ -312,7 +317,7 @@ async function runOnce(
     // a run that does not learn skips it unless asked (about 20ms of a 0.7s run)
     measureCpu: opts.learn || !!opts.learnAlone || !!opts.learnAloneShare || flags['measure-cpu'],
     ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
-    ...(q ? { exonerate: q } : {}),
+    ...(q ? { triage: q } : {}),
     env: st.chromium ? { PTS_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
@@ -376,19 +381,22 @@ function shardSplit(st: Setup, n: number, units: Map<string, Unit[]>, by: 'count
 /** the variant of a suite's results: the runner and the platform (ResultDB: key-value pairs) */
 const variantOfSuite = (st: Setup) => (suite: string) => ({ runner: st.config.suites.find((s) => s.name === suite)?.adapter ?? 'unknown', os: process.platform, arch: process.arch });
 
-/** why a failing test is excused: it is quarantined in the results database (none without one) */
-function quarantineOf(st: Setup): ((c: TestCase) => string | undefined) | undefined {
+/**
+ * What becomes of a failed test (src/verdict.ts): one quarantined in the results database is
+ * excused, or watched for a break (src/flaky.ts, triageOf; not with --no-watch). None without a
+ * quarantine.
+ */
+function quarantineOf(st: Setup): Triage | undefined {
   if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
   const db = new ResultDb(dbPath());
-  const qs = db.quarantined();
+  const profiles = watchProfiles(db);
   db.close();
-  if (!qs.length) return undefined;
+  if (!profiles.size) return undefined;
   const v = variantOfSuite(st);
-  const by = new Map(qs.map((x) => [`${x.test_id}\u0000${x.variant_hash}`, x]));
-  return (c) => {
-    const x = by.get(`${testIdOf(c)}\u0000${variantHash(v(c.suite))}`);
-    return x ? `quarantined since #${x.since_seq}: ${x.reason}` : undefined;
-  };
+  // the code this run tests: the sources digest of each suite's directory, now
+  const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
+  const src = flags['no-watch'] ? new Map<string, string | undefined>() : sourcesOf(root, st.config.suites.map((s) => cwdOf(s.name)));
+  return triageOf(profiles, { key: (c) => `${testIdOf(c)}\u0000${variantHash(v(c.suite))}`, sources: (suite) => src.get(cwdOf(suite)), watch: !flags['no-watch'] });
 }
 
 /** The run into the results database, and the quarantine worked out again from the whole history. */
@@ -696,8 +704,8 @@ async function main() {
     say(summarizePlan(plan));
     say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
     const vc = verdictCounts(vs);
-    if (vc.flaky || vc.exonerated || result.batches.some((b) => b.retries?.length))
-      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated').map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}`).join('')}`);
+    if (vc.flaky || vc.exonerated || vs.some((v) => v.note) || result.batches.some((b) => b.retries?.length))
+      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}`).join('')}`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)

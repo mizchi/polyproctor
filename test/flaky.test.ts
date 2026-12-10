@@ -3,17 +3,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { analyze, attemptCounts, segment, segmentOnline, storeQuarantine } from '../src/flaky.ts';
+import { analyze, attemptCounts, DEFAULT_WATCH, segment, segmentOnline, storeQuarantine, triageOf, watchProfiles, wilsonUpper } from '../src/flaky.ts';
 import type { TestCase } from '../src/results.ts';
 import { failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
+import type { Triage } from '../src/verdict.ts';
 import { verdictsOf } from '../src/verdict.ts';
 
 /** one invocation: per test name, its attempts in order; the sources digest of the suite */
-function record(db: ResultDb, id: string, tests: Record<string, TestCase['status'][]>, sources: string) {
+function record(db: ResultDb, id: string, tests: Record<string, TestCase['status'][]>, sources: string, triage?: Triage, message?: string) {
   const cases: TestCase[] = Object.entries(tests).flatMap(([name, attempts]) =>
-    attempts.map((status, attempt) => ({ suite: 's', file: 'a.test', name: [name], status, ...(status === 'failed' ? { message: `expected 3, got ${attempt + 4}` } : {}), ...(attempt ? { attempt } : {}) })),
+    attempts.map((status, attempt) => ({ suite: 's', file: 'a.test', name: [name], status, ...(status === 'failed' ? { message: message ?? `expected 3, got ${attempt + 4}` } : {}), ...(attempt ? { attempt } : {}) })),
   );
-  db.record({ id, startedAt: 0, wallMs: 1, config: 'c', ok: true, retries: 2 }, cases, verdictsOf(cases), { variant: () => ({ runner: 'node' }), sources: () => sources });
+  db.record({ id, startedAt: 0, wallMs: 1, config: 'c', ok: true, retries: 2 }, cases, verdictsOf(cases, triage), { variant: () => ({ runner: 'node' }), sources: () => sources });
 }
 const byName = (db: ResultDb, policy = { window: 30, activate: 2, deactivate: 10 }) =>
   Object.fromEntries(analyze(db.verdicts(), attemptCounts(db), policy).map((t) => [t.testId.split('#')[1], t]));
@@ -111,4 +112,117 @@ test('databases from shards merge, with their verdicts in order after the existi
   assert.equal(a.failures().length, 2);
   a.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+const failed = (n: number, message = 'expected 3, got 4'): TestCase[] => Array.from({ length: n }, (_, attempt) => ({ suite: 's', file: 'a.test', name: ['x'], status: 'failed', message, ...(attempt ? { attempt } : {}) }));
+const KEY = (c: TestCase) => `${testIdOf(c)}\u0000${variantHash({ runner: 'node' })}`;
+
+/** x fails about 1 in 5 attempts on S1 and gets quarantined; steady always passes */
+function flakyHistory(db: ResultDb) {
+  for (let i = 1; i <= 30; i++) record(db, `h${i}`, { x: i % 5 === 0 ? ['failed', 'passed'] : ['passed'], steady: ['passed'] }, 'S1');
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+}
+
+test("the flake's failure rate is bounded from above (Wilson), and a short history bounds it loosely", () => {
+  assert.equal(wilsonUpper(0, 0, 1.645), 1);
+  const long = wilsonUpper(6, 36, 1.645);
+  const short = wilsonUpper(1, 6, 1.645);
+  assert.ok(long > 6 / 36 && long < 0.3, `${long}`);
+  assert.ok(short > long, `${short} > ${long}`);
+});
+
+test('a quarantined failure on code it passed on, with a known reason, is excused; on new code it is watched until it breaks', () => {
+  const db = new ResultDb(':memory:');
+  flakyHistory(db);
+  const ps = watchProfiles(db);
+  assert.equal(ps.size, 1);
+  const p = [...ps.values()][0];
+  assert.deepEqual([p.failed, p.attempts], [6, 36]);
+  assert.ok(p.passedOn.has('S1') && p.clusters.size === 1);
+  const on = (src: string, watch = true) => triageOf(ps, { key: KEY, sources: () => src, watch });
+  const t1 = on('S1');
+  const f = failed(1)[0];
+  assert.deepEqual(t1(f, [f]), { exonerate: `quarantined since #${p.since}` });
+  // a test not quarantined is ordinary
+  assert.equal(t1({ ...f, name: ['steady'] }, [f]), undefined);
+  // new code: retried until p^n < alpha
+  const t2 = on('S2');
+  const need = Math.ceil(Math.log(DEFAULT_WATCH.alpha) / Math.log(p.pFlake));
+  for (let n = 1; n < need; n++) assert.equal(t2(f, failed(n)), 'retry', `after ${n}`);
+  const last = t2(f, failed(need));
+  assert.ok(last && last !== 'retry' && 'fail' in last, JSON.stringify(last));
+  assert.match((last as { fail: string }).fail, /attempts failed in a row on code it has not passed on/);
+  // the same code with a reason it has not failed with is watched too
+  const odd = failed(1, 'TypeError: cart is undefined')[0];
+  assert.equal(t1(odd, [odd]), 'retry');
+  // --no-watch excuses everything
+  assert.deepEqual(on('S2', false)(f, failed(need)), { exonerate: `quarantined since #${p.since}` });
+  db.close();
+});
+
+test('the watch gives up after maxAttempts when the flake fails too often to tell, and carries the count to the next run', () => {
+  const db = new ResultDb(':memory:');
+  // a flake that fails half its attempts
+  for (let i = 1; i <= 20; i++) record(db, `h${i}`, { x: i % 2 ? ['failed', 'passed'] : ['passed'] }, 'S1');
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+  let ps = watchProfiles(db);
+  const p = [...ps.values()][0];
+  assert.ok(p.pFlake > 0.4 && p.pFlake ** DEFAULT_WATCH.maxAttempts >= DEFAULT_WATCH.alpha, `${p.pFlake}`);
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2' });
+  const f = failed(1)[0];
+  const end = t(f, failed(DEFAULT_WATCH.maxAttempts));
+  assert.ok(end && end !== 'retry' && 'exonerate' in end && /not enough to tell/.test(end.exonerate), JSON.stringify(end));
+  // that run, recorded: its failed attempts on S2 count in the next run on S2
+  record(db, 'b1', { x: Array(DEFAULT_WATCH.maxAttempts).fill('failed') }, 'S2', t);
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+  ps = watchProfiles(db);
+  assert.equal([...ps.values()][0].failedOn.get('S2')?.length, DEFAULT_WATCH.maxAttempts);
+  const t2 = triageOf(ps, { key: KEY, sources: () => 'S2' });
+  const n = Math.ceil(Math.log(DEFAULT_WATCH.alpha) / Math.log(p.pFlake)) - DEFAULT_WATCH.maxAttempts;
+  for (let k = 1; k < n; k++) assert.equal(t2(f, failed(k)), 'retry');
+  const broke = t2(f, failed(n));
+  assert.ok(broke && broke !== 'retry' && 'fail' in broke, JSON.stringify(broke));
+  db.close();
+});
+
+test('with a short history, a new reason is told from the flake sooner than a known one', () => {
+  const db = new ResultDb(':memory:');
+  // 3 of 8 attempts failed: the flake fails up to 65% of the time, as far as anyone knows
+  for (let i = 1; i <= 5; i++) record(db, `h${i}`, { x: i % 2 ? ['failed', 'passed'] : ['passed'] }, 'S1');
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+  const p = [...watchProfiles(db).values()][0];
+  assert.ok(p.pFlake > 0.6 && p.pNovel < 0.45, `${p.pFlake} ${p.pNovel}`);
+  const t = triageOf(watchProfiles(db), { key: KEY, sources: () => 'S2' });
+  const known = t(failed(1)[0], failed(DEFAULT_WATCH.maxAttempts));
+  assert.ok(known && known !== 'retry' && 'exonerate' in known && /not enough to tell/.test(known.exonerate), JSON.stringify(known));
+  const reason = 'Error: expect(locator).toBeVisible() failed';
+  const fresh = failed(DEFAULT_WATCH.maxAttempts, reason);
+  const caught = t(fresh.at(-1)!, fresh);
+  assert.ok(caught && caught !== 'retry' && 'fail' in caught, JSON.stringify(caught));
+  assert.match(caught.fail, /6 attempts failed in a row on code it has not passed on, 6 with a reason it has not failed with/);
+  // the flake's own reason among them is bounded by its failure rate
+  const mixed = [...failed(1), ...failed(DEFAULT_WATCH.maxAttempts - 1, reason)].map((c, attempt) => ({ ...c, attempt }));
+  assert.equal(t(mixed.at(-1)!, mixed.slice(0, 2)), 'retry');
+  db.close();
+});
+
+test("a break the watch caught fails the run, is kept with its note, and is not taken for the flake's evidence", () => {
+  const db = new ResultDb(':memory:');
+  flakyHistory(db);
+  const t = triageOf(watchProfiles(db), { key: KEY, sources: () => 'S1' });
+  // on the same code, with a new reason: a break (an environment that changed, say)
+  const reason = 'TypeError: cart is undefined';
+  const vs = verdictsOf(failed(DEFAULT_WATCH.maxAttempts, reason), t);
+  assert.equal(vs[0].verdict, 'failed');
+  assert.match(vs[0].note!, /with a reason it has not failed with \(TypeError: cart is undefined\)/);
+  const before = analyze(db.verdicts(), attemptCounts(db)).find((x) => x.testId.endsWith('#x'))!.evidence;
+  record(db, 'b1', { x: Array(DEFAULT_WATCH.maxAttempts).fill('failed') }, 'S1', t, reason);
+  const v = db.verdicts().find((r) => r.invocation_id === 'b1')!;
+  assert.equal(v.verdict, 'FAILED');
+  assert.match(v.note!, /attempts failed in a row/);
+  assert.equal(analyze(db.verdicts(), attemptCounts(db)).find((x) => x.testId.endsWith('#x'))!.evidence, before);
+  // a retry that passes: the flake after all (flaky, no note)
+  const ok = verdictsOf([...failed(2), { suite: 's', file: 'a.test', name: ['x'], status: 'passed', attempt: 2 }], t);
+  assert.deepEqual([ok[0].verdict, ok[0].note], ['flaky', undefined]);
+  db.close();
 });
