@@ -130,10 +130,10 @@ const dbOf = (arm: Arm) => join(out, `${arm}.db`);
 const runs: { run: number; arm: Arm; code: number | null; wallMs: number }[] = [];
 
 try {
-  for (const arm of Object.keys(ARMS) as Arm[]) for (const sfx of ['', '-wal', '-shm']) rmSync(dbOf(arm) + sfx, { force: true });
+  for (const arm of ARM_LIST) for (const sfx of ['', '-wal', '-shm']) rmSync(dbOf(arm) + sfx, { force: true });
   for (let r = 1; r <= N; r++) {
     apply(r);
-    for (const arm of Object.keys(ARMS) as Arm[]) {
+    for (const arm of ARM_LIST) {
       const t0 = performance.now();
       const p = spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), 'run', '--config', config, '--quiet', '--db', dbOf(arm), ...ARMS[arm]], { cwd: root, encoding: 'utf8', timeout: 300_000 });
       const wallMs = Math.round(performance.now() - t0);
