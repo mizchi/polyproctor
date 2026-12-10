@@ -34,7 +34,9 @@
 //   tests' dependence). gamma sums to 1 (Javanmard and Montanari's sequence). The failed attempt that
 //   opens a watch does not count: it picked the watch (1 / p of the attempts after it is the
 //   e-value). A watch on code the test has not passed on carries over to the next run on that code,
-//   with its slot and level (the results database keeps the stream, src/resultdb.ts).
+//   with its slot and level (the results database keeps the stream, src/resultdb.ts). One that
+//   raised an alarm there stays: a failure on that code fails the run at once, with no new watch (the
+//   break is known), until the test passes on it.
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -424,6 +426,8 @@ export interface WatchStream {
   alarms: number;
   /** undecided watches on code their test has not passed on, by test, variant and sources digest: they go on in the next run on that code */
   open: Map<string, { slot: number; alpha: number; skip: number }>;
+  /** watches that raised an alarm on code their test has not passed on, the same way: their slots. A failure on that code fails the run at once (a known break: no new watch, no new slot) */
+  alarmed?: Map<string, number>;
   /** a shard of a run (index from 1, of count): the shards take every count-th slot, from the same stream */
   shard?: { index: number; count: number };
 }
@@ -572,6 +576,8 @@ export function triageOf(
     if (online(policy.correction)) {
       // over all runs: the attempts after the one that opened the watch, against its slot's level
       const k = opts.key(c);
+      const known = newCode ? stream.alarmed?.get(`${k}\u0000${src}`) : undefined;
+      if (known !== undefined) return { fail: `${since}, but ${n} attempts failed in a row${why}, and watch #${known} raised an alarm on this code: a known break, not watched again` };
       const w = watchOf(k, p, src, newCode, before.length, now);
       const rest = ids.slice(w.skip);
       const nov = rest.filter((id) => !p.clusters.has(id)).length;

@@ -115,7 +115,7 @@ function simulate(w: World, correction: Correction): Outcome {
   const broken = Array.from({ length: M }, (): number | null => null);
   const brokenNew = Array.from({ length: M }, () => false);
   const fixNext = Array.from({ length: M }, () => false);
-  const stream: WatchStream = { last: 0, alarms: 0, open: new Map() };
+  const stream: WatchStream = { last: 0, alarms: 0, open: new Map(), alarmed: new Map() };
   const o: Outcome = { falseAlarms: 0, falseBy: [], trueAlarms: 0, breaks: 0, delays: [], extraAttempts: 0, slots: 0, lastLevel: null };
   const newCode = (i: number) => {
     version[i]++;
@@ -188,6 +188,7 @@ function simulate(w: World, correction: Correction): Outcome {
       const e = ended.get(x.testId) ?? 'undecided';
       const key = `${x.testId}\u0000${x.sources}`;
       if (e === 'alarm') stream.alarms++;
+      if (e === 'alarm' && x.kind === 'code') stream.alarmed!.set(key, x.slot);
       if (e === 'undecided' && x.kind === 'code') stream.open.set(key, { slot: x.slot, alpha: x.alpha, skip: x.skip });
       else stream.open.delete(key);
       stream.last = Math.max(stream.last, x.slot);

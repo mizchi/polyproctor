@@ -325,10 +325,16 @@ export class ResultDb {
   }
 
   /** the watches' stream as it stands: the last slot, the alarms, the undecided watches on code their test has not passed on */
-  watchStream(): { last: number; alarms: number; open: { slot: number; test_id: string; variant_hash: string; sources: string; alpha: number; skip: number }[] } {
+  watchStream(): {
+    last: number;
+    alarms: number;
+    open: { slot: number; test_id: string; variant_hash: string; sources: string; alpha: number; skip: number }[];
+    alarmed: { slot: number; test_id: string; variant_hash: string; sources: string }[];
+  } {
     const r = this.db.prepare("SELECT COALESCE(MAX(slot), 0) AS last, COUNT(CASE WHEN outcome = 'alarm' THEN 1 END) AS alarms FROM watches").get() as { last: number; alarms: number };
     const open = this.db.prepare("SELECT slot, test_id, variant_hash, sources, alpha, skip FROM watches WHERE outcome = 'undecided' AND kind = 'code' AND sources IS NOT NULL ORDER BY slot").all() as never;
-    return { last: r.last, alarms: r.alarms, open };
+    const alarmed = this.db.prepare("SELECT slot, test_id, variant_hash, sources FROM watches WHERE outcome = 'alarm' AND kind = 'code' AND sources IS NOT NULL ORDER BY slot").all() as never;
+    return { last: r.last, alarms: r.alarms, open, alarmed };
   }
 
   /** a run's watches (src/flaky.ts, RunWatch) and how each ended in it; one that went on keeps its slot, level and first invocation */

@@ -40,8 +40,8 @@
 // --sources-by tests|suite: what "the same code" is for a test (src/sources.ts): by default the files it
 //          touches, when its suite has coverage and the coverage map has it; suite: its suite's directory
 // --watch-alpha X: the chance that a run fails by a false alarm of the watch (default 0.01), split over
-//          the config's quarantined tests (--watch-correction bonferroni, the default) or for each (none);
-//          over all runs, the watches a stream in the results database: spend (the chance of any false
+//          the config's quarantined tests (--watch-correction bonferroni) or for each (none); or over
+//          all runs, the watches a stream in the results database: spend (the chance of any false
 //          alarm ever), lond (the share of false alarms among the alarms; the default)
 // --watch-attempts N: attempts of a watched test in one run, its suite's retries in (default 10, at most 11)
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
@@ -420,6 +420,7 @@ function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageO
       last: ws.last,
       alarms: ws.alarms,
       open: new Map(ws.open.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, { slot: w.slot, alpha: w.alpha, skip: w.skip }])),
+      alarmed: new Map(ws.alarmed.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, w.slot])),
       ...(shard ? { shard: { index: shard.i, count: shard.n } } : {}),
     };
   }

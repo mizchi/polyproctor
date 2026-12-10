@@ -341,7 +341,7 @@ test('over all runs, each watch takes a slot of one stream: the attempt that ope
   db.close();
 });
 
-test('an undecided watch goes on in the next run on its code, with its slot and level; the database keeps the stream and merges the shards', () => {
+test('an undecided watch goes on in the next run on its code, with its slot and level; after an alarm, a failure on that code fails at once; the database keeps the stream and merges the shards', () => {
   const db = new ResultDb(':memory:');
   twoFlakes(db);
   // a run on S2 where x failed 3 times and the watch could not tell
@@ -357,6 +357,20 @@ test('an undecided watch goes on in the next run on its code, with its slot and 
   assert.deepEqual(
     t.watches().map((w) => [w.slot, w.carried, w.alpha]),
     [[3, true, level]],
+  );
+  // once it raised an alarm on S2, x fails there at its first failure, with no new watch; on other code it is watched again
+  const xs = `${KEY(failedAs('x', 1)[0])}\u0000S2`;
+  const after = { last: 3, alarms: 1, open: new Map(), alarmed: new Map([[xs, 3]]) };
+  const ta = triageOf(ps, { key: KEY, sources: () => 'S2', policy: spend, stream: after });
+  const known = untilOf(ta, 'x');
+  assert.equal(known.n, 1);
+  assert.match(noteOf(known.d), /watch #3 raised an alarm on this code: a known break, not watched again/);
+  assert.deepEqual(ta.watches(), []);
+  const tb = triageOf(ps, { key: KEY, sources: () => 'S3', policy: spend, stream: after });
+  assert.ok(untilOf(tb, 'x').n > 1);
+  assert.deepEqual(
+    tb.watches().map((w) => [w.slot, w.carried]),
+    [[4, false]],
   );
   // the stream in the database: an alarm, a pass, an undecided watch on new code
   const base = { variantHash: 'v', kind: 'code', alpha: 1e-3, alarms: 0, skip: 1 };
@@ -377,7 +391,18 @@ test('an undecided watch goes on in the next run on its code, with its slot and 
   );
   db.recordWatches('r3', 'lond', [{ ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'undecided' }]);
   const ws = db.watchStream();
-  assert.deepEqual([ws.last, ws.alarms, ws.open.map((w) => [w.slot, w.test_id, w.sources])], [4, 2, [[4, 't4', 'D']]]);
+  assert.deepEqual(
+    [ws.last, ws.alarms, ws.open.map((w) => [w.slot, w.test_id, w.sources]), ws.alarmed.map((w) => [w.slot, w.test_id, w.sources])],
+    [
+      4,
+      2,
+      [[4, 't4', 'D']],
+      [
+        [1, 't1', 'A'],
+        [3, 't3', 'C'],
+      ],
+    ],
+  );
   // a shard's database: its own slots, and the end of a watch that went on there
   const dir = mkdtempSync(join(tmpdir(), 'pts-watches-'));
   try {

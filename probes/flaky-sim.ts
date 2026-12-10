@@ -17,6 +17,9 @@
 //                        sees a break (new code or a new reason, and too many failures in a row)
 //   quarantine-suite     the same with --sources-by suite: "the same code" is the suite's files, not
 //                        the files the test touches (src/sources.ts)
+//   quarantine-bonferroni
+//                        the watch with alpha per run (--watch-correction bonferroni --watch-attempts 6,
+//                        as in 19 and 20), not over the stream of watches (lond, 10 attempts)
 //   quarantine-nowatch   --no-watch: a quarantined test's failure is always excused, not retried
 //   retries              --no-quarantine: every failure is retried, a failure after the retries fails the run
 // Then, offline on the retries arm, three detectors with the same quarantine policy: evidence from
@@ -123,7 +126,7 @@ function apply(r: number) {
   }
 }
 
-const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
+const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-bonferroni': ['--watch-correction', 'bonferroni', '--watch-attempts', '6'], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
 type Arm = keyof typeof ARMS;
 const ARM_LIST = a.arms.split(',') as Arm[];
 for (const x of ARM_LIST) if (!(x in ARMS)) throw new Error(`--arms: no arm ${x} (${Object.keys(ARMS).join(', ')})`);
