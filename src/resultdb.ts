@@ -12,10 +12,12 @@
 //   exonerations  a failure that does not fail the run, and why (QUARANTINED)
 //   quarantine    tests off the critical path: since when, why, and when released (src/flaky.ts)
 //
-// "The same code" is the sources digest: a hash over the suite's files (its cwd, as git lists them:
-// tracked and untracked, not ignored), so two results with the same digest ran on the same code
-// (Google: a flaky result passes and fails "with the same code"). Results across languages land
-// in the same tables: the test_id says which runner.
+// "The same code" is the sources digest: a hash over the files the test touches (src/sources.ts: what
+// its coverage names, its test file, and the suite's files no coverage names), or over its suite's
+// files (its cwd, as git lists them: tracked and untracked, not ignored) when it has no coverage, so
+// two results with the same digest ran on the same code (Google: a flaky result passes and fails
+// "with the same code"). Results across languages land in the same tables: the test_id says which
+// runner.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -101,20 +103,22 @@ export function failureCluster(reason: string): { pattern: string; id: string } 
   return { pattern, id: createHash('sha256').update(pattern).digest('hex').slice(0, 32) };
 }
 
+/** git's blob hash of a file's content (sha1 of "blob <length>\0<content>"): the same whether git tracks the file or not */
+export function blobHash(content: Buffer): string {
+  return createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
+}
+
 /**
- * The sources digest of each directory: a hash over its files as git lists them (tracked and
- * untracked, ignored ones left out), with the content of each. One `git ls-files -s` for the tracked
- * files' blob hashes, and a hash of the content of the ones that differ from the index. Outside a git
- * repository: undefined.
+ * Every file under the directories as git lists them (tracked and untracked, ignored ones left out),
+ * with its blob hash: one `git ls-files -s` for the tracked files, and the content of the ones that
+ * differ from the index. Paths relative to git's top directory. Outside a git repository: undefined.
  */
-export function sourcesOf(root: string, dirs: string[]): Map<string, string | undefined> {
-  const out = new Map<string, string | undefined>();
+function listBlobs(root: string, dirs: string[]): { top: string; blob: Map<string, string> } | undefined {
   let top: string;
   try {
     top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
   } catch {
-    for (const d of dirs) out.set(d, undefined);
-    return out;
+    return undefined;
   }
   const z = (args: string[]) => execFileSync('git', args, { cwd: top, encoding: 'utf8', maxBuffer: 256 << 20 }).split('\0').filter(Boolean);
   const rels = dirs.map((d) => relative(top, d) || '.');
@@ -125,14 +129,45 @@ export function sourcesOf(root: string, dirs: string[]): Map<string, string | un
   }
   for (const p of z(['ls-files', '-m', '-o', '--exclude-standard', '-z', '--', ...rels])) {
     const abs = join(top, p);
-    blob.set(p, existsSync(abs) ? createHash('sha1').update(readFileSync(abs)).digest('hex') : 'deleted');
+    blob.set(p, existsSync(abs) ? blobHash(readFileSync(abs)) : 'deleted');
   }
-  rels.forEach((rel, i) => {
+  return { top, blob };
+}
+
+/**
+ * The sources digest of each directory: a hash over its files and their blob hashes (listBlobs).
+ * Outside a git repository: undefined.
+ */
+export function sourcesOf(root: string, dirs: string[]): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  const l = listBlobs(root, dirs);
+  dirs.forEach((d) => {
+    if (!l) return out.set(d, undefined);
+    const rel = relative(l.top, d) || '.';
     const prefix = rel === '.' ? '' : `${rel}/`;
-    const lines = [...blob].filter(([p]) => p.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([p, h]) => `${p} ${h}`);
-    out.set(dirs[i], createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16));
+    const lines = [...l.blob].filter(([p]) => p.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([p, h]) => `${p} ${h}`);
+    out.set(d, createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16));
   });
   return out;
+}
+
+/**
+ * The blob hash of a file, by path relative to root: from git's listing of the directories, else
+ * (a file outside them, or no git) from its content; 'deleted' when it is gone.
+ */
+export function fileBlobs(root: string, dirs: string[]): (file: string) => string {
+  const l = listBlobs(root, dirs);
+  const known = new Map<string, string>();
+  if (l) for (const [p, h] of l.blob) known.set(relative(root, join(l.top, p)), h);
+  return (file) => {
+    let h = known.get(file);
+    if (h === undefined) {
+      const abs = join(root, file);
+      h = existsSync(abs) ? blobHash(readFileSync(abs)) : 'deleted';
+      known.set(file, h);
+    }
+    return h;
+  };
 }
 
 export interface InvocationRecord {
@@ -189,13 +224,14 @@ export class ResultDb {
 
   /**
    * One run: its invocation, every attempt of every test, the verdicts, and the exonerations.
-   * variant: per suite, its key-value pairs; sources: per suite, the digest of its code.
+   * variant: per suite, its key-value pairs; sources: per test, the digest of the code it ran on
+   * (src/sources.ts: the files it touches, or its suite's).
    */
   record(
     inv: InvocationRecord,
     cases: (TestCase & { batch?: string })[],
     verdicts: TestVerdict[],
-    opts: { variant: (suite: string) => Record<string, string>; sources: (suite: string) => string | undefined },
+    opts: { variant: (suite: string) => Record<string, string>; sources: (c: { suite: string; file?: string; name: string[] }) => string | undefined },
   ): void {
     const db = this.db;
     db.exec('BEGIN');
@@ -221,7 +257,7 @@ export class ResultDb {
         test.run(id, v.hash, c.suite, c.file ?? null, JSON.stringify(c.name), JSON.stringify(v.variant));
         const status = c.status === 'passed' ? 'PASSED' : c.status === 'failed' ? 'FAILED' : 'SKIPPED';
         const reason = c.status === 'failed' ? (c.message ?? 'failed').slice(0, 1024) : null;
-        result.run(inv.id, id, v.hash, c.attempt ?? 0, status, c.ms ?? null, reason, reason ? failureCluster(reason).id : null, opts.sources(c.suite) ?? null, c.batch ?? null);
+        result.run(inv.id, id, v.hash, c.attempt ?? 0, status, c.ms ?? null, reason, reason ? failureCluster(reason).id : null, opts.sources(c) ?? null, c.batch ?? null);
       }
       const seq = this.nextSeq();
       const verdict = db.prepare('INSERT OR REPLACE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
@@ -229,7 +265,7 @@ export class ResultDb {
       for (const v of verdicts) {
         const id = testIdOf(v);
         const h = variantOf(v.suite).hash;
-        verdict.run(inv.id, id, h, seq, v.verdict.toUpperCase(), v.attempts.length, opts.sources(v.suite) ?? null, v.note ?? null);
+        verdict.run(inv.id, id, h, seq, v.verdict.toUpperCase(), v.attempts.length, opts.sources(v) ?? null, v.note ?? null);
         if (v.exonerated) exo.run(inv.id, id, h, 'QUARANTINED', v.exonerated);
       }
       db.exec('COMMIT');

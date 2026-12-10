@@ -453,12 +453,12 @@ export function watchProfiles(db: ResultDb, policy: WatchPolicy = DEFAULT_WATCH)
 /**
  * The triage of a run's failures (src/verdict.ts) from the quarantine: a test not quarantined is
  * ordinary; a quarantined one is excused, or, with watch, watched (see the top of this file).
- * key: a case's test and variant, as the profiles are keyed; sources: the suite's sources digest now;
+ * key: a case's test and variant, as the profiles are keyed; sources: the digest of the code the case runs on now (src/sources.ts);
  * family: the quarantined tests the run's alpha is split over (default: all of profiles).
  */
 export function triageOf(
   profiles: Map<string, WatchProfile>,
-  opts: { key: (c: TestCase) => string; sources: (suite: string) => string | undefined; watch?: boolean; policy?: WatchPolicy; family?: number },
+  opts: { key: (c: TestCase) => string; sources: (c: TestCase) => string | undefined; watch?: boolean; policy?: WatchPolicy; family?: number },
 ): Triage {
   const policy = opts.policy ?? DEFAULT_WATCH;
   const m = opts.family ?? profiles.size;
@@ -469,7 +469,7 @@ export function triageOf(
     if (!p) return undefined;
     const since = `quarantined since #${p.since}`;
     if (opts.watch === false) return { exonerate: since };
-    const src = opts.sources(c.suite);
+    const src = opts.sources(c);
     const newCode = src !== undefined && !p.passedOn.has(src);
     const now = attempts.filter((a) => a.status === 'failed').map(clusterOf);
     const novelNow = now.filter((x) => !p.clusters.has(x.id));

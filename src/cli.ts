@@ -37,6 +37,8 @@
 // --no-watch: a quarantined test's failure is always exonerated (by default one on code it has not
 //          passed on, or with a new reason, is retried until it passes or is taken for a break, which
 //          fails the run: src/flaky.ts, triageOf)
+// --sources-by tests|suite: what "the same code" is for a test (src/sources.ts): by default the files it
+//          touches, when its suite has coverage and the coverage map has it; suite: its suite's directory
 // --watch-alpha X: the chance that a run fails by a false alarm of the watch (default 0.01), split over
 //          the config's quarantined tests (--watch-correction bonferroni, the default) or for each (none)
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
@@ -75,7 +77,9 @@ import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import type { Triage } from './verdict.ts';
 import { verdictCounts, verdictsOf } from './verdict.ts';
-import { ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
+import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
+import type { SourcesOf } from './sources.ts';
+import { testSourcesOf } from './sources.ts';
 import { analyze as analyzeFlaky, attemptCounts, clusters as flakyClusters, DEFAULT_WATCH, flakyReport, storeQuarantine, triageOf, watchProfiles } from './flaky.ts';
 import type { RunResult } from './executor.ts';
 import { History } from './history.ts';
@@ -148,6 +152,7 @@ const { values: flags, positionals } = parseArgs({
     'no-watch': { type: 'boolean', default: false },
     'watch-alpha': { type: 'string' },
     'watch-correction': { type: 'string' },
+    'sources-by': { type: 'string' },
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
@@ -304,7 +309,8 @@ async function runOnce(
   writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', opts.config) }, null, 2));
   mark('plan.json');
   const epoch = Date.now();
-  const q = quarantineOf(st);
+  const sources = flags['no-record'] && (flags['no-quarantine'] || !existsSync(dbPath())) ? () => undefined : sourcesOfRun(st);
+  const q = quarantineOf(st, sources);
   const result = await execute({
     root,
     runId,
@@ -335,7 +341,7 @@ async function runOnce(
   writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
   const verdicts = verdictsOf(allCases, q);
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
-  if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts);
+  if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources);
   writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
@@ -390,16 +396,13 @@ const variantOfSuite = (st: Setup) => (suite: string) => ({ runner: st.config.su
  * excused, or watched for a break (src/flaky.ts, triageOf; not with --no-watch). None without a
  * quarantine.
  */
-function quarantineOf(st: Setup): Triage | undefined {
+function quarantineOf(st: Setup, sources: SourcesOf): Triage | undefined {
   if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
   const db = new ResultDb(dbPath());
   const profiles = watchProfiles(db);
   db.close();
   if (!profiles.size) return undefined;
   const v = variantOfSuite(st);
-  // the code this run tests: the sources digest of each suite's directory, now
-  const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
-  const src = flags['no-watch'] ? new Map<string, string | undefined>() : sourcesOf(root, st.config.suites.map((s) => cwdOf(s.name)));
   const alpha = flags['watch-alpha'] === undefined ? DEFAULT_WATCH.alpha : Number(flags['watch-alpha']);
   if (!(alpha > 0 && alpha < 1)) throw new Error(`--watch-alpha must be between 0 and 1, not ${flags['watch-alpha']}`);
   const correction = flags['watch-correction'] ?? DEFAULT_WATCH.correction;
@@ -410,18 +413,31 @@ function quarantineOf(st: Setup): Triage | undefined {
   const family = [...profiles.values()].filter((p) => hashes.get(p.testId.slice(0, p.testId.indexOf('://'))) === p.variantHash).length;
   return triageOf(profiles, {
     key: (c) => `${testIdOf(c)}\u0000${variantHash(v(c.suite))}`,
-    sources: (suite) => src.get(cwdOf(suite)),
+    sources,
     watch: !flags['no-watch'],
     policy: { ...DEFAULT_WATCH, alpha, correction },
     family,
   });
 }
 
-/** The run into the results database, and the quarantine worked out again from the whole history. */
-function recordResults(st: Setup, runId: string, epoch: number, result: RunResult, cases: (TestCase & { batch?: string })[], verdicts: ReturnType<typeof verdictsOf>) {
-  const suites = [...new Set(cases.map((c) => c.suite))];
+/**
+ * The code each test of this run runs on, as it is when the run starts (src/sources.ts): the digest
+ * of the files it touches, by the coverage map before the run; its suite's directory's without an
+ * entry in the map, without coverage, or with --sources-by suite.
+ */
+function sourcesOfRun(st: Setup): SourcesOf {
+  const by = flags['sources-by'] ?? 'tests';
+  if (by !== 'tests' && by !== 'suite') throw new Error(`--sources-by must be tests or suite, not ${by}`);
   const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
-  const src = sourcesOf(root, suites.map(cwdOf));
+  const dirs = st.config.suites.map((s) => cwdOf(s.name));
+  const bySuite = sourcesOf(root, dirs);
+  const suite = (s: string) => bySuite.get(cwdOf(s));
+  if (by === 'suite' || !st.config.suites.some((s) => s.coverage) || !existsSync(mapPath())) return (c) => suite(c.suite);
+  return testSourcesOf({ root, suites: st.config.suites, units: unitPaths(st), map: loadMap(mapPath()), blob: fileBlobs(root, dirs), suite });
+}
+
+/** The run into the results database, and the quarantine worked out again from the whole history. */
+function recordResults(st: Setup, runId: string, epoch: number, result: RunResult, cases: (TestCase & { batch?: string })[], verdicts: ReturnType<typeof verdictsOf>, sources: SourcesOf) {
   let commit: string | undefined;
   try {
     commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
@@ -434,7 +450,7 @@ function recordResults(st: Setup, runId: string, epoch: number, result: RunResul
       { id: runId, startedAt: epoch, wallMs: result.wallMs, config: basename(flags.config!), ...(flags.shard ? { shard: flags.shard } : {}), ok: result.ok, retries: flags.retries !== undefined ? Number(flags.retries) : -1, gitCommit: commit },
       cases,
       verdicts,
-      { variant: variantOfSuite(st), sources: (s) => src.get(cwdOf(s)) },
+      { variant: variantOfSuite(st), sources },
     );
     storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
   } finally {

@@ -14,8 +14,10 @@
       "command": {
         "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "--test-name-pattern={grep}", "{units}"],
         "discover": { "glob": "tests/*.test.mjs" },
-        "format": "tap"
-      }
+        "format": "tap",
+        "env": { "NODE_V8_COVERAGE": "{out}/coverage" }
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit" }
     },
     {
       "name": "flaky-py",

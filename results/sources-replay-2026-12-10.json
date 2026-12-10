@@ -1,0 +1,205 @@
+{
+  "date": "2026-12-10",
+  "rows": [
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "withEntry": 12,
+      "files": 18,
+      "meanShare": 0.148,
+      "medianShare": 0.167,
+      "everyTest": 0,
+      "perFile": [
+        {
+          "file": "fixtures/shop/app.mjs",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/e2e/cart.spec.ts",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/e2e/checkout.spec.ts",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/e2e/coupon.spec.ts",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/e2e/cov.ts",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/index.html",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/playwright.config.ts",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/src/address.mjs",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/shop/src/cart.mjs",
+          "tests": 4
+        },
+        {
+          "file": "fixtures/shop/src/coupon.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/src/format.mjs",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/shop/src/price.mjs",
+          "tests": 7
+        },
+        {
+          "file": "fixtures/shop/unit/address.test.mjs",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/shop/unit/cart.test.mjs",
+          "tests": 3
+        },
+        {
+          "file": "fixtures/shop/unit/coupon.test.mjs",
+          "tests": 1
+        },
+        {
+          "file": "fixtures/shop/unit/format.test.mjs",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/shop/unit/price.test.mjs",
+          "tests": 3
+        },
+        {
+          "file": "fixtures/shop/unit/smoke.test.mjs",
+          "tests": 1
+        }
+      ]
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "withEntry": 5,
+      "files": 18,
+      "meanShare": 0.556,
+      "medianShare": 1,
+      "everyTest": 9,
+      "perFile": [
+        {
+          "file": "fixtures/shop/app.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/e2e/cart.spec.ts",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/shop/e2e/checkout.spec.ts",
+          "tests": 1
+        },
+        {
+          "file": "fixtures/shop/e2e/coupon.spec.ts",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/shop/e2e/cov.ts",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/index.html",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/playwright.config.ts",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/src/address.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/src/cart.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/src/coupon.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/src/format.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/src/price.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/shop/unit/address.test.mjs",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/unit/cart.test.mjs",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/unit/coupon.test.mjs",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/unit/format.test.mjs",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/unit/price.test.mjs",
+          "tests": 0
+        },
+        {
+          "file": "fixtures/shop/unit/smoke.test.mjs",
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "withEntry": 12,
+      "files": 5,
+      "meanShare": 0.4,
+      "medianShare": 0.417,
+      "everyTest": 0,
+      "perFile": [
+        {
+          "file": "fixtures/flaky/node/src/cart.mjs",
+          "tests": 10
+        },
+        {
+          "file": "fixtures/flaky/node/src/debounce.mjs",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/flaky/node/tests/cart.test.mjs",
+          "tests": 5
+        },
+        {
+          "file": "fixtures/flaky/node/tests/debounce.test.mjs",
+          "tests": 2
+        },
+        {
+          "file": "fixtures/flaky/node/tests/price.test.mjs",
+          "tests": 5
+        }
+      ]
+    }
+  ]
+}
