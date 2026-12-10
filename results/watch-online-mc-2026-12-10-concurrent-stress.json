@@ -1,0 +1,258 @@
+{
+  "date": "2026-12-10",
+  "m": 10,
+  "rounds": 1000,
+  "reps": 100,
+  "change": 0.1,
+  "alpha": 0.1,
+  "maxAttempts": 10,
+  "periods": [
+    250
+  ],
+  "upfront": 0.1,
+  "concurrent": [
+    4
+  ],
+  "rows": [
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "spend",
+      "merge": "none",
+      "falseAlarmsPer1000Runs": 0,
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 2,
+        "inFirstRun": 0.296
+      },
+      "levelMedian": 0.000011493577958939964,
+      "usedMean": 0.659,
+      "usedMax": 0.8415,
+      "overLedgerMax": 0.5478,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "spend",
+      "merge": "repair",
+      "falseAlarmsPer1000Runs": 0,
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 2,
+        "inFirstRun": 0.21
+      },
+      "levelMedian": 0.000002879008163800193,
+      "usedMean": 0.2739,
+      "usedMax": 0.4311,
+      "overLedgerMax": -0.0049,
+      "twicePerRound": 0.9712
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "spend",
+      "merge": "lanes",
+      "falseAlarmsPer1000Runs": 0,
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 2,
+        "inFirstRun": 0.243
+      },
+      "levelMedian": 0.000005217805082426301,
+      "usedMean": 0.3239,
+      "usedMax": 0.3277,
+      "overLedgerMax": 0,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "lond",
+      "merge": "none",
+      "falseAlarmsPer1000Runs": 0.018,
+      "anyFalseAlarm": 0.07,
+      "fdr": 0.0002,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.63
+      },
+      "levelMedian": 0.0006365152969877654,
+      "usedMean": 0.648,
+      "usedMax": 0.8159,
+      "overLedgerMax": 0.5197,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "lond",
+      "merge": "repair",
+      "falseAlarmsPer1000Runs": 0.01,
+      "anyFalseAlarm": 0.04,
+      "fdr": 0.0001,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.611
+      },
+      "levelMedian": 0.0005233119196274508,
+      "usedMean": 0.2734,
+      "usedMax": 0.4311,
+      "overLedgerMax": -0.0049,
+      "twicePerRound": 0.9035
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "lond",
+      "merge": "lanes",
+      "falseAlarmsPer1000Runs": 0.03,
+      "anyFalseAlarm": 0.11,
+      "fdr": 0.0003,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.692
+      },
+      "levelMedian": 0.0010369106450259773,
+      "usedMean": 0.3238,
+      "usedMax": 0.3277,
+      "overLedgerMax": 0,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "spend / 250 runs",
+      "merge": "none",
+      "falseAlarmsPer1000Runs": 0.065,
+      "anyFalseAlarm": 0.23,
+      "fdr": 0.0007,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.75
+      },
+      "levelMedian": 0.0019417854876067064,
+      "usedMean": 2.1717,
+      "usedMax": 2.9974,
+      "overLedgerMax": 2.0321,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "spend / 250 runs",
+      "merge": "repair",
+      "falseAlarmsPer1000Runs": 0.022,
+      "anyFalseAlarm": 0.09,
+      "fdr": 0.0003,
+      "caught": 0.912,
+      "sameReason": {
+        "median": 2,
+        "p90": 19,
+        "inFirstRun": 0.477
+      },
+      "levelMedian": 0.0005849999999999911,
+      "usedMean": 0.9846,
+      "usedMax": 1.1958,
+      "overLedgerMax": 0,
+      "twicePerRound": 1.8587
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "spend / 250 runs",
+      "merge": "lanes",
+      "falseAlarmsPer1000Runs": 0.028,
+      "anyFalseAlarm": 0.11,
+      "fdr": 0.0003,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.706
+      },
+      "levelMedian": 0.0008469824218749998,
+      "usedMean": 0.9224,
+      "usedMax": 0.9868,
+      "overLedgerMax": 0,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "lond / 250 runs",
+      "merge": "none",
+      "falseAlarmsPer1000Runs": 0.325,
+      "anyFalseAlarm": 0.64,
+      "fdr": 0.0033,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.84
+      },
+      "levelMedian": 0.0071225565093057,
+      "usedMean": 2.1553,
+      "usedMax": 2.9974,
+      "overLedgerMax": 2.0321,
+      "twicePerRound": 0
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "lond / 250 runs",
+      "merge": "repair",
+      "falseAlarmsPer1000Runs": 0.362,
+      "anyFalseAlarm": 0.72,
+      "fdr": 0.0041,
+      "caught": 0.919,
+      "sameReason": {
+        "median": 1,
+        "p90": 17,
+        "inFirstRun": 0.586
+      },
+      "levelMedian": 0.003240000000000068,
+      "usedMean": 0.984,
+      "usedMax": 1.1958,
+      "overLedgerMax": 0,
+      "twicePerRound": 1.7857
+    },
+    {
+      "breakRate": 0.1,
+      "concurrent": 4,
+      "correction": "lond / 250 runs",
+      "merge": "lanes",
+      "falseAlarmsPer1000Runs": 0.465,
+      "anyFalseAlarm": 0.78,
+      "fdr": 0.0047,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.867
+      },
+      "levelMedian": 0.00870625,
+      "usedMean": 0.9222,
+      "usedMax": 0.9868,
+      "overLedgerMax": 0,
+      "twicePerRound": 0
+    }
+  ]
+}
