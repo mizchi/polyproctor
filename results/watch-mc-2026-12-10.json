@@ -2,8 +2,10 @@
   "date": "2026-12-10",
   "db": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/flaky-sim/quarantine.db",
   "episodes": 100000,
+  "familyEpisodes": 10000,
   "policy": {
     "alpha": 0.01,
+    "correction": "bonferroni",
     "maxAttempts": 6,
     "z": 1.645,
     "window": 30
@@ -15,17 +17,33 @@
       "history": "7/30",
       "pFlake": 0.379,
       "pNovel": 0.08,
-      "falseAlarm": 0.00009,
-      "extraAttempts": 0.177,
-      "extraAttemptsWhenFailing": 1.18,
-      "inconclusiveRuns": 0,
-      "breakSameReason": {
-        "attempts": 5,
-        "runs": 1
+      "bonferroni": {
+        "falseAlarm": 0,
+        "extraAttempts": 0.177,
+        "extraAttemptsWhenFailing": 1.18,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 7,
+          "runs": 2
+        },
+        "breakNewReason": {
+          "attempts": 3,
+          "runs": 1
+        }
       },
-      "breakNewReason": {
-        "attempts": 2,
-        "runs": 1
+      "none": {
+        "falseAlarm": 0.00007,
+        "extraAttempts": 0.176,
+        "extraAttemptsWhenFailing": 1.17,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 5,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 2,
+          "runs": 1
+        }
       }
     },
     {
@@ -34,17 +52,33 @@
       "history": "4/32",
       "pFlake": 0.251,
       "pNovel": 0.071,
-      "falseAlarm": 0.00008,
-      "extraAttempts": 0.111,
-      "extraAttemptsWhenFailing": 1.11,
-      "inconclusiveRuns": 0,
-      "breakSameReason": {
-        "attempts": 4,
-        "runs": 1
+      "bonferroni": {
+        "falseAlarm": 0,
+        "extraAttempts": 0.11,
+        "extraAttemptsWhenFailing": 1.11,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 5,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 3,
+          "runs": 1
+        }
       },
-      "breakNewReason": {
-        "attempts": 2,
-        "runs": 1
+      "none": {
+        "falseAlarm": 0.00013,
+        "extraAttempts": 0.114,
+        "extraAttemptsWhenFailing": 1.11,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 4,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 2,
+          "runs": 1
+        }
       }
     },
     {
@@ -53,17 +87,33 @@
       "history": "6/32",
       "pFlake": 0.324,
       "pNovel": 0.072,
-      "falseAlarm": 0.00236,
-      "extraAttempts": 0.425,
-      "extraAttemptsWhenFailing": 1.41,
-      "inconclusiveRuns": 0,
-      "breakSameReason": {
-        "attempts": 5,
-        "runs": 1
+      "bonferroni": {
+        "falseAlarm": 0.00076,
+        "extraAttempts": 0.425,
+        "extraAttemptsWhenFailing": 1.42,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 6,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 3,
+          "runs": 1
+        }
       },
-      "breakNewReason": {
-        "attempts": 2,
-        "runs": 1
+      "none": {
+        "falseAlarm": 0.00259,
+        "extraAttempts": 0.427,
+        "extraAttemptsWhenFailing": 1.43,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 5,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 2,
+          "runs": 1
+        }
       }
     },
     {
@@ -72,17 +122,33 @@
       "history": "20/30",
       "pFlake": 0.789,
       "pNovel": 0.075,
-      "falseAlarm": 0,
-      "extraAttempts": 1.023,
-      "extraAttemptsWhenFailing": 2,
-      "inconclusiveRuns": 0.0172,
-      "breakSameReason": {
-        "attempts": 20,
-        "runs": 4
+      "bonferroni": {
+        "falseAlarm": 0,
+        "extraAttempts": 1.02,
+        "extraAttemptsWhenFailing": 2,
+        "inconclusiveRuns": 0.0185,
+        "breakSameReason": {
+          "attempts": 28,
+          "runs": 5
+        },
+        "breakNewReason": {
+          "attempts": 3,
+          "runs": 1
+        }
       },
-      "breakNewReason": {
-        "attempts": 2,
-        "runs": 1
+      "none": {
+        "falseAlarm": 0,
+        "extraAttempts": 1.023,
+        "extraAttemptsWhenFailing": 2,
+        "inconclusiveRuns": 0.0175,
+        "breakSameReason": {
+          "attempts": 20,
+          "runs": 4
+        },
+        "breakNewReason": {
+          "attempts": 2,
+          "runs": 1
+        }
       }
     },
     {
@@ -91,17 +157,33 @@
       "history": "3/33",
       "pFlake": 0.207,
       "pNovel": 0.07,
-      "falseAlarm": 0.00332,
-      "extraAttempts": 0.172,
-      "extraAttemptsWhenFailing": 1.15,
-      "inconclusiveRuns": 0,
-      "breakSameReason": {
-        "attempts": 3,
-        "runs": 1
+      "bonferroni": {
+        "falseAlarm": 0.00007,
+        "extraAttempts": 0.179,
+        "extraAttemptsWhenFailing": 1.18,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 5,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 3,
+          "runs": 1
+        }
       },
-      "breakNewReason": {
-        "attempts": 2,
-        "runs": 1
+      "none": {
+        "falseAlarm": 0.00302,
+        "extraAttempts": 0.17,
+        "extraAttemptsWhenFailing": 1.15,
+        "inconclusiveRuns": 0,
+        "breakSameReason": {
+          "attempts": 3,
+          "runs": 1
+        },
+        "breakNewReason": {
+          "attempts": 2,
+          "runs": 1
+        }
       }
     },
     {
@@ -110,17 +192,175 @@
       "history": "12/30",
       "pFlake": 0.549,
       "pNovel": 0.082,
-      "falseAlarm": 0.00001,
-      "extraAttempts": 0.337,
-      "extraAttemptsWhenFailing": 1.34,
-      "inconclusiveRuns": 0.0003,
+      "bonferroni": {
+        "falseAlarm": 0,
+        "extraAttempts": 0.332,
+        "extraAttemptsWhenFailing": 1.34,
+        "inconclusiveRuns": 0.0003,
+        "breakSameReason": {
+          "attempts": 11,
+          "runs": 2
+        },
+        "breakNewReason": {
+          "attempts": 3,
+          "runs": 1
+        }
+      },
+      "none": {
+        "falseAlarm": 0,
+        "extraAttempts": 0.336,
+        "extraAttemptsWhenFailing": 1.33,
+        "inconclusiveRuns": 0.0002,
+        "breakSameReason": {
+          "attempts": 8,
+          "runs": 2
+        },
+        "breakNewReason": {
+          "attempts": 2,
+          "runs": 1
+        }
+      }
+    }
+  ],
+  "familyWise": {
+    "bonferroni": 0.0008299468000000365,
+    "none": 0.005801048715339818
+  },
+  "family": [
+    {
+      "m": 1,
+      "correction": "bonferroni",
+      "alphaPerTest": 0.01,
+      "runFailedByFalseAlarm": 0.0011,
+      "extraAttemptsPerChange": 0.11,
       "breakSameReason": {
-        "attempts": 8,
-        "runs": 2
+        "median": 6,
+        "p90": 8,
+        "notIn20Runs": 0
       },
       "breakNewReason": {
-        "attempts": 2,
-        "runs": 1
+        "median": 3,
+        "p90": 3,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 1,
+      "correction": "none",
+      "alphaPerTest": 0.01,
+      "runFailedByFalseAlarm": 0.0009,
+      "extraAttemptsPerChange": 0.11,
+      "breakSameReason": {
+        "median": 6,
+        "p90": 8,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 3,
+        "p90": 3,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 10,
+      "correction": "bonferroni",
+      "alphaPerTest": 0.001,
+      "runFailedByFalseAlarm": 0.0014,
+      "extraAttemptsPerChange": 4.05,
+      "breakSameReason": {
+        "median": 9,
+        "p90": 12,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 4,
+        "p90": 4,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 10,
+      "correction": "none",
+      "alphaPerTest": 0.01,
+      "runFailedByFalseAlarm": 0.0116,
+      "extraAttemptsPerChange": 4.05,
+      "breakSameReason": {
+        "median": 6,
+        "p90": 8,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 3,
+        "p90": 3,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 50,
+      "correction": "bonferroni",
+      "alphaPerTest": 0.0002,
+      "runFailedByFalseAlarm": 0.0005,
+      "extraAttemptsPerChange": 20.25,
+      "breakSameReason": {
+        "median": 11,
+        "p90": 15,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 5,
+        "p90": 5,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 50,
+      "correction": "none",
+      "alphaPerTest": 0.01,
+      "runFailedByFalseAlarm": 0.0623,
+      "extraAttemptsPerChange": 20.28,
+      "breakSameReason": {
+        "median": 6,
+        "p90": 8,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 3,
+        "p90": 3,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 200,
+      "correction": "bonferroni",
+      "alphaPerTest": 0.00005,
+      "runFailedByFalseAlarm": 0.0014,
+      "extraAttemptsPerChange": 81.38,
+      "breakSameReason": {
+        "median": 13,
+        "p90": 17,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 5,
+        "p90": 5,
+        "notIn20Runs": 0
+      }
+    },
+    {
+      "m": 200,
+      "correction": "none",
+      "alphaPerTest": 0.01,
+      "runFailedByFalseAlarm": 0.2233,
+      "extraAttemptsPerChange": 80.91,
+      "breakSameReason": {
+        "median": 6,
+        "p90": 8,
+        "notIn20Runs": 0
+      },
+      "breakNewReason": {
+        "median": 3,
+        "p90": 3,
+        "notIn20Runs": 0
       }
     }
   ]

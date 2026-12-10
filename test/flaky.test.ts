@@ -220,6 +220,31 @@ test("the flake's rate is its recent one: a flake a change brought in is not dil
   db.close();
 });
 
+test("alpha is the run's: split over its quarantined tests (Bonferroni), each needs more failures in a row", () => {
+  const db = new ResultDb(':memory:');
+  // x and y both fail about 1 in 5 and get quarantined
+  for (let i = 1; i <= 30; i++) record(db, `h${i}`, { x: i % 5 === 0 ? ['failed', 'passed'] : ['passed'], y: i % 5 === 1 ? ['failed', 'passed'] : ['passed'] }, 'S1');
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+  const ps = watchProfiles(db);
+  assert.equal(ps.size, 2);
+  const f = failed(1)[0];
+  const p = ps.get(KEY(f))!;
+  const needOf = (alpha: number) => Math.ceil(Math.log(alpha) / Math.log(p.pFlake));
+  const until = (t: Triage) => {
+    let n = 1;
+    while (t(f, failed(n)) === 'retry') n++;
+    return { n, d: t(f, failed(n)) };
+  };
+  const split = until(triageOf(ps, { key: KEY, sources: () => 'S2' }));
+  assert.equal(split.n, needOf(DEFAULT_WATCH.alpha / 2));
+  assert.ok(split.d && split.d !== 'retry' && 'fail' in split.d && /under 5\.0e-3 \(0\.01 over 2 quarantined tests\)/.test(split.d.fail), JSON.stringify(split.d));
+  assert.equal(until(triageOf(ps, { key: KEY, sources: () => 'S2', policy: { ...DEFAULT_WATCH, correction: 'none' } })).n, needOf(DEFAULT_WATCH.alpha));
+  assert.ok(needOf(DEFAULT_WATCH.alpha / 2) > needOf(DEFAULT_WATCH.alpha));
+  // the family can be wider than the profiles at hand: every quarantined test of the config
+  assert.equal(until(triageOf(ps, { key: KEY, sources: () => 'S2', family: 4 })).n, needOf(DEFAULT_WATCH.alpha / 4));
+  db.close();
+});
+
 test("a break the watch caught fails the run, is kept with its note, and is not taken for the flake's evidence", () => {
   const db = new ResultDb(':memory:');
   flakyHistory(db);

@@ -37,6 +37,8 @@
 // --no-watch: a quarantined test's failure is always exonerated (by default one on code it has not
 //          passed on, or with a new reason, is retried until it passes or is taken for a break, which
 //          fails the run: src/flaky.ts, triageOf)
+// --watch-alpha X: the chance that a run fails by a false alarm of the watch (default 0.01), split over
+//          the config's quarantined tests (--watch-correction bonferroni, the default) or for each (none)
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
@@ -74,7 +76,7 @@ import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf }
 import type { Triage } from './verdict.ts';
 import { verdictCounts, verdictsOf } from './verdict.ts';
 import { ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
-import { analyze as analyzeFlaky, attemptCounts, clusters as flakyClusters, flakyReport, storeQuarantine, triageOf, watchProfiles } from './flaky.ts';
+import { analyze as analyzeFlaky, attemptCounts, clusters as flakyClusters, DEFAULT_WATCH, flakyReport, storeQuarantine, triageOf, watchProfiles } from './flaky.ts';
 import type { RunResult } from './executor.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -144,6 +146,8 @@ const { values: flags, positionals } = parseArgs({
     db: { type: 'string' },
     'no-quarantine': { type: 'boolean', default: false },
     'no-watch': { type: 'boolean', default: false },
+    'watch-alpha': { type: 'string' },
+    'watch-correction': { type: 'string' },
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
@@ -396,7 +400,21 @@ function quarantineOf(st: Setup): Triage | undefined {
   // the code this run tests: the sources digest of each suite's directory, now
   const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
   const src = flags['no-watch'] ? new Map<string, string | undefined>() : sourcesOf(root, st.config.suites.map((s) => cwdOf(s.name)));
-  return triageOf(profiles, { key: (c) => `${testIdOf(c)}\u0000${variantHash(v(c.suite))}`, sources: (suite) => src.get(cwdOf(suite)), watch: !flags['no-watch'] });
+  const alpha = flags['watch-alpha'] === undefined ? DEFAULT_WATCH.alpha : Number(flags['watch-alpha']);
+  if (!(alpha > 0 && alpha < 1)) throw new Error(`--watch-alpha must be between 0 and 1, not ${flags['watch-alpha']}`);
+  const correction = flags['watch-correction'] ?? DEFAULT_WATCH.correction;
+  if (correction !== 'bonferroni' && correction !== 'none') throw new Error(`--watch-correction must be bonferroni or none, not ${correction}`);
+  // the family the run's alpha is split over: the quarantined tests of this config's suites, in this
+  // run's variants (all of them, not only a shard's: the shards make up one run)
+  const hashes = new Map(st.config.suites.map((s) => [s.name, variantHash(v(s.name))]));
+  const family = [...profiles.values()].filter((p) => hashes.get(p.testId.slice(0, p.testId.indexOf('://'))) === p.variantHash).length;
+  return triageOf(profiles, {
+    key: (c) => `${testIdOf(c)}\u0000${variantHash(v(c.suite))}`,
+    sources: (suite) => src.get(cwdOf(suite)),
+    watch: !flags['no-watch'],
+    policy: { ...DEFAULT_WATCH, alpha, correction },
+    family,
+  });
 }
 
 /** The run into the results database, and the quarantine worked out again from the whole history. */

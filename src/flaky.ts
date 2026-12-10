@@ -22,7 +22,9 @@
 //   at which new reasons came up over all of them (each it knows was new once). The
 //   attempts are this run's and earlier runs' on the same sources. Then it is a break: it fails the
 //   run, with a note. Up to maxAttempts, else excused, and the next run on the same code starts from
-//   the failures counted so far.
+//   the failures counted so far. alpha is the run's: the chance that any of its m quarantined tests
+//   fails it by a false alarm, so each is held to alpha / m (Bonferroni; it holds whichever of them
+//   fail, and needs no other test's result, so it can be decided while a test is being retried).
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -363,8 +365,14 @@ export function flakyReport(tests: TestFlakiness[], cs: Cluster[]): string {
 }
 
 export interface WatchPolicy {
-  /** a quarantined test's failures are a break when the flake would fail that many attempts in a row with less than this probability */
+  /**
+   * a quarantined test's failures are a break when the flake would fail that many attempts in a row
+   * with less than this probability; with correction 'bonferroni', the chance that a run fails by
+   * a false alarm of any of its quarantined tests: each gets alpha / m, m the quarantined tests
+   */
   alpha: number;
+  /** 'bonferroni': alpha for the run, split over the quarantined tests (the family); 'none': alpha for each test */
+  correction: 'bonferroni' | 'none';
   /** attempts of a watched test in one run (the suite's retries count in) */
   maxAttempts: number;
   /** z of the one-sided upper bound on the test's failure rate per attempt */
@@ -373,7 +381,10 @@ export interface WatchPolicy {
   window: number;
 }
 
-export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, maxAttempts: 6, z: 1.645, window: 30 };
+export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, correction: 'bonferroni', maxAttempts: 6, z: 1.645, window: 30 };
+
+/** the alpha each test is held to: the run's, split over the family of m quarantined tests (Bonferroni), or its own */
+export const alphaOf = (policy: WatchPolicy, m: number) => (policy.correction === 'bonferroni' ? policy.alpha / Math.max(1, m) : policy.alpha);
 
 /** what the watch knows of a quarantined test, from its history */
 export interface WatchProfile {
@@ -442,13 +453,17 @@ export function watchProfiles(db: ResultDb, policy: WatchPolicy = DEFAULT_WATCH)
 /**
  * The triage of a run's failures (src/verdict.ts) from the quarantine: a test not quarantined is
  * ordinary; a quarantined one is excused, or, with watch, watched (see the top of this file).
- * key: a case's test and variant, as the profiles are keyed; sources: the suite's sources digest now.
+ * key: a case's test and variant, as the profiles are keyed; sources: the suite's sources digest now;
+ * family: the quarantined tests the run's alpha is split over (default: all of profiles).
  */
 export function triageOf(
   profiles: Map<string, WatchProfile>,
-  opts: { key: (c: TestCase) => string; sources: (suite: string) => string | undefined; watch?: boolean; policy?: WatchPolicy },
+  opts: { key: (c: TestCase) => string; sources: (suite: string) => string | undefined; watch?: boolean; policy?: WatchPolicy; family?: number },
 ): Triage {
   const policy = opts.policy ?? DEFAULT_WATCH;
+  const m = opts.family ?? profiles.size;
+  const alpha = alphaOf(policy, m);
+  const under = policy.correction === 'bonferroni' && m > 1 ? `under ${alpha.toExponential(1)} (${policy.alpha} over ${m} quarantined tests)` : `under ${alpha}`;
   return (c, attempts) => {
     const p = profiles.get(opts.key(c));
     if (!p) return undefined;
@@ -468,8 +483,8 @@ export function triageOf(
     const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
     const why = `${newCode ? ' on code it has not passed on' : ''}${novel ? `, ${novel} with a reason it has not failed with${novelNow.length ? ` (${novelNow[novelNow.length - 1].pattern.slice(0, 60)})` : ''}` : ''}`;
     const rate = `at most ${pct(p.pFlake)} per attempt, from ${p.failed}/${p.attempts}${novel ? `; with a new reason at most ${pct(pn)}, from ${p.clusters.size} reason${p.clusters.size === 1 ? '' : 's'}` : ''}`;
-    if (pf < policy.alpha) return { fail: `${since}, but ${n} attempts failed in a row${why}: the flake (${rate}) would do that with p = ${pf.toExponential(1)}` };
+    if (pf < alpha) return { fail: `${since}, but ${n} attempts failed in a row${why}: the flake (${rate}) would do that with p = ${pf.toExponential(1)}, ${under}` };
     if (attempts.length < policy.maxAttempts) return 'retry';
-    return { exonerate: `${since}; watched: ${n} attempts failed${why}, p = ${pf.toFixed(3)} for the flake (${rate}): not enough to tell` };
+    return { exonerate: `${since}; watched: ${n} attempts failed${why}, p = ${pf.toExponential(1)} for the flake (${rate}), not ${under}: not enough to tell` };
   };
 }
