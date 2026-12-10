@@ -37,6 +37,13 @@
 //   with its slot and level (the results database keeps the stream, src/resultdb.ts). One that
 //   raised an alarm there stays: a failure on that code fails the run at once, with no new watch (the
 //   break is known), until the test passes on it.
+// - The watch over an operating period (policy.period, in runs): gamma spends only 31% of alpha by
+//   the 1000th watch, keeping the rest for ever after. With a period, its alpha accrues instead: 10%
+//   at once, the rest by 1 / N a run over its N runs; each watch takes half of what has accrued and is
+//   not spent yet. That comes to an even share for each watch the period turns out to have, whatever
+//   their rate, and the period's alpha is all but spent at its end. The share depends on the past
+//   only and the shares of a period sum to 1 at most, so spending and LOND hold for each period (D:
+//   the period's alarms); a new period starts with alpha again.
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -391,6 +398,10 @@ export interface WatchPolicy {
   correction: Correction;
   /** attempts of a watched test in one run (the suite's retries count in) */
   maxAttempts: number;
+  /** spend and lond: spread alpha over each period of this many runs, not over all the watches to come (see the top of this file) */
+  period?: number;
+  /** with a period: the share of its alpha there at its first run (the rest accrues by run) */
+  upfront?: number;
   /** z of the one-sided upper bound on the test's failure rate per attempt */
   z: number;
   /** its failure rate is taken from its last this many verdicts on code it passed on (the flake as it is now, not as it was on older code) */
@@ -416,7 +427,16 @@ export const alphaOf = (policy: WatchPolicy, m: number) => (policy.correction ==
 export const gammaAt = (t: number) => (0.0790819667 * Math.log(Math.max(t, 2))) / (t * Math.exp(Math.sqrt(Math.log(t))));
 
 /** the level of the watch in slot t, D alarms raised before it opened (LOND), for an online correction */
-export const watchAlpha = (policy: WatchPolicy, t: number, alarms: number) => policy.alpha * gammaAt(t) * (policy.correction === 'lond' ? alarms + 1 : 1);
+export const watchAlpha = (policy: WatchPolicy, t: number, alarms: number) => levelOf(policy, gammaAt(t), alarms);
+
+/** with a period: the share of its alpha accrued by its run-th run (from 1) */
+export const accruedAt = (policy: WatchPolicy, run: number) => {
+  const up = policy.upfront ?? 0.1;
+  return Math.min(1, up + ((1 - up) * run) / policy.period!);
+};
+
+/** the level of a watch that took this share of the stream's alpha (gamma_t, or a period's), D alarms before it (LOND) */
+export const levelOf = (policy: WatchPolicy, share: number, alarms: number) => policy.alpha * share * (policy.correction === 'lond' ? alarms + 1 : 1);
 
 /** the watches' stream over all runs, as the results database has it when a run starts */
 export interface WatchStream {
@@ -425,11 +445,13 @@ export interface WatchStream {
   /** the alarms the stream has raised (LOND's discoveries) */
   alarms: number;
   /** undecided watches on code their test has not passed on, by test, variant and sources digest: they go on in the next run on that code */
-  open: Map<string, { slot: number; alpha: number; skip: number }>;
+  open: Map<string, { slot: number; alpha: number; skip: number; alarms?: number; share?: number; period?: number | null }>;
   /** watches that raised an alarm on code their test has not passed on, the same way: their slots. A failure on that code fails the run at once (a known break: no new watch, no new slot) */
   alarmed?: Map<string, number>;
-  /** a shard of a run (index from 1, of count): the shards take every count-th slot, from the same stream */
+  /** a shard of a run (index from 1, of count): the shards take every count-th slot, from the same stream (and 1 / count of what a period has left) */
   shard?: { index: number; count: number };
+  /** with policy.period: the period this run is in (from 0), the run in it (from 1), the shares its watches took in earlier runs, and its alarms */
+  period?: { index: number; run: number; spent: number; alarms: number };
 }
 
 /** a watch this run opened or went on with */
@@ -441,7 +463,11 @@ export interface RunWatch {
   kind: 'code' | 'reason';
   slot: number;
   alpha: number;
-  /** alarms before it opened */
+  /** its share of the stream's alpha: gamma_t, or of its period's */
+  share: number;
+  /** the period it opened in (null: no period) */
+  period: number | null;
+  /** alarms before it opened (in its period, with one) */
   alarms: number;
   /** the failed attempts on its code up to the one that opened it, which its p does not count */
   skip: number;
@@ -532,20 +558,27 @@ export function triageOf(
   const watches = new Map<string, RunWatch>();
   const alarmed = new Set<string>();
   let taken = 0;
+  // with a period: what of it is there for this run's watches (a shard: its part), and what they took
+  const pd = policy.period && stream.period ? stream.period : undefined;
+  let bank = pd ? Math.max(0, accruedAt(policy, pd.run) - pd.spent) / (stream.shard?.count ?? 1) : 0;
   const watchOf = (k: string, p: WatchProfile, src: string | undefined, newCode: boolean, before: number, now: { id: string }[]): RunWatch => {
     const had = watches.get(k);
     if (had) return had;
     let w: RunWatch;
     const carried = newCode ? stream.open.get(`${k}\u0000${src}`) : undefined;
     const base = { testId: p.testId, variantHash: p.variantHash, sources: src ?? null, kind: newCode ? ('code' as const) : ('reason' as const) };
-    if (carried) w = { ...base, ...carried, alarms: stream.alarms + alarmed.size, carried: true };
+    const alarms = (pd ? pd.alarms : stream.alarms) + alarmed.size;
+    // one that goes on keeps what it opened with
+    if (carried) w = { ...base, slot: carried.slot, alpha: carried.alpha, skip: carried.skip, share: carried.share ?? NaN, period: carried.period ?? null, alarms: carried.alarms ?? alarms, carried: true };
     else {
       taken++;
       const slot = stream.last + (stream.shard ? (taken - 1) * stream.shard.count + stream.shard.index : taken);
-      const alarms = stream.alarms + alarmed.size;
       // the attempt that opens it: the first failure on this code, else the first with a new reason
       const at = before + (newCode ? 0 : now.findIndex((x) => !p.clusters.has(x.id)));
-      w = { ...base, slot, alpha: watchAlpha(policy, slot, alarms), alarms, skip: at + 1, carried: false };
+      // its share: half of what the period has left, or gamma_t
+      const share = pd ? bank / 2 : gammaAt(slot);
+      bank -= pd ? share : 0;
+      w = { ...base, slot, alpha: levelOf(policy, share, alarms), share, period: pd ? pd.index : null, alarms, skip: at + 1, carried: false };
     }
     watches.set(k, w);
     return w;
@@ -583,7 +616,9 @@ export function triageOf(
       const nov = rest.filter((id) => !p.clusters.has(id)).length;
       pf = p.pFlake ** (rest.length - nov) * pn ** nov;
       level = w.alpha;
-      lvl = `under ${level.toExponential(1)} (watch #${w.slot}, ${policy.correction === 'lond' ? `LOND: ${policy.alpha} × γ(${w.slot}) × ${w.alarms + 1}, ${w.alarms} alarm${w.alarms === 1 ? '' : 's'} before it` : `α-spending: ${policy.alpha} × γ(${w.slot})`})`;
+      const of = w.period !== null && Number.isFinite(w.share) ? `${w.share.toExponential(1)} of period ${w.period + 1}` : w.period === null ? `γ(${w.slot})` : `its share of period ${w.period + 1}`;
+      const inPeriod = w.period !== null ? ' in its period' : '';
+      lvl = `under ${level.toExponential(1)} (watch #${w.slot}, ${policy.correction === 'lond' ? `LOND: ${policy.alpha} × ${of} × ${w.alarms + 1}, ${w.alarms} alarm${w.alarms === 1 ? '' : 's'} before it${inPeriod}` : `α-spending: ${policy.alpha} × ${of}`})`;
       counted = ` the ${rest.length} after the one that opened the watch`;
       if (pf < level) alarmed.add(k);
     } else {

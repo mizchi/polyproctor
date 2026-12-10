@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { WatchPolicy } from '../src/flaky.ts';
-import { analyze, attemptCounts, DEFAULT_WATCH, gammaAt, segment, segmentOnline, storeQuarantine, triageOf, watchAlpha, watchProfiles, wilsonUpper } from '../src/flaky.ts';
+import { accruedAt, analyze, attemptCounts, DEFAULT_WATCH, gammaAt, levelOf, segment, segmentOnline, storeQuarantine, triageOf, watchAlpha, watchProfiles, wilsonUpper } from '../src/flaky.ts';
 import type { TestCase } from '../src/results.ts';
 import { failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
 import type { Triage } from '../src/verdict.ts';
@@ -426,5 +426,53 @@ test('an undecided watch goes on in the next run on its code, with its slot and 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  db.close();
+});
+
+test('over a period of N runs, alpha accrues (10% at once, the rest by run) and each watch takes half of what is left; the period counts its own alarms, a new one starts afresh', () => {
+  const db = new ResultDb(':memory:');
+  twoFlakes(db);
+  const ps = watchProfiles(db);
+  const p = ps.get(KEY(failedAs('x', 1)[0]))!;
+  const lond: WatchPolicy = { ...DEFAULT_WATCH, correction: 'lond', maxAttempts: 50, period: 100 };
+  // after 30 runs: run 31 of period 1 (index 0), 0.1 + 0.9 × 31 / 100 of it accrued, nothing spent
+  const ws = db.watchStream(100);
+  assert.deepEqual(ws.period, { index: 0, run: 31, spent: 0, alarms: 0 });
+  const acc = accruedAt(lond, 31);
+  assert.ok(Math.abs(acc - 0.379) < 1e-12);
+  assert.equal(accruedAt(lond, 100), 1);
+  const stream = { last: ws.last, alarms: ws.alarms, open: new Map(), period: ws.period! };
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream });
+  const x = untilOf(t, 'x');
+  assert.equal(x.n, 1 + Math.ceil(Math.log(levelOf(lond, acc / 2, 0)) / Math.log(p.pFlake)));
+  assert.match(noteOf(x.d), /under 1\.9e-3 \(watch #1, LOND: 0\.01 × 1\.9e-1 of period 1 × 1, 0 alarms before it in its period\)/);
+  untilOf(t, 'y');
+  // y takes half of what x left, and x's alarm counts for it
+  assert.deepEqual(
+    t.watches().map((w) => [w.slot, w.share, w.period, w.alarms, w.alpha]),
+    [
+      [1, acc / 2, 0, 0, levelOf(lond, acc / 2, 0)],
+      [2, acc / 4, 0, 1, levelOf(lond, acc / 4, 1)],
+    ],
+  );
+  // a shard has its part of what is left
+  const ts = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream: { ...stream, shard: { index: 1, count: 2 } } });
+  untilOf(ts, 'x');
+  assert.equal(ts.watches()[0].share, acc / 4);
+  // the next run: what they took is spent, the alarms are the period's; a run in 2 shards counts once
+  record(db, 'c1', { x: Array(x.n).fill('failed') }, 'S2');
+  db.recordWatches('c1', 'lond', t.watches().map((w) => ({ ...w, outcome: 'alarm' as const })));
+  assert.deepEqual(db.watchStream(100).period, { index: 0, run: 32, spent: acc / 2 + acc / 4, alarms: 2 });
+  for (const shard of ['1/2', '2/2']) db.record({ id: `d${shard}`, startedAt: 0, wallMs: 1, config: 'c', shard, ok: true, retries: 2 }, [], [], { variant: () => ({ runner: 'node' }), sources: () => 'S2' });
+  assert.equal(db.runCount(), 32);
+  assert.deepEqual(
+    db.watches().map((w) => [w.slot, w.share, w.period]),
+    [
+      [1, acc / 2, 0],
+      [2, acc / 4, 0],
+    ],
+  );
+  // with periods of 32 runs, the next run starts the second: alpha again, no alarms yet
+  assert.deepEqual(db.watchStream(32).period, { index: 1, run: 1, spent: 0, alarms: 0 });
   db.close();
 });

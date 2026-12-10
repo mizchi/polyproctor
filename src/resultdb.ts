@@ -13,7 +13,8 @@
 //   quarantine    tests off the critical path: since when, why, and when released (src/flaky.ts)
 //   watches       the watch's stream over all runs (corrections spend and lond, src/flaky.ts): per slot,
 //                 the test, the code, its level, the alarms before it, and how it ended (alarm, passed,
-//                 or undecided: it goes on in the next run on that code)
+//                 or undecided: it goes on in the next run on that code); with an operating period, the
+//                 period it opened in and its share of the period's alpha
 //
 // "The same code" is the sources digest: a hash over the files the test touches (src/sources.ts: what
 // its coverage names, its test file, and the suite's files no coverage names), or over its suite's
@@ -62,7 +63,7 @@ CREATE TABLE IF NOT EXISTS quarantine (
 CREATE TABLE IF NOT EXISTS watches (
   slot INTEGER PRIMARY KEY, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, sources TEXT, kind TEXT NOT NULL,
   correction TEXT NOT NULL, alpha REAL NOT NULL, alarms INTEGER NOT NULL, skip INTEGER NOT NULL,
-  opened_invocation TEXT NOT NULL, last_invocation TEXT NOT NULL, outcome TEXT NOT NULL
+  opened_invocation TEXT NOT NULL, last_invocation TEXT NOT NULL, outcome TEXT NOT NULL, share REAL, period INTEGER
 );
 CREATE INDEX IF NOT EXISTS verdicts_by_test ON verdicts (test_id, variant_hash, seq);
 CREATE INDEX IF NOT EXISTS results_by_test ON results (test_id, variant_hash);
@@ -214,6 +215,10 @@ export class ResultDb {
     this.db.exec(SCHEMA);
     // a database from before the note
     if (!this.columns('main', 'verdicts').includes('note')) this.db.exec('ALTER TABLE verdicts ADD COLUMN note TEXT');
+    // and before the watch's periods
+    const wc = this.columns('main', 'watches');
+    if (!wc.includes('share')) this.db.exec('ALTER TABLE watches ADD COLUMN share REAL');
+    if (!wc.includes('period')) this.db.exec('ALTER TABLE watches ADD COLUMN period INTEGER');
   }
 
   private columns(schema: string, table: string): string[] {
@@ -324,30 +329,52 @@ export class ResultDb {
     this.db.prepare('UPDATE quarantine SET released_seq = ?, released_at = ? WHERE test_id = ? AND variant_hash = ? AND released_seq IS NULL').run(seq, Date.now(), testId, vh);
   }
 
-  /** the watches' stream as it stands: the last slot, the alarms, the undecided watches on code their test has not passed on */
-  watchStream(): {
+  /** the runs recorded: a run in n shards counts once (each shard 1 / n) */
+  runCount(): number {
+    const r = this.db
+      .prepare("SELECT COALESCE(SUM(CASE WHEN shard IS NULL OR instr(shard, '/') = 0 THEN 1.0 ELSE 1.0 / MAX(1, CAST(substr(shard, instr(shard, '/') + 1) AS INTEGER)) END), 0) AS n FROM invocations")
+      .get() as { n: number };
+    return Math.round(r.n * 1e6) / 1e6;
+  }
+
+  /**
+   * The watches' stream as it stands: the last slot, the alarms, the undecided watches on code their
+   * test has not passed on, those that raised an alarm there. With a period of that many runs: the
+   * one the next run is in (from 0), that run in it (from 1), the shares its watches took, its alarms.
+   */
+  watchStream(period?: number): {
     last: number;
     alarms: number;
-    open: { slot: number; test_id: string; variant_hash: string; sources: string; alpha: number; skip: number }[];
+    open: { slot: number; test_id: string; variant_hash: string; sources: string; alpha: number; skip: number; alarms: number; share: number | null; period: number | null }[];
     alarmed: { slot: number; test_id: string; variant_hash: string; sources: string }[];
+    period?: { index: number; run: number; spent: number; alarms: number };
   } {
     const r = this.db.prepare("SELECT COALESCE(MAX(slot), 0) AS last, COUNT(CASE WHEN outcome = 'alarm' THEN 1 END) AS alarms FROM watches").get() as { last: number; alarms: number };
-    const open = this.db.prepare("SELECT slot, test_id, variant_hash, sources, alpha, skip FROM watches WHERE outcome = 'undecided' AND kind = 'code' AND sources IS NOT NULL ORDER BY slot").all() as never;
+    const open = this.db.prepare("SELECT slot, test_id, variant_hash, sources, alpha, skip, alarms, share, period FROM watches WHERE outcome = 'undecided' AND kind = 'code' AND sources IS NOT NULL ORDER BY slot").all() as never;
     const alarmed = this.db.prepare("SELECT slot, test_id, variant_hash, sources FROM watches WHERE outcome = 'alarm' AND kind = 'code' AND sources IS NOT NULL ORDER BY slot").all() as never;
-    return { last: r.last, alarms: r.alarms, open, alarmed };
+    if (!period) return { last: r.last, alarms: r.alarms, open, alarmed };
+    const run = Math.floor(this.runCount() + 1e-6) + 1;
+    const index = Math.floor((run - 1) / period);
+    const p = this.db.prepare("SELECT COALESCE(SUM(share), 0) AS spent, COUNT(CASE WHEN outcome = 'alarm' THEN 1 END) AS alarms FROM watches WHERE period = ?").get(index) as { spent: number; alarms: number };
+    return { last: r.last, alarms: r.alarms, open, alarmed, period: { index, run: run - index * period, spent: p.spent, alarms: p.alarms } };
   }
 
   /** a run's watches (src/flaky.ts, RunWatch) and how each ended in it; one that went on keeps its slot, level and first invocation */
-  recordWatches(invocationId: string, correction: string, ws: { slot: number; testId: string; variantHash: string; sources: string | null; kind: string; alpha: number; alarms: number; skip: number; outcome: 'alarm' | 'passed' | 'undecided' }[]) {
+  recordWatches(
+    invocationId: string,
+    correction: string,
+    ws: { slot: number; testId: string; variantHash: string; sources: string | null; kind: string; alpha: number; alarms: number; skip: number; share?: number; period?: number | null; outcome: 'alarm' | 'passed' | 'undecided' }[],
+  ) {
     const ins = this.db.prepare(
-      `INSERT INTO watches (slot, test_id, variant_hash, sources, kind, correction, alpha, alarms, skip, opened_invocation, last_invocation, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO watches (slot, test_id, variant_hash, sources, kind, correction, alpha, alarms, skip, opened_invocation, last_invocation, outcome, share, period) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (slot) DO UPDATE SET last_invocation = excluded.last_invocation, outcome = excluded.outcome`,
     );
-    for (const w of ws) ins.run(w.slot, w.testId, w.variantHash, w.sources, w.kind, correction, w.alpha, w.alarms, w.skip, invocationId, invocationId, w.outcome);
+    for (const w of ws)
+      ins.run(w.slot, w.testId, w.variantHash, w.sources, w.kind, correction, w.alpha, w.alarms, w.skip, invocationId, invocationId, w.outcome, w.share !== undefined && Number.isFinite(w.share) ? w.share : null, w.period ?? null);
   }
 
-  watches(): { slot: number; test_id: string; variant_hash: string; sources: string | null; kind: string; correction: string; alpha: number; alarms: number; outcome: string; opened_invocation: string; last_invocation: string }[] {
-    return this.db.prepare('SELECT slot, test_id, variant_hash, sources, kind, correction, alpha, alarms, outcome, opened_invocation, last_invocation FROM watches ORDER BY slot').all() as never;
+  watches(): { slot: number; test_id: string; variant_hash: string; sources: string | null; kind: string; correction: string; alpha: number; alarms: number; outcome: string; opened_invocation: string; last_invocation: string; share: number | null; period: number | null }[] {
+    return this.db.prepare('SELECT slot, test_id, variant_hash, sources, kind, correction, alpha, alarms, outcome, opened_invocation, last_invocation, share, period FROM watches ORDER BY slot').all() as never;
   }
 
   /** the rows of other databases (the shards' own), into this one; a sequence number moves past ours */
@@ -367,11 +394,15 @@ export class ResultDb {
           .run(offset);
         this.db.exec('INSERT OR IGNORE INTO exonerations SELECT * FROM other.exonerations');
         // the shards take different slots; a watch that went on in a shard ends as that shard says
-        if ((this.db.prepare("SELECT COUNT(*) AS n FROM other.sqlite_master WHERE name = 'watches'").get() as { n: number }).n)
+        if ((this.db.prepare("SELECT COUNT(*) AS n FROM other.sqlite_master WHERE name = 'watches'").get() as { n: number }).n) {
+          const oc = this.columns('other', 'watches');
+          const col = (c: string) => (oc.includes(c) ? c : 'NULL');
+          const cols = 'slot, test_id, variant_hash, sources, kind, correction, alpha, alarms, skip, opened_invocation, last_invocation, outcome';
           this.db.exec(
-            `INSERT INTO watches SELECT * FROM other.watches WHERE true
+            `INSERT INTO watches (${cols}, share, period) SELECT ${cols}, ${col('share')}, ${col('period')} FROM other.watches WHERE true
              ON CONFLICT (slot) DO UPDATE SET outcome = CASE WHEN excluded.outcome = 'undecided' THEN outcome ELSE excluded.outcome END, last_invocation = excluded.last_invocation`,
           );
+        }
         this.db.exec('COMMIT');
         n += Number(r.changes);
       } catch (e) {

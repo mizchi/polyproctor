@@ -44,6 +44,8 @@
 //          all runs, the watches a stream in the results database: spend (the chance of any false
 //          alarm ever), lond (the share of false alarms among the alarms; the default)
 // --watch-attempts N: attempts of a watched test in one run, its suite's retries in (default 10, at most 11)
+// --watch-period N: with spend or lond, spend alpha over each period of N runs (the results database's
+//          runs, a sharded run once), not over all the watches to come: alpha holds for each period
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
@@ -156,6 +158,7 @@ const { values: flags, positionals } = parseArgs({
     'watch-alpha': { type: 'string' },
     'watch-correction': { type: 'string' },
     'watch-attempts': { type: 'string' },
+    'watch-period': { type: 'string' },
     'sources-by': { type: 'string' },
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
@@ -409,17 +412,21 @@ function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageO
   // the executor runs a watched test at least 11 times (its suite's retries, then 10 more)
   const maxAttempts = flags['watch-attempts'] === undefined ? DEFAULT_WATCH.maxAttempts : Number(flags['watch-attempts']);
   if (!(Number.isInteger(maxAttempts) && maxAttempts >= 1 && maxAttempts <= 11)) throw new Error(`--watch-attempts must be an integer from 1 to 11, not ${flags['watch-attempts']}`);
+  const period = flags['watch-period'] === undefined ? undefined : Number(flags['watch-period']);
+  if (period !== undefined && !(Number.isInteger(period) && period >= 1)) throw new Error(`--watch-period must be a whole number of runs, not ${flags['watch-period']}`);
+  if (period !== undefined && !online(correction)) throw new Error(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
   const db = new ResultDb(dbPath());
   const profiles = watchProfiles(db);
   // over all runs: the watches' stream as the database has it (a shard takes every n-th slot)
   let stream: WatchStream | undefined;
   if (online(correction)) {
-    const ws = db.watchStream();
+    const ws = db.watchStream(period);
     const shard = flags.shard ? parseShard(flags.shard) : undefined;
     stream = {
       last: ws.last,
       alarms: ws.alarms,
-      open: new Map(ws.open.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, { slot: w.slot, alpha: w.alpha, skip: w.skip }])),
+      open: new Map(ws.open.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, { slot: w.slot, alpha: w.alpha, skip: w.skip, alarms: w.alarms, share: w.share ?? NaN, period: w.period }])),
+      ...(ws.period ? { period: ws.period } : {}),
       alarmed: new Map(ws.alarmed.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, w.slot])),
       ...(shard ? { shard: { index: shard.i, count: shard.n } } : {}),
     };
@@ -435,7 +442,7 @@ function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageO
     key: (c) => `${testIdOf(c)}\u0000${variantHash(v(c.suite))}`,
     sources,
     watch: !flags['no-watch'],
-    policy: { ...DEFAULT_WATCH, alpha, correction, maxAttempts },
+    policy: { ...DEFAULT_WATCH, alpha, correction, maxAttempts, ...(period ? { period } : {}) },
     family,
     ...(stream ? { stream } : {}),
   });

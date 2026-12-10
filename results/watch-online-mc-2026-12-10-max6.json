@@ -6,6 +6,8 @@
   "change": 0.1,
   "alpha": 0.01,
   "maxAttempts": 6,
+  "periods": [],
+  "upfront": 0.1,
   "rows": [
     {
       "breakRate": 0,
@@ -23,9 +25,12 @@
       "delayP90": null,
       "sameReason": null,
       "newReason": null,
+      "early": null,
       "extraAttemptsPerRun": 0.405,
       "slots": 0,
-      "lastLevel": null
+      "lastLevel": null,
+      "levelMedian": null,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0,
@@ -43,9 +48,12 @@
       "delayP90": null,
       "sameReason": null,
       "newReason": null,
+      "early": null,
       "extraAttemptsPerRun": 0.406,
       "slots": 0,
-      "lastLevel": null
+      "lastLevel": null,
+      "levelMedian": null,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0,
@@ -63,9 +71,12 @@
       "delayP90": null,
       "sameReason": null,
       "newReason": null,
+      "early": null,
       "extraAttemptsPerRun": 0.406,
       "slots": 260.4,
-      "lastLevel": 0.0000016031068530551051
+      "lastLevel": 0.0000016031068530551051,
+      "levelMedian": 0.000003235062723164156,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0,
@@ -83,9 +94,12 @@
       "delayP90": null,
       "sameReason": null,
       "newReason": null,
+      "early": null,
       "extraAttemptsPerRun": 0.406,
       "slots": 260.4,
-      "lastLevel": 0.0000016031068530551051
+      "lastLevel": 0.0000016031068530551051,
+      "levelMedian": 0.000003235062723164156,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.02,
@@ -111,9 +125,16 @@
         "p90": 1,
         "inFirstRun": 1
       },
+      "early": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.794
+      },
       "extraAttemptsPerRun": 0.484,
       "slots": 0,
-      "lastLevel": null
+      "lastLevel": null,
+      "levelMedian": null,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.02,
@@ -139,9 +160,16 @@
         "p90": 1,
         "inFirstRun": 1
       },
+      "early": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.651
+      },
       "extraAttemptsPerRun": 0.526,
       "slots": 0,
-      "lastLevel": null
+      "lastLevel": null,
+      "levelMedian": null,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.02,
@@ -167,9 +195,16 @@
         "p90": 2,
         "inFirstRun": 0.027
       },
+      "early": {
+        "median": 2,
+        "p90": 5,
+        "inFirstRun": 0.249
+      },
       "extraAttemptsPerRun": 0.648,
       "slots": 287.3,
-      "lastLevel": 0.0000014484336860273738
+      "lastLevel": 0.0000014482876458702712,
+      "levelMedian": 0.000002936831055688928,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.02,
@@ -195,9 +230,16 @@
         "p90": 2,
         "inFirstRun": 0.175
       },
+      "early": {
+        "median": 2,
+        "p90": 5,
+        "inFirstRun": 0.392
+      },
       "extraAttemptsPerRun": 0.607,
       "slots": 286.9,
-      "lastLevel": 0.0000313470010942921
+      "lastLevel": 0.00003134589202203116,
+      "levelMedian": 0.000034214844787975456,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.1,
@@ -223,9 +265,16 @@
         "p90": 1,
         "inFirstRun": 1
       },
+      "early": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.852
+      },
       "extraAttemptsPerRun": 0.783,
       "slots": 0,
-      "lastLevel": null
+      "lastLevel": null,
+      "levelMedian": null,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.1,
@@ -251,9 +300,16 @@
         "p90": 1,
         "inFirstRun": 1
       },
+      "early": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.681
+      },
       "extraAttemptsPerRun": 0.973,
       "slots": 0,
-      "lastLevel": null
+      "lastLevel": null,
+      "levelMedian": null,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.1,
@@ -279,9 +335,16 @@
         "p90": 2,
         "inFirstRun": 0.026
       },
+      "early": {
+        "median": 2,
+        "p90": 4,
+        "inFirstRun": 0.239
+      },
       "extraAttemptsPerRun": 1.567,
       "slots": 388.6,
-      "lastLevel": 0.0000010594080901065503
+      "lastLevel": 0.0000010590379438056182,
+      "levelMedian": 0.0000021519372892193173,
+      "spentPerPeriod": null
     },
     {
       "breakRate": 0.1,
@@ -307,9 +370,16 @@
         "p90": 1,
         "inFirstRun": 0.999
       },
+      "early": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.508
+      },
       "extraAttemptsPerRun": 1.26,
       "slots": 382.4,
-      "lastLevel": 0.0001064017840169921
+      "lastLevel": 0.00010638440147327126,
+      "levelMedian": 0.00010967684730985556,
+      "spentPerPeriod": null
     }
   ]
 }
