@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { analyze, attemptCounts, DEFAULT_WATCH, segment, segmentOnline, storeQuarantine, triageOf, watchProfiles, wilsonUpper } from '../src/flaky.ts';
+import type { WatchPolicy } from '../src/flaky.ts';
+import { analyze, attemptCounts, DEFAULT_WATCH, gammaAt, segment, segmentOnline, storeQuarantine, triageOf, watchAlpha, watchProfiles, wilsonUpper } from '../src/flaky.ts';
 import type { TestCase } from '../src/results.ts';
 import { failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
 import type { Triage } from '../src/verdict.ts';
@@ -116,6 +117,8 @@ test('databases from shards merge, with their verdicts in order after the existi
 
 const failed = (n: number, message = 'expected 3, got 4'): TestCase[] => Array.from({ length: n }, (_, attempt) => ({ suite: 's', file: 'a.test', name: ['x'], status: 'failed', message, ...(attempt ? { attempt } : {}) }));
 const KEY = (c: TestCase) => `${testIdOf(c)}\u0000${variantHash({ runner: 'node' })}`;
+/** the watch per run, as in 19 and 20 (the default is now over all runs: lond, 10 attempts) */
+const RUN: WatchPolicy = { ...DEFAULT_WATCH, correction: 'bonferroni', maxAttempts: 6 };
 
 /** x fails about 1 in 5 attempts on S1 and gets quarantined; steady always passes */
 function flakyHistory(db: ResultDb) {
@@ -139,7 +142,7 @@ test('a quarantined failure on code it passed on, with a known reason, is excuse
   const p = [...ps.values()][0];
   assert.deepEqual([p.failed, p.attempts], [6, 36]);
   assert.ok(p.passedOn.has('S1') && p.clusters.size === 1);
-  const on = (src: string, watch = true) => triageOf(ps, { key: KEY, sources: () => src, watch });
+  const on = (src: string, watch = true) => triageOf(ps, { key: KEY, sources: () => src, watch, policy: RUN });
   const t1 = on('S1');
   const f = failed(1)[0];
   assert.deepEqual(t1(f, [f]), { exonerate: `quarantined since #${p.since}` });
@@ -147,7 +150,7 @@ test('a quarantined failure on code it passed on, with a known reason, is excuse
   assert.equal(t1({ ...f, name: ['steady'] }, [f]), undefined);
   // new code: retried until p^n < alpha
   const t2 = on('S2');
-  const need = Math.ceil(Math.log(DEFAULT_WATCH.alpha) / Math.log(p.pFlake));
+  const need = Math.ceil(Math.log(RUN.alpha) / Math.log(p.pFlake));
   for (let n = 1; n < need; n++) assert.equal(t2(f, failed(n)), 'retry', `after ${n}`);
   const last = t2(f, failed(need));
   assert.ok(last && last !== 'retry' && 'fail' in last, JSON.stringify(last));
@@ -167,18 +170,18 @@ test('the watch gives up after maxAttempts when the flake fails too often to tel
   storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
   let ps = watchProfiles(db);
   const p = [...ps.values()][0];
-  assert.ok(p.pFlake > 0.4 && p.pFlake ** DEFAULT_WATCH.maxAttempts >= DEFAULT_WATCH.alpha, `${p.pFlake}`);
-  const t = triageOf(ps, { key: KEY, sources: () => 'S2' });
+  assert.ok(p.pFlake > 0.4 && p.pFlake ** RUN.maxAttempts >= RUN.alpha, `${p.pFlake}`);
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: RUN });
   const f = failed(1)[0];
-  const end = t(f, failed(DEFAULT_WATCH.maxAttempts));
+  const end = t(f, failed(RUN.maxAttempts));
   assert.ok(end && end !== 'retry' && 'exonerate' in end && /not enough to tell/.test(end.exonerate), JSON.stringify(end));
   // that run, recorded: its failed attempts on S2 count in the next run on S2
-  record(db, 'b1', { x: Array(DEFAULT_WATCH.maxAttempts).fill('failed') }, 'S2', t);
+  record(db, 'b1', { x: Array(RUN.maxAttempts).fill('failed') }, 'S2', t);
   storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
   ps = watchProfiles(db);
-  assert.equal([...ps.values()][0].failedOn.get('S2')?.length, DEFAULT_WATCH.maxAttempts);
-  const t2 = triageOf(ps, { key: KEY, sources: () => 'S2' });
-  const n = Math.ceil(Math.log(DEFAULT_WATCH.alpha) / Math.log(p.pFlake)) - DEFAULT_WATCH.maxAttempts;
+  assert.equal([...ps.values()][0].failedOn.get('S2')?.length, RUN.maxAttempts);
+  const t2 = triageOf(ps, { key: KEY, sources: () => 'S2', policy: RUN });
+  const n = Math.ceil(Math.log(RUN.alpha) / Math.log(p.pFlake)) - RUN.maxAttempts;
   for (let k = 1; k < n; k++) assert.equal(t2(f, failed(k)), 'retry');
   const broke = t2(f, failed(n));
   assert.ok(broke && broke !== 'retry' && 'fail' in broke, JSON.stringify(broke));
@@ -192,16 +195,16 @@ test('with a short history, a new reason is told from the flake sooner than a kn
   storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
   const p = [...watchProfiles(db).values()][0];
   assert.ok(p.pFlake > 0.6 && p.pNovel < 0.45, `${p.pFlake} ${p.pNovel}`);
-  const t = triageOf(watchProfiles(db), { key: KEY, sources: () => 'S2' });
-  const known = t(failed(1)[0], failed(DEFAULT_WATCH.maxAttempts));
+  const t = triageOf(watchProfiles(db), { key: KEY, sources: () => 'S2', policy: RUN });
+  const known = t(failed(1)[0], failed(RUN.maxAttempts));
   assert.ok(known && known !== 'retry' && 'exonerate' in known && /not enough to tell/.test(known.exonerate), JSON.stringify(known));
   const reason = 'Error: expect(locator).toBeVisible() failed';
-  const fresh = failed(DEFAULT_WATCH.maxAttempts, reason);
+  const fresh = failed(RUN.maxAttempts, reason);
   const caught = t(fresh.at(-1)!, fresh);
   assert.ok(caught && caught !== 'retry' && 'fail' in caught, JSON.stringify(caught));
   assert.match(caught.fail, /6 attempts failed in a row on code it has not passed on, 6 with a reason it has not failed with/);
   // the flake's own reason among them is bounded by its failure rate
-  const mixed = [...failed(1), ...failed(DEFAULT_WATCH.maxAttempts - 1, reason)].map((c, attempt) => ({ ...c, attempt }));
+  const mixed = [...failed(1), ...failed(RUN.maxAttempts - 1, reason)].map((c, attempt) => ({ ...c, attempt }));
   assert.equal(t(mixed.at(-1)!, mixed.slice(0, 2)), 'retry');
   db.close();
 });
@@ -216,7 +219,7 @@ test("the flake's rate is its recent one: a flake a change brought in is not dil
   assert.deepEqual([p.failed, p.attempts], [15, 45]);
   assert.ok(p.pFlake > 0.45, `${p.pFlake}`);
   // over all of it, the rate would be 15/85: a bound under the flake's 1/3
-  assert.ok(wilsonUpper(15, 85, DEFAULT_WATCH.z) < 0.27);
+  assert.ok(wilsonUpper(15, 85, RUN.z) < 0.27);
   db.close();
 });
 
@@ -235,27 +238,27 @@ test("alpha is the run's: split over its quarantined tests (Bonferroni), each ne
     while (t(f, failed(n)) === 'retry') n++;
     return { n, d: t(f, failed(n)) };
   };
-  const split = until(triageOf(ps, { key: KEY, sources: () => 'S2' }));
-  assert.equal(split.n, needOf(DEFAULT_WATCH.alpha / 2));
+  const split = until(triageOf(ps, { key: KEY, sources: () => 'S2', policy: RUN }));
+  assert.equal(split.n, needOf(RUN.alpha / 2));
   assert.ok(split.d && split.d !== 'retry' && 'fail' in split.d && /under 5\.0e-3 \(0\.01 over 2 quarantined tests\)/.test(split.d.fail), JSON.stringify(split.d));
-  assert.equal(until(triageOf(ps, { key: KEY, sources: () => 'S2', policy: { ...DEFAULT_WATCH, correction: 'none' } })).n, needOf(DEFAULT_WATCH.alpha));
-  assert.ok(needOf(DEFAULT_WATCH.alpha / 2) > needOf(DEFAULT_WATCH.alpha));
+  assert.equal(until(triageOf(ps, { key: KEY, sources: () => 'S2', policy: { ...RUN, correction: 'none' } })).n, needOf(RUN.alpha));
+  assert.ok(needOf(RUN.alpha / 2) > needOf(RUN.alpha));
   // the family can be wider than the profiles at hand: every quarantined test of the config
-  assert.equal(until(triageOf(ps, { key: KEY, sources: () => 'S2', family: 4 })).n, needOf(DEFAULT_WATCH.alpha / 4));
+  assert.equal(until(triageOf(ps, { key: KEY, sources: () => 'S2', family: 4, policy: RUN })).n, needOf(RUN.alpha / 4));
   db.close();
 });
 
 test("a break the watch caught fails the run, is kept with its note, and is not taken for the flake's evidence", () => {
   const db = new ResultDb(':memory:');
   flakyHistory(db);
-  const t = triageOf(watchProfiles(db), { key: KEY, sources: () => 'S1' });
+  const t = triageOf(watchProfiles(db), { key: KEY, sources: () => 'S1', policy: RUN });
   // on the same code, with a new reason: a break (an environment that changed, say)
   const reason = 'TypeError: cart is undefined';
-  const vs = verdictsOf(failed(DEFAULT_WATCH.maxAttempts, reason), t);
+  const vs = verdictsOf(failed(RUN.maxAttempts, reason), t);
   assert.equal(vs[0].verdict, 'failed');
   assert.match(vs[0].note!, /with a reason it has not failed with \(TypeError: cart is undefined\)/);
   const before = analyze(db.verdicts(), attemptCounts(db)).find((x) => x.testId.endsWith('#x'))!.evidence;
-  record(db, 'b1', { x: Array(DEFAULT_WATCH.maxAttempts).fill('failed') }, 'S1', t, reason);
+  record(db, 'b1', { x: Array(RUN.maxAttempts).fill('failed') }, 'S1', t, reason);
   const v = db.verdicts().find((r) => r.invocation_id === 'b1')!;
   assert.equal(v.verdict, 'FAILED');
   assert.match(v.note!, /attempts failed in a row/);
@@ -263,5 +266,140 @@ test("a break the watch caught fails the run, is kept with its note, and is not 
   // a retry that passes: the flake after all (flaky, no note)
   const ok = verdictsOf([...failed(2), { suite: 's', file: 'a.test', name: ['x'], status: 'passed', attempt: 2 }], t);
   assert.deepEqual([ok[0].verdict, ok[0].note], ['flaky', undefined]);
+  db.close();
+});
+
+/** x and y both fail about 1 in 5 on S1 and get quarantined */
+function twoFlakes(db: ResultDb) {
+  for (let i = 1; i <= 30; i++) record(db, `h${i}`, { x: i % 5 === 0 ? ['failed', 'passed'] : ['passed'], y: i % 5 === 1 ? ['failed', 'passed'] : ['passed'] }, 'S1');
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+}
+const failedAs = (name: string, n: number, message?: string) => failed(n, message).map((c) => ({ ...c, name: [name] }));
+/** attempts until the triage stops retrying, and its decision */
+const untilOf = (t: Triage, name: string, message?: string) => {
+  let n = 1;
+  while (t(failedAs(name, n, message).at(-1)!, failedAs(name, n, message)) === 'retry') n++;
+  return { n, d: t(failedAs(name, n, message).at(-1)!, failedAs(name, n, message)) };
+};
+const noteOf = (d: ReturnType<Triage>) => (d && d !== 'retry' && 'fail' in d ? d.fail : JSON.stringify(d));
+
+test('over all runs, each watch takes a slot of one stream: the attempt that opens it does not count, its level is alpha gamma_t (spending), or times the alarms before it plus 1 (LOND)', () => {
+  // gamma: a share per slot, falling slowly, that sums to 1 (31% by the 1000th)
+  let sum = 0;
+  for (let t = 1; t <= 1000; t++) sum += gammaAt(t);
+  assert.ok(Math.abs(gammaAt(1) - 0.0548) < 1e-3 && sum > 0.3 && sum < 0.31, `${gammaAt(1)} ${sum}`);
+  for (let t = 2; t < 200; t++) assert.ok(gammaAt(t + 1) < gammaAt(t));
+  const db = new ResultDb(':memory:');
+  twoFlakes(db);
+  const ps = watchProfiles(db);
+  const p = ps.get(KEY(failedAs('x', 1)[0]))!;
+  const spend: WatchPolicy = { ...DEFAULT_WATCH, correction: 'spend', maxAttempts: 50 };
+  // the opening failure, then enough for the level
+  const needOf = (alpha: number) => 1 + Math.ceil(Math.log(alpha) / Math.log(p.pFlake));
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: spend });
+  const x = untilOf(t, 'x');
+  assert.equal(x.n, needOf(watchAlpha(spend, 1, 0)));
+  assert.match(noteOf(x.d), /would fail the \d+ after the one that opened the watch with p = [\d.e-]+, under 5\.5e-4 \(watch #1, α-spending: 0\.01 × γ\(1\)\)/);
+  const y = untilOf(t, 'y');
+  assert.ok(y.d && y.d !== 'retry' && 'fail' in y.d);
+  assert.deepEqual(
+    t.watches().map((w) => [w.testId.split('#')[1], w.slot, w.kind, w.skip, w.carried]),
+    [
+      ['x', 1, 'code', 1, false],
+      ['y', 2, 'code', 1, false],
+    ],
+  );
+  // LOND: 2 alarms before, slot 5 next; x's alarm in this run raises y's level
+  const lond: WatchPolicy = { ...spend, correction: 'lond' };
+  const tl = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream: { last: 4, alarms: 2, open: new Map() } });
+  assert.equal(untilOf(tl, 'x').n, needOf(watchAlpha(lond, 5, 2)));
+  assert.match(noteOf(untilOf(tl, 'x').d), /watch #5, LOND: 0\.01 × γ\(5\) × 3, 2 alarms before it/);
+  untilOf(tl, 'y');
+  assert.deepEqual(
+    tl.watches().map((w) => [w.slot, w.alarms, w.alpha]),
+    [
+      [5, 2, watchAlpha(lond, 5, 2)],
+      [6, 3, watchAlpha(lond, 6, 3)],
+    ],
+  );
+  // the shards of a run take every n-th slot of the same stream
+  const ts = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream: { last: 6, alarms: 0, open: new Map(), shard: { index: 2, count: 3 } } });
+  untilOf(ts, 'x');
+  untilOf(ts, 'y');
+  assert.deepEqual(
+    ts.watches().map((w) => w.slot),
+    [8, 11],
+  );
+  // on code it passed on, a new reason opens it: that attempt does not count either
+  const tr = triageOf(ps, { key: KEY, sources: () => 'S1', policy: spend });
+  const r = untilOf(tr, 'x', 'TypeError: cart is undefined');
+  assert.ok(r.d && r.d !== 'retry' && 'fail' in r.d);
+  assert.deepEqual(
+    tr.watches().map((w) => [w.kind, w.skip]),
+    [['reason', 1]],
+  );
+  db.close();
+});
+
+test('an undecided watch goes on in the next run on its code, with its slot and level; the database keeps the stream and merges the shards', () => {
+  const db = new ResultDb(':memory:');
+  twoFlakes(db);
+  // a run on S2 where x failed 3 times and the watch could not tell
+  record(db, 'c1', { x: ['failed', 'failed', 'failed'] }, 'S2');
+  const ps = watchProfiles(db);
+  const p = ps.get(KEY(failedAs('x', 1)[0]))!;
+  const spend: WatchPolicy = { ...DEFAULT_WATCH, correction: 'spend', maxAttempts: 50 };
+  const level = watchAlpha(spend, 3, 0);
+  const stream = { last: 3, alarms: 0, open: new Map([[`${KEY(failedAs('x', 1)[0])}\u0000S2`, { slot: 3, alpha: level, skip: 1 }]]) };
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: spend, stream });
+  // 2 of the earlier failures count (after the opening one), then this run's
+  assert.equal(untilOf(t, 'x').n, Math.ceil(Math.log(level) / Math.log(p.pFlake)) - 2);
+  assert.deepEqual(
+    t.watches().map((w) => [w.slot, w.carried, w.alpha]),
+    [[3, true, level]],
+  );
+  // the stream in the database: an alarm, a pass, an undecided watch on new code
+  const base = { variantHash: 'v', kind: 'code', alpha: 1e-3, alarms: 0, skip: 1 };
+  db.recordWatches('r1', 'lond', [
+    { ...base, slot: 1, testId: 't1', sources: 'A', outcome: 'alarm' },
+    { ...base, slot: 2, testId: 't2', sources: 'B', outcome: 'passed' },
+    { ...base, slot: 3, testId: 't3', sources: 'C', outcome: 'undecided' },
+  ]);
+  // it goes on in the next run and ends: its first invocation stays
+  db.recordWatches('r2', 'lond', [{ ...base, slot: 3, testId: 't3', sources: 'C', alpha: 9, outcome: 'alarm' }]);
+  assert.deepEqual(
+    db.watches().map((w) => [w.slot, w.outcome, w.alpha, w.opened_invocation, w.last_invocation]),
+    [
+      [1, 'alarm', 1e-3, 'r1', 'r1'],
+      [2, 'passed', 1e-3, 'r1', 'r1'],
+      [3, 'alarm', 1e-3, 'r1', 'r2'],
+    ],
+  );
+  db.recordWatches('r3', 'lond', [{ ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'undecided' }]);
+  const ws = db.watchStream();
+  assert.deepEqual([ws.last, ws.alarms, ws.open.map((w) => [w.slot, w.test_id, w.sources])], [4, 2, [[4, 't4', 'D']]]);
+  // a shard's database: its own slots, and the end of a watch that went on there
+  const dir = mkdtempSync(join(tmpdir(), 'pts-watches-'));
+  try {
+    const other = new ResultDb(join(dir, 'shard.db'));
+    other.recordWatches('r4', 'lond', [
+      { ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'passed' },
+      { ...base, slot: 6, testId: 't5', sources: 'E', outcome: 'undecided' },
+    ]);
+    other.close();
+    db.merge([join(dir, 'shard.db')]);
+    assert.deepEqual(
+      db.watches().map((w) => [w.slot, w.outcome]),
+      [
+        [1, 'alarm'],
+        [2, 'passed'],
+        [3, 'alarm'],
+        [4, 'passed'],
+        [6, 'undecided'],
+      ],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   db.close();
 });

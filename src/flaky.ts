@@ -25,6 +25,16 @@
 //   the failures counted so far. alpha is the run's: the chance that any of its m quarantined tests
 //   fails it by a false alarm, so each is held to alpha / m (Bonferroni; it holds whichever of them
 //   fail, and needs no other test's result, so it can be decided while a test is being retried).
+// - The watch over many runs (correction 'spend' or 'lond'): alpha per run lets false alarms add up,
+//   up to N alpha in N runs. Instead each watch (a quarantined test failing on code it has not passed
+//   on, or with a new reason) takes the next slot t of one stream over all runs, and its level is fixed
+//   when it opens: alpha gamma_t (alpha-spending: the chance of any false alarm ever is alpha at most)
+//   or alpha gamma_t (D + 1), D the alarms raised before it (LOND, Javanmard and Montanari; e-LOND,
+//   Xu and Ramdas: the expected share of false alarms among all alarms is alpha at most, whatever the
+//   tests' dependence). gamma sums to 1 (Javanmard and Montanari's sequence). The failed attempt that
+//   opens a watch does not count: it picked the watch (1 / p of the attempts after it is the
+//   e-value). A watch on code the test has not passed on carries over to the next run on that code,
+//   with its slot and level (the results database keeps the stream, src/resultdb.ts).
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -371,8 +381,12 @@ export interface WatchPolicy {
    * a false alarm of any of its quarantined tests: each gets alpha / m, m the quarantined tests
    */
   alpha: number;
-  /** 'bonferroni': alpha for the run, split over the quarantined tests (the family); 'none': alpha for each test */
-  correction: 'bonferroni' | 'none';
+  /**
+   * 'bonferroni': alpha for the run, split over the quarantined tests (the family); 'none': alpha for
+   * each test; over all runs, a slot of the watches' stream each: 'spend' (alpha for any false alarm
+   * ever), 'lond' (alpha for the share of false alarms among the alarms)
+   */
+  correction: Correction;
   /** attempts of a watched test in one run (the suite's retries count in) */
   maxAttempts: number;
   /** z of the one-sided upper bound on the test's failure rate per attempt */
@@ -381,10 +395,55 @@ export interface WatchPolicy {
   window: number;
 }
 
-export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, correction: 'bonferroni', maxAttempts: 6, z: 1.645, window: 30 };
+export type Correction = 'none' | 'bonferroni' | 'spend' | 'lond';
+export const CORRECTIONS: Correction[] = ['none', 'bonferroni', 'spend', 'lond'];
+/** whether the correction is over all runs (a stream of watches) */
+export const online = (c: Correction) => c === 'spend' || c === 'lond';
+
+export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, correction: 'lond', maxAttempts: 10, z: 1.645, window: 30 };
 
 /** the alpha each test is held to: the run's, split over the family of m quarantined tests (Bonferroni), or its own */
 export const alphaOf = (policy: WatchPolicy, m: number) => (policy.correction === 'bonferroni' ? policy.alpha / Math.max(1, m) : policy.alpha);
+
+/**
+ * Slot t's share of the stream's alpha (t from 1): Javanmard and Montanari's sequence (2018, eq. 31,
+ * as in onlineFDR), C log(max(t, 2)) / (t e^sqrt(log t)), C so that it sums to 1. It falls slowly:
+ * 5.5% for the first watch, 0.4% for the 10th, 0.04% for the 100th; 31% of it is spent by the
+ * 1000th, the rest kept for later.
+ */
+export const gammaAt = (t: number) => (0.0790819667 * Math.log(Math.max(t, 2))) / (t * Math.exp(Math.sqrt(Math.log(t))));
+
+/** the level of the watch in slot t, D alarms raised before it opened (LOND), for an online correction */
+export const watchAlpha = (policy: WatchPolicy, t: number, alarms: number) => policy.alpha * gammaAt(t) * (policy.correction === 'lond' ? alarms + 1 : 1);
+
+/** the watches' stream over all runs, as the results database has it when a run starts */
+export interface WatchStream {
+  /** the last slot taken (0: none yet) */
+  last: number;
+  /** the alarms the stream has raised (LOND's discoveries) */
+  alarms: number;
+  /** undecided watches on code their test has not passed on, by test, variant and sources digest: they go on in the next run on that code */
+  open: Map<string, { slot: number; alpha: number; skip: number }>;
+  /** a shard of a run (index from 1, of count): the shards take every count-th slot, from the same stream */
+  shard?: { index: number; count: number };
+}
+
+/** a watch this run opened or went on with */
+export interface RunWatch {
+  testId: string;
+  variantHash: string;
+  sources: string | null;
+  /** 'code': on code the test has not passed on (it goes on in the next run on that code); 'reason': on code it has, with a new reason */
+  kind: 'code' | 'reason';
+  slot: number;
+  alpha: number;
+  /** alarms before it opened */
+  alarms: number;
+  /** the failed attempts on its code up to the one that opened it, which its p does not count */
+  skip: number;
+  /** opened in an earlier run */
+  carried: boolean;
+}
 
 /** what the watch knows of a quarantined test, from its history */
 export interface WatchProfile {
@@ -458,13 +517,36 @@ export function watchProfiles(db: ResultDb, policy: WatchPolicy = DEFAULT_WATCH)
  */
 export function triageOf(
   profiles: Map<string, WatchProfile>,
-  opts: { key: (c: TestCase) => string; sources: (c: TestCase) => string | undefined; watch?: boolean; policy?: WatchPolicy; family?: number },
-): Triage {
+  opts: { key: (c: TestCase) => string; sources: (c: TestCase) => string | undefined; watch?: boolean; policy?: WatchPolicy; family?: number; stream?: WatchStream },
+): Triage & { watches: () => RunWatch[] } {
   const policy = opts.policy ?? DEFAULT_WATCH;
   const m = opts.family ?? profiles.size;
   const alpha = alphaOf(policy, m);
   const under = policy.correction === 'bonferroni' && m > 1 ? `under ${alpha.toExponential(1)} (${policy.alpha} over ${m} quarantined tests)` : `under ${alpha}`;
-  return (c, attempts) => {
+  // over all runs: each watch's slot and level, the same for every call on its test in this run
+  const stream: WatchStream = opts.stream ?? { last: 0, alarms: 0, open: new Map() };
+  const watches = new Map<string, RunWatch>();
+  const alarmed = new Set<string>();
+  let taken = 0;
+  const watchOf = (k: string, p: WatchProfile, src: string | undefined, newCode: boolean, before: number, now: { id: string }[]): RunWatch => {
+    const had = watches.get(k);
+    if (had) return had;
+    let w: RunWatch;
+    const carried = newCode ? stream.open.get(`${k}\u0000${src}`) : undefined;
+    const base = { testId: p.testId, variantHash: p.variantHash, sources: src ?? null, kind: newCode ? ('code' as const) : ('reason' as const) };
+    if (carried) w = { ...base, ...carried, alarms: stream.alarms + alarmed.size, carried: true };
+    else {
+      taken++;
+      const slot = stream.last + (stream.shard ? (taken - 1) * stream.shard.count + stream.shard.index : taken);
+      const alarms = stream.alarms + alarmed.size;
+      // the attempt that opens it: the first failure on this code, else the first with a new reason
+      const at = before + (newCode ? 0 : now.findIndex((x) => !p.clusters.has(x.id)));
+      w = { ...base, slot, alpha: watchAlpha(policy, slot, alarms), alarms, skip: at + 1, carried: false };
+    }
+    watches.set(k, w);
+    return w;
+  };
+  const triage: Triage = (c, attempts) => {
     const p = profiles.get(opts.key(c));
     if (!p) return undefined;
     const since = `quarantined since #${p.since}`;
@@ -475,16 +557,37 @@ export function triageOf(
     const novelNow = now.filter((x) => !p.clusters.has(x.id));
     if (!newCode && !novelNow.length) return { exonerate: since };
     // the failed attempts on this code, earlier runs' first, and the chance the flake fails each way
-    const ids = [...(src !== undefined ? (p.failedOn.get(src) ?? []) : []), ...now.map((x) => x.id)];
+    const before = src !== undefined ? (p.failedOn.get(src) ?? []) : [];
+    const ids = [...before, ...now.map((x) => x.id)];
     const n = ids.length;
     const novel = ids.filter((id) => !p.clusters.has(id)).length;
     const pn = Math.min(p.pNovel, p.pFlake);
-    const pf = p.pFlake ** (n - novel) * pn ** novel;
     const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
     const why = `${newCode ? ' on code it has not passed on' : ''}${novel ? `, ${novel} with a reason it has not failed with${novelNow.length ? ` (${novelNow[novelNow.length - 1].pattern.slice(0, 60)})` : ''}` : ''}`;
     const rate = `at most ${pct(p.pFlake)} per attempt, from ${p.failed}/${p.attempts}${novel ? `; with a new reason at most ${pct(pn)}, from ${p.clusters.size} reason${p.clusters.size === 1 ? '' : 's'}` : ''}`;
-    if (pf < alpha) return { fail: `${since}, but ${n} attempts failed in a row${why}: the flake (${rate}) would do that with p = ${pf.toExponential(1)}, ${under}` };
+    let pf: number;
+    let level: number;
+    let lvl: string;
+    let counted = '';
+    if (online(policy.correction)) {
+      // over all runs: the attempts after the one that opened the watch, against its slot's level
+      const k = opts.key(c);
+      const w = watchOf(k, p, src, newCode, before.length, now);
+      const rest = ids.slice(w.skip);
+      const nov = rest.filter((id) => !p.clusters.has(id)).length;
+      pf = p.pFlake ** (rest.length - nov) * pn ** nov;
+      level = w.alpha;
+      lvl = `under ${level.toExponential(1)} (watch #${w.slot}, ${policy.correction === 'lond' ? `LOND: ${policy.alpha} × γ(${w.slot}) × ${w.alarms + 1}, ${w.alarms} alarm${w.alarms === 1 ? '' : 's'} before it` : `α-spending: ${policy.alpha} × γ(${w.slot})`})`;
+      counted = ` the ${rest.length} after the one that opened the watch`;
+      if (pf < level) alarmed.add(k);
+    } else {
+      pf = p.pFlake ** (n - novel) * pn ** novel;
+      level = alpha;
+      lvl = under;
+    }
+    if (pf < level) return { fail: `${since}, but ${n} attempts failed in a row${why}: the flake (${rate}) would fail${counted || ' them'} with p = ${pf.toExponential(1)}, ${lvl}` };
     if (attempts.length < policy.maxAttempts) return 'retry';
-    return { exonerate: `${since}; watched: ${n} attempts failed${why}, p = ${pf.toExponential(1)} for the flake (${rate}), not ${under}: not enough to tell` };
+    return { exonerate: `${since}; watched: ${n} attempts failed${why}, p = ${pf.toExponential(1)} for the flake (${rate}) to fail${counted || ' them'}, not ${lvl}: not enough to tell` };
   };
+  return Object.assign(triage, { watches: () => [...watches.values()] });
 }

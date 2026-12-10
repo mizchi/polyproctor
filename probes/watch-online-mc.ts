@@ -1,0 +1,259 @@
+// The watch over many runs (src/flaky.ts): with alpha per run (none, bonferroni) false alarms add up
+// run after run; with alpha over the stream of watches (spend, lond) they do not. What that costs: how
+// long a real break of a quarantined test takes to fail a run.
+//
+// m quarantined flakes (rates 0.1 to 0.5, 30 verdicts of history each, drawn in each replicate), N
+// runs in a row. In each run, each test's code changes with probability c (new code for it until it
+// passes once on it); with probability b one test breaks, with a change: every attempt fails, with the
+// flake's reason or, half the time, a new one, until the watch fails it (then it is fixed, a change)
+// or for 20 runs. Every correction sees the same changes, breaks and attempts (common random
+// numbers). The triage is the real one (triageOf), with the stream carried from run to run as the
+// results database carries it.
+//
+//   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 6] [--seed 1]
+//     [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
+
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import type { Correction, WatchPolicy, WatchProfile, WatchStream } from '../src/flaky.ts';
+import { DEFAULT_WATCH, triageOf, wilsonUpper } from '../src/flaky.ts';
+import { failureCluster } from '../src/resultdb.ts';
+import type { TestCase } from '../src/results.ts';
+
+const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { values: a } = parseArgs({
+  options: {
+    m: { type: 'string', default: '10' },
+    runs: { type: 'string', default: '1000' },
+    reps: { type: 'string', default: '200' },
+    change: { type: 'string', default: '0.1' },
+    breaks: { type: 'string', default: '0,0.02' },
+    seed: { type: 'string', default: '1' },
+    'max-attempts': { type: 'string', default: String(DEFAULT_WATCH.maxAttempts) },
+    // results/watch-online-mc-<date>[-<tag>].{json,md}
+    tag: { type: 'string', default: '' },
+  },
+});
+const M = Number(a.m);
+const N = Number(a.runs);
+const REPS = Number(a.reps);
+const CHANGE = Number(a.change);
+const BREAKS = a.breaks!.split(',').map(Number);
+const MAX = Number(a['max-attempts']);
+const date = new Date().toISOString().slice(0, 10);
+const CORRECTIONS: Correction[] = ['none', 'bonferroni', 'spend', 'lond'];
+const RATES = [0.1, 0.15, 0.25, 0.3, 0.5];
+const REASON = 'Error: the flake';
+const NEW_REASON = 'Error: a reason it has not failed with';
+const CLUSTER = failureCluster(REASON).id;
+const NEW_CLUSTER = failureCluster(NEW_REASON).id;
+const CHECKS = [100, 300, N].filter((x, i, xs) => x <= N && xs.indexOf(x) === i);
+
+// mulberry32
+const rng = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) >>> 0;
+  let t = seed;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/** one replicate's world: the histories, and per run the changes, the break and the attempts' draws */
+interface World {
+  profiles: WatchProfile[];
+  rates: number[];
+  change: Uint8Array;
+  u: Float64Array;
+  brk: Int32Array;
+  brkNew: Uint8Array;
+}
+function world(seed: number, b: number): World {
+  const random = rng(seed);
+  const rates = Array.from({ length: M }, (_, i) => RATES[i % RATES.length]);
+  const profiles = rates.map((p, i) => {
+    let failed = 0;
+    for (let k = 0; k < DEFAULT_WATCH.window; k++) if (random() < p) failed++;
+    const n = DEFAULT_WATCH.window;
+    return { testId: `t${i}`, variantHash: 'v', since: 0, attempts: n, failed, pFlake: wilsonUpper(failed, n, DEFAULT_WATCH.z), clusters: new Set([CLUSTER]), pNovel: wilsonUpper(1, n, DEFAULT_WATCH.z), passedOn: new Set<string>(), failedOn: new Map() };
+  });
+  const change = new Uint8Array(N * M);
+  const u = new Float64Array(N * M * MAX);
+  const brk = new Int32Array(N).fill(-1);
+  const brkNew = new Uint8Array(N);
+  for (let r = 0; r < N; r++) {
+    for (let i = 0; i < M; i++) change[r * M + i] = random() < CHANGE ? 1 : 0;
+    for (let k = 0; k < M * MAX; k++) u[r * M * MAX + k] = random();
+    if (random() < b) {
+      brk[r] = Math.floor(random() * M);
+      brkNew[r] = random() < 0.5 ? 1 : 0;
+    }
+  }
+  return { profiles, rates, change, u, brk, brkNew };
+}
+
+interface Outcome {
+  falseAlarms: number;
+  /** false alarms by each of CHECKS runs */
+  falseBy: number[];
+  trueAlarms: number;
+  breaks: number;
+  /** per break: runs until the watch failed it (1: its first run), or null (fixed after 20 runs without); and whether it came with a new reason */
+  delays: { runs: number | null; novel: boolean }[];
+  /** attempts past the first of watched tests (on new code or broken) */
+  extraAttempts: number;
+  /** slots the stream took */
+  slots: number;
+  /** the level of the last watch */
+  lastLevel: number | null;
+}
+function simulate(w: World, correction: Correction): Outcome {
+  const policy: WatchPolicy = { ...DEFAULT_WATCH, correction, maxAttempts: MAX };
+  const version = Array.from({ length: M }, () => 0);
+  const onNew = Array.from({ length: M }, () => false);
+  const before: string[][] = Array.from({ length: M }, () => []);
+  const broken = Array.from({ length: M }, (): number | null => null);
+  const brokenNew = Array.from({ length: M }, () => false);
+  const fixNext = Array.from({ length: M }, () => false);
+  const stream: WatchStream = { last: 0, alarms: 0, open: new Map() };
+  const o: Outcome = { falseAlarms: 0, falseBy: [], trueAlarms: 0, breaks: 0, delays: [], extraAttempts: 0, slots: 0, lastLevel: null };
+  const newCode = (i: number) => {
+    version[i]++;
+    onNew[i] = true;
+    before[i] = [];
+  };
+  for (let r = 0; r < N; r++) {
+    for (let i = 0; i < M; i++) {
+      if (fixNext[i]) {
+        fixNext[i] = false;
+        broken[i] = null;
+        newCode(i);
+      }
+      if (w.change[r * M + i]) newCode(i);
+    }
+    const j = w.brk[r];
+    if (j >= 0 && broken[j] === null) {
+      broken[j] = r;
+      brokenNew[j] = !!w.brkNew[r];
+      o.breaks++;
+      newCode(j);
+    }
+    const src = (i: number) => `v${version[i]}`;
+    const profiles = new Map(
+      w.profiles.map((p, i) => [p.testId, { ...p, passedOn: new Set(onNew[i] ? [] : [src(i)]), failedOn: new Map(onNew[i] ? [[src(i), before[i]]] : []) }]),
+    );
+    const t = triageOf(profiles, { key: (c) => c.name[0], sources: (c) => src(Number(c.name[0].slice(1))), policy, family: M, stream });
+    const ended = new Map<string, 'alarm' | 'passed' | 'undecided'>();
+    for (let i = 0; i < M; i++) {
+      const isBroken = broken[i] !== null;
+      // on code it passed on, the flake fails with its known reason: excused, nothing to watch
+      if (!onNew[i] && !isBroken) continue;
+      const reason = isBroken && brokenNew[i] ? NEW_REASON : REASON;
+      const now: TestCase[] = [];
+      let end: 'alarm' | 'passed' | 'undecided' = 'undecided';
+      for (let k = 0; k < MAX; k++) {
+        const fails = isBroken || w.u[(r * M + i) * MAX + k] < w.rates[i];
+        if (!fails) {
+          end = 'passed';
+          if (k) o.extraAttempts += k;
+          break;
+        }
+        now.push({ suite: 's', name: [`t${i}`], status: 'failed', message: reason, attempt: k });
+        const d = t(now.at(-1)!, now);
+        if (d === 'retry') continue;
+        o.extraAttempts += k;
+        if (d && 'fail' in d) {
+          end = 'alarm';
+          if (isBroken) {
+            o.trueAlarms++;
+            o.delays.push({ runs: r - broken[i]! + 1, novel: brokenNew[i] });
+            fixNext[i] = true;
+          } else o.falseAlarms++;
+        }
+        break;
+      }
+      if (end === 'passed' && !isBroken) {
+        onNew[i] = false;
+        before[i] = [];
+      } else before[i].push(...now.map(() => (reason === REASON ? CLUSTER : NEW_CLUSTER)));
+      ended.set(`t${i}`, end);
+      // a break nobody caught in 20 runs is fixed anyway
+      if (isBroken && end !== 'alarm' && r - broken[i]! + 1 >= 20) {
+        o.delays.push({ runs: null, novel: brokenNew[i] });
+        fixNext[i] = true;
+      }
+    }
+    // the stream, as the results database keeps it
+    for (const x of t.watches()) {
+      const e = ended.get(x.testId) ?? 'undecided';
+      const key = `${x.testId}\u0000${x.sources}`;
+      if (e === 'alarm') stream.alarms++;
+      if (e === 'undecided' && x.kind === 'code') stream.open.set(key, { slot: x.slot, alpha: x.alpha, skip: x.skip });
+      else stream.open.delete(key);
+      stream.last = Math.max(stream.last, x.slot);
+      o.lastLevel = x.alpha;
+    }
+    if (CHECKS.includes(r + 1)) o.falseBy.push(o.falseAlarms);
+  }
+  o.slots = stream.last;
+  return o;
+}
+
+const quantile = (xs: number[], q: number) => (xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * q))] : NaN);
+const rows = BREAKS.flatMap((b) => {
+  const outs = new Map<Correction, Outcome[]>(CORRECTIONS.map((c) => [c, []]));
+  for (let rep = 0; rep < REPS; rep++) {
+    const w = world((Number(a.seed) * 1_000_003 + rep * 7919 + Math.round(b * 1e6)) >>> 0, b);
+    for (const c of CORRECTIONS) outs.get(c)!.push(simulate(w, c));
+  }
+  return CORRECTIONS.map((c) => {
+    const os = outs.get(c)!;
+    const delaysOf = (f: (d: { novel: boolean }) => boolean) =>
+      os
+        .flatMap((o) => o.delays.filter(f).map((d) => d.runs ?? Infinity))
+        .sort((x, y) => x - y);
+    const delays = delaysOf(() => true);
+    const same = delaysOf((d) => !d.novel);
+    const novel = delaysOf((d) => d.novel);
+    const mean = (f: (o: Outcome) => number) => os.reduce((s, o) => s + f(o), 0) / os.length;
+    return {
+      breakRate: b,
+      correction: c,
+      falseAlarmsBy: Object.fromEntries(CHECKS.map((n, k) => [n, +mean((o) => o.falseBy[k]).toFixed(3)])),
+      anyFalseAlarm: +mean((o) => (o.falseAlarms ? 1 : 0)).toFixed(3),
+      fdr: +mean((o) => o.falseAlarms / Math.max(1, o.falseAlarms + o.trueAlarms)).toFixed(4),
+      breaks: +mean((o) => o.breaks).toFixed(1),
+      caught: delays.length ? +(delays.filter((d) => d !== Infinity).length / delays.length).toFixed(3) : null,
+      delayMedian: delays.length ? quantile(delays, 0.5) : null,
+      delayP90: delays.length ? quantile(delays, 0.9) : null,
+      // a break with the flake's reason, and with a new one
+      sameReason: same.length ? { median: quantile(same, 0.5), p90: quantile(same, 0.9), inFirstRun: +(same.filter((d) => d === 1).length / same.length).toFixed(3) } : null,
+      newReason: novel.length ? { median: quantile(novel, 0.5), p90: quantile(novel, 0.9), inFirstRun: +(novel.filter((d) => d === 1).length / novel.length).toFixed(3) } : null,
+      extraAttemptsPerRun: +(mean((o) => o.extraAttempts) / N).toFixed(3),
+      slots: +mean((o) => o.slots).toFixed(1),
+      lastLevel: online(c) ? mean((o) => o.lastLevel ?? 0) : null,
+    };
+  });
+});
+function online(c: Correction) {
+  return c === 'spend' || c === 'lond';
+}
+
+const out = join(root, `results/watch-online-mc-${date}${a.tag ? `-${a.tag}` : ''}`);
+writeFileSync(`${out}.json`, JSON.stringify({ date, m: M, runs: N, reps: REPS, change: CHANGE, alpha: DEFAULT_WATCH.alpha, maxAttempts: MAX, rows }, null, 2) + '\n');
+const fmt = (x: number | null) => (x === null ? '-' : x === Infinity ? 'not in 20' : String(x));
+const br = (x: { median: number; p90: number; inFirstRun: number } | null) => (x ? `${fmt(x.median)}, ${fmt(x.p90)}, ${(x.inFirstRun * 100).toFixed(0)}%` : '-');
+const md = [
+  `# watch-online-mc ${date}`,
+  '',
+  `${M} quarantined flakes (rates ${RATES.join(', ')}), ${N} runs in a row, ${REPS} replicates. Each run, each test's code changes with probability ${CHANGE}; with the break rate, one test breaks (half with its flake's reason, half with a new one) until the watch fails it or for 20 runs. alpha ${DEFAULT_WATCH.alpha}, up to ${MAX} attempts a run. Delay: runs from the break to the run the watch fails (1 = its first run).`,
+  '',
+  `| breaks per run | correction | ${CHECKS.map((n) => `false alarms by run ${n}`).join(' | ')} | any false alarm in ${N} runs | FDR | breaks | caught | delay median | delay p90 | same reason: median, p90, in its first run | new reason: median, p90, in its first run | extra attempts per run | slots | last level |`,
+  `|---:|---|${CHECKS.map(() => '---:').join('|')}|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---:|`,
+  ...rows.map(
+    (r) =>
+      `| ${r.breakRate} | ${r.correction} | ${CHECKS.map((n) => r.falseAlarmsBy[n]).join(' | ')} | ${r.anyFalseAlarm} | ${r.fdr} | ${r.breaks} | ${fmt(r.caught)} | ${fmt(r.delayMedian)} | ${fmt(r.delayP90)} | ${br(r.sameReason)} | ${br(r.newReason)} | ${r.extraAttemptsPerRun} | ${r.slots || '-'} | ${r.lastLevel === null ? '-' : r.lastLevel.toExponential(1)} |`,
+  ),
+];
+writeFileSync(`${out}.md`, md.join('\n') + '\n');
+console.log(md.join('\n'));

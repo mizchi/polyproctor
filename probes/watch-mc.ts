@@ -50,7 +50,9 @@ const random = () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-const POLICIES: Record<string, WatchPolicy> = { bonferroni: DEFAULT_WATCH, none: { ...DEFAULT_WATCH, correction: 'none' } };
+// the watch per run (19, 20): up to 6 attempts a run (the default is now over all runs: probes/watch-online-mc.ts)
+const RUN: WatchPolicy = { ...DEFAULT_WATCH, correction: 'bonferroni', maxAttempts: 6 };
+const POLICIES: Record<string, WatchPolicy> = { bonferroni: RUN, none: { ...RUN, correction: 'none' } };
 const NEW = 'new-sources';
 const KEY = 'k';
 /** the triage of one run on the new code, with the failures earlier runs on it left; family: the quarantined tests alpha is split over */
@@ -192,7 +194,7 @@ const family = [1, 10, 50, 200].flatMap((m) =>
 // ---- output
 
 const out = join(root, `results/watch-mc-${date}`);
-writeFileSync(`${out}.json`, JSON.stringify({ date, db: a.db, episodes: EPISODES, familyEpisodes: FAMILY_EPISODES, policy: DEFAULT_WATCH, rows, familyWise, family }, null, 2) + '\n');
+writeFileSync(`${out}.json`, JSON.stringify({ date, db: a.db, episodes: EPISODES, familyEpisodes: FAMILY_EPISODES, policy: RUN, rows, familyWise, family }, null, 2) + '\n');
 const short = (id: string) => id.replace(/^flaky-/, '').replace(/:\/\/.*#/, ': ');
 const brk = (b: { attempts: number; runs: number } | null) => (b ? `${b.attempts} (run ${b.runs})` : 'not in 20 runs');
 const md = [
@@ -200,7 +202,7 @@ const md = [
   '',
   `## 1. The flaky tests of fixtures/flaky`,
   '',
-  `${EPISODES} episodes per test and correction: a change that does not touch the test lands while it is quarantined. Histories from ${a.db.replace(root + '/', '')}. The run's alpha ${DEFAULT_WATCH.alpha}, split over the ${M} tests (bonferroni: ${alphaOf(DEFAULT_WATCH, M).toExponential(1)} each) or for each (none); up to ${DEFAULT_WATCH.maxAttempts} attempts a run.`,
+  `${EPISODES} episodes per test and correction: a change that does not touch the test lands while it is quarantined. Histories from ${a.db.replace(root + '/', '')}. The run's alpha ${DEFAULT_WATCH.alpha}, split over the ${M} tests (bonferroni: ${alphaOf(RUN, M).toExponential(1)} each) or for each (none); up to ${RUN.maxAttempts} attempts a run.`,
   '',
   '| test | true p | failed / attempts on known code | flake bound | new-reason bound | correction | false alarms per change | extra attempts per change | when its first attempt failed | inconclusive runs per change | a break, same reason: attempts | a break, new reason |',
   '|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|---|',
