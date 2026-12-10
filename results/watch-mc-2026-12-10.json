@@ -12,15 +12,15 @@
     {
       "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
       "p": 0.15,
-      "history": "3/31",
-      "pFlake": 0.219,
+      "history": "7/30",
+      "pFlake": 0.379,
       "pNovel": 0.08,
-      "falseAlarm": 0.00048,
+      "falseAlarm": 0.00009,
       "extraAttempts": 0.177,
       "extraAttemptsWhenFailing": 1.18,
       "inconclusiveRuns": 0,
       "breakSameReason": {
-        "attempts": 4,
+        "attempts": 5,
         "runs": 1
       },
       "breakNewReason": {
@@ -31,11 +31,11 @@
     {
       "test": "flaky-py://tests/test_net.py#test_fetches_the_catalog",
       "p": 0.1,
-      "history": "5/31",
-      "pFlake": 0.296,
-      "pNovel": 0.075,
+      "history": "4/32",
+      "pFlake": 0.251,
+      "pNovel": 0.071,
       "falseAlarm": 0.00008,
-      "extraAttempts": 0.11,
+      "extraAttempts": 0.111,
       "extraAttemptsWhenFailing": 1.11,
       "inconclusiveRuns": 0,
       "breakSameReason": {
@@ -50,15 +50,15 @@
     {
       "test": "flaky-py://tests/test_shop.py#test_looks_up_a_price",
       "p": 0.3,
-      "history": "10/32",
-      "pFlake": 0.457,
+      "history": "6/32",
+      "pFlake": 0.324,
       "pNovel": 0.072,
-      "falseAlarm": 0.00073,
-      "extraAttempts": 0.428,
-      "extraAttemptsWhenFailing": 1.42,
+      "falseAlarm": 0.00236,
+      "extraAttempts": 0.425,
+      "extraAttemptsWhenFailing": 1.41,
       "inconclusiveRuns": 0,
       "breakSameReason": {
-        "attempts": 6,
+        "attempts": 5,
         "runs": 1
       },
       "breakNewReason": {
@@ -69,16 +69,16 @@
     {
       "test": "flaky-py://tests/test_shop.py#test_totals_items",
       "p": 0.51,
-      "history": "12/30",
-      "pFlake": 0.549,
-      "pNovel": 0.074,
-      "falseAlarm": 0.00442,
-      "extraAttempts": 1.015,
-      "extraAttemptsWhenFailing": 1.98,
-      "inconclusiveRuns": 0.0169,
+      "history": "20/30",
+      "pFlake": 0.789,
+      "pNovel": 0.075,
+      "falseAlarm": 0,
+      "extraAttempts": 1.023,
+      "extraAttemptsWhenFailing": 2,
+      "inconclusiveRuns": 0.0172,
       "breakSameReason": {
-        "attempts": 8,
-        "runs": 2
+        "attempts": 20,
+        "runs": 4
       },
       "breakNewReason": {
         "attempts": 2,
@@ -88,15 +88,15 @@
     {
       "test": "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates",
       "p": 0.15,
-      "history": "5/35",
-      "pFlake": 0.266,
-      "pNovel": 0.068,
-      "falseAlarm": 0.00049,
-      "extraAttempts": 0.176,
-      "extraAttemptsWhenFailing": 1.17,
+      "history": "3/33",
+      "pFlake": 0.207,
+      "pNovel": 0.07,
+      "falseAlarm": 0.00332,
+      "extraAttempts": 0.172,
+      "extraAttemptsWhenFailing": 1.15,
       "inconclusiveRuns": 0,
       "breakSameReason": {
-        "attempts": 4,
+        "attempts": 3,
         "runs": 1
       },
       "breakNewReason": {
@@ -107,15 +107,15 @@
     {
       "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
       "p": 0.25,
-      "history": "10/30",
-      "pFlake": 0.483,
+      "history": "12/30",
+      "pFlake": 0.549,
       "pNovel": 0.082,
-      "falseAlarm": 0.00009,
+      "falseAlarm": 0.00001,
       "extraAttempts": 0.337,
       "extraAttemptsWhenFailing": 1.34,
       "inconclusiveRuns": 0.0003,
       "breakSameReason": {
-        "attempts": 7,
+        "attempts": 8,
         "runs": 2
       },
       "breakNewReason": {
