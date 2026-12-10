@@ -1,7 +1,7 @@
 # polyglot-test-scheduler
 
 言語に依存しないテストオーケストレーターの試作。
-既存のテストランナー（vitest / Playwright Test / npm `e2e` / pytest / go test）をアダプタで束ねて、次の2つを試した。
+既存のテストランナー（vitest / Playwright Test / npm `e2e` / pytest / go test / cargo test）をアダプタで束ねて、次の2つを試した。
 
 1. 全体の実行時間をスケジューリング問題（OR）として定式化し、ボトルネックを見つけて最適化する
 2. 起動の重いドライバ（ブラウザなど）をオーケストレーターが持ち、複数のランナーで共有する
@@ -14,6 +14,8 @@ Playwright 1.6x と npm `e2e` について確かめた機能は [notes/playwrigh
 そのカバレッジをプランナーに入れ、前回から変わった行に触れるテストだけを流せるようにした（結果の 14）。
 さらに、変わった行がこれまでにどのテストを壊したかを覚え、落ちそうなテストを先に流せるようにした（結果の 15）。
 node:test と vitest をそのまま走らせたときと比べ、pts の上乗せを 1〜7% まで縮めた。型チェック、lint、JS への変換は oxc 系の道具（tsrs、oxlint、oxc-transform）にした（結果の 16）。
+リトライとシャードを Playwright から pts に移し、どのランナーでも同じ規則で流し直し、学習した時間で機械に配るようにした。cargo test と pytest も、テスト 1 件ごとに読み、選んで流せるようにした（結果の 17）。
+Google と Chromium の LUCI にならって、試行ごとの結果を DB に溜め、同じコードで通ったか落ちたかで flaky なテストを見つけて隔離する。変化点で、壊した変更も探す（結果の 18）。
 
 ## 構成
 
@@ -35,25 +37,31 @@ src/
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
   playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）
   history.ts    実行時間の履歴（EWMA）と、オーバーヘッドの最小二乗フィット
-  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）
+  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）。`cargo` は cargo test（17）
   services.ts   ドライバ管理: browser（Playwright ws + CDP）, static, command
   executor.ts   計画をオンラインで実行する（コア予算、資源、サービスの寿命）。実行後に履歴と CPU 重みを学習する
   cpu.ts        /proc から CPU を測る: batch のプロセスツリーの CPU 時間、実行待ち（schedstat）、I/O の詰まり（PSI）
   report.ts     ASCII ガントチャート, Chrome trace（Perfetto で開ける）
   cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage
   profile.ts    PTS_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
+  verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）
+  shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
+  pytest_pts.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）
+  resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）
+  flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）
 bin/pts.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
 scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）
-fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）
+fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 4 つのランナーの 27 件で、7 件が既知の率で落ちる（正解は truth.json、18）
 probes/         ブラウザ共有や CPU の測り方などを確かめた使い捨てのスクリプト、ベンチの集計、混雑の補正の比較
 examples/       実践例のシミュレーション（1 台、複数台、makespan 以外の目的）。ランナーは動かさない
-notes/          Playwright / e2e の機能メモと、パターン集
+notes/          Playwright / e2e の機能メモ、パターン集、Google と LUCI の flaky テストへの取り組み（flaky-tests.md、18）
 reports/        汎用の依存グラフ solver に向けた先行実装・研究の調査報告
 research_notes/ その調査の観点ごとのメモ（出典つき）
-test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ
+test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ
 pts.config.json サンプルの構成（4コア、5 suite、2 service）
 pts.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .pts/pts.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
 pts.bench.json  fixtures/bench を pts から走らせる構成（16）
+pts.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright で流す構成。全 suite でリトライ 2 回（18）
 ```
 
 ## モデル
@@ -168,7 +176,7 @@ PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
 ```
 
 Chromium は `$PTS_CHROMIUM`、なければ `/opt/pw-browsers/chromium-*/chrome-linux64/chrome` を使う。
-pytest、Go、Python 3 が必要。
+pytest、Go、Python 3、cargo（Rust）が必要。
 
 ```bash
 node src/cli.ts discover                        # unit を列挙して .pts/units.json に保存
@@ -212,6 +220,16 @@ node fixtures/bench/gen.mjs                     # node:test と vitest のベン
 node probes/bench-native.ts --reps 10           # pts と、node --test・vitest run を直接走らせたときを比べる（16。--only node-tiny で選ぶ）
 PTS_PROFILE=1 node bin/pts.mjs run --config pts.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
 node bin/pts.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
+node bin/pts.mjs run --config pts.generic.json --retries 2  # 落ちたテストだけを、2 回まで新しいプロセスで流し直す（17）
+node bin/pts.mjs shards 3 --config pts.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
+node bin/pts.mjs run --config pts.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
+node bin/pts.mjs merge .pts/pts.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
+node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17）
+probes/pw-retry/run.sh                                   # Playwright の自前のリトライと、別のプロセスでの流し直しの時間（17）
+node bin/pts.mjs run --config pts.flaky.json             # 結果を .pts/pts.flaky/results.db に記録し、隔離中のテストは免除する（18。--no-quarantine、--db FILE、--no-record）
+node bin/pts.mjs flaky --config pts.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ（--json）
+node bin/pts.mjs db merge <シャードの results.db> ... --config pts.flaky.json  # シャードの DB をまとめる
+node probes/flaky-sim.ts                                 # fixtures/flaky を変えながら 50 回流し、検知と隔離を正解と比べる（18）
 npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
 npm run lint                                    # oxlint
 npm test                                        # 単体テスト
@@ -1339,11 +1357,247 @@ pts はランナーを外から起動するので、ランナーを直接走ら�
 - `bin/pts.mjs` は、ソースの更新時刻で古さを判断する。時計が戻ったり、ファイルの時刻を変えずにソースを書き換えたりすると、古い `dist/` を使う
 - 学習する実行（既定）では、CPU の測定のぶんの約 20ms が今も残る
 
+### 17. リトライとシャードを pts が持つ: Playwright、cargo test、pytest（2026-12-10）
+
+Playwright Test は、リトライ（`retries`）とシャード（`--shard i/n`）を自分で持っている。どちらもランナーの中で閉じている。ほかのランナーと一緒に流すと、どのテストが flaky だったかを pts は知らず、どの機械に何を配るかも決められない。そこで、両方を pts に移した。Playwright は `--retries=0` で起動し、シャードも pts が配る。同じ仕組みは node:test、vitest、pytest、cargo test でも使える。
+
+**リトライ**（`src/executor.ts`、`src/verdict.ts`）
+
+- 落ちたテストだけを、新しいプロセスで流し直す。回数は suite の `retries` か `--retries N` で決める（既定は 0）。
+- どのテストを流すかの指定は、アダプターが受け持つ。
+  - 名前の正規表現（`{grep}`）: node:test の `--test-name-pattern`、Playwright の `--grep`
+  - テスト ID の引数（`select`）: pytest の `file::Class::name`
+  - cargo の `--exact`
+- 落ちたテストがないのに終了コードが 0 でないとき（クラッシュ）は、その batch を丸ごと流し直す。
+- 流し直しは、元の batch の枠（コア予算とサービス）の中で走る。学習には使わない。サービスは流し直しが終わってから止める。
+- 判定は ResultDB v2 の規則に従う。
+  - passed
+  - failed: 全部の試行が落ちた
+  - flaky: 落ちてから通った
+  - skipped
+  - exonerated: 隔離中で免除された（18）
+
+  実行が落ちるのは、failed があるときだけ。
+- reporter は試行を全部書く。
+  - JUnit: `<flakyFailure>` と `<rerunFailure>`（Maven Surefire の形）
+  - TAP: YAML に `flaky: true` と `retries`
+  - CTRF: `flaky` と `retries`
+  - list と dot: `[retry n]`
+
+  ガントチャートと trace にも、流し直しの行が出る。
+
+流し直しの代わりに、起動の固定費がかかる。fixtures/flaky の実行（18）での中央値は次のとおり。
+
+| suite | 1 回目（全件） | 流し直し（落ちた 1〜2 件） |
+|---|---:|---:|
+| node:test（12 件、2 ワーカー） | 251ms | 100ms |
+| pytest（6 件、1 ワーカー） | 277ms | 258ms |
+| cargo test（5 件、2 スレッド） | 253ms | 174ms |
+| Playwright（4 件、2 ワーカー） | 1543ms | 1226ms |
+
+batch は 100 回ずつ、流し直しは 15〜42 回ある。Playwright を流し直すと、1 件だけでも全件の 8 割の時間がかかる。ランナーの起動が大半だからだ。
+
+Playwright の自前のリトライとも比べた（`probes/pw-retry/run.sh`）。4 件のうち 1 件が 1 回だけ落ちる。5 回の中央値は次のとおり。
+
+- 全部通る: 1.26s
+- Playwright の `--retries=1`: 1.73s（+0.46s）
+- 落ちた 1 件を別のプロセスで流し直す（pts のやり方）: 2.82s（+1.55s）。うち流し直しのプロセスが 1.04s
+
+生データは `results/pw-retry-2026-12-10.txt`。Playwright の中で流し直すほうが 1 回あたり 1s 安い。それでも pts が持つのは、ランナーをまたいで同じ規則で判定し、記録し、隔離する（18）ためだ。pts から流すときは、ブラウザをサービスとして持つ（`PW_TEST_CONNECT_WS_ENDPOINT`）。そのため、流し直しはブラウザを起動し直さない。
+
+**シャード**（`src/shard.ts`）
+
+- `pts shards N` が分け方を表にする。
+- `pts run --shard i/n` は i 番目だけを流す。
+  - どの機械も、同じ履歴から同じ分け方を計算し、その digest を出す。
+  - `pts shards N --out FILE` で書いた分け方を、`--shard-plan FILE` で読むこともできる。
+- `pts merge RUN_DIR...` は、シャードの実行を 1 つにまとめて、判定、reporter、終了コードを出す。結果の DB は `pts db merge` でまとめる（18）。
+- 分け方は `--shard-by` で選ぶ。
+  - count: suite ごとに件数で等分する（Playwright の `--shard`）。
+  - work: 学習した時間で LPT。unit を長い順に、足したときに最も軽くなるシャードへ置く。suite の固定費（ランナーの起動とサービス）は、そのシャードにまだその suite がないときだけ足す。起動の重い suite は少ないシャードにまとまり、unit の長い suite は広がる。`"splittable": false` の suite は丸ごと 1 つのシャードへ置く。
+  - bound（既定）: work から始める。下界（プランナーの下界: 面積、サービスを含む最長の suite、資源）が最大のシャードから unit を 1 つ動かし、最大の下界が下がるかぎり繰り返す。仕事の合計は機械の上の時間とは違う。ブラウザを待つ suite があれば、そのシャードは中身が少なくても起動がクリティカルパスに乗る。suite の unit はワーカーに広がる。
+
+`probes/shard-compare.ts` で、pts.generic.json（6 suite、74 unit）を 3 通りに分け、実際に流した。シャードは 1 つずつこの機械（4 コア）で単独に流し、別々の機械に見立てた。シャードに分けた実行の時間は、いちばん遅いシャードの時間。学習も記録もしないので、どの回も同じ分け方になる。3 回の中央値を取った。
+
+先に学習する実行を 3 回流した（1 台で 9.5〜10.5s）。
+
+| n | count（Playwright の `--shard`） | work（LPT） | bound（既定） |
+|---:|---:|---:|---:|
+| 2 | 6.39s | 5.55s（−13%） | 5.44s（−15%） |
+| 3 | 5.42s | 4.49s（−17%） | 4.58s（−15%） |
+| 4 | 4.83s | 3.76s（−22%） | 3.86s（−20%） |
+
+生データは `results/shard-compare-2026-12-10.{json,md}` にある。
+
+- **学習した時間で分けると、件数で分けるより 13〜22% 速い**。
+  - 件数で分けると、1 台目がいつも遅い。n = 4 のシャードごとの時間は 4.83、2.96、2.56、1.45s だった。
+    - どの suite でも、割り切れない余りが 1 台目に行く。
+    - 中身がファイルの順に並ぶので、遅い unit の偏りもそのまま残る。
+  - ランナーごとに自分の `--shard` で分けても、同じことが起きる。
+  - 機械の時間の合計は、どちらもほぼ同じ（n = 4 で 11.8s と 12.0s）。差は配り方だけから来ている。
+- **下界での局所探索は、学習した時間では 1 回も動かさなかった**。
+  - work と bound は同じ分け方（digest が同じ）で、表の差は回ごとのぶれ。
+  - 学習の前、事前分布だけで分けたときは効いた。suite の unit がどれも同じ時間に見えるので、LPT は suite の起動のぶんで偏る。そこを、局所探索が n = 3 と 4 で 5% と 4% 縮めた。
+  - 学習の前の結果は `results/shard-compare-2026-12-10-priors.{json,md}` にある。事前分布だけでも、件数より 6〜14% 速かった。
+- **シャードの計画は、学習した分け方では 10〜18% 楽観的だった**（計画 4.8s に対して実際 5.55s など）。件数の分け方では 0〜5% だった。理由はまだ調べていない。
+
+**アダプター**
+
+- **cargo test**（`cargoAdapter`）
+  - `cargo metadata` で target を見つけ、unit にする。`src/lib.rs` は `--lib`、`tests/x.rs` は `--test x`、bin も入れる。
+  - 起動は `cargo test --no-fail-fast <target> -- --test-threads=k`。
+  - libtest の出力はストリームで読む: `test x ... ok`、失敗の panic のメッセージ、target の区切りになる `Running` 行。unit の時間は "finished in" から取る。
+  - fixtures/cargo の 11 件（1 件は ignored）を読めた。`PTS_FAIL_ONCE` で 1 回だけ落ちるテストは、そのテストだけを `--exact` で流し直し、flaky と判定された。
+- **pytest**（`src/pytest_pts.py`）
+  - pytest の plugin が、テストが終わるたびに TAP 14 を書く。
+    - クラスは `# Subtest:` にする。
+    - YAML には、時間、場所、最初の `E ` の行、スタックを入れる。
+  - `-p no:terminal -p pytest_pts` で読み込む。
+  - 流し直すテストは node ID（`file::Class::name`）で選ぶ。
+- **Playwright**: 15 の TAP reporter のまま、`--retries=0 --grep={grep}` を付ける。
+
+限界:
+
+- 流し直しのたびに、ランナーを起動し直す。Playwright の自前のリトライは、ランナーのプロセスを残してワーカーだけを立て直すので、1 回あたりは安い。
+- シャードの比較は、1 台で 1 つずつ流して別の機械に見立てたもの。本物の CI では、機械ごとの段取り（checkout、install、キャッシュの復元）が足される。
+
+### 18. flaky なテスト: 結果の DB、検知、隔離（2026-12-10）
+
+Google の取り組みと Chromium の LUCI（ResultDB、LUCI Analysis）をまねた。
+
+- Google（Micco 2016）では、テストの実行の 1.5% が flaky な結果で、テストの 16% に何らかの flaky さがある。通っていたテストが落ちた変化のうち 84% に、flaky なテストが関わる。
+- LUCI は、試行ごとの結果を test × variant で溜め、同じコードで通ったか落ちたかで flaky を見分ける。flaky なテストは隔離（exoneration）し、変化点で壊れた変更を探す。
+
+調べたことは、出典つきで [notes/flaky-tests.md](notes/flaky-tests.md) にまとめた。
+
+**結果の DB**（`src/resultdb.ts`、`node:sqlite`）
+
+- テーブルは次のとおり。
+  - invocations: 実行
+  - tests: test_id（`suite://file#name`）と variant_hash
+  - results: 試行ごとの PASSED、FAILED、SKIPPED。失敗の理由とそのクラスタ、sources、batch も持つ
+  - verdicts: 実行 × テストの判定と、その順番
+  - exonerations
+  - quarantine
+- variant は ResultDB と同じく key:value の組で、ランナー、OS、CPU を入れる。variant_hash はその sha256 の先頭。
+- sources は、suite のディレクトリのファイルの digest。git の blob hash を使い、変更中のファイルと追跡していないファイルは中身の hash を使う。同じコードで通ったか落ちたかを見分けるのに使う。
+- 実行のたびに記録する。
+  - 置き場所の既定は `.pts/<config>/results.db`。`--db` で変え、`--no-record` で止める。
+  - シャードの DB は `pts db merge` でまとめる。
+- `pts flaky` が表を出す（`--json` も）。
+
+**検知と隔離**（`src/flaky.ts`）
+
+- **証拠**は 2 種類。
+  - flaky の判定: 同じ実行の中で落ちてから通った。
+  - failed か exonerated の判定のうち、同じ sources で別の実行が通っているもの: LUCI の flaky な source verdict。リトライが要らない。
+
+  通ったことのないコードでの失敗は、何回続いても証拠にしない。本当に壊れているからだ。
+- **隔離**: 直近 30 判定のうちに証拠が 2 つあれば入れる（LUCI が勧める値。Chromium は 3）。
+  - 10 回続けて通ったら出す。出たあとは、新しい証拠でだけ入り直す。
+  - 隔離中のテストも流す。落ちても免除（exonerated）にし、実行を落とさず、流し直さない（Google: クリティカルパスから外す）。
+  - 隔離の表は、判定の履歴から実行のたびに作り直す。各判定の時点で分かっていたことだけで再生するので、同じ履歴からは同じ表ができる。
+- **変化点**: 実行ごとに「期待外れの結果があったか」を並べ、その列を LUCI と同じベータ二項の二分割で見る。
+  - 事前分布は Beta(0.3, 0.5)。増分 + ln(1e-4) > 0 なら分ける。
+  - 実行が来るたびに、最後の変化点からあとだけを分ける（LUCI は見つけた変化点を残す）。履歴の全体を一度に分けると、真ん中の短い故障を見落とす。どちらの 1 回の分割も、事前のペナルティを払いきれないからだ。
+  - 区間の種類:
+    - flaky: 証拠がある
+    - broken: ほぼ全部の実行が落ちた
+    - failing: ときどき落ちるが、証拠がない
+  - 変化点には、そこで sources が変わったかを付ける。
+- **失敗の理由のクラスタ**（LUCI Analysis）: 数字、16 進、base64 らしい並びを `%` にしてから sha256 を取る。
+- **flip rate**（Apple）: 同じ sources の上で、続く 2 回の実行の結果が入れ替わった割合。
+
+**実験**（`probes/flaky-sim.ts`）
+
+fixtures/flaky に、4 つのランナーで 27 件のテストを置いた。
+
+- node:test 12 件、pytest 6 件、cargo test 5 件、Playwright 4 件。
+- うち 7 件は、既知の確率で落ちる。正解は `fixtures/flaky/truth.json` に書いた。
+  - 並行で更新が失われる: p = 0.15
+  - タイミングの競合: 0.3
+  - 外部サービスのタイムアウト: 0.1
+  - ボタンが出るのが遅いことがある Playwright: 0.25
+
+pts.flaky.json の構成（全 suite でリトライ 2 回）を 50 回流した。途中で fixture を次のように変えた。
+
+- 15 回目から: py の `lookup()` に、30% の確率で古い値を返すキャッシュを入れる。変更で入る flaky で、2 件が落ちるようになる。
+- 25 回目から: node のタイミング競合を直す（締め切りを 12ms から 30ms に）。
+- 35〜39 回目: rust の `RESTOCK` を変えて本当に壊し、元に戻す。2 件が落ちる。
+
+コードの同じ状態ごとに、2 つの腕を交互に流した。DB は腕ごとに分けた。
+
+- quarantine: pts の既定。
+- retries: `--no-quarantine`。リトライだけで、隔離しない。
+
+結果は `results/flaky-sim-2026-12-10.{json,md}` にある。壊した 5 回の外の 45 回で数えた。
+
+| 腕 | 落ちた実行 | 壊した 5 回のうち落ちた実行 | リトライなしなら落ちた実行 | 流し直しの試行 | 免除した判定 | 合計の時間 |
+|---|---:|---:|---:|---:|---:|---:|
+| quarantine | 2 | 5 | 40 | 40 | 65 | 110s |
+| retries | 4 | 5 | 32 | 97 | 0 | 125s |
+
+- **実行が落ちた回数**
+  - リトライがなければ、45 回のうち 32〜40 回が落ちる。7 件のどれかが 1 回目で落ちるからだ（試行の 1 回目から数えた）。
+  - リトライを 2 回にすると 4 回に減った。率の高い flaky（0.3〜0.51）は、3 回続けて落ちることがある。
+  - 隔離を足すと 2 回になった。残った 2 回は、そのテストを隔離する前の失敗だった。web が 2 回目に、py が古い値を入れてから 5 回目に落ちた。
+- **流し直し**: 隔離すると、流し直しは 97 回から 40 回に減り、合計の時間は 12% 減った。Playwright の流し直しが 1 回 1.2s かかる（17）のが効いた。
+- **本当の故障**
+  - 壊した 5 回は、どちらの腕でも全部落ちた。
+  - 壊れたテスト 2 件は、証拠が 0 のまま隔離されなかった。sources が変わったあとの、まだ通ったことのないコードで落ちたからだ。
+  - 15 回目の変更で落ちるようになった py の 2 件は、証拠があったので隔離した。こちらは flaky だからだ。
+
+**検知までの回数**。retries の腕の記録を使い、証拠の取り方と入るしきい値を変えて、あとから計算した。表の値は、flaky になってから最初に隔離されるまでの実行の回数（なった回を 1 と数える）。
+
+| 証拠 | 入る数 | cart 0.15 | debounce 0.3 | catalog 0.1 | lookup 0.3 | totals 0.51 | stock 0.15 | menu 0.25 | 再現率 | 適合率 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| リトライだけ | 2 | 16 | 12 | 12 | 11 | 3 | 4 | 7 | 1.00 | 1.00 |
+| 同じコードでの 1 回目どうし | 2 | 16 | 12 | 12 | 9 | 3 | 4 | 7 | 1.00 | 1.00 |
+| 両方（pts） | 2 | 16 | 12 | 12 | 9 | 3 | 4 | 7 | 1.00 | 1.00 |
+| リトライだけ | 3 | 29 | 15 | - | 17 | 4 | 9 | 16 | 0.86 | 1.00 |
+| 同じコードでの 1 回目どうし | 3 | 29 | 15 | - | 11 | 4 | 9 | 16 | 0.86 | 1.00 |
+| 両方（pts） | 3 | 29 | 15 | - | 11 | 4 | 9 | 16 | 0.86 | 1.00 |
+
+lookup と totals は、15 回目から数えた。
+
+- 7 件を全部見つけ、誤検知はなかった。壊れた rust の 2 件も、落ちない 18 件も、隔離しなかった。
+- 見つけるまでの回数は、ほぼ落ちる率で決まる。
+  - 率 0.51 のものは 3 回で見つかった。
+  - 0.1〜0.15 のものは、4〜16 回かかった。
+  - 証拠を 3 つ要るようにすると（Chromium の値）、0.1 のものは 50 回で見つからなかった。
+- 「同じコードでの 1 回目どうし」は、リトライの証拠と同じか、それより速かった。これはリトライなしでも取れる証拠だ（Meta の PFS の考え方）。
+  - 速かったのは lookup だけ（9 回と 11 回）。1 回目で落ちて流し直しでも落ちたあと、同じコードで後の実行が通ったものが、先に証拠になった。
+
+**隔離の動き**（quarantine の腕）
+
+- 直した debounce は、直した 25 回目から数えて 10 回目（34 回目）に出て、そのあと入り直さなかった。
+- 直していない catalog（0.1）も、たまたま 10 回続けて通り、34 回目に出た。44 回目に、新しい証拠で入り直した。
+- 最初の版では、出たテストが次の実行で入り直していた。出る前の証拠が窓に残っていたからだ。出たあとは新しい証拠だけを数えるように直した。直す前の結果は `results/flaky-sim-2026-12-10-v1.{json,md}` に残した。
+
+**変化点**
+
+- 壊した 35 回目を、37 回目（3 回目）に見つけた。そこで sources が変わったことも示した。
+- 元に戻した 40 回目は、残りの 11 回では見つからなかった。
+- 15 回目に py に入れた flaky さ（率 0.3 と 0.51）も、変化点にはならなかった。
+
+LUCI の事前分布は、率が 0 か 1 に近いほうに寄る。そのため、壊れた区間（率 1）の始まりはすぐ見えるが、短い故障の終わりや flaky さの増減は、数十回の実行がないと見えない。flaky さを見つけるのは、変化点ではなく、証拠と隔離の役目になる。
+
+**失敗の理由のクラスタ**は、同じ変更から来た失敗をまとめた。
+
+- py の 2 件は `AssertionError: assert % == %` の 1 つになった。
+- 壊した rust の 2 件は `` assertion `left == right` failed `` の 1 つになった。30 回 = 5 回 × 2 件 × 3 試行。
+
+限界:
+
+- fixture の flaky さは乱数で作った。落ちる確率は一定で、実行の間で独立している。本物の flaky さは、負荷や時刻、順序に偏る。
+- 隔離中のテストが本当に壊れても免除してしまう。Google も同じ問題を挙げている。隔離中の失敗を、新しいクラスタや変化点で見張るところまでは作っていない。
+- 1 台で 50 回だけ流した。率の低いテスト（p = 0.1〜0.15）を見つけるまでの回数は、乱数で大きくぶれる。
+
 ## 結論と次の一歩
 
 - **1 台の機械で CPU が律速なら、OS に任せるのが強いベースラインになる**。スケジューラの価値は、(1) 分割できないランナーを分ける、(2) クリティカルパス上の rigid なジョブを過剰投入から守る（`test/planner.test.ts` の例）、(3) 下界とのギャップで「スケジューリングの問題なのか、総作業量の問題なのか」を判定する、の 3 点だった
 - この OR の枠組みが本当に効くと考える場面は、今回測っていない次のもの:
-  - **複数台への分割（CI shard）**: 機械をまたぐと OS の共有が効かない。機械ごとの段取り（checkout、install、キャッシュの復元）が大きい `a` になる。Playwright の `--shard` は件数ベースなので、LPT と履歴で配る余地が大きい
+  - **複数台への分割（CI shard）**: 機械をまたぐと OS の共有が効かない。機械ごとの段取り（checkout、install、キャッシュの復元）が大きい `a` になる。Playwright の `--shard` は件数ベースなので、LPT と履歴で配る余地が大きい（17 で 1 台に見立てて測った: 学習した時間の LPT は、件数の等分より 13〜22% 速い）
   - **容量制約**: メモリ、端末の台数、モデル API のレート制限。OS はこれらを守ってくれない（OOM や 429 になる）。モデルは `resources` で表せるようにしてある
   - **makespan 以外の目的**: 最初の失敗を早く知る（p/t 順）、エージェント型 E2E の $ コスト
 - **CPU 重みの学習**: この fixture では w ≈ 1.0〜1.1 だったので、変わったのは主に「batch は k コアを使う」をやめて忙しいワーカーの数で需要を数えたこと（w = 1 で計画した実行は測っていないので、2 つの効果は分けていない）。学習したモデルで計画すると、最初のモデルより 4% 速く（14.1s、14.7s）、見積もりの誤差はほぼ半分（−8%、−14%）。w が大きく効くのは、重いページの E2E（模型 A3: 下界が 87.8s から 111.9s に上がる）や、待つだけのエージェント型 E2E（模型 D4: −7%）
@@ -1357,4 +1611,6 @@ pts はランナーを外から起動するので、ランナーを直接走ら�
 - **変わった行に触れるテストだけを流すと、壊れたテストを見落とさずに、CPU を 3 分の 1 減らせた**（14）。shop の 21 個の変異で、見落としは 0、選んだのは延べ 39% だった。効いたのは、行の中の文字の範囲（負の税率の throw を通る 1 件だけを選ぶ）と、import の行の扱いだ。import の行は V8 がコードに数えないので、最初の規則では、ないモジュールの import で壊れた e2e 5 件を全部見落とすところだった。経過が減るのは e2e が丸ごと外れるときだけで（2s から 0.1s）、1 件でも選ぶと起動の固定費が残る
 - **落ちそうなテストを先に並べるには、行の粒度の履歴が要る。ただし、この shop では実際の実行は速くならなかった**（15）。同じ行が前に同じテストを壊していれば、leave-one-out で、最初の失敗までの時間は短い順の 0.184 から 0.098 になった（e2e だけでは 0.530 から 0.300。oracle は 0.079 と 0.205）。テストやファイルの粒度の履歴は、短い順より悪いことが多かった。どこを変えたかを見ないからだ。ただし、行が効く変異の族は最初の結果を見てから足したもので、最初の 37 個では行の履歴は何も足さなかった。実際の実行では、4 コアだと全部が同時に始まり、1 コアだと Playwright がファイルを名前順に並べるので、順序を変える余地がほとんどなかった。前に出すための batch は起動を 1 回増やすので、プランナーは選ばなかった。e2e の失敗を分かった時点で知らせるように、Playwright の結果を TAP で流すようにした
 - **ランナーを外から起動しても、上乗せは小さくできる**（16）。node:test と vitest を同じ形で走らせると、pts の上乗せは最初 +140〜210ms あった。いまは +17〜67ms（1〜7%）になった。大半は TypeScript の読み込み（型の除去で約 55ms）と、読み込みのたびに起動していた `getconf` だった。どちらも pts の仕事ではない。計画や結果の書き出しは、合わせても 10ms 前後だった。学習する既定の動きは、4 コアを使い切る形を選ぶので、ランナーを既定の 3 ワーカーで直接走らせるより 5〜20% 速い
-- 次にやるなら: 落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、node:test でテスト 1 件ごとのカバレッジ、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること
+- **リトライとシャードは、ランナーの外に出すと、どのランナーでも同じ規則で扱える。ただし、Playwright の流し直しは高くつく**（17）。落ちたテストだけを、アダプターごとの選び方（名前の正規表現、pytest の node ID、cargo の `--exact`）で流し直す。判定は ResultDB v2 の 5 つにした。Playwright を別のプロセスで流し直すと、1 回 1.0〜1.2s かかった。自前のリトライより 1s 高い。学習した時間でシャードに配ると、件数で等分するより 13〜22% 速かった。件数の等分では、どの suite でも余りが 1 台目に行く。下界での局所探索は、学習の前（事前分布だけ）にだけ効いた（4〜5%）
+- **flaky なテストは、同じコードで通ったか落ちたかを溜めれば、リトライなしでも見つけられる**（18）。4 つのランナーの 27 件のうち、既知の率で落ちる 7 件を、誤検知なしで全部見つけた。本当に壊した 2 件は隔離しなかった。証拠を 2 つで隔離すると、45 回のうち落ちた実行は、リトライなしの 32〜40 回、リトライ 2 回の 4 回から、2 回になった。流し直しも 97 回から 40 回に減った。見つけるまでの回数は落ちる率でほぼ決まり、率 0.5 で 3 回、0.1〜0.15 で 4〜16 回かかった。同じコードでの 1 回目どうしの証拠は、リトライの証拠と同じか、それより速かった。LUCI の変化点は、壊れた区間の始まりを 3 回目に見つけた。一方、flaky さの増減や短い故障の終わりは、50 回では見えなかった。出たテストが、出る前の証拠ですぐ入り直す誤りは、実験で見つけて直した
+- 次にやるなら: 隔離中のテストが本当に壊れたのを、新しい失敗のクラスタや変化点で見張る、De-Flake のように通った試行と落ちた試行のカバレッジを比べて原因の行を出す、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、node:test でテスト 1 件ごとのカバレッジ、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること

@@ -18,6 +18,9 @@
 //   node src/cli.ts affected                       the tests a change since they last ran touches, and why
 //   node src/cli.ts shards N [--out FILE]          the split over N machines by learned cost, against an equal count
 //   node src/cli.ts merge RUN_DIR ...              the runs of the shards as one: verdicts, reporters, exit code
+//   node src/cli.ts flaky [--json]                 flaky tests from the results database: evidence, flake and flip
+//                                                  rates, changepoints, quarantine, failure clusters (src/flaky.ts)
+//   node src/cli.ts db merge FILE ...              other results databases (the shards') into this one
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
@@ -25,8 +28,12 @@
 // --config FILE: another config keeps its units and history in .pts/<its name>/
 // --retries N: rerun what fails up to N times (default each suite's "retries", else 0), in a new process with only
 //          the failed tests; a test that fails, then passes, is flaky, and does not fail the run (src/verdict.ts)
+// --shard-by count|work|bound: an equal count per suite, LPT on learned work, or that refined on the shards' lower bounds (default)
 // --shard i/n: run only shard i of n, split by learned cost (src/shard.ts); every machine with the same history
 //          splits the same way (the run prints the split's digest), or give --shard-plan FILE from `shards`
+// --db FILE: the results database (default .pts/<config>/results.db, src/resultdb.ts): every run that records
+//          (no --no-record) adds its attempts, verdicts and exonerations, and the quarantine is worked out again
+// --no-quarantine: a quarantined test's failure fails the run (by default it is exonerated: src/flaky.ts)
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
@@ -52,7 +59,7 @@
 
 import { mark, profileReport } from './profile.ts';
 mark('cli: modules loaded');
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -60,8 +67,10 @@ import type { Adapter } from './adapters.ts';
 import { adapterFor } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
-import { parseShard, splitByCount, splitShards } from './shard.ts';
+import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import { verdictCounts, verdictsOf } from './verdict.ts';
+import { ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
+import { analyze as analyzeFlaky, attemptCounts, clusters as flakyClusters, flakyReport, storeQuarantine } from './flaky.ts';
 import type { RunResult } from './executor.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -126,7 +135,11 @@ const { values: flags, positionals } = parseArgs({
     retries: { type: 'string' },
     shard: { type: 'string' },
     'shard-plan': { type: 'string' },
+    'shard-by': { type: 'string' },
     out: { type: 'string' },
+    db: { type: 'string' },
+    'no-quarantine': { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
   },
@@ -282,6 +295,7 @@ async function runOnce(
   writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', opts.config) }, null, 2));
   mark('plan.json');
   const epoch = Date.now();
+  const q = quarantineOf(st);
   const result = await execute({
     root,
     runId,
@@ -298,6 +312,7 @@ async function runOnce(
     // a run that does not learn skips it unless asked (about 20ms of a 0.7s run)
     measureCpu: opts.learn || !!opts.learnAlone || !!opts.learnAloneShare || flags['measure-cpu'],
     ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
+    ...(q ? { exonerate: q } : {}),
     env: st.chromium ? { PTS_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
@@ -309,10 +324,12 @@ async function runOnce(
   // the cases apart: result.json keeps the shape the probes read
   const allCases = result.batches.flatMap(attemptsOf).flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })));
   writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
-  writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdictsOf(allCases)));
+  const verdicts = verdictsOf(allCases, q);
+  writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
+  if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts);
   writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
-  writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace(result, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
+  writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
   const shapes = (plan as { search?: { shapes: Record<string, Shape> } }).search?.shapes;
   writeFileSync(
     join(runDir, 'otlp.json'),
@@ -322,10 +339,82 @@ async function runOnce(
   for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
   if (!flags['no-record']) recordCoverage(st, runDir, result);
   mark('coverage recorded');
-  return { plan, result, runDir };
+  return { plan, result, runDir, verdicts };
 }
 
 const mapPath = () => join(stateDir, 'coverage-map.json');
+const dbPath = () => flags.db ?? join(stateDir, 'results.db');
+
+const shardBy = (): 'count' | 'work' | 'bound' => {
+  const v = flags['shard-by'] ?? 'bound';
+  if (v !== 'count' && v !== 'work' && v !== 'bound') throw new Error(`--shard-by: count, work or bound, got ${v}`);
+  return v;
+};
+
+/** a shard's lower bound (src/planner.ts lowerBound): what refineShards evens out */
+const shardBound = (st: Setup) => {
+  const base = st.ctx();
+  return (sh: Record<string, Unit[]>) => {
+    const suites = base.config.suites.filter((s) => sh[s.name]?.length);
+    return suites.length ? lowerBound({ ...base, config: { ...base.config, suites }, units: new Map(Object.entries(sh)) }).ms : 0;
+  };
+};
+
+/**
+ * the split every shard computes: an equal count per suite ('count', Playwright's way), LPT on work
+ * ('work'), or that refined on the shards' lower bounds ('bound')
+ */
+function shardSplit(st: Setup, n: number, units: Map<string, Unit[]>, by: 'count' | 'work' | 'bound'): ShardSplit {
+  const x = { config: st.config, units, est: st.ctx().est };
+  if (by === 'count') {
+    const shards = splitByCount(n, units);
+    return { n, shards, workMs: shards.map((sh) => workOf(x, sh)), digest: digestOf(shards) };
+  }
+  const lpt = splitShards(n, x);
+  return by === 'work' ? lpt : refineShards(x, lpt, shardBound(st));
+}
+/** the variant of a suite's results: the runner and the platform (ResultDB: key-value pairs) */
+const variantOfSuite = (st: Setup) => (suite: string) => ({ runner: st.config.suites.find((s) => s.name === suite)?.adapter ?? 'unknown', os: process.platform, arch: process.arch });
+
+/** why a failing test is excused: it is quarantined in the results database (none without one) */
+function quarantineOf(st: Setup): ((c: TestCase) => string | undefined) | undefined {
+  if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
+  const db = new ResultDb(dbPath());
+  const qs = db.quarantined();
+  db.close();
+  if (!qs.length) return undefined;
+  const v = variantOfSuite(st);
+  const by = new Map(qs.map((x) => [`${x.test_id}\u0000${x.variant_hash}`, x]));
+  return (c) => {
+    const x = by.get(`${testIdOf(c)}\u0000${variantHash(v(c.suite))}`);
+    return x ? `quarantined since #${x.since_seq}: ${x.reason}` : undefined;
+  };
+}
+
+/** The run into the results database, and the quarantine worked out again from the whole history. */
+function recordResults(st: Setup, runId: string, epoch: number, result: RunResult, cases: (TestCase & { batch?: string })[], verdicts: ReturnType<typeof verdictsOf>) {
+  const suites = [...new Set(cases.map((c) => c.suite))];
+  const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
+  const src = sourcesOf(root, suites.map(cwdOf));
+  let commit: string | undefined;
+  try {
+    commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  } catch {
+    commit = undefined;
+  }
+  const db = new ResultDb(dbPath());
+  try {
+    db.record(
+      { id: runId, startedAt: epoch, wallMs: result.wallMs, config: basename(flags.config!), ...(flags.shard ? { shard: flags.shard } : {}), ok: result.ok, retries: flags.retries !== undefined ? Number(flags.retries) : -1, gitCommit: commit },
+      cases,
+      verdicts,
+      { variant: variantOfSuite(st), sources: (s) => src.get(cwdOf(s)) },
+    );
+    storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
+  } finally {
+    db.close();
+  }
+}
 
 /** What the run's tests ran, into the coverage map (src/affected.ts). */
 function recordCoverage(st: Setup, runDir: string, result: RunResult) {
@@ -485,6 +574,25 @@ async function main() {
     return;
   }
 
+  if (cmd === 'flaky') {
+    const db = new ResultDb(dbPath());
+    const tests = analyzeFlaky(db.verdicts(), attemptCounts(db));
+    const cs = flakyClusters(db);
+    db.close();
+    console.log(flags.json ? JSON.stringify({ tests, clusters: cs }, null, 2) : flakyReport(tests, cs));
+    return;
+  }
+
+  if (cmd === 'db') {
+    if (positionals[1] !== 'merge') throw new Error('db: expected `db merge FILE ...`');
+    const db = new ResultDb(dbPath());
+    const n = db.merge(positionals.slice(2));
+    storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
+    db.close();
+    console.error(`merged ${n} verdicts into ${dbPath()}`);
+    return;
+  }
+
   if (cmd === 'discover') {
     const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
     const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
@@ -510,23 +618,32 @@ async function main() {
 
   if (cmd === 'shards') {
     const n = Number(positionals[1]);
-    const ctx = st.ctx();
-    const split = splitShards(n, { config: st.config, units: st.units, est: ctx.est });
-    const count = splitByCount(n, st.units);
-    const workOf = (sh: Record<string, Unit[]>) =>
-      Object.entries(sh).reduce((a, [suite, us]) => a + ctx.est.overheadMs(suite) + (st.config.suites.find((s) => s.name === suite)?.services ?? []).reduce((x, sv) => x + ctx.est.serviceStartMs(sv), 0) + us.reduce((x, u) => x + ctx.est.unitMs(u, st.config.suites.find((s) => s.name === suite)?.defaultWorkers ?? 1), 0), 0);
+    const x = { config: st.config, units: st.units, est: st.ctx().est };
+    const splits: [string, Record<string, Unit[]>[]][] = (['count', 'work', 'bound'] as const).map((k) => [k, shardSplit(st, n, st.units, k).shards]);
+    const by = shardBy();
+    const chosenSplit = shardSplit(st, n, st.units, by);
     const planned = (sh: Record<string, Unit[]>) => {
       const cfg = { ...st.config, suites: st.config.suites.filter((s) => sh[s.name]?.length) };
       return cfg.suites.length ? planWith(st.ctx(cfg, undefined, false, { units: new Map(Object.entries(sh)), share: new Map() }), 'optimized', parseAdmit(flags.admit!), flags.search as Search).estMakespanMs : 0;
     };
+    const bound = shardBound(st);
     const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
-    console.log(`split ${split.digest}: ${n} shards by learned cost, against an equal count of units per suite`);
-    console.log('| shard | by cost: units | work | planned | by count: units | work | planned |\n|---|---:|---:|---:|---:|---:|---:|');
+    const c = (sh: Record<string, Unit[]>) => Object.values(sh).reduce((a, us) => a + us.length, 0);
+    console.log(`split ${chosenSplit.digest} (--shard-by ${by}): ${n} shards. count: an equal count of units per suite (Playwright's --shard); work: LPT on learned work; bound: work, then moves that lower the largest lower bound`);
+    console.log(`| shard | ${splits.map(([k]) => `${k}: units | work | bound | planned`).join(' | ')} |\n|---|${splits.map(() => '---:|---:|---:|---:').join('|')}|`);
+    const maxes = splits.map(() => [0, 0, 0]);
     for (let i = 0; i < n; i++) {
-      const c = (sh: Record<string, Unit[]>) => Object.values(sh).reduce((a, us) => a + us.length, 0);
-      console.log(`| ${i + 1}/${n} | ${c(split.shards[i])} | ${sec(split.workMs[i])} | ${sec(planned(split.shards[i]))} | ${c(count[i])} | ${sec(workOf(count[i]))} | ${sec(planned(count[i]))} |`);
+      const cells = splits.map(([, sh], j) => {
+        const w = workOf(x, sh[i]);
+        const b = bound(sh[i]);
+        const p = planned(sh[i]);
+        maxes[j] = [Math.max(maxes[j][0], w), Math.max(maxes[j][1], b), Math.max(maxes[j][2], p)];
+        return `${c(sh[i])} | ${sec(w)} | ${sec(b)} | ${sec(p)}`;
+      });
+      console.log(`| ${i + 1}/${n} | ${cells.join(' | ')} |`);
     }
-    if (flags.out) writeFileSync(flags.out, JSON.stringify(split, null, 2));
+    console.log(`| max | ${maxes.map(([w, b, p]) => ` | ${sec(w)} | ${sec(b)} | ${sec(p)}`).join(' | ')} |`);
+    if (flags.out) writeFileSync(flags.out, JSON.stringify(chosenSplit, null, 2));
     return;
   }
 
@@ -559,7 +676,7 @@ async function main() {
     if (flags.shard) {
       const { i, n } = parseShard(flags.shard);
       const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => (config ?? st.config).suites.some((x) => x.name === s)));
-      const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : splitShards(n, { config: st.config, units: pool, est: st.ctx().est });
+      const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : shardSplit(st, n, pool, shardBy());
       if (split.n !== n) throw new Error(`--shard-plan has ${split.n} shards, --shard says ${n}`);
       const mine = new Map(Object.entries(split.shards[i - 1]));
       console.error(`shard ${i}/${n} of split ${split.digest}: ${[...mine].map(([s, us]) => `${s} ${us.length}`).join(', ') || 'nothing'} (estimated work ${(split.workMs[i - 1] / 1000).toFixed(1)}s)`);
@@ -573,15 +690,14 @@ async function main() {
     }
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
-    const { plan, result, runDir } = await runOnce(st, strategy, { learn: !flags['no-learn'] && strategy !== 'parallel' && !partial, quiet: flags.quiet!, reporters, config, chosen });
+    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: !flags['no-learn'] && strategy !== 'parallel' && !partial, quiet: flags.quiet!, reporters, config, chosen });
     // a reporter on stdout keeps it: the run's own summary goes to stderr
     const say = reporters?.stdout ? console.error : console.log;
     say(summarizePlan(plan));
     say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
-    const vs = verdictsOf(result.batches.flatMap(attemptsOf).flatMap((b) => b.cases ?? []));
     const vc = verdictCounts(vs);
     if (vc.flaky || vc.exonerated || result.batches.some((b) => b.retries?.length))
-      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky').map((v) => `\n  flaky ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]`).join('')}`);
+      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated').map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}`).join('')}`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)
@@ -589,7 +705,7 @@ async function main() {
         say(
           `  ${b.batch.id.padEnd(16)} k=${b.batch.workers} wanted ${b.cpu.demandCores!.toFixed(2)} cores (plan ${coresOf(b.batch).toFixed(2)}), ${b.cpu.weight.toFixed(2)} per busy worker (plan ${(b.batch.weight ?? 1).toFixed(2)}), rate ${(b.rate ?? 1).toFixed(2)} of alone (model ${(b.modelRate ?? 1).toFixed(2)})`,
         );
-    say(runGantt(result));
+    say(runGantt({ ...result, batches: result.batches.flatMap(attemptsOf) }));
     say(`trace: ${join(runDir, 'trace.json')}`);
     process.exitCode = result.ok ? 0 : 1;
     mark('summary printed');

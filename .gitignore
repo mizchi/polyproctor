@@ -7,3 +7,4 @@ fixtures/**/__pycache__/
 fixtures/**/.pytest_cache/
 test-results/
 dist/
+src/__pycache__/

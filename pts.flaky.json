@@ -1,0 +1,51 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    { "name": "flaky-web", "kind": "static", "dir": "fixtures/flaky/web" }
+  ],
+  "suites": [
+    {
+      "name": "flaky-node",
+      "adapter": "command",
+      "cwd": "fixtures/flaky/node",
+      "defaultWorkers": 2,
+      "retries": 2,
+      "command": {
+        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "--test-name-pattern={grep}", "{units}"],
+        "discover": { "glob": "tests/*.test.mjs" },
+        "format": "tap"
+      }
+    },
+    {
+      "name": "flaky-py",
+      "adapter": "command",
+      "cwd": "fixtures/flaky/py",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "retries": 2,
+      "command": {
+        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_pts", "{units}"],
+        "discover": { "glob": "tests/test_*.py" },
+        "format": "tap",
+        "env": { "PYTHONPATH": "{root}/src" },
+        "select": { "arg": "{file}::{name}", "join": "::" }
+      }
+    },
+    { "name": "flaky-rust", "adapter": "cargo", "cwd": "fixtures/flaky/rust", "defaultWorkers": 2, "retries": 2 },
+    {
+      "name": "flaky-web",
+      "adapter": "command",
+      "cwd": "fixtures/flaky/web",
+      "services": ["browser", "flaky-web"],
+      "defaultWorkers": 2,
+      "retries": 2,
+      "command": {
+        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": "e2e/*.spec.ts" },
+        "format": "tap",
+        "perUnitOverheadPriorMs": 20
+      }
+    }
+  ]
+}

@@ -4,7 +4,7 @@ import type { BatchRun } from '../src/executor.ts';
 import { retryOf, runOk } from '../src/executor.ts';
 import type { Batch, Config, Estimates, Unit } from '../src/model.ts';
 import type { TestCase } from '../src/results.ts';
-import { parseShard, splitByCount, splitShards } from '../src/shard.ts';
+import { parseShard, refineShards, splitByCount, splitShards } from '../src/shard.ts';
 import { verdictOf, verdictsOf } from '../src/verdict.ts';
 
 const tc = (file: string, name: string, status: TestCase['status'], attempt?: number): TestCase => ({ suite: 's', file, name: [name], status, ...(attempt ? { attempt } : {}) });
@@ -94,4 +94,24 @@ test('a dear start-up keeps a suite together; an unsplittable suite goes whole',
   assert.equal(whole.shards.filter((sh) => sh.pw).length, 1);
   assert.deepEqual(parseShard('2/3'), { i: 2, n: 3 });
   assert.throws(() => parseShard('4/3'));
+});
+
+test('refining moves units off the costliest shard while that lowers the largest cost, the same way every time', () => {
+  const ms = { a: 9000, b: 1000, c: 1000, d: 1000, e: 1000, f: 1000, g: 1000, h: 1000 };
+  const u = new Map([units('e2e', Object.keys(ms))]);
+  const x = { config: cfg([{ name: 'e2e', adapter: 'command', cwd: '.' }]), units: u, est: est(ms) };
+  const lpt = splitShards(2, x);
+  // a cost that is not the work: the number of units (as if each paid a fixed start-up)
+  const count = (sh: Record<string, Unit[]>) => Object.values(sh).reduce((t, us) => t + us.length, 0);
+  const r = refineShards(x, lpt, count);
+  assert.deepEqual(r.costMs, [4, 4]);
+  assert.equal(r.moves, 3);
+  assert.deepEqual(r.shards.flatMap((sh) => sh.e2e.map((v) => v.path)).sort(), Object.keys(ms));
+  assert.equal(refineShards(x, splitShards(2, x), count).digest, r.digest);
+  assert.notEqual(r.digest, lpt.digest);
+  // an unsplittable suite moves whole or not at all
+  const y = { config: cfg([{ name: 'e2e', adapter: 'command', cwd: '.', splittable: false }, { name: 'n', adapter: 'command', cwd: '.' }]), units: new Map([units('e2e', ['p1', 'p2']), units('n', ['n1', 'n2', 'n3'])]), est: est({ p1: 100, p2: 100, n1: 5000, n2: 5000, n3: 5000 }) };
+  const w = refineShards(y, splitShards(2, y), count);
+  assert.equal(w.shards.filter((sh) => sh.e2e).length, 1);
+  assert.equal(w.shards.find((sh) => sh.e2e)!.e2e.length, 2);
 });

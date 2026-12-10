@@ -53,10 +53,11 @@
       "maxWorkers": 1,
       "defaultWorkers": 1,
       "command": {
-        "run": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml={out}/junit.xml", "{units}"],
+        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_pts", "{units}"],
         "discover": { "glob": "tests/test_*.py" },
-        "format": "junit",
-        "report": "{out}/junit.xml",
+        "format": "tap",
+        "env": { "PYTHONPATH": "{root}/src" },
+        "select": { "arg": "{file}::{name}", "join": "::" },
         "perUnitOverheadPriorMs": 5
       }
     },

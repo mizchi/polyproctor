@@ -9,6 +9,12 @@
 // shard has nothing of that suite yet. That keeps a suite on few shards when its start-up is dear (a
 // browser) and spreads it when its units are long. A suite that cannot be split ("splittable": false)
 // goes whole.
+//
+// Work is not time on the shard's machine: a shard whose suite waits for a browser has that start-up
+// on its critical path however little else it holds, and a suite's units spread over its workers.
+// refineShards() then moves units off the shard whose cost (the planner's lower bound: area, longest
+// suite with its services, resources) is the largest, while that lowers the largest one. It is
+// deterministic too, so every machine still splits the same way.
 
 import { createHash } from 'node:crypto';
 import type { Config, Estimates, Unit } from './model.ts';
@@ -30,6 +36,71 @@ export interface ShardInput {
   est: Estimates;
 }
 
+/** work of a shard: its units at the suite's default workers, plus each suite's fixed cost */
+export function workOf(x: ShardInput, sh: Record<string, Unit[]>): number {
+  const suites = new Map(x.config.suites.map((s) => [s.name, s]));
+  return Object.entries(sh).reduce((a, [suite, us]) => {
+    if (!us.length) return a;
+    const spec = suites.get(suite);
+    const fixed = x.est.overheadMs(suite) + (spec?.services ?? []).reduce((t, sv) => t + x.est.serviceStartMs(sv), 0);
+    return a + fixed + us.reduce((t, u) => t + x.est.unitMs(u, spec?.defaultWorkers ?? 1), 0);
+  }, 0);
+}
+
+/** a digest of an assignment: the same on every machine that splits the same units the same way */
+export const digestOf = (shards: Record<string, Unit[]>[]) =>
+  createHash('sha256')
+    .update(JSON.stringify(shards.map((sh) => Object.entries(sh).filter(([, us]) => us.length).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([s, us]) => [s, us.map((u) => [u.path, u.tests ?? null])]))))
+    .digest('hex')
+    .slice(0, 12);
+
+const byPath = (a: Unit, b: Unit) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+/**
+ * Local search on a split: from the shard with the largest cost, the single move of one unit (or a
+ * whole unsplittable suite) to another shard that lowers the largest cost the most; again until no
+ * move helps or `rounds` moves are made. Ties go to the first in order (suites, then paths, then
+ * shards), so the result is the same everywhere.
+ */
+export function refineShards(x: ShardInput, split: ShardSplit, cost: (sh: Record<string, Unit[]>) => number, rounds = 100): ShardSplit & { costMs: number[]; moves: number } {
+  const n = split.n;
+  const shards = split.shards.map((sh) => Object.fromEntries(Object.entries(sh).map(([s, us]) => [s, [...us]])) as Record<string, Unit[]>);
+  const whole = new Set(x.config.suites.filter((s) => s.splittable === false).map((s) => s.name));
+  const val = shards.map(cost);
+  const without = (sh: Record<string, Unit[]>, suite: string, us: Unit[]) => {
+    const rest = (sh[suite] ?? []).filter((u) => !us.includes(u));
+    const o = { ...sh };
+    if (rest.length) o[suite] = rest;
+    else delete o[suite];
+    return o;
+  };
+  const withUnits = (sh: Record<string, Unit[]>, suite: string, us: Unit[]) => ({ ...sh, [suite]: [...(sh[suite] ?? []), ...us].sort(byPath) });
+  let moves = 0;
+  for (; moves < rounds; moves++) {
+    const top = Math.max(...val);
+    const worst = val.indexOf(top);
+    let best: { to: number; suite: string; us: Unit[]; a: number; b: number; max: number } | undefined;
+    for (const suite of Object.keys(shards[worst]).sort()) {
+      const items = whole.has(suite) ? [shards[worst][suite]] : shards[worst][suite].map((u) => [u]);
+      for (const us of items) {
+        const a = cost(without(shards[worst], suite, us));
+        for (let to = 0; to < n; to++) {
+          if (to === worst) continue;
+          const b = cost(withUnits(shards[to], suite, us));
+          const max = Math.max(a, b, ...val.filter((_, i) => i !== worst && i !== to));
+          if (max < top - 1e-6 && (!best || max < best.max - 1e-9)) best = { to, suite, us, a, b, max };
+        }
+      }
+    }
+    if (!best) break;
+    shards[worst] = without(shards[worst], best.suite, best.us);
+    shards[best.to] = withUnits(shards[best.to], best.suite, best.us);
+    val[worst] = best.a;
+    val[best.to] = best.b;
+  }
+  return { n, shards, workMs: shards.map((sh) => workOf(x, sh)), digest: digestOf(shards), costMs: val, moves };
+}
+
 export function splitShards(n: number, x: ShardInput): ShardSplit {
   if (!Number.isInteger(n) || n < 1) throw new Error(`shards: n must be a positive integer, got ${n}`);
   const suites = new Map(x.config.suites.map((s) => [s.name, s]));
@@ -45,7 +116,7 @@ export function splitShards(n: number, x: ShardInput): ShardSplit {
   }
   items.sort((a, b) => b.ms - a.ms || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const shards: Record<string, Unit[]>[] = Array.from({ length: n }, () => ({}));
-  const work = new Array<number>(n).fill(0);
+  const work = Array.from({ length: n }, () => 0);
   for (const it of items) {
     let best = 0;
     let bestCost = Infinity;
@@ -59,12 +130,8 @@ export function splitShards(n: number, x: ShardInput): ShardSplit {
     work[best] = bestCost;
     (shards[best][it.suite] ??= []).push(...it.units);
   }
-  for (const sh of shards) for (const us of Object.values(sh)) us.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const digest = createHash('sha256')
-    .update(JSON.stringify(shards.map((sh) => Object.entries(sh).map(([s, us]) => [s, us.map((u) => [u.path, u.tests ?? null])]))))
-    .digest('hex')
-    .slice(0, 12);
-  return { n, shards, workMs: work, digest };
+  for (const sh of shards) for (const us of Object.values(sh)) us.sort(byPath);
+  return { n, shards, workMs: work, digest: digestOf(shards) };
 }
 
 /**

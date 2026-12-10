@@ -1,0 +1,16 @@
+{
+  "about": "What is flaky in fixtures/flaky, and when, for probes/flaky-sim.ts. Runs count from 1; K, F and M are the probe's schedule. p is the chance that one attempt fails.",
+  "flaky": {
+    "flaky-node://tests/cart.test.mjs#reserves the last items under load": { "p": 0.15, "from": 1, "why": "a lost update under concurrency (src/cart.mjs)" },
+    "flaky-node://tests/debounce.test.mjs#debounces the search input": { "p": 0.3, "from": 1, "until": "F", "why": "a timing race: the work takes 5-15ms, the deadline is 12ms; the probe raises it to 30ms at run F (the fix)" },
+    "flaky-py://tests/test_net.py#test_fetches_the_catalog": { "p": 0.1, "from": 1, "why": "the catalog service times out" },
+    "flaky-py://tests/test_shop.py#test_looks_up_a_price": { "p": 0.3, "from": "K", "why": "the probe adds a cache to lookup() at run K that serves a stale price 30% of the time" },
+    "flaky-py://tests/test_shop.py#test_totals_items": { "p": 0.51, "from": "K", "why": "two lookups through the same cache" },
+    "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": { "p": 0.15, "from": 1, "why": "a lost update (race() from std's random hash keys)" },
+    "flaky-web://e2e/menu.spec.ts#opens the menu": { "p": 0.25, "from": 1, "why": "the menu button appears after 0-600ms, the click waits 450ms" }
+  },
+  "broken": {
+    "flaky-rust://src/lib.rs#tests > restock_adds": { "from": "M", "until": "M+B", "why": "the probe changes RESTOCK for B runs, then puts it back: a real break, not a flake" },
+    "flaky-rust://tests/stock.rs#restock_twice": { "from": "M", "until": "M+B", "why": "the same break" }
+  }
+}

@@ -1,0 +1,17 @@
+# probes/pw-retry (run as a scratch copy of it), 2026-12-10, 4 cores, ms
+# pass = all pass; own-retry <exit> <ms> = Playwright --retries=1; second-process <exit1> <exit2> <total ms> <retry process ms>
+pass 1109
+own-retry 0 1534
+second-process 1 0 2506 939
+pass 1217
+own-retry 0 1700
+second-process 1 0 2784 1060
+pass 1263
+own-retry 0 1727
+second-process 1 0 2903 1097
+pass 1387
+own-retry 0 1847
+second-process 1 0 2889 1010
+pass 1314
+own-retry 0 1861
+second-process 1 0 2815 1035

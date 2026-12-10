@@ -1,0 +1,290 @@
+// The results database: every attempt of every test of every run, in SQLite (node:sqlite), after the
+// data model of Chromium's ResultDB (notes/flaky-tests.md):
+//
+//   invocations   a run of pts (or one shard of it): when, what config, which shard, the sources
+//   tests         a test's identity: test_id (suite, file, names) and its variant (key-value pairs,
+//                 hashed like ResultDB's variant_hash: sha256 of the sorted "k:v\n")
+//   results       one row per attempt (result_id = attempt): status PASSED / FAILED / SKIPPED, the
+//                 time, the failure reason (first line) and its cluster, and the sources digest of the
+//                 code the attempt ran on
+//   verdicts      per invocation and test, the attempts added up (src/verdict.ts)
+//   exonerations  a failure that does not fail the run, and why (QUARANTINED)
+//   quarantine    tests off the critical path: since when, why, and when released (src/flaky.ts)
+//
+// "The same code" is the sources digest: a hash over the suite's files (its cwd, as git lists them:
+// tracked and untracked, not ignored), so two results with the same digest ran on the same code
+// (Google: a flaky result passes and fails "with the same code"). Results across languages land
+// in the same tables: the test_id says which runner.
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, relative } from 'node:path';
+import type { DatabaseSync as Db } from 'node:sqlite';
+import type { TestCase } from './results.ts';
+import type { TestVerdict } from './verdict.ts';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS invocations (
+  id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, wall_ms REAL, config TEXT, shard TEXT, host TEXT,
+  git_commit TEXT, ok INTEGER, retries INTEGER, label TEXT
+);
+CREATE TABLE IF NOT EXISTS tests (
+  test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, suite TEXT NOT NULL, file TEXT, name TEXT NOT NULL, variant TEXT NOT NULL,
+  PRIMARY KEY (test_id, variant_hash)
+);
+CREATE TABLE IF NOT EXISTS results (
+  invocation_id TEXT NOT NULL, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, attempt INTEGER NOT NULL,
+  status TEXT NOT NULL, duration_ms REAL, failure_reason TEXT, failure_cluster TEXT, sources TEXT, batch TEXT,
+  PRIMARY KEY (invocation_id, test_id, variant_hash, attempt)
+);
+CREATE TABLE IF NOT EXISTS verdicts (
+  invocation_id TEXT NOT NULL, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, seq INTEGER NOT NULL,
+  verdict TEXT NOT NULL, attempts INTEGER NOT NULL, sources TEXT,
+  PRIMARY KEY (invocation_id, test_id, variant_hash)
+);
+CREATE TABLE IF NOT EXISTS exonerations (
+  invocation_id TEXT NOT NULL, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, reason TEXT NOT NULL, explanation TEXT,
+  PRIMARY KEY (invocation_id, test_id, variant_hash)
+);
+CREATE TABLE IF NOT EXISTS quarantine (
+  test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, since_seq INTEGER NOT NULL, since_at INTEGER NOT NULL,
+  reason TEXT NOT NULL, released_seq INTEGER, released_at INTEGER,
+  PRIMARY KEY (test_id, variant_hash, since_seq)
+);
+CREATE INDEX IF NOT EXISTS verdicts_by_test ON verdicts (test_id, variant_hash, seq);
+CREATE INDEX IF NOT EXISTS results_by_test ON results (test_id, variant_hash);
+`;
+
+/** node:sqlite, without its ExperimentalWarning (Node 22) */
+function openSqlite(path: string): Db {
+  const emit = process.emitWarning;
+  process.emitWarning = ((w: string | Error, ...rest: unknown[]) => {
+    const text = typeof w === 'string' ? w : w.message;
+    if (/SQLite/.test(text)) return;
+    return (emit as (...a: unknown[]) => void).call(process, w, ...rest);
+  }) as typeof process.emitWarning;
+  try {
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+    return new DatabaseSync(path);
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+
+export const testIdOf = (c: { suite: string; file?: string; name: string[] }) => `${c.suite}://${c.file ?? ''}#${c.name.join(' > ')}`;
+
+/** ResultDB's variant_hash: sha256 of the sorted "k:v\n", first 16 hex digits */
+export function variantHash(v: Record<string, string>): string {
+  const text = Object.keys(v)
+    .sort()
+    .map((k) => `${k}:${v[k]}\n`)
+    .join('');
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+/**
+ * A failure reason as LUCI Analysis clusters it: numbers, hex and long base64-like tokens become %,
+ * then the first 16 bytes of its sha256. "Timeout 450ms exceeded" and "Timeout 5000ms exceeded" are
+ * one cluster.
+ */
+export function failureCluster(reason: string): { pattern: string; id: string } {
+  const pattern = reason
+    .replace(/\b0x[0-9a-f]+\b/gi, '%')
+    .replace(/\b[0-9a-f]{8,}\b/gi, '%')
+    .replace(/[A-Za-z0-9+/]{24,}={0,2}/g, '%')
+    .replace(/\d+(\.\d+)?/g, '%')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { pattern, id: createHash('sha256').update(pattern).digest('hex').slice(0, 32) };
+}
+
+/**
+ * The sources digest of each directory: a hash over its files as git lists them (tracked and
+ * untracked, ignored ones left out), with the content of each. One `git ls-files -s` for the tracked
+ * files' blob hashes, and a hash of the content of the ones that differ from the index. Outside a git
+ * repository: undefined.
+ */
+export function sourcesOf(root: string, dirs: string[]): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  let top: string;
+  try {
+    top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
+  } catch {
+    for (const d of dirs) out.set(d, undefined);
+    return out;
+  }
+  const z = (args: string[]) => execFileSync('git', args, { cwd: top, encoding: 'utf8', maxBuffer: 256 << 20 }).split('\0').filter(Boolean);
+  const rels = dirs.map((d) => relative(top, d) || '.');
+  const blob = new Map<string, string>();
+  for (const l of z(['ls-files', '-s', '-z', '--', ...rels])) {
+    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(l);
+    if (m) blob.set(m[2], m[1]);
+  }
+  for (const p of z(['ls-files', '-m', '-o', '--exclude-standard', '-z', '--', ...rels])) {
+    const abs = join(top, p);
+    blob.set(p, existsSync(abs) ? createHash('sha1').update(readFileSync(abs)).digest('hex') : 'deleted');
+  }
+  rels.forEach((rel, i) => {
+    const prefix = rel === '.' ? '' : `${rel}/`;
+    const lines = [...blob].filter(([p]) => p.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([p, h]) => `${p} ${h}`);
+    out.set(dirs[i], createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16));
+  });
+  return out;
+}
+
+export interface InvocationRecord {
+  id: string;
+  startedAt: number;
+  wallMs: number;
+  config: string;
+  shard?: string;
+  ok: boolean;
+  retries: number;
+  label?: string;
+  gitCommit?: string;
+}
+
+export interface VerdictRow {
+  invocation_id: string;
+  seq: number;
+  test_id: string;
+  variant_hash: string;
+  verdict: string;
+  attempts: number;
+  sources: string | null;
+  started_at: number;
+}
+
+export class ResultDb {
+  readonly db: Db;
+  readonly path: string;
+  constructor(path: string) {
+    this.path = path;
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = openSqlite(path);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    this.db.exec(SCHEMA);
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  /** the next verdict sequence number: invocations in the order they were recorded */
+  private nextSeq(): number {
+    const r = this.db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM verdicts').get() as { n: number };
+    return r.n;
+  }
+
+  /**
+   * One run: its invocation, every attempt of every test, the verdicts, and the exonerations.
+   * variant: per suite, its key-value pairs; sources: per suite, the digest of its code.
+   */
+  record(
+    inv: InvocationRecord,
+    cases: (TestCase & { batch?: string })[],
+    verdicts: TestVerdict[],
+    opts: { variant: (suite: string) => Record<string, string>; sources: (suite: string) => string | undefined },
+  ): void {
+    const db = this.db;
+    db.exec('BEGIN');
+    try {
+      db.prepare('INSERT OR REPLACE INTO invocations (id, started_at, wall_ms, config, shard, host, git_commit, ok, retries, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        inv.id, inv.startedAt, inv.wallMs, inv.config, inv.shard ?? null, process.env.HOSTNAME ?? null, inv.gitCommit ?? null, inv.ok ? 1 : 0, inv.retries, inv.label ?? null,
+      );
+      const vh = new Map<string, { hash: string; variant: Record<string, string> }>();
+      const variantOf = (suite: string) => {
+        if (!vh.has(suite)) {
+          const v = opts.variant(suite);
+          vh.set(suite, { hash: variantHash(v), variant: v });
+        }
+        return vh.get(suite)!;
+      };
+      const test = db.prepare('INSERT OR IGNORE INTO tests (test_id, variant_hash, suite, file, name, variant) VALUES (?, ?, ?, ?, ?, ?)');
+      const result = db.prepare(
+        'INSERT OR REPLACE INTO results (invocation_id, test_id, variant_hash, attempt, status, duration_ms, failure_reason, failure_cluster, sources, batch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (const c of cases) {
+        const v = variantOf(c.suite);
+        const id = testIdOf(c);
+        test.run(id, v.hash, c.suite, c.file ?? null, JSON.stringify(c.name), JSON.stringify(v.variant));
+        const status = c.status === 'passed' ? 'PASSED' : c.status === 'failed' ? 'FAILED' : 'SKIPPED';
+        const reason = c.status === 'failed' ? (c.message ?? 'failed').slice(0, 1024) : null;
+        result.run(inv.id, id, v.hash, c.attempt ?? 0, status, c.ms ?? null, reason, reason ? failureCluster(reason).id : null, opts.sources(c.suite) ?? null, c.batch ?? null);
+      }
+      const seq = this.nextSeq();
+      const verdict = db.prepare('INSERT OR REPLACE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      const exo = db.prepare('INSERT OR REPLACE INTO exonerations (invocation_id, test_id, variant_hash, reason, explanation) VALUES (?, ?, ?, ?, ?)');
+      for (const v of verdicts) {
+        const id = testIdOf(v);
+        const h = variantOf(v.suite).hash;
+        verdict.run(inv.id, id, h, seq, v.verdict.toUpperCase(), v.attempts.length, opts.sources(v.suite) ?? null);
+        if (v.exonerated) exo.run(inv.id, id, h, 'QUARANTINED', v.exonerated);
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** every verdict, oldest first, with its invocation's time */
+  verdicts(): VerdictRow[] {
+    return this.db
+      .prepare('SELECT v.invocation_id, v.seq, v.test_id, v.variant_hash, v.verdict, v.attempts, v.sources, i.started_at FROM verdicts v JOIN invocations i ON i.id = v.invocation_id ORDER BY v.seq, v.test_id')
+      .all() as unknown as VerdictRow[];
+  }
+
+  tests(): { test_id: string; variant_hash: string; suite: string; file: string | null; name: string }[] {
+    return this.db.prepare('SELECT test_id, variant_hash, suite, file, name FROM tests ORDER BY test_id').all() as never;
+  }
+
+  /** failed attempts, for clustering */
+  failures(): { invocation_id: string; test_id: string; variant_hash: string; attempt: number; failure_reason: string; failure_cluster: string }[] {
+    return this.db.prepare("SELECT invocation_id, test_id, variant_hash, attempt, failure_reason, failure_cluster FROM results WHERE status = 'FAILED' ORDER BY invocation_id").all() as never;
+  }
+
+  /** tests in quarantine now */
+  quarantined(): { test_id: string; variant_hash: string; since_seq: number; reason: string }[] {
+    return this.db.prepare('SELECT test_id, variant_hash, since_seq, reason FROM quarantine WHERE released_seq IS NULL').all() as never;
+  }
+
+  quarantineLog(): { test_id: string; variant_hash: string; since_seq: number; reason: string; released_seq: number | null }[] {
+    return this.db.prepare('SELECT test_id, variant_hash, since_seq, reason, released_seq FROM quarantine ORDER BY since_seq').all() as never;
+  }
+
+  quarantine(testId: string, vh: string, seq: number, reason: string) {
+    this.db.prepare('INSERT OR IGNORE INTO quarantine (test_id, variant_hash, since_seq, since_at, reason) VALUES (?, ?, ?, ?, ?)').run(testId, vh, seq, Date.now(), reason);
+  }
+
+  release(testId: string, vh: string, seq: number) {
+    this.db.prepare('UPDATE quarantine SET released_seq = ?, released_at = ? WHERE test_id = ? AND variant_hash = ? AND released_seq IS NULL').run(seq, Date.now(), testId, vh);
+  }
+
+  /** the rows of other databases (the shards' own), into this one; a sequence number moves past ours */
+  merge(paths: string[]): number {
+    let n = 0;
+    for (const p of paths) {
+      const offset = (this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM verdicts').get() as { n: number }).n;
+      this.db.exec(`ATTACH DATABASE '${p.replace(/'/g, "''")}' AS other`);
+      try {
+        this.db.exec('BEGIN');
+        this.db.exec('INSERT OR IGNORE INTO invocations SELECT * FROM other.invocations');
+        this.db.exec('INSERT OR IGNORE INTO tests SELECT * FROM other.tests');
+        this.db.exec('INSERT OR IGNORE INTO results SELECT * FROM other.results');
+        const r = this.db.prepare('INSERT OR IGNORE INTO verdicts SELECT invocation_id, test_id, variant_hash, seq + ?, verdict, attempts, sources FROM other.verdicts').run(offset);
+        this.db.exec('INSERT OR IGNORE INTO exonerations SELECT * FROM other.exonerations');
+        this.db.exec('COMMIT');
+        n += Number(r.changes);
+      } catch (e) {
+        if (this.db.isTransaction) this.db.exec('ROLLBACK');
+        throw e;
+      } finally {
+        this.db.exec('DETACH DATABASE other');
+      }
+    }
+    return n;
+  }
+}

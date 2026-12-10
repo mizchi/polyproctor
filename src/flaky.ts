@@ -1,0 +1,340 @@
+// Flaky tests from the results database (src/resultdb.ts), the way Google and Chromium's LUCI
+// Analysis look at them (notes/flaky-tests.md):
+//
+// - Evidence. A verdict is flaky evidence when the same code both passed and failed: a FLAKY verdict
+//   (it failed, then passed on pts's retry, in one run), or a failure (FAILED, EXONERATED) whose
+//   sources digest has a pass elsewhere in the history (LUCI's flaky source verdict, across runs).
+//   A failure on code that never passed (a real break) is not evidence, however often it repeats.
+// - Quarantine, with hysteresis (LUCI's activation and deactivation thresholds): in when the last
+//   `window` verdicts hold `activate` pieces of evidence (LUCI's suggested flake_threshold is 2,
+//   Chromium uses 3); out after `deactivate` passes in a row, and back in only on new evidence (what
+//   was counted before the release does not count again). A quarantined test still runs, and
+//   its failure is exonerated: it does not fail the run, and it is not retried (Google: off the
+//   critical path).
+// - Changepoints: the rate of runs with an unexpected result along the test's history, split by
+//   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
+//   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
+//   leans to rates near 0 and 1, so a break shows after a few runs and a change in flakiness only
+//   after many. A segment with flaky evidence is flaky; one where nearly every run fails without any
+//   is a break. The invocation at the split, and whether the sources changed there, point at the
+//   change that brought it in.
+// - Flip rate (Apple): how often the outcome changes from one run to the next, on the same code.
+// - Failure clusters (LUCI Analysis): the failure reasons with numbers and hex masked, hashed.
+
+import type { ResultDb, VerdictRow } from './resultdb.ts';
+import { failureCluster } from './resultdb.ts';
+
+export interface FlakyPolicy {
+  /** verdicts of a test that the evidence is counted over */
+  window: number;
+  /** evidence in the window that puts a test in quarantine */
+  activate: number;
+  /** passes in a row that take it out */
+  deactivate: number;
+}
+
+export const DEFAULT_POLICY: FlakyPolicy = { window: 30, activate: 2, deactivate: 10 };
+
+const UNEXPECTED = new Set(['FAILED', 'FLAKY', 'EXONERATED']);
+const FAILING = new Set(['FAILED', 'EXONERATED']);
+
+export interface Changepoint {
+  /** the first verdict of the new segment */
+  seq: number;
+  invocation: string;
+  before: number;
+  after: number;
+  /** the sources digest changed at this verdict */
+  sourcesChanged: boolean;
+  /** the verdict at which the online analysis found it */
+  foundSeq: number;
+}
+
+export interface Segment {
+  fromSeq: number;
+  toSeq: number;
+  runs: number;
+  /** runs with an unexpected result (failed, flaky, exonerated) */
+  unexpected: number;
+  /** of those, flaky evidence */
+  evidence: number;
+  /** failed attempts, of all attempts */
+  failed: number;
+  attempts: number;
+  /** unexpected / runs */
+  rate: number;
+  /** clean: no unexpected result; flaky: with evidence; broken: nearly every run fails, no evidence; failing: some fail, no evidence */
+  kind: 'clean' | 'flaky' | 'broken' | 'failing';
+}
+
+export interface TestFlakiness {
+  testId: string;
+  variantHash: string;
+  runs: number;
+  verdicts: Record<string, number>;
+  /** evidence over the whole history, and in the last window */
+  evidence: number;
+  windowEvidence: number;
+  /** evidence / runs in the window */
+  flakeRate: number;
+  flipRate: number;
+  segments: Segment[];
+  changepoints: Changepoint[];
+  quarantined: boolean;
+  /** when it went in and came out, as verdict sequence numbers */
+  quarantineLog: { since: number; released?: number; reason: string }[];
+  /** the first verdict at which the history held evidence (as known then) */
+  firstEvidenceSeq?: number;
+}
+
+/** log of the Beta function */
+const lbeta = (a: number, b: number) => lgamma(a) + lgamma(b) - lgamma(a + b);
+/** Lanczos approximation */
+function lgamma(z: number): number {
+  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+  const g = 7;
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  z -= 1;
+  let x = c[0];
+  for (let i = 1; i < g + 2; i++) x += c[i] / (z + i);
+  const t = z + g + 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+const PRIOR_A = 0.3;
+const PRIOR_B = 0.5;
+const LOG_SPLIT_PRIOR = Math.log(1e-4);
+
+/** Beta-binomial log marginal likelihood of x failures out of n (order free) */
+const ll = (x: number, n: number) => lbeta(PRIOR_A + x, PRIOR_B + n - x) - lbeta(PRIOR_A, PRIOR_B);
+
+/** Binary segmentation of a sequence of (unexpected, runs): the start indices of the segments. */
+export function segment(xs: { x: number; n: number }[], logSplitPrior = LOG_SPLIT_PRIOR): number[] {
+  const cuts: number[] = [];
+  const rec = (lo: number, hi: number) => {
+    if (hi - lo < 2) return;
+    let X = 0;
+    let N = 0;
+    for (let i = lo; i < hi; i++) {
+      X += xs[i].x;
+      N += xs[i].n;
+    }
+    const whole = ll(X, N);
+    let best = -Infinity;
+    let at = -1;
+    let lx = 0;
+    let ln = 0;
+    for (let i = lo; i < hi - 1; i++) {
+      lx += xs[i].x;
+      ln += xs[i].n;
+      const g = ll(lx, ln) + ll(X - lx, N - ln) - whole;
+      if (g > best) {
+        best = g;
+        at = i + 1;
+      }
+    }
+    if (best + logSplitPrior > 0) {
+      cuts.push(at);
+      rec(lo, at);
+      rec(at, hi);
+    }
+  };
+  rec(0, xs.length);
+  return [0, ...cuts.sort((a, b) => a - b)];
+}
+
+/**
+ * Segmentation as the runs come in (LUCI keeps the changepoints it found and analyses only the
+ * history after the last one): after each run, segment the part since the last changepoint. Binary
+ * segmentation of a whole history misses a short break in the middle (neither single split pays
+ * for itself); online, the break's start is found while it is the latest part. Returns the start
+ * indices of the segments and, for each changepoint, the index of the run at which it was found.
+ */
+export function segmentOnline(xs: { x: number; n: number }[], logSplitPrior = LOG_SPLIT_PRIOR): { starts: number[]; foundAt: number[] } {
+  const starts = [0];
+  const foundAt: number[] = [];
+  let lo = 0;
+  for (let i = 2; i <= xs.length; i++) {
+    if (i - lo < 2) continue;
+    const cuts = segment(xs.slice(lo, i), logSplitPrior).slice(1);
+    for (const c of cuts) {
+      starts.push(lo + c);
+      foundAt.push(i - 1);
+    }
+    if (cuts.length) lo += cuts[cuts.length - 1];
+  }
+  return { starts, foundAt };
+}
+
+export interface AttemptCounts {
+  /** per invocation and test: failed attempts and attempts */
+  get(invocation: string, testId: string, vh: string): { x: number; n: number } | undefined;
+}
+
+export function attemptCounts(db: ResultDb): AttemptCounts {
+  const rows = db.db
+    .prepare("SELECT invocation_id, test_id, variant_hash, SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS x, SUM(CASE WHEN status = 'SKIPPED' THEN 0 ELSE 1 END) AS n FROM results GROUP BY invocation_id, test_id, variant_hash")
+    .all() as { invocation_id: string; test_id: string; variant_hash: string; x: number; n: number }[];
+  const m = new Map(rows.map((r) => [`${r.invocation_id}\u0000${r.test_id}\u0000${r.variant_hash}`, { x: Number(r.x), n: Number(r.n) }]));
+  return { get: (i, t, v) => m.get(`${i}\u0000${t}\u0000${v}`) };
+}
+
+/**
+ * Every test's flakiness from its verdicts, oldest first; the quarantine replayed with the policy
+ * over the whole history (deterministic: the same history gives the same quarantine).
+ */
+export function analyze(verdicts: VerdictRow[], counts: AttemptCounts, policy: FlakyPolicy = DEFAULT_POLICY): TestFlakiness[] {
+  const by = new Map<string, VerdictRow[]>();
+  for (const v of verdicts) {
+    if (v.verdict === 'SKIPPED') continue;
+    const k = `${v.test_id}\u0000${v.variant_hash}`;
+    by.set(k, [...(by.get(k) ?? []), v]);
+  }
+  const out: TestFlakiness[] = [];
+  for (const vs of by.values()) {
+    vs.sort((a, b) => a.seq - b.seq);
+    // sources digests under which the test passed (in a verdict of its own: PASSED or FLAKY)
+    const passedOn = new Set(vs.filter((v) => (v.verdict === 'PASSED' || v.verdict === 'FLAKY') && v.sources).map((v) => v.sources!));
+    const isEvidence = (v: VerdictRow) => v.verdict === 'FLAKY' || (FAILING.has(v.verdict) && !!v.sources && passedOn.has(v.sources));
+    const ev = vs.map(isEvidence);
+    // quarantine, replayed online: at each verdict, the evidence it knows of then (a failure turns
+    // into evidence when its code passes later, in its window)
+    const log: TestFlakiness['quarantineLog'] = [];
+    let inQ = false;
+    let cleanRun = 0;
+    // evidence from before a release does not count again: back in only on new evidence
+    let floor = 0;
+    let firstSeen: number | undefined;
+    const passedSoFar = new Set<string>();
+    vs.forEach((v, i) => {
+      if ((v.verdict === 'PASSED' || v.verdict === 'FLAKY') && v.sources) passedSoFar.add(v.sources);
+      const lo = Math.max(0, i - policy.window + 1, floor);
+      let inWindow = 0;
+      for (let k = lo; k <= i; k++) {
+        const w = vs[k];
+        if (w.verdict === 'FLAKY' || (FAILING.has(w.verdict) && !!w.sources && passedSoFar.has(w.sources))) inWindow++;
+      }
+      if (inWindow && firstSeen === undefined) firstSeen = v.seq;
+      if (inQ) {
+        cleanRun = v.verdict === 'PASSED' ? cleanRun + 1 : 0;
+        if (cleanRun >= policy.deactivate) {
+          inQ = false;
+          floor = i + 1;
+          log[log.length - 1].released = v.seq;
+        }
+      } else if (inWindow >= policy.activate) {
+        inQ = true;
+        cleanRun = 0;
+        log.push({ since: v.seq, reason: `${inWindow} flaky verdicts in the last ${i - lo + 1} runs` });
+      }
+    });
+    // segments of the rate of runs with an unexpected result (LUCI: one Bernoulli per run)
+    const xs = vs.map((v) => ({ x: UNEXPECTED.has(v.verdict) ? 1 : 0, n: 1 }));
+    const tries = vs.map((v) => counts.get(v.invocation_id, v.test_id, v.variant_hash) ?? { x: FAILING.has(v.verdict) ? 1 : 0, n: 1 });
+    const { starts, foundAt } = segmentOnline(xs);
+    const segments: Segment[] = starts.map((s, j) => {
+      const e = j + 1 < starts.length ? starts[j + 1] : xs.length;
+      const sum = (a: { x: number; n: number }[], k: 'x' | 'n') => a.slice(s, e).reduce((t, r) => t + r[k], 0);
+      const unexpected = sum(xs, 'x');
+      const evidence = ev.slice(s, e).filter(Boolean).length;
+      const rate = unexpected / (e - s);
+      const kind = unexpected === 0 ? 'clean' : evidence ? 'flaky' : rate >= 0.95 ? 'broken' : 'failing';
+      return { fromSeq: vs[s].seq, toSeq: vs[e - 1].seq, runs: e - s, unexpected, evidence, failed: sum(tries, 'x'), attempts: sum(tries, 'n'), rate, kind };
+    });
+    const post = (s: Segment) => (PRIOR_A + s.unexpected) / (PRIOR_A + PRIOR_B + s.runs);
+    const changepoints: Changepoint[] = starts.slice(1).map((s, j) => ({
+      seq: vs[s].seq,
+      invocation: vs[s].invocation_id,
+      before: post(segments[j]),
+      after: post(segments[j + 1]),
+      sourcesChanged: vs[s].sources !== vs[s - 1].sources,
+      foundSeq: vs[foundAt[j]].seq,
+    }));
+    // flip rate on the same code: outcome changes between consecutive runs with equal sources
+    let flips = 0;
+    let pairs = 0;
+    for (let i = 1; i < vs.length; i++) {
+      if (vs[i].sources !== vs[i - 1].sources) continue;
+      pairs++;
+      if (UNEXPECTED.has(vs[i].verdict) !== UNEXPECTED.has(vs[i - 1].verdict)) flips++;
+    }
+    const lo = Math.max(0, vs.length - policy.window);
+    const windowEvidence = ev.slice(lo).filter(Boolean).length;
+    const counts0: Record<string, number> = {};
+    for (const v of vs) counts0[v.verdict] = (counts0[v.verdict] ?? 0) + 1;
+    out.push({
+      testId: vs[0].test_id,
+      variantHash: vs[0].variant_hash,
+      runs: vs.length,
+      verdicts: counts0,
+      evidence: ev.filter(Boolean).length,
+      windowEvidence,
+      flakeRate: windowEvidence / Math.max(1, vs.length - lo),
+      flipRate: pairs ? flips / pairs : 0,
+      segments,
+      changepoints,
+      quarantined: inQ,
+      quarantineLog: log,
+      ...(firstSeen !== undefined ? { firstEvidenceSeq: firstSeen } : {}),
+    });
+  }
+  return out.sort((a, b) => b.flakeRate - a.flakeRate || b.evidence - a.evidence || (a.testId < b.testId ? -1 : 1));
+}
+
+/** The quarantine table, rewritten from the analysis (it is derived data). */
+export function storeQuarantine(db: ResultDb, tests: TestFlakiness[]): void {
+  db.db.exec('BEGIN');
+  try {
+    db.db.exec('DELETE FROM quarantine');
+    const ins = db.db.prepare('INSERT INTO quarantine (test_id, variant_hash, since_seq, since_at, reason, released_seq, released_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const t of tests) for (const q of t.quarantineLog) ins.run(t.testId, t.variantHash, q.since, Date.now(), q.reason, q.released ?? null, q.released !== undefined ? Date.now() : null);
+    db.db.exec('COMMIT');
+  } catch (e) {
+    db.db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+export interface Cluster {
+  id: string;
+  pattern: string;
+  failures: number;
+  tests: string[];
+  example: string;
+}
+
+/** Failed attempts grouped by their masked reason, largest first. */
+export function clusters(db: ResultDb): Cluster[] {
+  const m = new Map<string, Cluster>();
+  for (const f of db.failures()) {
+    const c = failureCluster(f.failure_reason);
+    const x = m.get(c.id) ?? { id: c.id, pattern: c.pattern, failures: 0, tests: [], example: f.failure_reason };
+    x.failures++;
+    if (!x.tests.includes(f.test_id)) x.tests.push(f.test_id);
+    m.set(c.id, x);
+  }
+  return [...m.values()].sort((a, b) => b.failures - a.failures);
+}
+
+/** A text report: the flaky and broken tests, their changepoints, the quarantine, the clusters. */
+export function flakyReport(tests: TestFlakiness[], cs: Cluster[]): string {
+  const out: string[] = [];
+  const shown = tests.filter((t) => t.evidence || t.segments.some((s) => s.kind !== 'clean'));
+  out.push(`| test | runs | verdicts | evidence (window) | flake rate | flip rate | quarantine | segments (runs with an unexpected result) |`, '|---|---:|---|---:|---:|---:|---|---|');
+  for (const t of shown) {
+    const v = Object.entries(t.verdicts).map(([k, n]) => `${k.toLowerCase()} ${n}`).join(', ');
+    const q = t.quarantineLog.map((x) => `#${x.since}${x.released !== undefined ? `–#${x.released}` : '–'}`).join(' ') || '-';
+    const seg = t.segments.map((s) => `#${s.fromSeq}–#${s.toSeq} ${s.kind} ${s.unexpected}/${s.runs}`).join('; ');
+    out.push(`| ${t.testId} | ${t.runs} | ${v} | ${t.evidence} (${t.windowEvidence}) | ${t.flakeRate.toFixed(2)} | ${t.flipRate.toFixed(2)} | ${q}${t.quarantined ? ' (in)' : ''} | ${seg} |`);
+  }
+  const cps = shown.flatMap((t) => t.changepoints.map((c) => ({ t, c })));
+  if (cps.length) {
+    out.push('', 'changepoints:');
+    for (const { t, c } of cps) out.push(`  ${t.testId}: at #${c.seq} (${c.invocation}) ${c.before.toFixed(2)} -> ${c.after.toFixed(2)}, found at #${c.foundSeq}${c.sourcesChanged ? ', the sources changed there' : ''}`);
+  }
+  if (cs.length) {
+    out.push('', 'failure clusters:');
+    for (const c of cs.slice(0, 10)) out.push(`  ${c.failures}x ${c.pattern} (${c.tests.length} tests)`);
+  }
+  return out.join('\n');
+}
