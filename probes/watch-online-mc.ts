@@ -10,7 +10,7 @@
 // numbers). The triage is the real one (triageOf), with the stream carried from run to run as the
 // results database carries it.
 //
-//   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 6] [--seed 1]
+//   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 10] [--seed 1]
 //     [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
 
 import { writeFileSync } from 'node:fs';

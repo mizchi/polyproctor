@@ -1,0 +1,315 @@
+{
+  "date": "2026-12-10",
+  "m": 10,
+  "runs": 1000,
+  "reps": 200,
+  "change": 0.1,
+  "alpha": 0.01,
+  "maxAttempts": 10,
+  "rows": [
+    {
+      "breakRate": 0,
+      "correction": "none",
+      "falseAlarmsBy": {
+        "100": 0.225,
+        "300": 0.585,
+        "1000": 1.83
+      },
+      "anyFalseAlarm": 0.635,
+      "fdr": 0.635,
+      "breaks": 0,
+      "caught": null,
+      "delayMedian": null,
+      "delayP90": null,
+      "sameReason": null,
+      "newReason": null,
+      "extraAttemptsPerRun": 0.409,
+      "slots": 0,
+      "lastLevel": null
+    },
+    {
+      "breakRate": 0,
+      "correction": "bonferroni",
+      "falseAlarmsBy": {
+        "100": 0.005,
+        "300": 0.03,
+        "1000": 0.155
+      },
+      "anyFalseAlarm": 0.095,
+      "fdr": 0.095,
+      "breaks": 0,
+      "caught": null,
+      "delayMedian": null,
+      "delayP90": null,
+      "sameReason": null,
+      "newReason": null,
+      "extraAttemptsPerRun": 0.41,
+      "slots": 0,
+      "lastLevel": null
+    },
+    {
+      "breakRate": 0,
+      "correction": "spend",
+      "falseAlarmsBy": {
+        "100": 0,
+        "300": 0,
+        "1000": 0
+      },
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "breaks": 0,
+      "caught": null,
+      "delayMedian": null,
+      "delayP90": null,
+      "sameReason": null,
+      "newReason": null,
+      "extraAttemptsPerRun": 0.41,
+      "slots": 260.9,
+      "lastLevel": 0.0000015998787817516783
+    },
+    {
+      "breakRate": 0,
+      "correction": "lond",
+      "falseAlarmsBy": {
+        "100": 0,
+        "300": 0,
+        "1000": 0
+      },
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "breaks": 0,
+      "caught": null,
+      "delayMedian": null,
+      "delayP90": null,
+      "sameReason": null,
+      "newReason": null,
+      "extraAttemptsPerRun": 0.41,
+      "slots": 260.9,
+      "lastLevel": 0.0000015998787817516783
+    },
+    {
+      "breakRate": 0.02,
+      "correction": "none",
+      "falseAlarmsBy": {
+        "100": 0.135,
+        "300": 0.53,
+        "1000": 2.03
+      },
+      "anyFalseAlarm": 0.75,
+      "fdr": 0.0857,
+      "breaks": 20.6,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.875
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 0.487,
+      "slots": 0,
+      "lastLevel": null
+    },
+    {
+      "breakRate": 0.02,
+      "correction": "bonferroni",
+      "falseAlarmsBy": {
+        "100": 0.005,
+        "300": 0.035,
+        "1000": 0.24
+      },
+      "anyFalseAlarm": 0.125,
+      "fdr": 0.0098,
+      "breaks": 20.6,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 2,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.747
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 0.531,
+      "slots": 0,
+      "lastLevel": null
+    },
+    {
+      "breakRate": 0.02,
+      "correction": "spend",
+      "falseAlarmsBy": {
+        "100": 0,
+        "300": 0,
+        "1000": 0
+      },
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "breaks": 20.5,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 3,
+      "sameReason": {
+        "median": 2,
+        "p90": 4,
+        "inFirstRun": 0.233
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 0.658,
+      "slots": 284.3,
+      "lastLevel": 0.0000014634981756364136
+    },
+    {
+      "breakRate": 0.02,
+      "correction": "lond",
+      "falseAlarmsBy": {
+        "100": 0,
+        "300": 0,
+        "1000": 0
+      },
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "breaks": 20.6,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 3,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.388
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 0.617,
+      "slots": 284.2,
+      "lastLevel": 0.00003136151894753927
+    },
+    {
+      "breakRate": 0.1,
+      "correction": "none",
+      "falseAlarmsBy": {
+        "100": 0.215,
+        "300": 0.55,
+        "1000": 1.865
+      },
+      "anyFalseAlarm": 0.65,
+      "fdr": 0.0182,
+      "breaks": 99.7,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.889
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 0.8,
+      "slots": 0,
+      "lastLevel": null
+    },
+    {
+      "breakRate": 0.1,
+      "correction": "bonferroni",
+      "falseAlarmsBy": {
+        "100": 0.02,
+        "300": 0.03,
+        "1000": 0.14
+      },
+      "anyFalseAlarm": 0.1,
+      "fdr": 0.0014,
+      "breaks": 99.6,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 2,
+      "sameReason": {
+        "median": 1,
+        "p90": 2,
+        "inFirstRun": 0.746
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 0.996,
+      "slots": 0,
+      "lastLevel": null
+    },
+    {
+      "breakRate": 0.1,
+      "correction": "spend",
+      "falseAlarmsBy": {
+        "100": 0,
+        "300": 0,
+        "1000": 0
+      },
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "breaks": 99.1,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 3,
+      "sameReason": {
+        "median": 2,
+        "p90": 4,
+        "inFirstRun": 0.191
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 1.612,
+      "slots": 383.3,
+      "lastLevel": 0.000001073673507553127
+    },
+    {
+      "breakRate": 0.1,
+      "correction": "lond",
+      "falseAlarmsBy": {
+        "100": 0,
+        "300": 0,
+        "1000": 0
+      },
+      "anyFalseAlarm": 0,
+      "fdr": 0,
+      "breaks": 99.4,
+      "caught": 1,
+      "delayMedian": 1,
+      "delayP90": 2,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.465
+      },
+      "newReason": {
+        "median": 1,
+        "p90": 1,
+        "inFirstRun": 1
+      },
+      "extraAttemptsPerRun": 1.287,
+      "slots": 381.3,
+      "lastLevel": 0.00010778519485977838
+    }
+  ]
+}
