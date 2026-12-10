@@ -12,9 +12,11 @@
 //   run H      a comment in node's cart.mjs (new code, nothing broken: the watch must not cry wolf)
 //   runs W..   the web menu's Sencha is renamed for B runs: the flaky menu test, quarantined, breaks
 //              for real, with a new failure
-// Three arms run in turn on each state of the code, each with its own results DB:
+// The arms (--arms, these three by default) run in turn on each state of the code, each with its own results DB:
 //   quarantine           pts's default: a quarantined test's failure is excused, unless the watch
 //                        sees a break (new code or a new reason, and too many failures in a row)
+//   quarantine-suite     the same with --sources-by suite: "the same code" is the suite's files, not
+//                        the files the test touches (src/sources.ts)
 //   quarantine-nowatch   --no-watch: a quarantined test's failure is always excused, not retried
 //   retries              --no-quarantine: every failure is retried, a failure after the retries fails the run
 // Then, offline on the retries arm, three detectors with the same quarantine policy: evidence from
@@ -22,7 +24,7 @@
 // PFS: no retries needed), and both (pts).
 //
 //   node probes/flaky-sim.ts [--runs 55] [--K 15] [--F 25] [--Q 30] [--M 35] [--H 42] [--W 46] [--B 5]
-//     [--tag watch]: writes results/flaky-sim-<date>[-<tag>].{json,md}; the fixtures are put back at the end
+//     [--arms quarantine,quarantine-suite,retries] [--tag watch]: writes results/flaky-sim-<date>[-<tag>].{json,md}; the fixtures are put back at the end
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -45,6 +47,8 @@ const { values: a } = parseArgs({
     B: { type: 'string', default: '5' },
     // results/flaky-sim-<date>-<tag>.{json,md}
     tag: { type: 'string', default: '' },
+    // the arms to run, quarantine and retries among them
+    arms: { type: 'string', default: 'quarantine,quarantine-nowatch,retries' },
   },
 });
 const N = Number(a.runs);
@@ -117,8 +121,11 @@ function apply(r: number) {
   }
 }
 
-const ARMS = { quarantine: [] as string[], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
+const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
 type Arm = keyof typeof ARMS;
+const ARM_LIST = a.arms.split(',') as Arm[];
+for (const x of ARM_LIST) if (!(x in ARMS)) throw new Error(`--arms: no arm ${x} (${Object.keys(ARMS).join(', ')})`);
+if (!ARM_LIST.includes('quarantine') || !ARM_LIST.includes('retries')) throw new Error('--arms must have quarantine and retries');
 const dbOf = (arm: Arm) => join(out, `${arm}.db`);
 const runs: { run: number; arm: Arm; code: number | null; wallMs: number }[] = [];
 
@@ -174,6 +181,8 @@ interface Rows {
   exonerations: { invocation_id: string; test_id: string; explanation: string | null }[];
   /** the quarantine as it went, replayed (the same as the run saw it: it is worked out after each run from the history) */
   quarantinedAt: (testId: string, run: number) => boolean;
+  /** the analysis of its history as it ended */
+  tests: ReturnType<typeof analyze>;
   db: ResultDb;
 }
 function load(arm: Arm): Rows {
@@ -188,13 +197,14 @@ function load(arm: Arm): Rows {
     .filter((x) => x.attempt === 0)
     .map((x) => ({ invocation_id: x.invocation_id, seq: seqOf.get(x.invocation_id)!, test_id: x.test_id, variant_hash: x.variant_hash, verdict: x.status, attempts: 1, sources: x.sources, started_at: 0 }));
   const exonerations = db.db.prepare('SELECT invocation_id, test_id, explanation FROM exonerations').all() as unknown as Rows['exonerations'];
-  const logs = new Map(analyze(verdicts, attemptCounts(db)).map((t) => [t.testId, t.quarantineLog]));
+  const tests = analyze(verdicts, attemptCounts(db));
+  const logs = new Map(tests.map((t) => [t.testId, t.quarantineLog]));
   // in quarantine for the run after the verdict that put it there, up to the one that let it out
   const quarantinedAt = (id: string, run: number) => {
     const s = seqs[run - 1];
     return (logs.get(id) ?? []).some((q) => q.since < s && (q.released === undefined || s <= q.released));
   };
-  return { verdicts, firstAttempts, runOf, seqs, results, exonerations, quarantinedAt, db };
+  return { verdicts, firstAttempts, runOf, seqs, results, exonerations, quarantinedAt, tests, db };
 }
 
 interface Detection {
@@ -219,7 +229,7 @@ function detect(name: string, rows: VerdictRow[], counts: ReturnType<typeof atte
   return { detector: name, policy, delays, falsePositives, precision: predicted.length ? tp / predicted.length : 1, recall: tp / Object.keys(truth.flaky).length };
 }
 
-const arms = Object.fromEntries((Object.keys(ARMS) as Arm[]).map((arm) => [arm, load(arm)])) as Record<Arm, Rows>;
+const arms = Object.fromEntries(ARM_LIST.map((arm) => [arm, load(arm)])) as Record<Arm, Rows>;
 const summary: Record<string, unknown> = { date, runs: N, schedule: { K, F, Q, M, H, W, B }, changes: CHANGES.map((c) => c.name), breaks: WINDOWS };
 
 // run outcomes: runs failed by the breaks and by flakes, retries, time
@@ -253,15 +263,34 @@ const outcome = (arm: Arm) => {
     beyondRetries: R.results.filter((x) => x.attempt > 2).length,
     quarantinedRetries: R.verdicts.filter((v) => R.quarantinedAt(v.test_id, run(v))).reduce((s, v) => s + v.attempts - 1, 0),
     exonerated: R.exonerations.length,
+    // a test's sources digests over the runs (one per state of the code it touches), mean over tests
+    sourcesPerTest: +(() => {
+      const by = new Map<string, Set<string>>();
+      for (const v of R.verdicts) if (v.sources) by.set(v.test_id, (by.get(v.test_id) ?? new Set()).add(v.sources));
+      return [...by.values()].reduce((x, y) => x + y.size, 0) / Math.max(1, by.size);
+    })().toFixed(2),
+    // verdicts of quarantined tests on code they had not passed on: the runs the watch looks at
+    quarantinedOnNewCode: (() => {
+      const passed = new Map<string, Set<string>>();
+      let n = 0;
+      for (const v of [...R.verdicts].sort((x, y) => x.seq - y.seq)) {
+        const seen = passed.get(v.test_id) ?? new Set<string>();
+        if (R.quarantinedAt(v.test_id, run(v)) && v.sources && !seen.has(v.sources)) n++;
+        if ((v.verdict === 'PASSED' || v.verdict === 'FLAKY') && v.sources) passed.set(v.test_id, seen.add(v.sources));
+      }
+      return n;
+    })(),
+    // flake evidence (src/flaky.ts) of the truly flaky tests as the runs ended
+    flakyEvidence: R.tests.filter((t) => truth.flaky[t.testId]).reduce((x, t) => x + t.evidence, 0),
     notEnoughToTell: R.exonerations.filter((x) => /not enough to tell/.test(x.explanation ?? '')).length,
     wallS: Math.round(rs.reduce((s, x) => s + x.wallMs, 0) / 100) / 10,
   };
 };
-const outcomes = Object.fromEntries((Object.keys(ARMS) as Arm[]).map((arm) => [arm, outcome(arm)])) as Record<Arm, ReturnType<typeof outcome>>;
+const outcomes = Object.fromEntries(ARM_LIST.map((arm) => [arm, outcome(arm)])) as Record<Arm, ReturnType<typeof outcome>>;
 summary.outcomes = outcomes;
 
 // the watch's alarms: verdicts with a note, a real break or a false alarm
-summary.alarms = (Object.keys(ARMS) as Arm[]).flatMap((arm) =>
+summary.alarms = ARM_LIST.flatMap((arm) =>
   arms[arm].verdicts
     .filter((v) => v.note)
     .map((v) => {
@@ -274,11 +303,14 @@ summary.alarms = (Object.keys(ARMS) as Arm[]).flatMap((arm) =>
 // the quarantine as it went in the quarantine arm, the changepoints, the broken tests
 const QA = arms.quarantine;
 const seqRunQ = (s: number) => QA.seqs.indexOf(s) + 1;
-const testsQ = analyze(QA.verdicts, attemptCounts(QA.db));
+const testsQ = QA.tests;
 const byId = new Map(testsQ.map((t) => [t.testId, t]));
-summary.quarantine = testsQ
-  .filter((t) => t.quarantineLog.length)
-  .map((t) => ({ test: t.testId, truth: truth.flaky[t.testId] ? 'flaky' : truth.broken[t.testId] ? 'broken' : 'stable', log: t.quarantineLog.map((q) => [seqRunQ(q.since), q.released === undefined ? null : seqRunQ(q.released)]) }));
+const quarantineOf = (R: Rows) =>
+  R.tests
+    .filter((t) => t.quarantineLog.length)
+    .map((t) => ({ test: t.testId, truth: truth.flaky[t.testId] ? 'flaky' : truth.broken[t.testId] ? 'broken' : 'stable', log: t.quarantineLog.map((q) => [R.seqs.indexOf(q.since) + 1, q.released === undefined ? null : R.seqs.indexOf(q.released) + 1]) }));
+summary.quarantine = quarantineOf(QA);
+if (arms['quarantine-suite']) summary.quarantineSuite = quarantineOf(arms['quarantine-suite']);
 summary.changepoints = testsQ.flatMap((t) =>
   t.changepoints.map((c) => ({ test: t.testId, run: seqRunQ(c.seq), foundAtRun: seqRunQ(c.foundSeq), before: +c.before.toFixed(2), after: +c.after.toFixed(2), sourcesChanged: c.sourcesChanged })),
 );
@@ -316,11 +348,11 @@ md.push(
   '',
   'Failed by flakes: runs with a FAILED verdict of a test the code did not break at the time.',
   '',
-  '| arm | failed by flakes | without retries, failed by flakes | failed runs outside the breaks | retry attempts | past the suites\' retries | retries of quarantined tests | exonerated | of those, not enough to tell | total time |',
-  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+  '| arm | failed by flakes | without retries, failed by flakes | failed runs outside the breaks | retry attempts | past the suites\' retries | retries of quarantined tests | exonerated | of those, not enough to tell | sources per test | quarantined, on new code | flake evidence | total time |',
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
 );
 for (const [arm, o] of Object.entries(outcomes))
-  md.push(`| ${arm} | ${o.failedRunsByFlakes} | ${o.failedRunsByFlakesWithoutRetries} | ${o.failedRunsOutsideBreaks} | ${o.retryAttempts} | ${o.beyondRetries} | ${o.quarantinedRetries} | ${o.exonerated} | ${o.notEnoughToTell} | ${o.wallS}s |`);
+  md.push(`| ${arm} | ${o.failedRunsByFlakes} | ${o.failedRunsByFlakesWithoutRetries} | ${o.failedRunsOutsideBreaks} | ${o.retryAttempts} | ${o.beyondRetries} | ${o.quarantinedRetries} | ${o.exonerated} | ${o.notEnoughToTell} | ${o.sourcesPerTest} | ${o.quarantinedOnNewCode} | ${o.flakyEvidence} | ${o.wallS}s |`);
 for (const [arm, o] of Object.entries(outcomes)) md.push('', `${arm}: failed by flakes: ${Object.entries(o.failedBy).map(([id, rs]) => `${short(id)} (runs ${rs.join(', ')})`).join('; ') || 'none'}`);
 md.push('', '## The breaks', '', 'Runs the break failed (a FAILED verdict of a broken test), of the runs it lasted; first caught: 1 = its first run.', '');
 md.push('| break | runs | tests | arm | quarantined at its start | runs it failed | first caught |', '|---|---|---|---|---|---:|---:|');
@@ -337,8 +369,11 @@ md.push('', '## Detection (offline, retries arm)', '', `Runs from the onset to t
 const ids = Object.keys(truth.flaky);
 md.push(`| detector | activate | ${ids.map(short).join(' | ')} | recall | precision | false positives |`, `|---|---:|${ids.map(() => '---:').join('|')}|---:|---:|---|`);
 for (const d of detections) md.push(`| ${d.detector} | ${d.policy.activate} | ${ids.map((id) => d.delays[id] ?? '-').join(' | ')} | ${d.recall.toFixed(2)} | ${d.precision.toFixed(2)} | ${d.falsePositives.map(short).join(', ') || '-'} |`);
-md.push('', '## Quarantine (quarantine arm)', '', '| test | truth | in–out (runs) |', '|---|---|---|');
-for (const q of summary.quarantine as { test: string; truth: string; log: [number, number | null][] }[]) md.push(`| ${short(q.test)} | ${q.truth} | ${q.log.map(([i, o]) => `${i}–${o ?? ''}`).join(', ')} |`);
+for (const [arm, qs] of [['quarantine', summary.quarantine], ['quarantine-suite', summary.quarantineSuite]] as const) {
+  if (!qs) continue;
+  md.push('', `## Quarantine (${arm} arm)`, '', '| test | truth | in–out (runs) |', '|---|---|---|');
+  for (const q of qs as { test: string; truth: string; log: [number, number | null][] }[]) md.push(`| ${short(q.test)} | ${q.truth} | ${q.log.map(([i, o]) => `${i}–${o ?? ''}`).join(', ')} |`);
+}
 const fr = summary.fixReleased as { releasedAtRun: number | null; runsAfterFix: number | null };
 md.push('', `The fixed debounce test came out at run ${fr.releasedAtRun ?? '-'} (${fr.runsAfterFix ?? '-'} runs after the fix at run ${F}).`);
 md.push('', '## Changepoints (quarantine arm)', '', '| test | at run | found at run | before → after | sources changed |', '|---|---:|---:|---|---|');
