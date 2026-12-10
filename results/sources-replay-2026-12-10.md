@@ -2,11 +2,11 @@
 
 Each file under a suite's directory changed in turn: the share of the suite's tests whose digest changes (new code for them). With the suite's digest it is 1 for every file.
 
-| config | suite | tests | with coverage | files | mean share | median share | files that change every test |
-|---|---|---:|---:|---:|---:|---:|---:|
-| pts.generic.json | node-test | 12 | 12 | 18 | 0.148 | 0.167 | 0 |
-| pts.generic.json | shop-e2e | 5 | 5 | 18 | 0.556 | 1 | 9 |
-| pts.flaky.json | flaky-node | 12 | 12 | 5 | 0.4 | 0.417 | 0 |
+| config | suite | tests | with coverage | files | in its inputs | mean share | median share | mean share, files in its inputs | files that change every test |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| pts.generic.json | node-test | 12 | 12 | 18 | 11 | 0.148 | 0.167 | 0.242 | 0 |
+| pts.generic.json | shop-e2e | 5 | 5 | 18 | 12 | 0.556 | 1 | 0.833 | 9 |
+| pts.flaky.json | flaky-node | 12 | 12 | 5 | 5 | 0.4 | 0.417 | 0.4 | 0 |
 
 ## pts.generic.json node-test
 

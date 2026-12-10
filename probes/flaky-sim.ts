@@ -24,7 +24,7 @@
 // PFS: no retries needed), and both (pts).
 //
 //   node probes/flaky-sim.ts [--runs 55] [--K 15] [--F 25] [--Q 30] [--M 35] [--H 42] [--W 46] [--B 5]
-//     [--arms quarantine,quarantine-suite,retries] [--tag watch]: writes results/flaky-sim-<date>[-<tag>].{json,md}; the fixtures are put back at the end
+//     [--arms quarantine,quarantine-suite,retries] [--tag watch] [--eval-only]: writes results/flaky-sim-<date>[-<tag>].{json,md}; the fixtures are put back at the end
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,6 +49,8 @@ const { values: a } = parseArgs({
     tag: { type: 'string', default: '' },
     // the arms to run, quarantine and retries among them
     arms: { type: 'string', default: 'quarantine,quarantine-nowatch,retries' },
+    // run nothing: evaluate the arms' DBs of the last run again (with the runs log of its results json)
+    'eval-only': { type: 'boolean', default: false },
   },
 });
 const N = Number(a.runs);
@@ -128,8 +130,10 @@ for (const x of ARM_LIST) if (!(x in ARMS)) throw new Error(`--arms: no arm ${x}
 if (!ARM_LIST.includes('quarantine') || !ARM_LIST.includes('retries')) throw new Error('--arms must have quarantine and retries');
 const dbOf = (arm: Arm) => join(out, `${arm}.db`);
 const runs: { run: number; arm: Arm; code: number | null; wallMs: number }[] = [];
+const resultsBase = join(root, `results/flaky-sim-${date}${a.tag ? `-${a.tag}` : ''}`);
 
-try {
+if (a['eval-only']) runs.push(...(JSON.parse(readFileSync(`${resultsBase}.json`, 'utf8')) as { runsLog: typeof runs }).runsLog);
+else try {
   for (const arm of ARM_LIST) for (const sfx of ['', '-wal', '-shm']) rmSync(dbOf(arm) + sfx, { force: true });
   for (let r = 1; r <= N; r++) {
     apply(r);
@@ -328,16 +332,56 @@ summary.fixReleased = (() => {
 const R = arms.retries;
 const seqRunR = (s: number) => R.seqs.indexOf(s) + 1;
 const countsR = attemptCounts(R.db);
+// the retries arm's outcomes with its suite's digest in place of each test's: the quarantine-suite
+// arm's at the same run (the code at a run is the same in every arm)
+const S = arms['quarantine-suite'];
+const suiteSrc = new Map((S?.verdicts ?? []).map((v) => [`${v.test_id}\0${S!.runOf.get(v.invocation_id)}`, v.sources]));
+const toSuite = <T extends { invocation_id: string; test_id: string; sources: string | null }>(v: T): T => ({ ...v, sources: suiteSrc.get(`${v.test_id}\0${R.runOf.get(v.invocation_id)}`) ?? v.sources });
 const detections: Detection[] = [];
 for (const policy of [DEFAULT_POLICY, { ...DEFAULT_POLICY, activate: 3 }]) {
   detections.push(detect('retries only', R.verdicts.map((v) => ({ ...v, sources: null })), countsR, policy, seqRunR));
   detections.push(detect('first attempts across runs', R.firstAttempts, countsR, policy, seqRunR));
   detections.push(detect('both (pts)', R.verdicts, countsR, policy, seqRunR));
+  if (S) {
+    detections.push(detect("first attempts across runs, the suite's digest", R.firstAttempts.map(toSuite), countsR, policy, seqRunR));
+    detections.push(detect("both (pts), the suite's digest", R.verdicts.map(toSuite), countsR, policy, seqRunR));
+  }
 }
 summary.detections = detections;
+
+// each test's digest or its suite's, on the same outcomes (the retries arm): the flake evidence, and
+// the verdicts of quarantined tests on code they had not passed on (the watch looks at them; outside
+// the breaks, a failure there is a flake the watch retries for nothing)
+const firstFailed = new Set(R.results.filter((x) => x.attempt === 0 && x.status === 'FAILED').map((x) => `${x.invocation_id}\0${x.test_id}`));
+const paired = (digest: string, vs: VerdictRow[]) => {
+  const ts = analyze(vs, countsR);
+  const logs = new Map(ts.map((t) => [t.testId, t.quarantineLog]));
+  const qAt = (id: string, run: number) => (logs.get(id) ?? []).some((q) => q.since < R.seqs[run - 1] && (q.released === undefined || R.seqs[run - 1] <= q.released));
+  const x = { digest, flakyEvidence: ts.filter((t) => truth.flaky[t.testId]).reduce((n, t) => n + t.evidence, 0), onNewCode: 0, onNewCodeOutsideBreaks: 0, failedFirst: 0, failedFirstOutsideBreaks: 0, outside: [] as string[] };
+  const passed = new Map<string, Set<string>>();
+  for (const v of [...vs].sort((p, q) => p.seq - q.seq)) {
+    const run = R.runOf.get(v.invocation_id)!;
+    const seen = passed.get(v.test_id) ?? new Set<string>();
+    if (qAt(v.test_id, run) && v.sources && !seen.has(v.sources)) {
+      const outside = !brokenAt(v.test_id, run);
+      x.onNewCode++;
+      if (outside) {
+        x.onNewCodeOutsideBreaks++;
+        x.outside.push(`${run} ${v.test_id}`);
+      }
+      if (firstFailed.has(`${v.invocation_id}\0${v.test_id}`)) {
+        x.failedFirst++;
+        if (outside) x.failedFirstOutsideBreaks++;
+      }
+    }
+    if ((v.verdict === 'PASSED' || v.verdict === 'FLAKY') && v.sources) passed.set(v.test_id, seen.add(v.sources));
+  }
+  return x;
+};
+if (S) summary.paired = [paired("each test's", R.verdicts), paired("the suite's", R.verdicts.map(toSuite))];
 summary.runsLog = runs;
 
-const json = join(root, `results/flaky-sim-${date}${a.tag ? `-${a.tag}` : ''}.json`);
+const json = `${resultsBase}.json`;
 writeFileSync(json, JSON.stringify(summary, null, 2) + '\n');
 
 // ---- markdown
@@ -369,6 +413,12 @@ md.push('', '## Detection (offline, retries arm)', '', `Runs from the onset to t
 const ids = Object.keys(truth.flaky);
 md.push(`| detector | activate | ${ids.map(short).join(' | ')} | recall | precision | false positives |`, `|---|---:|${ids.map(() => '---:').join('|')}|---:|---:|---|`);
 for (const d of detections) md.push(`| ${d.detector} | ${d.policy.activate} | ${ids.map((id) => d.delays[id] ?? '-').join(' | ')} | ${d.recall.toFixed(2)} | ${d.precision.toFixed(2)} | ${d.falsePositives.map(short).join(', ') || '-'} |`);
+if (summary.paired) {
+  md.push('', "## Each test's digest or the suite's (offline, retries arm)", '', "The retries arm's outcomes, with the sources as recorded (each test's) and with the quarantine-suite arm's at the same run. On new code: verdicts of quarantined tests on code they had not passed on; failed first: of those, the first attempt failed (the watch retries it).", '');
+  md.push('| digest | flake evidence | on new code | outside the breaks | failed first | outside the breaks |', '|---|---:|---:|---:|---:|---:|');
+  for (const x of summary.paired as ReturnType<typeof paired>[]) md.push(`| ${x.digest} | ${x.flakyEvidence} | ${x.onNewCode} | ${x.onNewCodeOutsideBreaks} | ${x.failedFirst} | ${x.failedFirstOutsideBreaks} |`);
+  for (const x of summary.paired as ReturnType<typeof paired>[]) md.push('', `${x.digest}: on new code outside the breaks: ${x.outside.map((o) => `run ${o.split(' ')[0]} ${short(o.slice(o.indexOf(' ') + 1))}`).join('; ') || 'none'}`);
+}
 for (const [arm, qs] of [['quarantine', summary.quarantine], ['quarantine-suite', summary.quarantineSuite]] as const) {
   if (!qs) continue;
   md.push('', `## Quarantine (${arm} arm)`, '', '| test | truth | in–out (runs) |', '|---|---|---|');

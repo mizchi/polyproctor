@@ -28,9 +28,13 @@ interface Row {
   tests: number;
   withEntry: number;
   files: number;
+  /** of those, files in the suite's coverage.inputs (the others change no test's digest) */
+  inputs: number;
   /** per file changed: the share of the suite's tests that see new code */
   meanShare: number;
   medianShare: number;
+  /** the same over the files in its inputs */
+  meanShareInputs: number;
   /** files that change every test's digest (no coverage names them, or every test loads them) */
   everyTest: number;
   perFile: { file: string; tests: number }[];
@@ -71,14 +75,18 @@ for (const cfg of a.config!) {
       return { file: f, tests: tests.filter((t) => d(t) !== base(t)).length };
     });
     const shares = perFile.map((x) => x.tests / tests.length).sort((x, y) => x - y);
+    const inputs = new Set(inputFiles(root, s));
+    const inShares = perFile.filter((x) => inputs.has(x.file)).map((x) => x.tests / tests.length);
     rows.push({
       config: cfg,
       suite: s.name,
       tests: tests.length,
       withEntry: tests.filter((t) => base.files(t)).length,
       files: files.length,
+      inputs: inShares.length,
       meanShare: +(shares.reduce((x, y) => x + y, 0) / shares.length).toFixed(3),
       medianShare: +shares[shares.length >> 1].toFixed(3),
+      meanShareInputs: +(inShares.reduce((x, y) => x + y, 0) / Math.max(1, inShares.length)).toFixed(3),
       everyTest: perFile.filter((x) => x.tests === tests.length).length,
       perFile,
     });
@@ -92,9 +100,9 @@ const md = [
   '',
   "Each file under a suite's directory changed in turn: the share of the suite's tests whose digest changes (new code for them). With the suite's digest it is 1 for every file.",
   '',
-  '| config | suite | tests | with coverage | files | mean share | median share | files that change every test |',
-  '|---|---|---:|---:|---:|---:|---:|---:|',
-  ...rows.map((r) => `| ${r.config} | ${r.suite} | ${r.tests} | ${r.withEntry} | ${r.files} | ${r.meanShare} | ${r.medianShare} | ${r.everyTest} |`),
+  '| config | suite | tests | with coverage | files | in its inputs | mean share | median share | mean share, files in its inputs | files that change every test |',
+  '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|',
+  ...rows.map((r) => `| ${r.config} | ${r.suite} | ${r.tests} | ${r.withEntry} | ${r.files} | ${r.inputs} | ${r.meanShare} | ${r.medianShare} | ${r.meanShareInputs} | ${r.everyTest} |`),
   '',
   ...rows.flatMap((r) => [`## ${r.config} ${r.suite}`, '', '| file | tests whose digest changes |', '|---|---:|', ...r.perFile.map((x) => `| ${x.file.replace(/^fixtures\//, '')} | ${x.tests} / ${r.tests} |`), '']),
 ];
