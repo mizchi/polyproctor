@@ -1,0 +1,70 @@
+{
+  "plans": [
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "shapes": "vitest=1x3,playwright=1x4,e2e=1x3,pytest=1x1,go=1x4",
+      "admit": "1"
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "shapes": "vitest=1x2,playwright=4x1,e2e=3x1,pytest=1x1,go=1x4",
+      "admit": "1"
+    }
+  ],
+  "rows": [
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "rep": 0,
+      "dir": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/runs/2026-12-08T07-09-56-432Z-optimized",
+      "wallMs": 15723.448831,
+      "estMs": 15626.592254455294,
+      "estFlatMs": 15129.245287194066,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "rep": 0,
+      "dir": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/runs/2026-12-08T07-10-12-282Z-optimized",
+      "wallMs": 18811.827459,
+      "estMs": 18986.71171441283,
+      "estFlatMs": 18923.119872979343,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "rep": 1,
+      "dir": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/runs/2026-12-08T07-10-31-212Z-optimized",
+      "wallMs": 16049.932815,
+      "estMs": 15626.592254455294,
+      "estFlatMs": 15129.245287194066,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "rep": 1,
+      "dir": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/runs/2026-12-08T07-10-47-365Z-optimized",
+      "wallMs": 18629.70446,
+      "estMs": 18986.71171441283,
+      "estFlatMs": 18923.119872979343,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "rep": 2,
+      "dir": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/runs/2026-12-08T07-11-06-106Z-optimized",
+      "wallMs": 16462.563004,
+      "estMs": 15626.592254455294,
+      "estFlatMs": 15129.245287194066,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "rep": 2,
+      "dir": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/runs/2026-12-08T07-11-22-686Z-optimized",
+      "wallMs": 18938.351073,
+      "estMs": 18986.71171441283,
+      "estFlatMs": 18923.119872979343,
+      "ok": true
+    }
+  ]
+}

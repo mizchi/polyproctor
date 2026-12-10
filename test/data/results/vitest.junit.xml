@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="5" failures="1" errors="0" time="0.006749688">
+    <testsuite name="test/cart.test.ts" timestamp="2026-12-10T02:26:57.265Z" hostname="vm" tests="5" failures="1" errors="0" skipped="2" time="0.006749688">
+        <testcase classname="test/cart.test.ts" name="cart &gt; adds an item" time="0.001337352">
+        </testcase>
+        <testcase classname="test/cart.test.ts" name="cart &gt; rejects a negative quantity" time="0.003811259">
+            <failure message="expected 1 to be 2 // Object.is equality" type="AssertionError">
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ test/cart.test.ts:4:53
+            </failure>
+        </testcase>
+        <testcase classname="test/cart.test.ts" name="cart &gt; discounts &gt; applies 10%" time="0.000177202">
+        </testcase>
+        <testcase classname="test/cart.test.ts" name="cart &gt; discounts &gt; stacks coupons" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="test/cart.test.ts" name="cart &gt; discounts &gt; expires" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+</testsuites>

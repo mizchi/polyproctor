@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import type { Coverage } from '../src/coverage.ts';
+import { atoms, codeLines, globRe, keys, minimalCover, overlap, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
+
+const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const lineSet = (c: Coverage) => Object.fromEntries([...c.lines].map(([f, ls]) => [f, [...ls].sort((a, b) => a - b)]));
+
+test('globs: * within a directory, ** across them', () => {
+  assert.ok(globRe('src/**').test('src/a/b.mjs'));
+  assert.ok(globRe('src/**/*.mjs').test('src/b.mjs'));
+  assert.ok(!globRe('src/*.mjs').test('src/a/b.mjs'));
+  assert.ok(globRe('a?.js').test('ab.js'));
+});
+
+test('code lines: no blanks, comments, brackets or imports', () => {
+  const src = ["import { x } from './x.mjs';", '', '// note', '/* a', '   b */', 'export function f(a) {', '  if (a) {', '    return 1; // one', '  }', '  return 2;', '}', ''].join('\n');
+  assert.deepEqual([...codeLines(src).keys()], [6, 7, 8, 10]);
+  const l8 = codeLines(src).get(8)!;
+  assert.equal(src.slice(l8.first, l8.last + 1), 'return 1;');
+});
+
+test('v8: lines and code from a real V8, the innermost range that holds the line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-v8-'));
+  const src = [
+    'export function used(x) {', // 1 runs: called
+    '  if (x > 0) {', // 2 runs: the if, though its block may not
+    "    return 'pos';", // 3 runs
+    '  }',
+    "  return 'neg';", // 5 never: the if returned
+    '}',
+    'export function unused() {', // 7 never called
+    '  return 1;', // 8
+    '}',
+    'const arrow = () => {', // 10 declares: runs when called
+    '  return 2;', // 11
+    '};',
+    'const t = (x) => (x ? 1 : 2);', // 13 runs (its condition's 2 does not)
+    'used(1);', // 14
+    't(true);', // 15
+  ].join('\n');
+  writeFileSync(join(dir, 'sample.mjs'), src);
+  const r = spawnSync(process.execPath, [join(dir, 'sample.mjs')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0);
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['sample.mjs'] });
+  assert.deepEqual(lineSet(c), { 'sample.mjs': [1, 2, 3, 13, 14, 15] });
+  assert.deepEqual([...c.executable.get('sample.mjs')!].sort((a, b) => a - b), [1, 2, 3, 5, 7, 8, 10, 11, 13, 14, 15]);
+  // the characters: on line 13 the 1 ran and the 2 did not
+  const l13 = src.split('\n').slice(0, 12).join('\n').length + 1;
+  const spans = c.spans!.get('sample.mjs')!;
+  const ran = (i: number) => spans.some(([a, b]) => a <= i && i < b);
+  assert.ok(ran(l13 + src.split('\n')[12].indexOf('1')));
+  assert.ok(!ran(l13 + src.split('\n')[12].indexOf('2')));
+});
+
+test('lcov: a record per file, a test per TN, paths from the cwd, include', () => {
+  const lcov = ['TN:a', 'SF:src/x.js', 'DA:1,1', 'DA:2,0', 'end_of_record', 'TN:b', 'SF:src/x.js', 'DA:2,3', 'end_of_record', 'TN:b', 'SF:test/x.test.js', 'DA:1,1', 'end_of_record'].join('\n');
+  const cs = readLcov(lcov, { suite: 'u', root: '/r', cwd: '/r/pkg', include: ['src/**'] });
+  assert.deepEqual(cs.map((c) => [c.name, lineSet(c)]), [
+    [['a'], { 'pkg/src/x.js': [1] }],
+    [['b'], { 'pkg/src/x.js': [2] }],
+  ]);
+  assert.deepEqual([...cs[0].executable.get('pkg/src/x.js')!], [1, 2]);
+});
+
+test('go cover profile and istanbul JSON', () => {
+  const prof = ['mode: set', 'example.com/m/a/a.go:3.20,5.2 1 1', 'example.com/m/a/a.go:7.2,8.10 2 0', 'example.com/m/b/b.go:1.1,1.9 1 1'].join('\n');
+  const [g] = readGoProfile(prof, { suite: 'go', root: '/r', cwd: '/r/go', goModule: 'example.com/m', include: ['a/**'] });
+  assert.deepEqual(lineSet(g), { 'go/a/a.go': [3, 4, 5] });
+  assert.deepEqual([...g.executable.get('go/a/a.go')!], [3, 4, 5, 7, 8]);
+  const ist = JSON.stringify({ '/r/web/src/a.ts': { path: '/r/web/src/a.ts', statementMap: { 0: { start: { line: 2 } }, 1: { start: { line: 4 } } }, s: { 0: 5, 1: 0 } } });
+  const [i] = readIstanbul(ist, { suite: 'v', root: '/r', cwd: '/r/web' });
+  assert.deepEqual(lineSet(i), { 'web/src/a.ts': [2] });
+});
+
+test('spans: union and difference', () => {
+  assert.deepEqual(spanUnion([[0, 3], [10, 12]], [[2, 5], [12, 14]]), [[0, 5], [10, 14]]);
+  assert.deepEqual(spanMinus([[0, 10], [20, 30]], [[2, 4], [8, 22], [25, 26]]), [[0, 2], [4, 8], [22, 25], [26, 30]]);
+});
+
+test('minimal cover: the cheapest tests that keep every piece, the kept suites first', () => {
+  const s = (...xs: string[]) => new Set(xs);
+  const tests = [
+    { id: 'e1', suite: 'e', set: s('a', 'b', 'c', 'd'), ms: 400 },
+    { id: 'u1', suite: 'u', set: s('a', 'b'), ms: 2 },
+    { id: 'u2', suite: 'u', set: s('c'), ms: 2 },
+    { id: 'u3', suite: 'u', set: s('a'), ms: 1 },
+    { id: 'e2', suite: 'e', set: s('d', 'x'), ms: 300 },
+  ];
+  const any = minimalCover(tests);
+  assert.deepEqual(new Set(any.kept), s('u1', 'u2', 'e2'));
+  assert.equal(any.savedMs, 401);
+  const keepE = minimalCover(tests, ['e']);
+  assert.deepEqual(new Set(keepE.dropped.map((d) => d.id)), s('u1', 'u2', 'u3'));
+});
+
+test('atoms: V8 code split at every boundary, lines where a format has none', () => {
+  const mk = (suite: string, sp: [number, number][], lines: number[]): Coverage => ({ suite, name: [suite], lines: new Map([['f.js', new Set(lines)]]), executable: new Map([['f.js', new Set([1, 2])]]), spans: new Map([['f.js', sp]]) });
+  const [a, b] = atoms([mk('a', [[0, 10]], [1]), mk('b', [[5, 15]], [1, 2])]);
+  assert.deepEqual([...a], ['f.js@0-5', 'f.js@5-10']);
+  assert.deepEqual([...b], ['f.js@5-10', 'f.js@10-15']);
+  // one coverage of the file without spans: the file is compared on lines
+  const [c] = atoms([mk('a', [[0, 10]], [1]), { suite: 'l', name: [], lines: new Map([['f.js', new Set([2])]]), executable: new Map() }]);
+  assert.deepEqual([...c], ['f.js:1']);
+});
+
+test('unit beside e2e on the shop: node:test V8 per file, Chromium V8 per test (recorded)', () => {
+  // test/data/coverage: what pts.generic.json's node-test and shop-e2e wrote for fixtures/shop,
+  // its file URLs moved to /repo (put back here), its http URLs on port 4173
+  const tmp = mkdtempSync(join(tmpdir(), 'pts-cov-'));
+  const node = join(tmp, 'node');
+  mkdirSync(node);
+  for (const f of readdirSync(join(root, 'test/data/coverage/node')))
+    writeFileSync(join(node, f), readFileSync(join(root, 'test/data/coverage/node', f), 'utf8').replaceAll('file:///repo/', pathToFileURL(root + '/').href));
+  const cwd = join(root, 'fixtures/shop');
+  const units = readdirSync(join(cwd, 'unit')).map((f) => `unit/${f}`);
+  const include = ['src/**', 'app.mjs'];
+  const covs = [
+    ...readV8(node, { suite: 'unit', root, cwd, include, units }),
+    ...readV8(join(root, 'test/data/coverage/playwright'), { suite: 'e2e', root, cwd, webRoot: '.', include }),
+  ];
+  assert.deepEqual(covs.map((c) => c.unit).sort(), ['e2e/cart.spec.ts', 'e2e/cart.spec.ts', 'e2e/checkout.spec.ts', 'e2e/coupon.spec.ts', 'e2e/coupon.spec.ts', ...units].sort());
+  const r = overlap(covs, sourceCode(root, cwd, include));
+  assert.deepEqual(r.unrun, { 'fixtures/shop/src/coupon.mjs': [14] });
+  assert.deepEqual(r.files.find((f) => f.file === 'fixtures/shop/app.mjs')!.bySuite, { unit: 0, e2e: 30 });
+  const v = unitVsE2e(covs, 'unit', 'e2e', root);
+  assert.deepEqual(v.e2eOnlyFiles, ['fixtures/shop/app.mjs']);
+  // e2e runs every line of these unit tests; within them, only the unit tests take the branches
+  assert.deepEqual(
+    v.unitCoveredByE2e.map((t) => [t.id, t.notInE2e.map((x) => `${x.line} ${x.text}`)]),
+    [
+      ['unit:unit/format.test.mjs', ["5 ? '-'"]],
+      ['unit:unit/price.test.mjs', ["10 throw new RangeError('negative tax rate');"]],
+      ['unit:unit/smoke.test.mjs', []],
+    ],
+  );
+  // logic only the e2e reaches: a unit test to write
+  assert.deepEqual(
+    v.logicOnlyE2e.map((t) => [t.id, t.code.map((x) => `${x.file}:${x.line} ${x.text}`)]),
+    [['e2e:e2e/coupon.spec.ts > an unknown coupon is refused', ["fixtures/shop/src/coupon.mjs:12 return { total, error: 'unknown code' };"]]],
+  );
+  assert.deepEqual(v.unitAddsNothing.map((t) => t.id), ['unit:unit/smoke.test.mjs']);
+  assert.deepEqual(new Set(v.e2eAddsNothing.map((t) => t.id)), new Set(['e2e:e2e/cart.spec.ts > shows an empty cart', 'e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping', 'e2e:e2e/coupon.spec.ts > a coupon lowers the total']));
+  // merged as LCOV: every code line of every file, run or not
+  const lcov = toLcov(covs);
+  assert.match(lcov, /SF:fixtures\/shop\/src\/coupon\.mjs\n(?:DA:\d+,\d\n)*DA:14,0\n/);
+  assert.equal(keys(readLcov(lcov, { suite: 'm', root })[0].lines).size, r.total.run);
+});

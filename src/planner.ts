@@ -1,0 +1,614 @@
+// The scheduling model.
+//
+// Machine: C identical cores. Services (browser, dev server) start at t=0 and
+// a suite that needs them cannot start before they are ready (release time).
+//
+// A suite is a moldable job: the orchestrator chooses
+//   m = how many runner invocations (batches) to split it into, and
+//   k = how many workers each invocation gets.
+// A batch over units U with k workers is modelled as a rigid job that holds
+// k cores for
+//   T = O_suite + LPT_k(U)
+// where O is the fixed invocation overhead (process start, config load,
+// transform, worker spawn) and LPT_k is the makespan of the runner's own
+// file-level scheduling over k workers (runners pull files greedily, which
+// LPT approximates when files start longest first).
+//
+// Splitting pays O again, raising k makes the batch shorter but holds more
+// cores. The planner searches (m, k) per suite with coordinate descent and
+// evaluates each candidate by list scheduling the batches.
+//
+// How many cores a batch asks for (its demand) depends on ctx.demand:
+//   'workers' (default): k, one core per worker for the whole batch. This
+//                         overstates batches whose workers sit idle at the
+//                         start (runner start-up) and in the tail (LPT_k leaves
+//                         workers without files near the end).
+//   'busy':              w * (O + sum(d)) / T, the average number of busy
+//                         workers times the cores a busy worker uses (w, the
+//                         suite's CPU weight, learned from /proc by src/cpu.ts).
+// Demand, admission, core-time and the area bound all use it.
+//
+// Order (ctx.order): 'makespan' (default) plans for the run's end. 'fail-first' plans for the
+// expected time to the verdict: until the first failure is known if a unit fails (each unit's
+// chance of failing is its risk, src/risk.ts), else the end:
+//   E[V] = sum_i t_i p_i prod_{j<i} (1 - p_j) + T prod_j (1 - p_j)
+// over the units in the order their results are known (t_i: when a runner that streams its
+// results reports it, else its batch's end). One worker running in order of p/t minimizes it
+// (Simon & Kadane's search rule; notes/patterns.md O1). Here the risky units (risk >= PROBE_MIN)
+// go first in each batch by p/t and the rest longest first, a suite's riskiest units may go in a
+// small batch of their own ahead of the rest (a probe: Playwright orders files itself, so only a
+// batch of their own runs them first), and the queue may put batches by P(fails) / time.
+
+import type { Graph, GraphEdge, GraphNode, RateModel } from './graph.ts';
+import { simulateGraph } from './graph.ts';
+import type { Batch, Config, Estimates, LowerBound, Plan, ScheduledBatch, SuiteSpec, Unit } from './model.ts';
+import { coresOf } from './model.ts';
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+const range = (lo: number, hi: number) => Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => lo + i);
+
+/** LPT: sort jobs longest first, give each to the least loaded machine. Returns the makespan. */
+export function lptMakespan(durations: number[], k: number): number {
+  if (durations.length === 0) return 0;
+  const loads = new Array(Math.max(1, Math.min(k, durations.length))).fill(0);
+  for (const d of [...durations].sort((a, b) => b - a)) {
+    let i = 0;
+    for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
+    loads[i] += d;
+  }
+  return Math.max(...loads);
+}
+
+/** Split units into m groups with LPT so the groups have similar total work. */
+export function lptPartition<T>(items: T[], weight: (t: T) => number, m: number): T[][] {
+  const groups: T[][] = Array.from({ length: Math.max(1, Math.min(m, items.length)) }, () => []);
+  const loads = groups.map(() => 0);
+  for (const it of [...items].sort((a, b) => weight(b) - weight(a))) {
+    let i = 0;
+    for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
+    groups[i].push(it);
+    loads[i] += weight(it);
+  }
+  return groups;
+}
+
+export interface Shape {
+  /** number of batches */
+  m: number;
+  /** workers per batch */
+  k: number;
+  /** fail-first: this many of the riskiest units (by p/t) in a batch of their own, ahead of the m */
+  probe?: number;
+}
+
+/** a unit at least this likely to fail counts as risky in fail-first plans */
+export const PROBE_MIN = 0.05;
+
+export interface PlanContext {
+  config: Config;
+  units: Map<string, Unit[]>;
+  est: Estimates;
+  /** what a batch asks for: 'workers' = k cores, 'busy' = w x average busy workers. Default 'workers'. */
+  demand?: 'workers' | 'busy';
+  /** plan for the end ('makespan', default) or for the first failure ('fail-first', see above) */
+  order?: 'makespan' | 'fail-first';
+  /** whether a suite's runner reports each result as it comes (else at its batch's end) */
+  live?: (suite: string) => boolean;
+}
+
+const riskOfUnit = (u: Unit) => u.risk ?? 0;
+/** fail-first: risky units by p/t, then the rest longest first */
+export function failFirstOrder(ctx: PlanContext, units: Unit[], k: number): Unit[] {
+  const t = (u: Unit) => Math.max(1, ctx.est.unitMs(u, k));
+  const risky = (u: Unit) => riskOfUnit(u) >= PROBE_MIN;
+  return [...units].sort((a, b) => Number(risky(b)) - Number(risky(a)) || (risky(a) ? riskOfUnit(b) / t(b) - riskOfUnit(a) / t(a) : t(b) - t(a)));
+}
+const anyFails = (us: Unit[]) => 1 - us.reduce((a, u) => a * (1 - riskOfUnit(u)), 1);
+
+const suiteOf = (ctx: PlanContext, name: string) => ctx.config.suites.find((s) => s.name === name)!;
+
+export function releaseMs(ctx: PlanContext, suite: SuiteSpec): number {
+  return Math.max(0, ...(suite.services ?? []).map((s) => ctx.est.serviceStartMs(s)));
+}
+
+export const weightOf = (ctx: PlanContext, suite: SuiteSpec) => (ctx.demand === 'busy' ? (ctx.est.cpuWeight?.(suite.name) ?? 1) : 1);
+
+/** Workers the machine can keep busy for this suite: C / w when a worker uses less than a core. */
+const workerBudget = (ctx: PlanContext, suite: SuiteSpec) => Math.max(1, Math.floor(ctx.config.cores / Math.min(1, weightOf(ctx, suite))));
+
+export function maxWorkers(ctx: PlanContext, suite: SuiteSpec): number {
+  // A per-worker resource (e.g. a model API rate limit) caps k as well.
+  const caps = Object.entries(suite.resources ?? {})
+    .filter(([, mode]) => mode === 'per-worker')
+    .map(([r]) => ctx.config.resources?.find((x) => x.name === r)?.capacity ?? Infinity);
+  return Math.max(1, Math.min(workerBudget(ctx, suite), suite.maxWorkers ?? Infinity, ...caps));
+}
+
+export function shapesFor(ctx: PlanContext, suite: SuiteSpec): Shape[] {
+  const units = ctx.units.get(suite.name) ?? [];
+  const n = units.length;
+  const kMax = maxWorkers(ctx, suite);
+  const budget = workerBudget(ctx, suite);
+  const mMax = suite.splittable === false ? 1 : Math.max(1, Math.min(budget, n));
+  // fail-first: a probe of the j riskiest units, for a few j up to all the risky ones
+  const risky = units.filter((u) => riskOfUnit(u) >= PROBE_MIN).length;
+  const probes = ctx.order === 'fail-first' && suite.splittable !== false ? [...new Set([1, 2, 3, 4, risky])].filter((j) => j <= risky && j < n) : [];
+  const out: Shape[] = [];
+  for (let m = 1; m <= mMax; m++)
+    for (let k = 1; k <= kMax; k++) {
+      if (m * k > budget) continue;
+      out.push({ m, k });
+      for (const probe of probes) if (m <= n - probe) out.push({ m, k, probe });
+    }
+  return out;
+}
+
+export function makeBatches(ctx: PlanContext, suite: SuiteSpec, shape: Shape): Batch[] {
+  let units = ctx.units.get(suite.name) ?? [];
+  const failFirst = ctx.order === 'fail-first';
+  const out: Batch[] = [];
+  if (failFirst && shape.probe) {
+    const order = failFirstOrder(ctx, units, shape.k);
+    out.push(batchOf(ctx, suite, order.slice(0, shape.probe), shape.k, `${suite.name}#probe`));
+    units = order.slice(shape.probe);
+  }
+  const groups = lptPartition(units, (u) => ctx.est.unitMs(u, shape.k), shape.m);
+  const one = groups.length === 1 && !out.length;
+  out.push(...groups.map((g, i) => batchOf(ctx, suite, failFirst ? failFirstOrder(ctx, g, shape.k) : g, shape.k, one ? suite.name : `${suite.name}#${i + 1}`)));
+  return out;
+}
+
+/** One invocation of the suite over these units with (at most) k workers, estimated with the model. */
+export function batchOf(ctx: PlanContext, suite: SuiteSpec, g: Unit[], kWanted: number, id: string): Batch {
+  const overhead = ctx.est.overheadMs(suite.name);
+  const weight = weightOf(ctx, suite);
+  const k = Math.min(kWanted, Math.max(1, g.length));
+  const ds = g.map((u) => ctx.est.unitMs(u, k));
+  const estMs = overhead + lptMakespan(ds, k);
+  return {
+    id,
+    suite: suite.name,
+    units: g,
+    workers: k,
+    estMs,
+    weight,
+    cores: ctx.demand === 'busy' && estMs > 0 ? (weight * (overhead + sum(ds))) / estMs : k,
+  };
+}
+
+/** lpt: longest first; area: most core-time first; release: earliest possible end first; risk: P(fails) / time first */
+export type Priority = 'lpt' | 'area' | 'release' | 'risk';
+
+/** higher first; risk ties (nothing risky) go longest first */
+const priorityKey = (p: Priority, b: Batch, release: (b: Batch) => number) =>
+  p === 'lpt' ? b.estMs : p === 'area' ? b.estMs * coresOf(b) : p === 'risk' ? (anyFails(b.units) / Math.max(1, b.estMs)) * 1e9 + b.estMs * 1e-6 : release(b) + b.estMs;
+
+/**
+ * Admission-controlled simulation, the one simulator behind every strategy.
+ *
+ * At every event, walk the queue in priority order and admit each batch whose
+ * services are up, whose resources fit, and whose cores (k * w) fit under the
+ * admission cap (greedy backfilling, the same rule the executor uses online).
+ * Admitted batches share the cores: when they ask for more cores than there
+ * are, each progresses at C / demand (processor sharing, i.e. the OS).
+ *
+ * A suite's units also take longer with more of its workers running at once
+ * (f(n), src/history.ts). A batch's estimate has its own k in it; while other
+ * batches of the suite run beside it (n > k), its units progress f(k) / f(n)
+ * as fast, its runner overhead at full speed. And while batches of suites it
+ * interferes with run beside it (they share a browser), its units progress
+ * 1 / c as fast (src/history.ts), its overhead at full speed. A suite whose
+ * workers wait for each other (more of them than its runner's default) is
+ * slowed by its rate alone at n, the suite's workers running at once in any
+ * number of batches (selfRate), less what processor sharing already takes from
+ * a suite that asks for more than C cores by itself.
+ *
+ *   admit = C  -> classic list scheduling of rigid jobs, never oversubscribed
+ *   admit = ∞  -> everything at once, the OS time-slices (`a & b & c & wait`)
+ *   between    -> bounded oversubscription, which pays off when batches do not
+ *                 keep all their k cores busy (startup, tails, I/O)
+ */
+export function simulate(ctx: PlanContext, batches: Batch[], priority: Priority = 'lpt', admit = ctx.config.cores): ScheduledBatch[] {
+  return scheduleOf(batches, simulateGraph(planGraph(ctx, batches, { priority }), { rates: planRates(ctx), admitCap: () => admit }));
+}
+
+/**
+ * The simulator as it was before the task graph (src/graph.ts), kept as the reference the graph
+ * must agree with (test/graph.test.ts, probes/graph-equivalence.ts). Same rules as simulate.
+ */
+export function simulateDirect(ctx: PlanContext, batches: Batch[], priority: Priority = 'lpt', admit = ctx.config.cores): ScheduledBatch[] {
+  const cores = ctx.config.cores;
+  const caps = new Map((ctx.config.resources ?? []).map((r) => [r.name, r.capacity]));
+  const release = (b: Batch) => releaseMs(ctx, suiteOf(ctx, b.suite));
+  const key = (b: Batch) => priorityKey(priority, b, release);
+  const queue = [...batches].sort((a, b) => key(b) - key(a));
+  const usage = (b: Batch) => {
+    const s = suiteOf(ctx, b.suite);
+    return Object.entries(s.resources ?? {}).map(([r, mode]) => [r, mode === 'per-worker' ? b.workers : 1] as const);
+  };
+  type Run = { b: Batch; start: number; left: number };
+  // the share of a batch's estimate that its units take, for the stretch
+  const unitShare = new Map(batches.map((b) => [b, b.estMs > 0 ? Math.max(0, 1 - ctx.est.overheadMs(b.suite) / b.estMs) : 0]));
+  // start-up progresses at the rate, units slower by f(n) / f(k) while n > k and by c while
+  // suites that interfere with it run beside it
+  const speed = (r: Run, rate: number) => {
+    const n = running.reduce((a, x) => a + (x.b.suite === r.b.suite ? x.b.workers : 0), 0);
+    const stretch = ctx.est.stretch && n > r.b.workers ? ctx.est.stretch(r.b.suite, n) / ctx.est.stretch(r.b.suite, r.b.workers) : 1;
+    const beside = [...new Set(running.filter((x) => x.b.suite !== r.b.suite).map((x) => x.b.suite))];
+    const c = ctx.est.interference && beside.length ? ctx.est.interference(r.b.suite, beside) : 1;
+    if (stretch === 1 && c === 1) return rate;
+    const u = unitShare.get(r.b)!;
+    return rate / (1 - u + u * stretch * c);
+  };
+  const running: Run[] = [];
+  const done: ScheduledBatch[] = [];
+  const used = new Map<string, number>();
+  let t = 0;
+  let demand = 0;
+  while (queue.length > 0 || running.length > 0) {
+    for (let i = 0; i < queue.length; ) {
+      const b = queue[i];
+      const fitsCores = demand + coresOf(b) <= admit + 1e-9 || running.length === 0; // never deadlock on k * w > cap
+      const fitsRes = usage(b).every(([r, n]) => (used.get(r) ?? 0) + n <= (caps.get(r) ?? Infinity) || (used.get(r) ?? 0) === 0);
+      if (release(b) <= t && fitsCores && fitsRes) {
+        queue.splice(i, 1);
+        running.push({ b, start: t, left: b.estMs });
+        demand += coresOf(b);
+        for (const [r, n] of usage(b)) used.set(r, (used.get(r) ?? 0) + n);
+      } else i++;
+    }
+    const rate = demand <= cores ? 1 : cores / demand;
+    const speeds = running.map((r) => {
+      const mine = running.filter((x) => x.b.suite === r.b.suite);
+      return speed(r, rate * selfFactor(ctx, r.b.suite, sum(mine.map((x) => x.b.workers)), sum(mine.map((x) => coresOf(x.b)))));
+    });
+    const toFinish = Math.min(...running.map((r, i) => r.left / speeds[i]));
+    const toRelease = Math.min(...queue.map(release).filter((r) => r > t)) - t;
+    const dt = Math.min(toFinish, toRelease);
+    if (!Number.isFinite(dt)) break;
+    t += dt;
+    for (let i = running.length - 1; i >= 0; i--) {
+      const r = running[i];
+      r.left -= dt * speeds[i];
+      if (r.left <= 1e-6) {
+        running.splice(i, 1);
+        demand -= coresOf(r.b);
+        for (const [res, n] of usage(r.b)) used.set(res, (used.get(res) ?? 0) - n);
+        done.push({ batch: r.b, startMs: r.start, endMs: t });
+      }
+    }
+  }
+  return done.sort((a, b) => a.startMs - b.startMs);
+}
+
+export const serviceNode = (name: string) => `service:${name}`;
+
+/**
+ * The planner's model as a task graph on one machine of C cores: each service a node whose
+ * start-up ends in its ready event; each batch a node that waits for its suite's services
+ * (ready-start) and keeps them alive (contains), holds its suite's resources as pools (k units
+ * per-worker, 1 per-batch), and asks for coresOf(b) cores. Priority as simulate's rules, or the
+ * order given (order: 'given', the executor's queue). chain: each batch after the previous one ends
+ * (sequential). admitCost: what admission counts for a batch if not its cores (a recorded plan
+ * replayed with another model: the executor counted the plan's demands).
+ */
+export function planGraph(
+  ctx: PlanContext,
+  batches: Batch[],
+  o: { priority?: Priority; order?: 'priority' | 'given'; chain?: boolean; admitCost?: (b: Batch) => number } = {},
+): Graph {
+  const priority = o.priority ?? 'lpt';
+  const release = (b: Batch) => releaseMs(ctx, suiteOf(ctx, b.suite));
+  const key = (b: Batch) => priorityKey(priority, b, release);
+  const services = [...new Set(batches.flatMap((b) => suiteOf(ctx, b.suite).services ?? []))];
+  const nodes: GraphNode[] = [
+    ...services.map((s): GraphNode => ({ id: serviceNode(s), kind: 'service', workMs: ctx.est.serviceStartMs(s), cpu: 0, provenance: 'learned' })),
+    ...batches.map((b, i): GraphNode => {
+      const s = suiteOf(ctx, b.suite);
+      const pools = Object.fromEntries(Object.entries(s.resources ?? {}).map(([r, mode]) => [r, mode === 'per-worker' ? b.workers : 1]));
+      return {
+        id: b.id,
+        kind: 'batch',
+        group: b.suite,
+        workMs: b.estMs,
+        fixedMs: ctx.est.overheadMs(b.suite),
+        cpu: coresOf(b),
+        ...(o.admitCost ? { admitCost: o.admitCost(b) } : {}),
+        workers: b.workers,
+        ...(Object.keys(pools).length ? { pools } : {}),
+        priority: o.order === 'given' ? -i : key(b),
+        provenance: 'learned',
+      };
+    }),
+  ];
+  const edges: GraphEdge[] = batches.flatMap((b) => (suiteOf(ctx, b.suite).services ?? []).flatMap((s): GraphEdge[] => [
+    { kind: 'ready-start', from: serviceNode(s), to: b.id, provenance: 'declared' },
+    { kind: 'contains', from: serviceNode(s), to: b.id, provenance: 'declared' },
+  ]));
+  if (o.chain) batches.slice(1).forEach((b, i) => edges.push({ kind: 'finish-start', from: batches[i].id, to: b.id, provenance: 'declared' }));
+  return {
+    nodes,
+    edges,
+    machines: [{ id: 'local', cores: ctx.config.cores }],
+    pools: Object.fromEntries((ctx.config.resources ?? []).map((r) => [r.name, r.capacity])),
+  };
+}
+
+/**
+ * The planner's speeds as a rate model: processor sharing (C / demand when the cores asked for
+ * exceed C), times the suite's rate alone at n, its workers running at once (selfFactor), and the
+ * units' part slowed by f(n) / f(k) while other batches of the suite run beside it and by c while
+ * suites it interferes with run beside it (see simulateDirect).
+ */
+export function planRates(ctx: PlanContext): RateModel {
+  return {
+    speeds(running, machine) {
+      const demand = sum(running.map((r) => r.node.cpu));
+      const rate = demand <= machine.cores ? 1 : machine.cores / demand;
+      const work = running.filter((r) => r.node.kind === 'batch');
+      return running.map((r) => {
+        if (r.node.cpu === 0) return 1;
+        if (r.node.kind !== 'batch') return rate;
+        const suite = r.node.group!;
+        const mine = work.filter((x) => x.node.group === suite);
+        const n = sum(mine.map((x) => x.node.workers ?? 1));
+        const base = rate * selfFactor(ctx, suite, n, sum(mine.map((x) => x.node.cpu)));
+        const k = r.node.workers ?? 1;
+        const stretch = ctx.est.stretch && n > k ? ctx.est.stretch(suite, n) / ctx.est.stretch(suite, k) : 1;
+        const others = work.filter((x) => x.node.group !== suite);
+        let c = 1;
+        if (ctx.est.interferenceWorkers && others.length) {
+          const w: Record<string, number> = {};
+          for (const x of others) w[x.node.group!] = (w[x.node.group!] ?? 0) + (x.node.workers ?? 1);
+          c = ctx.est.interferenceWorkers(suite, w);
+        } else if (ctx.est.interference && others.length) c = ctx.est.interference(suite, [...new Set(others.map((x) => x.node.group!))]);
+        if (stretch === 1 && c === 1) return base;
+        const u = r.node.workMs > 0 ? Math.max(0, 1 - (r.node.fixedMs ?? 0) / r.node.workMs) : 0;
+        return base / (1 - u + u * stretch * c);
+      });
+    },
+  };
+}
+
+/** The batches' places in a graph simulation, by start. */
+export function scheduleOf(batches: Batch[], r: ReturnType<typeof simulateGraph>): ScheduledBatch[] {
+  return batches
+    .map((b) => ({ batch: b, startMs: r.timings.get(b.id)!.startMs, endMs: r.timings.get(b.id)!.endMs }))
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+}
+
+/** Rigid list scheduling: never more workers than cores. */
+export const listSchedule = (ctx: PlanContext, batches: Batch[], priority: Priority = 'lpt') => simulate(ctx, batches, priority, ctx.config.cores);
+
+/** Everything as soon as its services are up; the OS shares the cores. */
+export const processorSharing = (ctx: PlanContext, batches: Batch[]) => simulate(ctx, batches, 'release', Infinity);
+
+/**
+ * What a suite's own threads take from its speed beyond processor sharing, with n of its workers
+ * running at once and asking for that many cores: its rate alone at n, over the rate processor
+ * sharing gives it alone (a suite asking for more than C cores shares them with itself), at most 1.
+ */
+export function selfFactor(ctx: PlanContext, suite: string, n: number, cores: number): number {
+  if (!ctx.est.selfRate) return 1;
+  return Math.min(1, ctx.est.selfRate(suite, n) / Math.min(1, ctx.config.cores / cores));
+}
+
+export function sequentialSchedule(ctx: PlanContext, batches: Batch[]): ScheduledBatch[] {
+  return scheduleOf(batches, simulateGraph(planGraph(ctx, batches, { order: 'given', chain: true }), { rates: planRates(ctx), admitCap: () => Infinity }));
+}
+
+/** sequentialSchedule before the task graph: the reference it must agree with. */
+export function sequentialDirect(ctx: PlanContext, batches: Batch[]): ScheduledBatch[] {
+  let t = 0;
+  return batches.map((b) => {
+    const start = Math.max(t, releaseMs(ctx, suiteOf(ctx, b.suite)));
+    // alone, but a batch asking for more than C cores still shares them with itself, and its
+    // threads may wait for each other (selfFactor)
+    t = start + (b.estMs * Math.max(1, coresOf(b) / ctx.config.cores)) / selfFactor(ctx, b.suite, b.workers, coresOf(b));
+    return { batch: b, startMs: start, endMs: t };
+  });
+}
+
+export const makespan = (s: ScheduledBatch[]) => Math.max(0, ...s.map((x) => x.endMs));
+
+/**
+ * When each unit's result is known in a schedule: a runner that streams results reports a unit
+ * when it ends (its batch's units in order on k workers, scaled to the batch's simulated length),
+ * any other at its batch's end.
+ */
+export function knownTimes(ctx: PlanContext, s: ScheduledBatch[]): { unit: Unit; ms: number }[] {
+  const out: { unit: Unit; ms: number }[] = [];
+  for (const x of s) {
+    const b = x.batch;
+    if (!ctx.live?.(b.suite)) {
+      for (const u of b.units) out.push({ unit: u, ms: x.endMs });
+      continue;
+    }
+    const o = ctx.est.overheadMs(b.suite);
+    const scale = b.estMs > 0 ? (x.endMs - x.startMs) / b.estMs : 1;
+    const loads = new Array(Math.max(1, b.workers)).fill(0);
+    for (const u of b.units) {
+      let i = 0;
+      for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
+      loads[i] += ctx.est.unitMs(u, b.workers);
+      out.push({ unit: u, ms: x.startMs + (o + loads[i]) * scale });
+    }
+  }
+  return out.sort((a, b) => a.ms - b.ms);
+}
+
+/** E[time to the verdict]: the first failure known, or the end if nothing fails (independent risks). */
+export function expectedVerdictMs(ctx: PlanContext, s: ScheduledBatch[]): number {
+  let pass = 1;
+  let e = 0;
+  for (const { unit, ms } of knownTimes(ctx, s)) {
+    const p = riskOfUnit(unit);
+    e += pass * p * ms;
+    pass *= 1 - p;
+  }
+  return e + pass * makespan(s);
+}
+const area = (s: ScheduledBatch[]) => sum(s.map((x) => (x.endMs - x.startMs) * coresOf(x.batch)));
+
+/**
+ * Lower bound on any schedule within the model, with every unit duration d
+ * taken at the k where the suite's units are shortest (they depend on k):
+ *  - area: every suite needs at least w * (O + sum(d)) core-ms (one batch, one
+ *    worker is the cheapest shape), and there are C cores;
+ *  - longest suite: a suite cannot finish before its services are up, plus O,
+ *    plus max(its longest unit, its work spread over every slot it can use).
+ *    Slots are C / w (the workers the cores keep at full speed), or at most
+ *    k_max if the suite cannot be split, and never
+ *    more than its resources allow (a per-worker resource of capacity c
+ *    admits c workers, a per-batch one c batches of k_max workers);
+ *  - resource: a resource of capacity c is held for at least O + sum(d)
+ *    worker-ms by a per-worker suite (k workers for O + sum(d)/k), and for
+ *    at least O + sum(d)/k_max ms by a per-batch suite, so its users need
+ *    their summed holding time over c.
+ */
+export function lowerBound(ctx: PlanContext): LowerBound {
+  const caps = new Map((ctx.config.resources ?? []).map((r) => [r.name, r.capacity]));
+  const held = new Map<string, number>();
+  let areaWork = 0;
+  let longestSuiteMs = 0;
+  let longestSuite = '';
+  for (const s of ctx.config.suites) {
+    const kMax = maxWorkers(ctx, s);
+    // the k at which the units are shortest: f(k) scales them all alike
+    const ds = range(1, kMax)
+      .map((k) => (ctx.units.get(s.name) ?? []).map((u) => ctx.est.unitMs(u, k)))
+      .reduce((a, b) => (sum(b) < sum(a) ? b : a));
+    if (ds.length === 0) continue;
+    const o = ctx.est.overheadMs(s.name);
+    const w = weightOf(ctx, s);
+    areaWork += w * (o + sum(ds));
+    let slots = s.splittable === false ? Math.min(kMax, ctx.config.cores / w) : ctx.config.cores / w;
+    for (const [r, mode] of Object.entries(s.resources ?? {})) {
+      const cap = caps.get(r) ?? Infinity;
+      slots = Math.min(slots, mode === 'per-worker' ? cap : cap * kMax);
+      held.set(r, (held.get(r) ?? 0) + (mode === 'per-worker' ? o + sum(ds) : o + sum(ds) / kMax));
+    }
+    const lb = releaseMs(ctx, s) + o + Math.max(Math.max(...ds), sum(ds) / slots);
+    if (lb > longestSuiteMs) [longestSuiteMs, longestSuite] = [lb, s.name];
+  }
+  let resourceMs = 0;
+  let resource = '';
+  for (const [r, t] of held) {
+    const ms = t / (caps.get(r) ?? Infinity);
+    if (ms > resourceMs) [resourceMs, resource] = [ms, r];
+  }
+  const areaMs = areaWork / ctx.config.cores;
+  const ms = Math.max(areaMs, longestSuiteMs, resourceMs);
+  return {
+    ms,
+    binding: ms === areaMs ? 'area' : ms === longestSuiteMs ? 'longest-suite' : 'resource',
+    areaMs,
+    longestSuiteMs,
+    longestSuite,
+    resourceMs,
+    resource,
+  };
+}
+
+const defaultWorkers = (ctx: PlanContext, s: SuiteSpec) =>
+  Math.max(1, Math.min(s.defaultWorkers ?? ctx.config.cores, maxWorkers(ctx, s)));
+
+/** `npm test` style: one runner after the other, each with its own default parallelism. */
+export function planSequential(ctx: PlanContext): Plan {
+  let batches = ctx.config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: defaultWorkers(ctx, s) }));
+  // fail-first: one after the other by P(fails) / time (the sequential search rule)
+  if (ctx.order === 'fail-first') batches = [...batches].sort((a, b) => priorityKey('risk', b, () => 0) - priorityKey('risk', a, () => 0));
+  const schedule = sequentialSchedule(ctx, batches);
+  return { strategy: 'sequential', cores: ctx.config.cores, admitCores: ctx.config.cores, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule), lowerBound: lowerBound(ctx) };
+}
+
+const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[]) => (ctx.order === 'fail-first' ? { estVerdictMs: expectedVerdictMs(ctx, schedule) } : {});
+
+/** Every runner at once with its own default parallelism, the OS shares the cores. */
+export function planParallel(ctx: PlanContext): Plan {
+  const batches = ctx.config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: defaultWorkers(ctx, s) }));
+  const schedule = processorSharing(ctx, batches);
+  return { strategy: 'parallel', cores: ctx.config.cores, admitCores: Infinity, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule), lowerBound: lowerBound(ctx) };
+}
+
+export interface SearchTrace {
+  shapes: Record<string, Shape>;
+  priority: Priority;
+  /** admission cap as a multiple of the core count (Infinity = no cap) */
+  admitFactor: number;
+  evaluations: number;
+}
+
+export interface OptimizeOptions {
+  /** Admission caps to consider, as multiples of the core count. [1] = rigid, never oversubscribe. */
+  admitFactors?: number[];
+  /** Shapes to keep as given instead of searching them, by suite. */
+  fixed?: Record<string, Shape>;
+}
+
+/**
+ * Coordinate descent over per-suite shapes, scored by simulation: makespan, then core-time; or,
+ * fail-first, the expected time to the verdict, then makespan (the shapes include probes, the
+ * priorities P(fails) / time).
+ */
+export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Plan & { search: SearchTrace } {
+  const suites = ctx.config.suites.filter((s) => (ctx.units.get(s.name)?.length ?? 0) > 0);
+  const fixed = opts.fixed ?? {};
+  const shapes = new Map<string, Shape>(suites.map((s) => [s.name, fixed[s.name] ?? { m: 1, k: maxWorkers(ctx, s) }]));
+  const failFirst = ctx.order === 'fail-first';
+  const priorities: Priority[] = failFirst ? ['risk', 'lpt', 'area', 'release'] : ['lpt', 'area', 'release'];
+  const admitFactors = opts.admitFactors ?? [1];
+  let evaluations = 0;
+  type Cand = { ms: number; area: number; verdict: number; priority: Priority; admitFactor: number; schedule: ScheduledBatch[]; batches: Batch[] };
+  const evaluate = (sh: Map<string, Shape>) => {
+    const batches = suites.flatMap((s) => makeBatches(ctx, s, sh.get(s.name)!));
+    let best: Cand | undefined;
+    for (const f of admitFactors)
+      for (const p of priorities) {
+        evaluations++;
+        const schedule = simulate(ctx, batches, p, ctx.config.cores * f);
+        const cand = { ms: makespan(schedule), area: area(schedule), verdict: failFirst ? expectedVerdictMs(ctx, schedule) : 0, priority: p, admitFactor: f, schedule, batches };
+        if (!best || better(cand, best)) best = cand;
+      }
+    return best!;
+  };
+  const byEnd = (a: Cand, b: Cand) => a.ms < b.ms - 0.5 || (Math.abs(a.ms - b.ms) <= 0.5 && a.area < b.area - 0.5);
+  const better = (a: Cand, b: Cand) => (failFirst ? a.verdict < b.verdict - 0.5 || (Math.abs(a.verdict - b.verdict) <= 0.5 && byEnd(a, b)) : byEnd(a, b));
+
+  let current = evaluate(shapes);
+  for (let iter = 0; iter < 50; iter++) {
+    let improved = false;
+    for (const s of suites) {
+      if (fixed[s.name]) continue;
+      for (const shape of shapesFor(ctx, s)) {
+        const trial = new Map(shapes);
+        trial.set(s.name, shape);
+        const cand = evaluate(trial);
+        if (better(cand, current)) {
+          current = cand;
+          shapes.set(s.name, shape);
+          improved = true;
+        }
+      }
+    }
+    if (!improved) break;
+  }
+  const order = [...current.schedule].sort((a, b) => a.startMs - b.startMs).map((s) => s.batch);
+  return {
+    strategy: 'optimized',
+    cores: ctx.config.cores,
+    admitCores: ctx.config.cores * current.admitFactor,
+    batches: order,
+    schedule: current.schedule,
+    estMakespanMs: current.ms,
+    ...(failFirst ? { estVerdictMs: current.verdict } : {}),
+    lowerBound: lowerBound(ctx),
+    search: { shapes: Object.fromEntries(shapes), priority: current.priority, admitFactor: current.admitFactor, evaluations },
+  };
+}
+
+export function plan(ctx: PlanContext, strategy: Plan['strategy'], opts: OptimizeOptions = {}): Plan {
+  if (strategy === 'sequential') return planSequential(ctx);
+  if (strategy === 'parallel') return planParallel(ctx);
+  return planOptimized(ctx, opts);
+}

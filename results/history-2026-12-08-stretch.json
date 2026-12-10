@@ -1,0 +1,631 @@
+{
+  "units": {
+    "vitest:tests/unit01.test.ts": {
+      "ms": 1986.8369878436192,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit02.test.ts": {
+      "ms": 73.1520877795887,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit03.test.ts": {
+      "ms": 164.81959097257288,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit04.test.ts": {
+      "ms": 1153.6770645939546,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit05.test.ts": {
+      "ms": 55.82363993737981,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit06.test.ts": {
+      "ms": 99.90567499851157,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit07.test.ts": {
+      "ms": 794.4469620468975,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit08.test.ts": {
+      "ms": 67.26415755250828,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit09.test.ts": {
+      "ms": 149.59796123778705,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit10.test.ts": {
+      "ms": 561.9511630604691,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit11.test.ts": {
+      "ms": 67.37464438693237,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit12.test.ts": {
+      "ms": 149.9939887962356,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit13.test.ts": {
+      "ms": 435.3072509989835,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit14.test.ts": {
+      "ms": 66.43304873112231,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit15.test.ts": {
+      "ms": 144.63701373286156,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit16.test.ts": {
+      "ms": 430.9818974664723,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit17.test.ts": {
+      "ms": 72.6148077338423,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit18.test.ts": {
+      "ms": 107.6680375105964,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit19.test.ts": {
+      "ms": 274.9334620672257,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit20.test.ts": {
+      "ms": 68.05739450586864,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit21.test.ts": {
+      "ms": 119.0361612907666,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit22.test.ts": {
+      "ms": 266.23330073467685,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit23.test.ts": {
+      "ms": 53.28540842941989,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit24.test.ts": {
+      "ms": 99.5205258177138,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit25.test.ts": {
+      "ms": 234.69104714737614,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit26.test.ts": {
+      "ms": 67.13653052701943,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit27.test.ts": {
+      "ms": 77.60830371662013,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit28.test.ts": {
+      "ms": 160.65556180286,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit29.test.ts": {
+      "ms": 62.016333271550636,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit30.test.ts": {
+      "ms": 74.63972090021176,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit31.test.ts": {
+      "ms": 159.40866609500233,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit32.test.ts": {
+      "ms": 62.406384230729245,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit33.test.ts": {
+      "ms": 70.00091038683351,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit34.test.ts": {
+      "ms": 149.576188415124,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit35.test.ts": {
+      "ms": 41.18160921762223,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit36.test.ts": {
+      "ms": 84.11957353339153,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit37.test.ts": {
+      "ms": 177.42629648001068,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit38.test.ts": {
+      "ms": 54.83001263447092,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit39.test.ts": {
+      "ms": 71.39606537827675,
+      "n": 4,
+      "fails": 0
+    },
+    "vitest:tests/unit40.test.ts": {
+      "ms": 120.91712148418354,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow01.spec.ts": {
+      "ms": 2707.1902804453375,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow02.spec.ts": {
+      "ms": 1909.3430220015916,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow03.spec.ts": {
+      "ms": 1506.0481034885852,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow04.spec.ts": {
+      "ms": 1105.4768022764902,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow05.spec.ts": {
+      "ms": 890.2281685575078,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow06.spec.ts": {
+      "ms": 808.5507034527587,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow07.spec.ts": {
+      "ms": 808.8521988709813,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow08.spec.ts": {
+      "ms": 685.8703339932651,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow09.spec.ts": {
+      "ms": 681.3496097130561,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow10.spec.ts": {
+      "ms": 613.3329948627672,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow11.spec.ts": {
+      "ms": 611.9153900532092,
+      "n": 4,
+      "fails": 0
+    },
+    "playwright:tests/flow12.spec.ts": {
+      "ms": 547.2524848917104,
+      "n": 4,
+      "fails": 0
+    },
+    "e2e:tests/journey01.e2e.ts": {
+      "ms": 2428.0925006414673,
+      "n": 4,
+      "fails": 0
+    },
+    "e2e:tests/journey02.e2e.ts": {
+      "ms": 1673.3002959993942,
+      "n": 4,
+      "fails": 0
+    },
+    "e2e:tests/journey03.e2e.ts": {
+      "ms": 1518.236950201749,
+      "n": 4,
+      "fails": 0
+    },
+    "e2e:tests/journey04.e2e.ts": {
+      "ms": 1374.0377465537777,
+      "n": 4,
+      "fails": 0
+    },
+    "e2e:tests/journey05.e2e.ts": {
+      "ms": 1187.6753914803894,
+      "n": 4,
+      "fails": 0
+    },
+    "e2e:tests/journey06.e2e.ts": {
+      "ms": 1157.0435416812384,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod01.py": {
+      "ms": 2002.668634677308,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod02.py": {
+      "ms": 185.57621544122685,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod03.py": {
+      "ms": 1161.6774264065457,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod04.py": {
+      "ms": 161.38792341395336,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod05.py": {
+      "ms": 680.2670340443794,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod06.py": {
+      "ms": 617.224650381634,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod07.py": {
+      "ms": 471.0968114113662,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod08.py": {
+      "ms": 450.17176028112533,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod09.py": {
+      "ms": 335.1593445810557,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod10.py": {
+      "ms": 316.09646075097726,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod11.py": {
+      "ms": 285.4236687804884,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod12.py": {
+      "ms": 291.54468094531074,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod13.py": {
+      "ms": 240.2686889167552,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod14.py": {
+      "ms": 233.24973005969565,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod15.py": {
+      "ms": 212.64999727775964,
+      "n": 4,
+      "fails": 0
+    },
+    "pytest:tests/test_mod16.py": {
+      "ms": 205.96672476877967,
+      "n": 4,
+      "fails": 0
+    },
+    "go:./pkg/p04": {
+      "ms": 780.5069657929279,
+      "n": 4,
+      "fails": 0
+    },
+    "go:./pkg/p03": {
+      "ms": 1032.0779976019035,
+      "n": 4,
+      "fails": 0
+    },
+    "go:./pkg/p02": {
+      "ms": 1491.7813920975848,
+      "n": 4,
+      "fails": 0
+    },
+    "go:./pkg/p05": {
+      "ms": 641.4051560786195,
+      "n": 4,
+      "fails": 0
+    },
+    "go:./pkg/p06": {
+      "ms": 491.74429019042316,
+      "n": 4,
+      "fails": 0
+    },
+    "go:./pkg/p01": {
+      "ms": 2761.337265317538,
+      "n": 4,
+      "fails": 0
+    }
+  },
+  "overhead": {
+    "vitest": {
+      "obs": [
+        {
+          "x": 13.333333333333334,
+          "r": 1642.7099493750002
+        },
+        {
+          "x": 20,
+          "r": 2117.6102227630126
+        },
+        {
+          "x": 10,
+          "r": 1186.8753279233779
+        },
+        {
+          "x": 10,
+          "r": 1363.9109157720277
+        }
+      ],
+      "a": 454.8204694046078,
+      "b": 84.22171009153101
+    },
+    "playwright": {
+      "obs": [
+        {
+          "x": 6,
+          "r": 842.183461999999
+        },
+        {
+          "x": 3,
+          "r": 767.7487907241652
+        },
+        {
+          "x": 3,
+          "r": 645.5175757223896
+        },
+        {
+          "x": 6,
+          "r": 1094.4004175973732
+        }
+      ],
+      "a": 444.97442664786865,
+      "b": 87.21958552513625
+    },
+    "e2e": {
+      "obs": [
+        {
+          "x": 3,
+          "r": 689.0825999999997
+        },
+        {
+          "x": 2,
+          "r": 587.0270632312067
+        },
+        {
+          "x": 1.5,
+          "r": 593.4872041098535
+        },
+        {
+          "x": 6,
+          "r": 823.295505890074
+        }
+      ],
+      "a": 505.01358007179795,
+      "b": 53.827044235515345
+    },
+    "pytest": {
+      "obs": [
+        {
+          "x": 16,
+          "r": 318.8837549999989
+        },
+        {
+          "x": 16,
+          "r": 258.21898913444664
+        },
+        {
+          "x": 16,
+          "r": 236.5019594693417
+        },
+        {
+          "x": 16,
+          "r": 271.20547430613834
+        }
+      ],
+      "a": 191.2025444774814,
+      "b": 5
+    },
+    "go": {
+      "obs": [
+        {
+          "x": 1.5,
+          "r": 331.0356869999996
+        },
+        {
+          "x": 1.5,
+          "r": 160.69115918259115
+        },
+        {
+          "x": 1.5,
+          "r": 160.6969322850999
+        },
+        {
+          "x": 1,
+          "r": 263.64787984090873
+        },
+        {
+          "x": 2,
+          "r": 295.4264074705316
+        }
+      ],
+      "a": 194.63182171139186,
+      "b": 31.778527629622886
+    }
+  },
+  "services": {
+    "web": {
+      "ms": 47.10999387500026,
+      "n": 4,
+      "fails": 0
+    },
+    "browser": {
+      "ms": 192.72039124999972,
+      "n": 4,
+      "fails": 0
+    }
+  },
+  "aloneShares": {
+    "vitest": {
+      "s": 0.9439443921357662,
+      "n": 4,
+      "solo": true
+    },
+    "playwright": {
+      "s": 0.9158980646265094,
+      "n": 4,
+      "solo": true
+    },
+    "e2e": {
+      "s": 0.88150082456439,
+      "n": 4,
+      "solo": true
+    },
+    "pytest": {
+      "s": 0.9998567416239095,
+      "n": 4,
+      "solo": true
+    },
+    "go": {
+      "s": 0.8394866780917503,
+      "n": 4,
+      "solo": true
+    }
+  },
+  "stretch": {
+    "vitest": {
+      "anchor": 3,
+      "f": {
+        "2": {
+          "f": 0.9829720561319832,
+          "n": 1
+        },
+        "4": {
+          "f": 0.960863414177683,
+          "n": 2
+        }
+      }
+    },
+    "playwright": {
+      "anchor": 2,
+      "f": {
+        "4": {
+          "f": 1.044095610487485,
+          "n": 2
+        }
+      }
+    },
+    "e2e": {
+      "anchor": 2,
+      "f": {
+        "1": {
+          "f": 0.730470083235276,
+          "n": 1
+        },
+        "4": {
+          "f": 1.1265441620831158,
+          "n": 1
+        }
+      }
+    },
+    "pytest": {
+      "anchor": 1,
+      "f": {}
+    },
+    "go": {
+      "anchor": 4,
+      "f": {
+        "2": {
+          "f": 1.0269848760098317,
+          "n": 1
+        }
+      }
+    }
+  },
+  "weights": {
+    "vitest": {
+      "w": 1.049031087393006,
+      "n": 4
+    },
+    "playwright": {
+      "w": 1.0868797856892058,
+      "n": 4
+    },
+    "e2e": {
+      "w": 1.0846160686442645,
+      "n": 4
+    },
+    "pytest": {
+      "w": 0.9838376959596516,
+      "n": 4
+    },
+    "go": {
+      "w": 0.9867543504305661,
+      "n": 5
+    }
+  }
+}

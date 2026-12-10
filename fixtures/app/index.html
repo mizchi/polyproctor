@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Counter</title></head>
+  <body>
+    <main>
+      <h1>Counter</h1>
+      <output role="status" id="count">0</output>
+      <button type="button" id="inc">Increment</button>
+    </main>
+    <script>
+      const out = document.getElementById('count');
+      document.getElementById('inc').addEventListener('click', () => {
+        out.textContent = String(Number(out.textContent) + 1);
+      });
+    </script>
+  </body>
+</html>

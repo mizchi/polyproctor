@@ -1,0 +1,43 @@
+<testsuites id="" name="" tests="4" failures="1" skipped="1" errors="0" time="0.6544220000000001">
+<testsuite name="flow.spec.ts" timestamp="2026-12-10T02:26:52.475Z" hostname="" tests="4" failures="1" skipped="1" time="0.008" errors="0">
+<testcase name="checkout › totals" classname="flow.spec.ts" time="0.004">
+</testcase>
+<testcase name="checkout › rejects" classname="flow.spec.ts" time="0.003">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|test-results/flow-checkout-rejects/error-context.md]]
+]]>
+</system-out>
+<failure message="expect(received).toBe(expected) // Object.is equality" type="expect.toBe">
+<![CDATA[  flow.spec.ts:4:3 › checkout › rejects ────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 2
+    Received: 1
+
+      2 | test.describe('checkout', () => {
+      3 |   test('totals', async () => expect(1 + 1).toBe(2));
+    > 4 |   test('rejects', async () => expect(1).toBe(2));
+        |                                         ^
+      5 |   test.skip('later', async () => {});
+      6 | });
+      7 | test('top', async () => {});
+        at /repo/tests/flow.spec.ts:4:41
+
+    Error Context: ../test-results/flow-checkout-rejects/error-context.md
+]]>
+</failure>
+</testcase>
+<testcase name="checkout › later" classname="flow.spec.ts">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="top" classname="flow.spec.ts" time="0.001">
+</testcase>
+</testsuite>
+</testsuites>

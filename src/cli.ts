@@ -1,0 +1,802 @@
+// pts: polyglot test scheduler.
+//
+//   node src/cli.ts discover                       list units per suite (cached in .pts/units.json)
+//   node src/cli.ts plan  [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M]
+//   node src/cli.ts run   [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M] [--no-learn]
+//   node src/cli.ts analyze                        bottleneck report from history
+//   node src/cli.ts calibrate [--ks K,K,...]       every suite alone at its default k, then at each k (learns)
+//   node src/cli.ts bench [--reps N]               experiments for the README
+//   node src/cli.ts bench-search [--reps N]        the planner's searches compared on this machine (README, 12)
+//   node src/cli.ts report [suite=]FORMAT:FILE ...  any runners' results (FILE - = stdin) as one report
+//   node src/cli.ts exec --format F [--suite S] [--results FILE] -- CMD ...
+//                                                  any test command, its results read as they come
+//   node src/cli.ts coverage [--run DIR]           the coverage of a run's suites (their "coverage" in the
+//                                                  config; default the last run), merged and compared:
+//                                                  overlap, lines only one test runs, a minimal set of
+//                                                  tests, unit beside e2e (src/coverage.ts)
+//   node src/cli.ts coverage SUITE=FORMAT:PATH ... the same from any tool's files (v8 dir, lcov, go, istanbul)
+//   node src/cli.ts affected                       the tests a change since they last ran touches, and why
+//
+// --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
+//          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
+//          (tap, junit, go-json, ctrf, vitest-json, playwright-json, e2e-json).
+// --config FILE: another config keeps its units and history in .pts/<its name>/
+// --only S,S: run only these suites
+// --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
+//          every run of a suite with "coverage" records what its tests ran (.pts/<config>/coverage-map.json)
+//          unless --no-record
+// --order makespan | fail-first: plan for the end, or for the first failure: the tests most likely to
+//          fail first (src/risk.ts learns how likely a test is to fail from the changed lines it ran),
+//          and a small probe batch of them in front (default fail-first with --affected, else makespan)
+// --shapes suite=MxK,...: optimized keeps these shapes (M batches of K workers) instead of searching them
+// --search descent | full: optimized searches the shapes by coordinate descent (default), or with
+//          src/search.ts (Perotin-Sun starts, upward rank, SGS with forward-backward improvement,
+//          random keys, insertion; the plan's order is the queue's order)
+// --search-margin F: full keeps the descent's plan unless another is better by more than F (default
+//          0.05, the model's mean error; 0 takes the best plan the model sees)
+// S = sequential | parallel | optimized (default optimized)
+// --admit: admission caps the optimizer may pick from, as multiples of the core count
+//          (default 1,1.5,2,inf). --admit 1 = rigid list scheduling, never oversubscribe.
+// --cpu-model: how many cores the planner thinks a batch asks for (default learned)
+//          workers  k, one core per worker for the whole batch (the model before CPU weights)
+//          util     the average number of busy workers, (O + sum(d)) / T, one core each
+//          learned  util x the learned cores per busy worker (see src/cpu.ts)
+//          CPU use is measured and learned whatever the model.
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import type { Adapter } from './adapters.ts';
+import { adapterFor } from './adapters.ts';
+import { execute } from './executor.ts';
+import type { RunResult } from './executor.ts';
+import { History } from './history.ts';
+import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
+import { coresOf, unitId } from './model.ts';
+import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, simulate } from './planner.ts';
+import type { PlanContext, Priority, Shape } from './planner.ts';
+import { criticalChain, decisionsOf, slackOf } from './diagnose.ts';
+import { toOtlp } from './otlp.ts';
+import { chromeTrace, planGantt, runGantt, summarizePlan } from './report.ts';
+import type { RecordedPlan } from './replay.ts';
+import { planLabel, replay } from './replay.ts';
+import { planSearch } from './search.ts';
+import type { Reporter, ReporterName } from './reporters.ts';
+import { REPORTERS, reporter } from './reporters.ts';
+import type { Format, TestCase } from './results.ts';
+import { FORMATS, parser } from './results.ts';
+import type { Coverage, CoverageFormat } from './coverage.ts';
+import { COVERAGE_FORMATS, coverageText, overlap, readCoverage, sourceCode, toLcov, unitVsE2e } from './coverage.ts';
+import { unitOfCase } from './adapters.ts';
+import type { SuiteChoice } from './affected.ts';
+import { loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
+import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
+
+const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const defaultConfig = join(root, 'pts.config.json');
+
+const { values: flags, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    strategy: { type: 'string', default: 'optimized' },
+    cores: { type: 'string' },
+    config: { type: 'string', default: defaultConfig },
+    'own-browser': { type: 'boolean', default: false },
+    'no-learn': { type: 'boolean', default: false },
+    'cpu-model': { type: 'string', default: 'learned' },
+    reps: { type: 'string', default: '2' },
+    admit: { type: 'string', default: '1,1.5,2,inf' },
+    quiet: { type: 'boolean', default: false },
+    /** optimized: keep these shapes instead of searching them, e.g. vitest=1x3,e2e=2x1 */
+    shapes: { type: 'string' },
+    /** calibrate: the k to run every suite alone at, besides its default (default 1..cores) */
+    ks: { type: 'string' },
+    search: { type: 'string', default: 'descent' },
+    'search-margin': { type: 'string', default: '0.05' },
+    reporter: { type: 'string', multiple: true },
+    /** exec: the format of the command's results, its suite name, and the file it writes them to (default its stdout) */
+    format: { type: 'string', default: 'tap' },
+    suite: { type: 'string' },
+    results: { type: 'string' },
+    /** coverage: the run to read (default the last), and for files given directly: globs of the source files to count */
+    run: { type: 'string' },
+    include: { type: 'string', multiple: true },
+    'web-root': { type: 'string' },
+    compare: { type: 'string', multiple: true },
+    /** run: only these suites */
+    only: { type: 'string' },
+    /** run: only the tests a change since they last ran touches (src/affected.ts) */
+    affected: { type: 'boolean', default: false },
+    /** run: leave the coverage map as it is */
+    'no-record': { type: 'boolean', default: false },
+    /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
+    order: { type: 'string' },
+  },
+});
+
+const ORDERS = ['makespan', 'fail-first'] as const;
+function planOrder(): (typeof ORDERS)[number] {
+  const o = flags.order ?? (flags.affected ? 'fail-first' : 'makespan');
+  if (!(ORDERS as readonly string[]).includes(o)) throw new Error(`--order must be one of ${ORDERS.join(', ')}`);
+  return o as (typeof ORDERS)[number];
+}
+
+// another config keeps its own units and history
+const stateDir = resolve(flags.config!) === defaultConfig ? join(root, '.pts') : join(root, '.pts', basename(flags.config!, '.json'));
+
+/** --reporter R[=FILE]: reporters, and whether one writes to stdout (the run's own summary then goes to stderr) */
+function openReporters(specs: string[]): { onCase(c: TestCase): void; end(summary?: { wallMs?: number }): void; stdout: boolean } {
+  const rs: { r: Reporter; flush?: () => void }[] = [];
+  let stdout = false;
+  for (const spec of specs.flatMap((x) => x.split(','))) {
+    const [name, file] = spec.split('=') as [ReporterName, string | undefined];
+    if (!REPORTERS.includes(name)) throw new Error(`--reporter must be one of ${REPORTERS.join(', ')} (optionally =FILE)`);
+    if (!file || file === '-') {
+      stdout = true;
+      rs.push({ r: reporter(name, (x) => process.stdout.write(x)) });
+      continue;
+    }
+    let buf = '';
+    rs.push({ r: reporter(name, (x) => (buf += x)), flush: () => writeFileSync(file, buf) });
+  }
+  return {
+    stdout,
+    onCase: (c) => rs.forEach((x) => x.r.onCase(c)),
+    end: (summary) => rs.forEach((x) => (x.r.end(summary), x.flush?.())),
+  };
+}
+
+const formatOf = (f: string): Format => {
+  if (!FORMATS.includes(f as Format)) throw new Error(`format must be one of ${FORMATS.join(', ')}`);
+  return f as Format;
+};
+
+type Search = 'descent' | 'full';
+const SEARCHES: Search[] = ['descent', 'full'];
+
+function findChromium(): string | undefined {
+  if (process.env.PTS_CHROMIUM) return process.env.PTS_CHROMIUM;
+  const base = '/opt/pw-browsers';
+  if (!existsSync(base)) return undefined;
+  const dirs = readdirSync(base).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  for (const d of dirs) {
+    const p = join(base, d, 'chrome-linux64', 'chrome');
+    if (existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+/** a selection of units (src/affected.ts), and the share of its time each runs */
+interface Chosen {
+  units: Map<string, Unit[]>;
+  share: Map<string, number>;
+}
+
+const CPU_MODELS = ['workers', 'util', 'learned'] as const;
+type CpuModel = (typeof CPU_MODELS)[number];
+
+interface Setup {
+  config: Config;
+  adapters: Map<string, Adapter>;
+  history: History;
+  variant: (suite: string) => string;
+  /** flat: unit durations that do not depend on k (the stretch ignored); units: these instead of the discovered ones */
+  ctx: (cfg?: Config, model?: CpuModel, flat?: boolean, only?: Chosen) => PlanContext;
+  /** every suite's units as discovered */
+  units: Map<string, Unit[]>;
+  chromium?: string;
+}
+
+async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
+  const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
+  const chromium = findChromium();
+  // --own-browser: Playwright workers launch their own Chromium (Playwright's default),
+  // so the suite no longer waits for the shared browser service.
+  const config: Config = {
+    ...raw,
+    cores: opts.cores ?? raw.cores,
+    services: raw.services.map((s) => (s.kind === 'browser' ? { ...s, executablePath: s.executablePath ?? chromium } : s)),
+    suites: raw.suites.map((s) =>
+      opts.ownBrowser && s.adapter === 'playwright' ? { ...s, services: (s.services ?? []).filter((n) => n !== 'browser') } : s,
+    ),
+  };
+  const adapters = new Map(config.suites.map((s) => [s.name, adapterFor(s, root)]));
+  const history = new History(join(stateDir, 'history.json'));
+  const variant = (suite: string) => {
+    const s = config.suites.find((x) => x.name === suite)!;
+    return opts.ownBrowser && s.adapter === 'playwright' ? `${suite}|own-browser` : suite;
+  };
+  const units0 = await discover(config, adapters, false);
+  const ctx = (cfg = config, model = flags['cpu-model'] as CpuModel, flat = false, only?: Chosen): PlanContext => {
+    if (!CPU_MODELS.includes(model)) throw new Error(`--cpu-model must be one of ${CPU_MODELS.join(', ')}`);
+    const est0 = history.estimates(cfg, variant, (suite) => adapters.get(suite)!.perUnitOverheadPriorMs, flat);
+    // a unit that runs some of its tests takes their share of its time (src/affected.ts)
+    const est = only ? { ...est0, unitMs: (u: Unit, k: number) => est0.unitMs(u, k) * (only.share.get(unitId(u)) ?? 1) } : est0;
+    const units = only?.units ?? units0;
+    const order = { order: planOrder(), live: (suite: string) => !!adapters.get(suite)?.live };
+    if (model === 'workers') return { config: cfg, units, est, demand: 'workers', ...order };
+    return { config: cfg, units, est: model === 'util' ? { ...est, cpuWeight: () => 1 } : est, demand: 'busy', ...order };
+  };
+  return { config, adapters, history, variant, ctx, chromium, units: units0 };
+}
+
+async function discover(config: Config, adapters: Map<string, Adapter>, refresh: boolean): Promise<Map<string, Unit[]>> {
+  const cache = join(stateDir, 'units.json');
+  if (!refresh && existsSync(cache)) {
+    return new Map(Object.entries(JSON.parse(readFileSync(cache, 'utf8')) as Record<string, Unit[]>));
+  }
+  const entries = await Promise.all(
+    config.suites.map(async (s) => {
+      const paths = await adapters.get(s.name)!.discover(join(root, s.cwd));
+      return [s.name, paths.map((path) => ({ suite: s.name, path }))] as const;
+    }),
+  );
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(cache, JSON.stringify(Object.fromEntries(entries), null, 2) + '\n');
+  return new Map(entries);
+}
+
+const range = (lo: number, hi: number) => Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => lo + i);
+const parseAdmit = (v: string) => v.split(',').map((x) => (x.trim() === 'inf' ? Infinity : Number(x)));
+const parseShapes = (v?: string): Record<string, Shape> | undefined =>
+  v
+    ? Object.fromEntries(
+        v.split(',').map((x) => {
+          const m = /^\s*([^=]+)=(\d+)x(\d+)\s*$/.exec(x);
+          if (!m) throw new Error(`--shapes: expected suite=MxK, got ${x}`);
+          return [m[1], { m: Number(m[2]), k: Number(m[3]) }];
+        }),
+      )
+    : undefined;
+
+async function runOnce(
+  st: Setup,
+  strategy: Strategy,
+  opts: { learn: boolean; learnAlone?: boolean; learnAloneShare?: boolean; quiet: boolean; label?: string; admit?: number[]; model?: CpuModel; config?: Config; search?: Search; reporters?: ReturnType<typeof openReporters>; chosen?: Chosen },
+) {
+  // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units
+  const plan = planWith(st.ctx(opts.config, opts.model, false, opts.chosen), strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
+  const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${strategy}${opts.label ? '-' + opts.label : ''}`;
+  const runDir = join(stateDir, 'runs', runId);
+  mkdirSync(runDir, { recursive: true });
+  // estFlatMs: the same plan with unit durations that do not depend on k (for comparison)
+  writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', opts.config) }, null, 2));
+  const epoch = Date.now();
+  const result = await execute({
+    root,
+    runId,
+    runDir,
+    config: st.config,
+    plan,
+    history: st.history,
+    adapters: st.adapters,
+    variant: st.variant,
+    learn: opts.learn,
+    learnAlone: opts.learnAlone,
+    learnAloneShare: opts.learnAloneShare,
+    env: st.chromium ? { PTS_CHROMIUM: st.chromium } : {},
+    log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
+    ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
+  });
+  opts.reporters?.end({ wallMs: result.wallMs });
+  if (opts.learn || opts.learnAlone) st.history.save();
+  // the cases apart: result.json keeps the shape the probes read
+  writeFileSync(join(runDir, 'cases.json'), JSON.stringify(result.batches.flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })))));
+  writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
+  const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
+  writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace(result, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
+  const shapes = (plan as { search?: { shapes: Record<string, Shape> } }).search?.shapes;
+  writeFileSync(
+    join(runDir, 'otlp.json'),
+    JSON.stringify(toOtlp(result, plan, { runId, decisions, provenance: (u) => provenanceOf(st.history, u), mode: (suite) => (shapes?.[suite] ? `${shapes[suite].m}x${shapes[suite].k}` : undefined) })),
+  );
+  for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
+  if (!flags['no-record']) recordCoverage(st, runDir, result);
+  return { plan, result, runDir };
+}
+
+const mapPath = () => join(stateDir, 'coverage-map.json');
+
+/** What the run's tests ran, into the coverage map (src/affected.ts). */
+function recordCoverage(st: Setup, runDir: string, result: RunResult) {
+  if (!st.config.suites.some((s) => s.coverage)) return;
+  const { covs } = readRunCoverage(st.config, runDir);
+  if (!covs.length) return;
+  const map = loadMap(mapPath());
+  // what the tests that ran did, against why they ran: the selection the map before the run makes
+  // (the files are as they were when the run started)
+  const before = selectAffected(map, { root, suites: st.config.suites, units: unitPaths(st) });
+  const ran = [
+    ...covs.flatMap((c) => (c.unit === undefined ? [] : [{ suite: c.suite, unit: c.unit, name: c.name, ok: c.ok ?? true }])),
+    // suites without coverage: their units, as a whole
+    ...result.batches.filter((b) => !st.config.suites.find((s) => s.name === b.batch.suite)?.coverage).flatMap((b) => b.units.map((u) => ({ suite: b.batch.suite, unit: u.path, name: [], ok: u.ok }))),
+  ];
+  map.history = observe(map.history ?? emptyHistory(), observationsOf(before, ran));
+  const wholeUnits = new Set(result.batches.flatMap((b) => b.batch.units.filter((u) => !u.tests).map((u) => `${u.suite}:${u.path}`)));
+  const wholeSuites = new Set(st.config.suites.filter((s) => (st.units.get(s.name) ?? []).length > 0 && st.units.get(s.name)!.every((u) => wholeUnits.has(`${s.name}:${u.path}`))).map((s) => s.name));
+  recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites });
+  writeFileSync(mapPath(), JSON.stringify(map));
+}
+
+const unitPaths = (st: Setup) => new Map([...st.units].map(([s, us]) => [s, us.map((u) => u.path)]));
+
+/** The tests a change touches, as units for the planner, with the share of each unit's time and its risk. */
+function affectedChoice(st: Setup): { sel: SuiteChoice[]; chosen: Chosen } {
+  const sel = selectAffected(loadMap(mapPath()), { root, suites: st.config.suites, units: unitPaths(st) });
+  const units = new Map<string, Unit[]>();
+  const share = new Map<string, number>();
+  for (const c of sel) {
+    units.set(c.suite, c.units.map((u) => ({ suite: c.suite, path: u.unit, ...(u.tests ? { tests: u.tests } : {}), risk: u.risk })));
+    for (const u of c.units) if (u.tests && u.ms !== undefined && u.wholeMs) share.set(`${c.suite}:${u.unit}`, Math.min(1, Math.max(0.05, u.ms / u.wholeMs)));
+  }
+  return { sel, chosen: { units, share } };
+}
+
+/** Every unit, with its risk: what the change touches in it, else its own rate when nothing does (fail-first without --affected). */
+function riskChoice(st: Setup): Chosen {
+  const map = loadMap(mapPath());
+  const sel = selectAffected(map, { root, suites: st.config.suites, units: unitPaths(st) });
+  const chosen = new Map<string, number>(sel.flatMap((c) => c.units.map((u) => [`${c.suite}:${u.unit}`, u.risk] as [string, number])));
+  const idle = (u: Unit) => {
+    const ps = map.entries.filter((e) => e.suite === u.suite && e.unit === u.path).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
+    return ps.length ? 1 - ps.reduce((a, p) => a * (1 - p), 1) : riskOf(map.history, testKey(u.suite, u.path, []), 'idle');
+  };
+  return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u) }))])), share: new Map() };
+}
+
+function selectionSummary(sel: SuiteChoice[], st: Setup): string {
+  const ran = sel.reduce((a, c) => a + c.units.length, 0);
+  const all = [...st.units.values()].reduce((a, us) => a + us.length, 0);
+  const left = sel.reduce((a, c) => a + c.skipped.length, 0);
+  const leftMs = sel.reduce((a, c) => a + c.skipped.reduce((x, t) => x + (t.ms ?? 0), 0), 0);
+  return `affected: ${ran} of ${all} units; ${left} recorded tests left out (${(leftMs / 1000).toFixed(1)}s of their time when they last ran)`;
+}
+
+function planWith(ctx: PlanContext, strategy: Strategy, admitFactors: number[], search: Search): Plan {
+  if (!SEARCHES.includes(search)) throw new Error(`--search must be one of ${SEARCHES.join(', ')}`);
+  const fixed = parseShapes(flags.shapes);
+  return strategy === 'optimized' && search === 'full' ? planSearch(ctx, { admitFactors, fixed, margin: Number(flags['search-margin']) }) : makePlan(ctx, strategy, { admitFactors, fixed });
+}
+
+/** Where a unit's estimate comes from: runs alone, only crowded runs, only cold runs, or none (a prior). */
+function provenanceOf(h: History, unit: string): string {
+  const s = h.data.units[unit];
+  return !s ? 'prior' : s.cold ? 'cold' : s.solo !== undefined ? 'solo' : 'crowded';
+}
+
+function analyze(st: Setup): string {
+  const ctx = st.ctx();
+  const out = ['suite        units  work    per-invocation  per-unit  overhead share  cores per busy worker  (overhead share: of core-time at k=1, one batch)'];
+  for (const s of st.config.suites) {
+    const us = ctx.units.get(s.name) ?? [];
+    const ov = st.history.data.overhead[st.variant(s.name)];
+    const work = us.reduce((a, u) => a + (st.history.data.units[`${s.name}:${u.path}`]?.ms ?? 0), 0);
+    const a = ov?.a ?? NaN;
+    const b = ov?.b ?? NaN;
+    const over = a + b * us.length;
+    const w = st.history.data.weights?.[st.variant(s.name)];
+    out.push(
+      `${s.name.padEnd(12)} ${String(us.length).padStart(5)}  ${(work / 1000).toFixed(1).padStart(5)}s  ${(a / 1000).toFixed(2).padStart(13)}s  ${b.toFixed(0).padStart(6)}ms  ${((over / (over + work)) * 100).toFixed(0).padStart(13)}%  ${w ? `${w.w.toFixed(2)} (n=${w.n})` : '-'}`,
+    );
+  }
+  const svc = Object.entries(st.history.data.services).map(([n, v]) => `${n} ${v.ms.toFixed(0)}ms`).join(', ');
+  out.push(`service startup: ${svc || '(none observed)'}`);
+  // work above is at the anchor k; f(k) scales it
+  const stretch = Object.entries(st.history.data.stretch ?? {}).map(
+    ([s, v]) => `${s} n=${v.anchor}: 1${Object.entries(v.f).map(([k, f]) => `, n=${k}: ${f.f.toFixed(2)}${f.cold ? ' (cold)' : ''}`).join('')}`,
+  );
+  out.push(`unit stretch f(n), n = the suite's workers at once: ${stretch.join('; ') || '(none observed)'}`);
+  const inter = Object.entries(st.history.data.interference ?? {}).flatMap(([s, v]) => {
+    const cs = Object.entries(v.c).map(([t, c]) => `beside ${t} ${c.toFixed(2)}`);
+    return cs.length ? [`${s} ${cs.join(', ')} (${v.obs.length} batches)`] : [];
+  });
+  out.push(`interference, unit time x c while a suite sharing a service runs beside: ${inter.join('; ') || '(none observed)'}`);
+  return out.join('\n');
+}
+
+async function main() {
+  const cmd = positionals[0] ?? 'plan';
+  const cores = flags.cores ? Number(flags.cores) : undefined;
+  const strategy = flags.strategy as Strategy;
+
+  if (cmd === 'report') {
+    // any runners' results, read and written as one
+    const out = openReporters(flags.reporter?.length ? flags.reporter : ['list']);
+    for (const arg of positionals.slice(1)) {
+      const m = /^(?:([^=:]+)=)?([\w-]+):(.+)$/.exec(arg);
+      if (!m) throw new Error(`report: ${arg}: expected [suite=]FORMAT:FILE`);
+      const format = formatOf(m[2]);
+      const p = parser(format, m[1] ?? format);
+      const text = m[3] === '-' ? readFileSync(0, 'utf8') : readFileSync(m[3], 'utf8');
+      [...p.push(text), ...p.end()].forEach((c) => out.onCase(c));
+    }
+    out.end();
+    return;
+  }
+
+  if (cmd === 'exec') {
+    // any test command: its stdout (or --results FILE afterwards) read in --format, reported as it comes
+    const argv = positionals.slice(1);
+    if (!argv.length) throw new Error('exec: give the command after --');
+    const format = formatOf(flags.format!);
+    const out = openReporters(flags.reporter?.length ? flags.reporter : ['dot']);
+    const p = parser(format, flags.suite ?? basename(argv[0]));
+    let failed = false;
+    const take = (cs: TestCase[]) => cs.forEach((c) => ((failed ||= c.status === 'failed'), out.onCase(c)));
+    const t0 = Date.now();
+    const code = await new Promise<number>((res) => {
+      const child = spawn(argv[0], argv.slice(1), { stdio: ['inherit', 'pipe', 'inherit'] });
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (d: string) => flags.results || take(p.push(d)));
+      child.on('close', (c) => res(c ?? 1));
+      child.on('error', (e) => (console.error(e.message), res(127)));
+    });
+    take(flags.results ? [...p.push(readFileSync(flags.results, 'utf8')), ...p.end()] : p.end());
+    out.end({ wallMs: Date.now() - t0 });
+    process.exitCode = failed ? 1 : code;
+    return;
+  }
+
+  if (cmd === 'coverage') {
+    coverage(positionals.slice(1));
+    return;
+  }
+
+  if (cmd === 'discover') {
+    const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
+    const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
+    const units = await discover(raw, adapters, true);
+    for (const [s, us] of units) console.log(`${s.padEnd(12)} ${us.length} units`);
+    return;
+  }
+
+  const st = await setup({ ownBrowser: flags['own-browser']!, cores });
+
+  if (cmd === 'plan') {
+    const p = planWith(st.ctx(), strategy, parseAdmit(flags.admit!), flags.search as Search);
+    console.log(summarizePlan(p));
+    console.log(planGantt(p));
+    return;
+  }
+
+  if (cmd === 'analyze') {
+    console.log(analyze(st));
+    return;
+  }
+
+  if (cmd === 'affected') {
+    const { sel } = affectedChoice(st);
+    console.log(selectionText(sel));
+    console.log(selectionSummary(sel, st));
+    return;
+  }
+
+  if (cmd === 'run') {
+    const reporters = flags.reporter?.length ? openReporters(flags.reporter) : undefined;
+    const only = flags.only?.split(',');
+    if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new Error(`--only: no suite ${n}`);
+    let config = only ? { ...st.config, suites: st.config.suites.filter((s) => only.includes(s.name)) } : undefined;
+    let chosen: Chosen | undefined;
+    if (flags.affected) {
+      const a = affectedChoice(st);
+      chosen = a.chosen;
+      const sel = a.sel.filter((c) => !only || only.includes(c.suite));
+      console.error(selectionText(sel));
+      console.error(selectionSummary(sel, st));
+      config = { ...st.config, suites: st.config.suites.filter((s) => sel.some((c) => c.suite === s.name && c.units.length)) };
+      if (!config.suites.length) {
+        console.error('nothing to run');
+        reporters?.end({ wallMs: 0 });
+        return;
+      }
+    } else if (planOrder() === 'fail-first') chosen = riskChoice(st);
+    // a unit that runs some of its tests would teach a unit time that is not its own
+    const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
+    const { plan, result, runDir } = await runOnce(st, strategy, { learn: !flags['no-learn'] && strategy !== 'parallel' && !partial, quiet: flags.quiet!, reporters, config, chosen });
+    // a reporter on stdout keeps it: the run's own summary goes to stderr
+    const say = reporters?.stdout ? console.error : console.log;
+    say(summarizePlan(plan));
+    say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
+    if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
+      say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
+    for (const b of result.batches)
+      if (b.cpu?.weight !== undefined)
+        say(
+          `  ${b.batch.id.padEnd(16)} k=${b.batch.workers} wanted ${b.cpu.demandCores!.toFixed(2)} cores (plan ${coresOf(b.batch).toFixed(2)}), ${b.cpu.weight.toFixed(2)} per busy worker (plan ${(b.batch.weight ?? 1).toFixed(2)}), rate ${(b.rate ?? 1).toFixed(2)} of alone (model ${(b.modelRate ?? 1).toFixed(2)})`,
+        );
+    say(runGantt(result));
+    say(`trace: ${join(runDir, 'trace.json')}`);
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
+
+  if (cmd === 'calibrate') {
+    for (const { k, result } of await calibrate(st, flags.ks ? flags.ks.split(',').map(Number) : undefined, flags.quiet!))
+      console.log(`sequential ${k}: ${(result.wallMs / 1000).toFixed(1)}s ok=${result.ok}`);
+    console.log(analyze(st));
+    return;
+  }
+
+  if (cmd === 'bench-search') {
+    await benchSearch(st, Number(flags.reps));
+    return;
+  }
+  if (cmd === 'bench') {
+    await bench(st, Number(flags.reps));
+    return;
+  }
+  throw new Error(`unknown command ${cmd}`);
+}
+
+/**
+ * What a run's suites with "coverage" in the config left in their batches' directories, each test
+ * with its time and whether it passed (from the run's cases), and the code lines of their sources.
+ */
+function readRunCoverage(config: Config, runDir: string): { covs: Coverage[]; code: Map<string, Set<number>> } {
+  const covs: Coverage[] = [];
+  const code = new Map<string, Set<number>>();
+  const result = JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8')) as RunResult;
+  const cases = existsSync(join(runDir, 'cases.json')) ? (JSON.parse(readFileSync(join(runDir, 'cases.json'), 'utf8')) as (TestCase & { batch: string })[]) : [];
+  for (const s of config.suites) {
+    const spec = s.coverage;
+    if (!spec) continue;
+    const cwd = join(root, s.cwd);
+    for (const b of result.batches.filter((x) => x.batch.suite === s.name)) {
+      const units = b.batch.units.map((u) => u.path);
+      const path = join(runDir, 'batches', b.batch.id, spec.path);
+      if (!existsSync(path)) continue;
+      const read = readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units });
+      // a test's cost: its case's time; a unit's: the time of its cases
+      const mine = cases.filter((c) => c.batch === b.batch.id).map((c) => ({ ...c, unit: unitOfCase(c.file, units) }));
+      for (const c of read) {
+        const same = mine.filter((x) => x.unit === c.unit && (c.name.length === 0 || x.name.join('\0') === c.name.join('\0')));
+        if (same.length) {
+          c.ms = same.reduce((a, x) => a + (x.ms ?? 0), 0);
+          c.ok = same.every((x) => x.status !== 'failed');
+        } else c.ok = b.code === 0;
+      }
+      covs.push(...read);
+    }
+    if (spec.include) for (const [f, ls] of sourceCode(root, cwd, spec.include)) code.set(f, ls);
+  }
+  return { covs, code };
+}
+
+/**
+ * The coverage of a run's suites, or of files given as SUITE=FORMAT:PATH (paths relative to the
+ * current directory), merged and compared. Each test costs its time in the run's cases.
+ */
+function coverage(inputs: string[]) {
+  const covs: Coverage[] = [];
+  const code = new Map<string, Set<number>>();
+  const pairs: [string, string][] = (flags.compare ?? []).map((x) => x.split(':') as [string, string]);
+  let outDir: string | undefined;
+  if (inputs.length) {
+    const cwd = process.cwd();
+    for (const arg of inputs) {
+      const m = /^([^=]+)=([\w-]+):(.+)$/.exec(arg);
+      if (!m || !COVERAGE_FORMATS.includes(m[2] as CoverageFormat)) throw new Error(`coverage: ${arg}: expected SUITE=FORMAT:PATH, FORMAT one of ${COVERAGE_FORMATS.join(', ')}`);
+      covs.push(...readCoverage(m[2] as CoverageFormat, m[3], { suite: m[1], root: cwd, cwd, webRoot: flags['web-root'], include: flags.include }));
+    }
+    if (flags.include) for (const [f, ls] of sourceCode(cwd, cwd, flags.include)) code.set(f, ls);
+  } else {
+    const config = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
+    const runs = join(stateDir, 'runs');
+    // default: the last run that left coverage
+    const runDir = flags.run ?? readdirSync(runs).sort().reverse().map((d) => join(runs, d)).find((d) => existsSync(join(d, 'result.json')) && readRunCoverage(config, d).covs.length) ?? join(runs, readdirSync(runs).sort().pop()!);
+    outDir = runDir;
+    const read = readRunCoverage(config, runDir);
+    covs.push(...read.covs);
+    for (const [f, ls] of read.code) code.set(f, ls);
+    if (!pairs.length) {
+      const role = (r: string) => config.suites.filter((s) => s.coverage?.role === r).map((s) => s.name);
+      for (const u of role('unit')) for (const e of role('e2e')) pairs.push([u, e]);
+    }
+  }
+  if (!covs.length) throw new Error('coverage: no coverage found');
+  const report = overlap(covs, code);
+  const vs = pairs.map(([u, e]) => unitVsE2e(covs, u, e, inputs.length ? process.cwd() : root));
+  console.log(coverageText(report, vs));
+  if (outDir) {
+    writeFileSync(join(outDir, 'coverage.json'), JSON.stringify({ ...report, unitVsE2e: vs }, null, 2));
+    // merged, and per suite: LCOV for any other tool (genhtml, a coverage service)
+    writeFileSync(join(outDir, 'coverage.lcov'), toLcov(covs, '', code));
+    for (const s of new Set(covs.map((c) => c.suite))) writeFileSync(join(outDir, `coverage-${s}.lcov`), toLcov(covs.filter((c) => c.suite === s), s));
+    console.log(`\n${join(outDir, 'coverage.json')}, coverage.lcov, coverage-<suite>.lcov`);
+  }
+}
+
+/**
+ * Every suite alone at each k, learning: first a sequential run at the runners' default k, which
+ * teaches the share alone and is the anchor of the stretch f(n) (src/history.ts), then one
+ * sequential run per k in ks (default 1..C) with the suites that can use a k not yet run, which
+ * teaches f(n) from batches alone (outranking crowded runs) and everything else but the share
+ * alone. Costs about four sequential runs on 4 cores.
+ */
+async function calibrate(st: Setup, ks?: number[], quiet = true) {
+  const ctx = st.ctx();
+  const kOf = (s: SuiteSpec, k: number) => Math.max(1, Math.min(k, maxWorkers(ctx, s)));
+  const defaults = new Map(st.config.suites.map((s) => [s.name, kOf(s, s.defaultWorkers ?? st.config.cores)]));
+  const done = new Map(st.config.suites.map((s) => [s.name, new Set([defaults.get(s.name)!])]));
+  const out: { k: string; plan: Plan; result: RunResult }[] = [];
+  const first = await runOnce(st, 'sequential', { learn: true, quiet, label: 'calibrate' });
+  out.push({ k: 'default k', ...first });
+  for (const k of ks ?? range(1, st.config.cores)) {
+    const suites = st.config.suites.filter((s) => !done.get(s.name)!.has(kOf(s, k))).map((s) => ({ ...s, defaultWorkers: kOf(s, k) }));
+    if (!suites.length) continue;
+    for (const s of suites) done.get(s.name)!.add(s.defaultWorkers);
+    const r = await runOnce(st, 'sequential', { learn: true, learnAloneShare: false, quiet, label: `calibrate-k${k}`, config: { ...st.config, suites } });
+    out.push({ k: `k=${k} (${suites.map((s) => s.name).join(', ')})`, ...r });
+  }
+  return out;
+}
+
+/** The same plan (shapes, priority, admission) estimated with unit durations that do not depend on k. */
+function flatEstimate(st: Setup, plan: Plan, model: CpuModel, cfg?: Config): number {
+  const ctx = st.ctx(cfg, model, true);
+  const search = (plan as { search?: { shapes: Record<string, Shape>; priority: Priority | 'given'; admitFactor: number } }).search;
+  if (!search) return makePlan(ctx, plan.strategy).estMakespanMs;
+  // the plan's own order (src/search.ts): its batches with the flat estimates, in that order
+  if (search.priority === 'given') return replay(ctx, plan as RecordedPlan).makespanMs;
+  const batches = st.config.suites.filter((s) => search.shapes[s.name]).flatMap((s) => makeBatches(ctx, s, search.shapes[s.name]));
+  return makespan(simulate(ctx, batches, search.priority, st.config.cores * search.admitFactor));
+}
+
+/**
+ * Experiments:
+ *  1. learn: the calibration (calibrate: every suite alone, at the k its runner uses by default,
+ *     which teaches the share each suite gets alone and is the anchor of the stretch f(n), then at
+ *     each other k, which teaches f(n) alone), then three optimized runs to fill the history
+ *     (priors -> measurements, CPU weights included).
+ *  2. strategies: sequential / parallel / optimized (rigid and with admission search), interleaved,
+ *     all planned with the learned CPU model, plus the searched optimizer planned with the old
+ *     model (k cores per batch). For sequential and parallel, whose batches do not depend on the
+ *     model, the estimate under every model is computed on the same run. They do not learn,
+ *     except that the sequential runs keep teaching the share alone.
+ *  3. drivers: Playwright alone without CPU work, shared browser vs a browser per worker.
+ */
+type Rows = Record<string, unknown>[];
+
+/** A bench row for a run, and one per batch and per service. */
+function recordRun(rows: Rows, exp: string, label: string, plan: Plan, r: RunResult, extra: Record<string, unknown> = {}) {
+  const search = (plan as { search?: unknown }).search;
+  rows.push({ exp, label, strategy: r.strategy, wallMs: Math.round(r.wallMs), estMs: Math.round(plan.estMakespanMs), lbMs: Math.round(plan.lowerBound.ms), ok: r.ok, search, samplerTickMs: r.samplerTickMs, ...extra });
+  for (const b of r.batches)
+    rows.push({
+      exp: 'batch', parent: `${exp}/${label}`, suite: b.batch.suite, id: b.batch.id, workers: b.batch.workers, wallMs: Math.round(b.endMs - b.startMs),
+      estMs: Math.round(b.batch.estMs), planCores: coresOf(b.batch), planWeight: b.batch.weight ?? 1, cores: b.cpu?.demandCores, weight: b.cpu?.weight,
+      share: b.cpu?.share, modelRate: b.modelRate, rate: b.rate, aloneShare: b.aloneShare, cpuMs: b.cpu?.cpuMs, serviceCpuMs: b.cpu?.serviceCpuMs,
+      ioStallMs: b.cpu?.ioStallMs, cold: b.cold, solo: b.solo, residualMs: Math.round(b.residualMs),
+    });
+  for (const s of r.services) rows.push({ exp: 'service', parent: `${exp}/${label}`, name: s.name, startupMs: Math.round(s.readyMs - s.startMs), cold: s.cold });
+  const others = extra.est_workers ? ` (workers ${((extra.est_workers as number) / 1000).toFixed(1)}s, util ${((extra.est_util as number) / 1000).toFixed(1)}s)` : '';
+  console.error(`${exp.padEnd(10)} ${label.padEnd(38)} actual ${(r.wallMs / 1000).toFixed(1)}s  est ${(plan.estMakespanMs / 1000).toFixed(1)}s${others}  lb ${(plan.lowerBound.ms / 1000).toFixed(1)}s ok=${r.ok}`);
+}
+
+async function bench(st: Setup, reps: number) {
+  const rows: Rows = [];
+  const record = (exp: string, label: string, plan: Plan, r: RunResult, extra: Record<string, unknown> = {}) => recordRun(rows, exp, label, plan, r, extra);
+  console.error('# 1. learning (history starts from priors)');
+  for (const { k, plan, result } of await calibrate(st)) record('calibrate', `sequential, ${k}`, plan, result);
+  for (let i = 0; i < 3; i++) {
+    const { plan, result } = await runOnce(st, 'optimized', { learn: true, quiet: true, label: `learn${i}` });
+    record('learn', `optimized #${i + 1}`, plan, result);
+  }
+  console.error(analyze(st));
+  console.error('# 2. strategies');
+  const gantts: Record<string, string> = {};
+  const all = [1, 1.5, 2, Infinity];
+  const variants: { label: string; strategy: Strategy; admit?: number[]; model?: CpuModel }[] = [
+    { label: 'sequential', strategy: 'sequential' },
+    { label: 'parallel', strategy: 'parallel' },
+    { label: 'optimized (rigid, admit=C)', strategy: 'optimized', admit: [1] },
+    { label: 'optimized (admit searched)', strategy: 'optimized', admit: all },
+    { label: 'optimized (admit searched, old model)', strategy: 'optimized', admit: all, model: 'workers' },
+  ];
+  for (let i = 0; i < reps; i++) {
+    for (const v of variants) {
+      // the sequential runs keep teaching the share alone (and nothing else)
+      const { plan, result } = await runOnce(st, v.strategy, { learn: false, learnAlone: v.strategy === 'sequential', quiet: true, label: `rep${i}`, admit: v.admit, model: v.model ?? 'learned' });
+      const extra = {
+        ...(v.strategy === 'optimized'
+          ? { model: v.model ?? 'learned' }
+          : Object.fromEntries(CPU_MODELS.map((m) => [`est_${m}`, Math.round(makePlan(st.ctx(undefined, m), v.strategy).estMakespanMs)]))),
+        est_flat: Math.round(flatEstimate(st, plan, v.model ?? 'learned')),
+      };
+      record('strategy', v.label, plan, result, extra);
+      gantts[v.label] = `${summarizePlan(plan)}\nactual ${(result.wallMs / 1000).toFixed(1)}s\n${runGantt(result)}`;
+    }
+  }
+  // Drivers: Playwright alone with the CPU work removed (PTS_BURN_SCALE=0), so what is
+  // left is runner + driver overhead. Shared browser service vs a browser per worker,
+  // for one invocation with 4 workers and for 4 invocations with 1 worker each.
+  console.error('# 3. drivers (playwright only, PTS_BURN_SCALE=0)');
+  const shapes = [{ m: 1, k: 4 }, { m: 4, k: 1 }];
+  for (let i = 0; i < reps + 2; i++) {
+    for (const own of [false, true]) {
+      for (const shape of shapes) {
+        const st2 = await setup({ ownBrowser: own, cores: st.config.cores });
+        const only: Config = { ...st2.config, suites: st2.config.suites.filter((s) => s.adapter === 'playwright') };
+        const ctx2 = st2.ctx(only);
+        const batches = makeBatches(ctx2, only.suites[0], shape);
+        const plan: Plan = { strategy: 'optimized', cores: only.cores, admitCores: only.cores, batches, schedule: [], estMakespanMs: 0, lowerBound: lowerBound(ctx2) };
+        const label = `${own ? 'browser per worker' : 'shared browser'} ${shape.m}x${shape.k}`;
+        const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-driver-${own ? 'own' : 'shared'}-${shape.m}x${shape.k}-${i}`;
+        const runDir = join(stateDir, 'runs', runId);
+        mkdirSync(runDir, { recursive: true });
+        const r = await execute({
+          root, runId, runDir, config: only, plan, history: st2.history, adapters: st2.adapters, variant: st2.variant,
+          learn: false, env: { ...(st2.chromium ? { PTS_CHROMIUM: st2.chromium } : {}), PTS_BURN_SCALE: '0' }, log: () => {},
+        });
+        const span = Math.max(...r.batches.map((b) => b.endMs)) - Math.min(...r.batches.map((b) => b.startMs));
+        const browser = r.services.find((x) => x.name === 'browser');
+        const warmup = i < 2;
+        const cpu = r.batches.map((b) => ({ k: b.batch.workers, cpuMs: b.cpu?.cpuMs, serviceCpuMs: b.cpu?.serviceCpuMs, cores: b.cpu?.demandCores, weight: b.cpu?.weight, share: b.cpu?.share }));
+        rows.push({ exp: 'driver', label, own, shape, wallMs: Math.round(r.wallMs), batchSpanMs: Math.round(span), browserStartupMs: browser ? Math.round(browser.readyMs - browser.startMs) : null, ok: r.ok, warmup, cpu });
+        console.error(`driver     ${label.padEnd(26)} wall ${(r.wallMs / 1000).toFixed(2)}s batches ${(span / 1000).toFixed(2)}s${browser ? ` (browser service ${((browser.readyMs - browser.startMs) / 1000).toFixed(2)}s)` : ''} ok=${r.ok}${warmup ? ' (warm-up)' : ''}`);
+      }
+    }
+  }
+  const out = join(stateDir, `bench-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  writeFileSync(out, JSON.stringify({ rows, gantts, analysis: analyze(await setup({ ownBrowser: false, cores: st.config.cores })) }, null, 2));
+  for (const [s, g] of Object.entries(gantts)) console.log(`\n## ${s}\n${g}`);
+  console.log(`\nbench written to ${out}`);
+}
+
+/**
+ * The planner's searches on this machine (README, 12). After the same learning as bench (the
+ * calibration, then three optimized runs), interleaved runs of
+ *   descent      the coordinate descent the planner had (admission searched),
+ *   full search  src/search.ts (admission searched; the plan's order is the queue's),
+ *   first model  the descent with the first model (a batch asks for k cores),
+ *   parallel     everything at once, a reference for the machine's drift between reps.
+ * The runs do not learn, so every rep runs the same plans. Each run is also replayed with the
+ * history it was planned with (src/replay.ts), which gives the model's error on that plan.
+ */
+async function benchSearch(st: Setup, reps: number) {
+  const rows: Rows = [];
+  console.error('# 1. learning (history starts from priors)');
+  for (const { k, plan, result } of await calibrate(st)) recordRun(rows, 'calibrate', `sequential, ${k}`, plan, result);
+  for (let i = 0; i < 3; i++) {
+    const { plan, result } = await runOnce(st, 'optimized', { learn: true, quiet: true, label: `learn${i}` });
+    recordRun(rows, 'learn', `optimized #${i + 1}`, plan, result);
+  }
+  console.error(analyze(st));
+  console.error('# 2. searches');
+  const all = [1, 1.5, 2, Infinity];
+  const variants: { label: string; strategy: Strategy; admit?: number[]; model?: CpuModel; search?: Search }[] = [
+    { label: 'descent', strategy: 'optimized', admit: all, search: 'descent' },
+    { label: 'full search', strategy: 'optimized', admit: all, search: 'full' },
+    { label: 'first model', strategy: 'optimized', admit: all, model: 'workers', search: 'descent' },
+    { label: 'parallel', strategy: 'parallel' },
+  ];
+  const gantts: Record<string, string> = {};
+  for (let i = 0; i < reps; i++)
+    for (const v of variants) {
+      const { plan, result } = await runOnce(st, v.strategy, { learn: false, quiet: true, label: `${v.label.replace(/ /g, '-')}-rep${i}`, admit: v.admit, model: v.model ?? 'learned', search: v.search });
+      const replayedMs = Math.round(replay(st.ctx(), plan as RecordedPlan).makespanMs);
+      recordRun(rows, 'search', v.label, plan, result, { replayedMs, plan: planLabel(st.config, plan as RecordedPlan), model: v.model ?? 'learned' });
+      gantts[v.label] = `${summarizePlan(plan)}\nactual ${(result.wallMs / 1000).toFixed(1)}s\n${runGantt(result)}`;
+    }
+  const median = (xs: number[]) => {
+    const y = [...xs].sort((a, b) => a - b);
+    return y.length % 2 ? y[y.length >> 1] : (y[y.length / 2 - 1] + y[y.length / 2]) / 2;
+  };
+  const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  console.log('| plan | runs | actual (median) | [min, max] | planned estimate | replayed |\n|---|---:|---:|---|---:|---:|');
+  for (const v of variants) {
+    const rs = rows.filter((r) => r.exp === 'search' && r.label === v.label) as { wallMs: number; estMs: number; replayedMs: number; plan: string }[];
+    const w = rs.map((r) => r.wallMs);
+    console.log(`| ${v.label}: ${[...new Set(rs.map((r) => r.plan))].join(' / ')} | ${rs.length} | ${sec(median(w))} | [${sec(Math.min(...w))}, ${sec(Math.max(...w))}] | ${sec(median(rs.map((r) => r.estMs)))} | ${sec(median(rs.map((r) => r.replayedMs)))} |`);
+  }
+  const out = join(stateDir, `bench-search-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  writeFileSync(out, JSON.stringify({ rows, gantts, analysis: analyze(st) }, null, 2));
+  for (const [s, g] of Object.entries(gantts)) console.log(`\n## ${s}\n${g}`);
+  console.log(`\nbench written to ${out}`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

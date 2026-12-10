@@ -1,0 +1,44 @@
+{
+  "run": {
+    "specVersion": "0.1",
+    "status": "passed",
+    "results": [
+      {
+        "testId": "tests/journey01.e2e.ts::journey01%20increments%20the%20counter",
+        "kind": "test",
+        "titlePath": [
+          "journey01 increments the counter"
+        ],
+        "file": "tests/journey01.e2e.ts",
+        "selected": true,
+        "status": "passed",
+        "attempts": [
+          {
+            "index": 0,
+            "status": "passed",
+            "startedAt": "2026-12-10T02:19:06.410Z",
+            "durationMs": 5596
+          }
+        ]
+      },
+      {
+        "testId": "tests/journey02.e2e.ts::journey02%20increments%20the%20counter",
+        "kind": "test",
+        "titlePath": [
+          "journey02 increments the counter"
+        ],
+        "file": "tests/journey02.e2e.ts",
+        "selected": true,
+        "status": "passed",
+        "attempts": [
+          {
+            "index": 0,
+            "status": "passed",
+            "startedAt": "2026-12-10T02:19:06.443Z",
+            "durationMs": 5064
+          }
+        ]
+      }
+    ]
+  }
+}

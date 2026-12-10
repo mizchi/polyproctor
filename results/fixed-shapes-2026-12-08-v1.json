@@ -1,0 +1,70 @@
+{
+  "plans": [
+    {
+      "label": "rigid of the last bench",
+      "shapes": "vitest=1x3,playwright=1x4,e2e=1x3,pytest=1x1,go=1x4",
+      "admit": "1"
+    },
+    {
+      "label": "searched of the last bench",
+      "shapes": "vitest=1x2,playwright=1x4,e2e=1x1,pytest=1x1,go=4x1",
+      "admit": "1.5"
+    }
+  ],
+  "rows": [
+    {
+      "label": "rigid of the last bench",
+      "rep": 0,
+      "dir": ".pts/runs/2026-12-08T05-28-03-391Z-optimized",
+      "wallMs": 16347.371849000001,
+      "estMs": 16838.000490554132,
+      "estFlatMs": 14808.432788200033,
+      "ok": true
+    },
+    {
+      "label": "searched of the last bench",
+      "rep": 0,
+      "dir": ".pts/runs/2026-12-08T05-28-19-839Z-optimized",
+      "wallMs": 13633.514351,
+      "estMs": 14628.115055403097,
+      "estFlatMs": 13054.862048649351,
+      "ok": true
+    },
+    {
+      "label": "rigid of the last bench",
+      "rep": 1,
+      "dir": ".pts/runs/2026-12-08T05-28-33-572Z-optimized",
+      "wallMs": 15585.973325,
+      "estMs": 16838.000490554132,
+      "estFlatMs": 14808.432788200033,
+      "ok": true
+    },
+    {
+      "label": "searched of the last bench",
+      "rep": 1,
+      "dir": ".pts/runs/2026-12-08T05-28-49-259Z-optimized",
+      "wallMs": 13871.947313,
+      "estMs": 14628.115055403097,
+      "estFlatMs": 13054.862048649351,
+      "ok": true
+    },
+    {
+      "label": "rigid of the last bench",
+      "rep": 2,
+      "dir": ".pts/runs/2026-12-08T05-29-03-230Z-optimized",
+      "wallMs": 15468.897475999998,
+      "estMs": 16838.000490554132,
+      "estFlatMs": 14808.432788200033,
+      "ok": true
+    },
+    {
+      "label": "searched of the last bench",
+      "rep": 2,
+      "dir": ".pts/runs/2026-12-08T05-29-18-799Z-optimized",
+      "wallMs": 13778.731275,
+      "estMs": 14628.115055403097,
+      "estFlatMs": 13054.862048649351,
+      "ok": true
+    }
+  ]
+}

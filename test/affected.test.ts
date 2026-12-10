@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { commandAdapter } from '../src/adapters.ts';
+import type { CoverageMap, MapFile } from '../src/affected.ts';
+import { diffLines, emptyMap, grepOf, recordRun, selectAffected, touches } from '../src/affected.ts';
+import type { Coverage, Span } from '../src/coverage.ts';
+import type { SuiteSpec } from '../src/model.ts';
+
+test('diff: hunks for a change, an insertion, a deletion, two apart', () => {
+  assert.deepEqual(diffLines('a\nb\nc', 'a\nb\nc'), []);
+  assert.deepEqual(diffLines('a\nb\nc', 'a\nB\nc'), [{ a: 1, b: 2, c: 1, d: 2 }]);
+  assert.deepEqual(diffLines('a\nc', 'a\nb\nc'), [{ a: 1, b: 1, c: 1, d: 2 }]);
+  assert.deepEqual(diffLines('a\nb\nc', 'a\nc'), [{ a: 1, b: 2, c: 1, d: 1 }]);
+  assert.deepEqual(diffLines('a\nb\nc\nd\ne', 'a\nX\nc\nd\nY'), [
+    { a: 1, b: 2, c: 1, d: 2 },
+    { a: 4, b: 5, c: 4, d: 5 },
+  ]);
+});
+
+test('diff: the hunks turn the old text into the new one, and keep a longest common subsequence', () => {
+  let seed = 7;
+  const rnd = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed % n;
+  };
+  const lcs = (A: string[], B: string[]) => {
+    const t = Array.from({ length: A.length + 1 }, () => new Array<number>(B.length + 1).fill(0));
+    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) t[i][j] = A[i] === B[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    return t[0][0];
+  };
+  for (let n = 0; n < 300; n++) {
+    const A = Array.from({ length: rnd(12) }, () => 'abcd'[rnd(4)]);
+    const B = Array.from({ length: rnd(12) }, () => 'abcd'[rnd(4)]);
+    const hs = diffLines(A.join('\n'), B.join('\n'));
+    const [a, b] = [A.join('\n').split('\n'), B.join('\n').split('\n')];
+    const out: string[] = [];
+    let i = 0;
+    for (const h of hs) {
+      out.push(...a.slice(i, h.a), ...b.slice(h.c, h.d));
+      i = h.b;
+    }
+    out.push(...a.slice(i));
+    assert.deepEqual(out, b, `${A} -> ${B}`);
+    const kept = a.length - hs.reduce((x, h) => x + h.b - h.a, 0);
+    assert.equal(kept, lcs(a, b), `${A} -> ${B}`);
+  }
+});
+
+const SRC = ['// one function, two ways out', 'export function f(x) {', "  if (x > 0) return 'pos';", "  return 'neg';", '}', ''].join('\n');
+const edit = (from: string, to: string) => {
+  assert.equal(SRC.split(from).length, 2);
+  return SRC.replace(from, to);
+};
+
+test('touches: lines a test ran, not comments, nor lines it did not run', () => {
+  const pos: MapFile = { hash: '', lines: [2, 3] };
+  assert.equal(touches('f.mjs', pos, SRC, edit('two ways out', 'two exits')), undefined);
+  assert.equal(touches('f.mjs', pos, SRC, edit("'neg'", "'NEG'")), undefined);
+  assert.deepEqual(touches('f.mjs', pos, SRC, edit("'pos'", "'POS'")), [3]);
+  // a deleted line it ran
+  assert.deepEqual(touches('f.mjs', pos, SRC, edit("  if (x > 0) return 'pos';\n", '')), [3]);
+  // new code between lines: the code around it
+  assert.deepEqual(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  x = -x;\n  return 'neg';")), [3]);
+  assert.equal(touches('f.mjs', { hash: '', lines: [] }, SRC, edit("  return 'neg';", "  x = -x;\n  return 'neg';")), undefined);
+  // a blank line or a comment added is no code
+  assert.equal(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  // why\n\n  return 'neg';")), undefined);
+});
+
+test('touches: with V8 spans, the characters a test ran within a line', () => {
+  // x <= 0: the if ran, its return did not
+  const ret = SRC.indexOf("return 'pos'");
+  const end = ret + "return 'pos';".length;
+  const spans: Span[] = [
+    [SRC.indexOf('export'), ret],
+    [end, SRC.lastIndexOf('}') + 1],
+  ];
+  const neg: MapFile = { hash: '', lines: [2, 3, 4], spans };
+  assert.equal(touches('f.mjs', neg, SRC, edit("'pos'", "'POS'")), undefined);
+  assert.deepEqual(touches('f.mjs', neg, SRC, edit('x > 0', 'x >= 0')), [3]);
+  assert.deepEqual(touches('f.mjs', neg, SRC, edit("'neg'", "'NEG'")), [4]);
+  // lines only: the whole line
+  assert.deepEqual(touches('f.mjs', { hash: '', lines: [2, 3, 4] }, SRC, edit("'pos'", "'POS'")), [3]);
+});
+
+test('touches: an import or re-export, for every test that loaded the module', () => {
+  const src = ["import { a } from './a.mjs';", 'import {', '  b,', "} from './b.mjs';", '', 'export function f() {', '  return a + b;', '}', "export { c } from './c.mjs';", ''].join('\n');
+  // loaded, and ran no line V8 counts
+  const loaded: MapFile = { hash: '', lines: [] };
+  assert.deepEqual(touches('m.mjs', loaded, src, src.replace("'./a.mjs'", "'./a2.mjs'")), [1]);
+  assert.deepEqual(touches('m.mjs', loaded, src, src.replace('  b,', '  b as b0,')), [3]);
+  assert.deepEqual(touches('m.mjs', loaded, src, `import './side.mjs';\n${src}`), [1]);
+  assert.deepEqual(touches('m.mjs', loaded, src, src.replace("export { c } from './c.mjs';\n", '')), [9]);
+  // the function's code, not run: nothing
+  assert.equal(touches('m.mjs', loaded, src, src.replace('a + b', 'a - b')), undefined);
+  // only in JS and TS
+  assert.equal(touches('m.py', loaded, 'import os\n', 'import sys\n'), undefined);
+});
+
+// a project: two sources, two test files, a page no coverage names
+function project() {
+  const root = mkdtempSync(join(tmpdir(), 'pts-aff-'));
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 't'));
+  writeFileSync(join(root, 'src/a.mjs'), SRC);
+  writeFileSync(join(root, 'src/b.mjs'), 'export const b = () => 1;\n');
+  writeFileSync(join(root, 't/a.test.mjs'), 'a tests\n');
+  writeFileSync(join(root, 't/b.test.mjs'), 'b tests\n');
+  writeFileSync(join(root, 'page.html'), '<p>hi</p>\n');
+  const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['src/**', 't/**', 'page.html'] } };
+  const cov = (unit: string, name: string[], files: Record<string, number[]>, ok = true, ms = 100): Coverage => ({
+    suite: 's',
+    unit,
+    name,
+    lines: new Map(Object.entries(files).map(([f, ls]) => [f, new Set(ls)])),
+    executable: new Map(Object.entries(files).map(([f]) => [f, new Set([1, 2, 3, 4])])),
+    ok,
+    ms,
+  });
+  const all = [cov('t/a.test.mjs', ['a pos'], { 'src/a.mjs': [2, 3] }), cov('t/a.test.mjs', ['a neg'], { 'src/a.mjs': [2, 3, 4], 'src/b.mjs': [1] }, true, 200), cov('t/b.test.mjs', ['b'], { 'src/b.mjs': [1] }, true, 50)];
+  const units = () => new Map([['s', ['t/a.test.mjs', 't/b.test.mjs', ...(existsSync(join(root, 't/c.test.mjs')) ? ['t/c.test.mjs'] : [])]]]);
+  const map = recordRun(emptyMap(), all, { root, suites: [suite], wholeUnits: new Set(['s:t/a.test.mjs', 's:t/b.test.mjs']), wholeSuites: new Set(['s']) });
+  const select = (m: CoverageMap = map) => selectAffected(m, { root, suites: [suite], units: units() })[0];
+  const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+  return { root, suite, cov, all, map, select, write };
+}
+test('select: nothing changed, nothing runs; a suite with no coverage or no record runs whole', () => {
+  const p = project();
+  const c = p.select();
+  assert.equal(c.whole, undefined);
+  assert.deepEqual(c.units, []);
+  assert.equal(c.skipped.length, 3);
+  const plain = { ...p.suite, coverage: undefined };
+  assert.equal(selectAffected(p.map, { root: p.root, suites: [plain], units: new Map([['s', ['t/a.test.mjs']]]) })[0].whole, 'no coverage');
+  assert.equal(p.select(emptyMap()).whole, 'not recorded yet');
+  // a comment only
+  p.write('src/a.mjs', edit('two ways out', 'two exits'));
+  assert.deepEqual(p.select().units, []);
+});
+
+test('select: the tests whose lines changed, by name within a unit, the unit whole when all of it', () => {
+  const p = project();
+  p.write('src/a.mjs', edit("'neg'", "'NEG'"));
+  const c = p.select();
+  assert.deepEqual(
+    c.units.map((u) => [u.unit, u.tests, u.ms, u.wholeMs]),
+    [['t/a.test.mjs', [['a neg']], 200, 300]],
+  );
+  assert.match(c.units[0].reasons[0], /^a neg: src\/a\.mjs:4$/);
+  p.write('src/a.mjs', SRC);
+  p.write('src/b.mjs', 'export const b = () => 2;\n');
+  assert.deepEqual(
+    p.select().units.map((u) => [u.unit, u.tests]),
+    [
+      ['t/a.test.mjs', [['a neg']]],
+      ['t/b.test.mjs', undefined],
+    ],
+  );
+  // a line both ran: the unit whole
+  p.write('src/b.mjs', 'export const b = () => 1;\n');
+  p.write('src/a.mjs', edit('x > 0', 'x >= 0'));
+  assert.deepEqual(
+    p.select().units.map((u) => [u.unit, u.tests]),
+    [['t/a.test.mjs', undefined]],
+  );
+});
+
+test('select: a changed or new test file, a failure, a changed input no coverage names', () => {
+  const p = project();
+  p.write('t/b.test.mjs', 'b tests, more\n');
+  assert.deepEqual(
+    p.select().units.map((u) => [u.unit, u.reasons]),
+    [['t/b.test.mjs', ['test file changed']]],
+  );
+  p.write('t/b.test.mjs', 'b tests\n');
+  p.write('t/c.test.mjs', 'c tests\n');
+  assert.deepEqual(
+    p.select().units.map((u) => [u.unit, u.reasons]),
+    [['t/c.test.mjs', ['new test file']]],
+  );
+  rmSync(join(p.root, 't/c.test.mjs'));
+  // b failed in a run of b alone: it runs again, the rest stays as it was
+  const failed = recordRun(structuredClone(p.map), [p.cov('t/b.test.mjs', ['b'], { 'src/b.mjs': [1] }, false)], { root: p.root, suites: [p.suite], wholeUnits: new Set(['s:t/b.test.mjs']), wholeSuites: new Set() });
+  assert.equal(failed.entries.length, 3);
+  assert.deepEqual(
+    p.select(failed).units.map((u) => [u.unit, u.reasons]),
+    [['t/b.test.mjs', ['b: failed last time']]],
+  );
+  p.write('page.html', '<p>hello</p>\n');
+  const c = p.select();
+  assert.match(c.whole ?? '', /page\.html/);
+  assert.equal(c.units.length, 2);
+});
+
+test('record: entries replaced by key, gone when their unit ran whole without them, snapshots collected', () => {
+  const p = project();
+  // 5 files: two sources, two test files, the page (inventory)
+  assert.equal(Object.keys(p.map.snapshots).length, 5);
+  const m = structuredClone(p.map);
+  // a ran only 'a pos' (a filtered run): 'a neg' stays
+  recordRun(m, [p.all[0]], { root: p.root, suites: [p.suite], wholeUnits: new Set(), wholeSuites: new Set() });
+  assert.deepEqual(m.entries.map((e) => e.name.join()).sort(), ['a neg', 'a pos', 'b']);
+  // a ran whole and 'a neg' is gone from it
+  recordRun(m, [p.all[0]], { root: p.root, suites: [p.suite], wholeUnits: new Set(['s:t/a.test.mjs']), wholeSuites: new Set() });
+  assert.deepEqual(m.entries.map((e) => e.name.join()).sort(), ['a pos', 'b']);
+  // a source changes and everything runs again: the old snapshot goes
+  p.write('src/a.mjs', edit("'neg'", "'NEG'"));
+  recordRun(m, p.all, { root: p.root, suites: [p.suite], wholeUnits: new Set(['s:t/a.test.mjs', 's:t/b.test.mjs']), wholeSuites: new Set(['s']) });
+  assert.equal(m.entries.length, 3);
+  assert.equal(Object.keys(m.snapshots).length, 5);
+  assert.ok(Object.values(m.snapshots).includes(edit("'neg'", "'NEG'")));
+  assert.ok(!Object.values(m.snapshots).includes(SRC));
+  assert.deepEqual(p.select(m).units, []);
+});
+
+test('grep: test names as one escaped alternation; the command drops a {grep} argument without one', () => {
+  const g = grepOf([['a', 'b (1)'], ['c.d']]);
+  assert.equal(g, 'a b \\(1\\)|c\\.d');
+  assert.ok(new RegExp(g).test('a b (1)'));
+  assert.ok(!new RegExp(g).test('cxd'));
+  const a = commandAdapter({ run: ['r', '--grep={grep}', '{units}'], format: 'tap' }, '/R');
+  assert.deepEqual(a.invocation('/c', ['u'], 1, '/o').argv, ['r', 'u']);
+  assert.deepEqual(a.invocation('/c', ['u'], 1, '/o', g).argv, ['r', `--grep=${g}`, 'u']);
+});

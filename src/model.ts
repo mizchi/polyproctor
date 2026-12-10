@@ -1,0 +1,194 @@
+// Core data model. Everything the planner sees is plain data, so the scheduler
+// is independent of any particular language or runner.
+
+import type { CoverageFormat } from './coverage.ts';
+import type { Format } from './results.ts';
+
+/** Where a suite's batches leave their coverage (src/coverage.ts), for `pts coverage`. */
+export interface CoverageSpec {
+  format: CoverageFormat;
+  /** a directory (v8) or a file, relative to the batch's directory (the {out} of a command) */
+  path: string;
+  /** v8 from a browser: the directory the page's URLs are served from, relative to cwd */
+  webRoot?: string;
+  /** source files to count, globs relative to cwd */
+  include?: string[];
+  /** unit: tests that call the code; e2e: tests that drive it from outside. Compared pairwise. */
+  role?: 'unit' | 'e2e';
+  /**
+   * Files the suite may depend on beyond its coverage, globs relative to cwd (default all): a change
+   * to one no test's coverage names runs the suite whole (src/affected.ts)
+   */
+  inputs?: string[];
+}
+
+export type AdapterName = 'vitest' | 'playwright' | 'e2e' | 'pytest' | 'go' | 'command';
+
+/**
+ * adapter 'command': any runner in any language, told how to run it and which format its results
+ * come in (src/results.ts). Templates: {units} as a whole argument becomes the batch's units, one
+ * argument each (appended when no argument is {units}); {workers}, {out} (the batch's directory),
+ * {cwd} and {root} (this project) expand inside any argument, report path or env value.
+ */
+export interface CommandSpec {
+  /** an argument with {grep} is there only when the batch runs some of its units' tests: a regex of their names */
+  run: string[];
+  /** argv that prints the units one per line, or globs relative to cwd. Without it the suite is one unit, '.' */
+  discover?: string[] | { glob: string | string[] };
+  format: Format;
+  /** the file the runner writes its results to; default its stdout (streamed when the format allows) */
+  report?: string;
+  env?: Record<string, string>;
+  /** prior for the per-unit isolation cost before history has data, ms (default 50) */
+  perUnitOverheadPriorMs?: number;
+  /** the runner writes its report only inside its cwd */
+  outDirInCwd?: boolean;
+}
+
+/** A long-lived dependency that is expensive to start: a browser, a dev server, a simulator. */
+export interface ServiceSpec {
+  name: string;
+  kind: 'browser' | 'static' | 'command';
+  /** browser: Chromium binary. Falls back to $PTS_CHROMIUM. */
+  executablePath?: string;
+  /** static: directory to serve. */
+  dir?: string;
+  /** command: argv, cwd, and a regex whose named groups become template variables. */
+  command?: string[];
+  cwd?: string;
+  ready?: string;
+  /** Env exported to suites that use the service. `{GROUP}` expands from the ready regex. */
+  exports?: Record<string, string>;
+}
+
+/** A shared resource with limited capacity: an API rate limit, a device farm, a DB. */
+export interface ResourceSpec {
+  name: string;
+  capacity: number;
+}
+
+export interface SuiteSpec {
+  name: string;
+  adapter: AdapterName;
+  /** adapter 'command': how to run it */
+  command?: CommandSpec;
+  coverage?: CoverageSpec;
+  /** Directory the runner is invoked in, relative to the config file. */
+  cwd: string;
+  /** Services the suite needs before it can start. */
+  services?: string[];
+  /** Resources the suite holds while it runs. `per-worker` consumes k units, `per-batch` one. */
+  resources?: Record<string, 'per-worker' | 'per-batch'>;
+  /** Upper bound of the runner's own parallelism. 1 means the runner is sequential. */
+  maxWorkers?: number;
+  /** Whether several invocations on disjoint units may run at the same time. Default true. */
+  splittable?: boolean;
+  /** What the runner does when nobody tells it how many workers to use. */
+  defaultWorkers?: number;
+  env?: Record<string, string>;
+}
+
+export interface Config {
+  cores: number;
+  suites: SuiteSpec[];
+  services: ServiceSpec[];
+  resources?: ResourceSpec[];
+}
+
+/** One schedulable unit of work: a test file, or a package in Go. */
+export interface Unit {
+  suite: string;
+  path: string;
+  /** only these tests of it (names from the outermost group), when a selection says so (src/affected.ts) */
+  tests?: string[][];
+  /** the chance that it fails, when known (src/risk.ts): fail-first plans run the risky ones first */
+  risk?: number;
+}
+
+export const unitId = (u: Unit) => `${u.suite}:${u.path}`;
+
+/** Duration estimates the planner works from. All in milliseconds. */
+export interface Estimates {
+  /** with k workers in the unit's batch: a unit can take longer when its runner has more of them */
+  unitMs(u: Unit, k: number): number;
+  /**
+   * How much longer the suite's units take with n of its workers running at once, in any number
+   * of batches, relative to the anchor (unitMs(u, k) = unitMs at the anchor * stretch(suite, k)).
+   * 1 if unknown.
+   */
+  stretch?(suite: string, n: number): number;
+  /**
+   * Progress rate of the suite with n of its workers running at once and nothing else (one batch
+   * alone: n = k), relative to the suite alone at its runner's default k: below 1 where its
+   * threads wait for each other more (src/history.ts). 1 if unknown.
+   */
+  selfRate?(suite: string, n: number): number;
+  /**
+   * How much longer the suite's units take while batches of these other suites run beside its
+   * batch (a shared browser: src/history.ts). 1 if unknown.
+   */
+  interference?(suite: string, beside: string[]): number;
+  /**
+   * The same from the workers of each other suite running beside the batch (a cost model that
+   * counts them: src/costmodel.ts). Used instead of interference when present.
+   */
+  interferenceWorkers?(suite: string, beside: Record<string, number>): number;
+  /** Fixed cost of one runner invocation: process start, config, transform, worker spawn. */
+  overheadMs(suite: string): number;
+  serviceStartMs(service: string): number;
+  /**
+   * Cores a busy worker of the suite keeps busy when it has the machine to itself.
+   * 1 if unknown. > 1 when a worker drives other processes (a browser), < 1 when it waits (an API).
+   */
+  cpuWeight?(suite: string): number;
+}
+
+/** One runner invocation over a subset of units with k workers. */
+export interface Batch {
+  id: string;
+  suite: string;
+  units: Unit[];
+  workers: number;
+  estMs: number;
+  /** CPU weight per busy worker the plan assumed. Default 1. */
+  weight?: number;
+  /** Average cores the batch asks for while it runs. Default: one per worker. */
+  cores?: number;
+}
+
+/** Cores a batch asks for. */
+export const coresOf = (b: Batch) => b.cores ?? b.workers;
+
+export type Strategy = 'sequential' | 'parallel' | 'optimized';
+
+export interface Plan {
+  strategy: Strategy;
+  cores: number;
+  /** Admission cap in workers: the executor never runs batches asking for more than this at once. */
+  admitCores: number;
+  /** Execution order. `optimized` uses list scheduling over this order. */
+  batches: Batch[];
+  /** Simulated schedule from the estimates. */
+  schedule: ScheduledBatch[];
+  estMakespanMs: number;
+  /** fail-first: the expected time to the verdict (the first failure known, or the end) */
+  estVerdictMs?: number;
+  lowerBound: LowerBound;
+}
+
+export interface ScheduledBatch {
+  batch: Batch;
+  startMs: number;
+  endMs: number;
+}
+
+export interface LowerBound {
+  ms: number;
+  /** Which bound binds: total work over cores, one suite that cannot finish sooner, or a resource's capacity. */
+  binding: 'area' | 'longest-suite' | 'resource';
+  areaMs: number;
+  longestSuiteMs: number;
+  longestSuite: string;
+  resourceMs: number;
+  resource: string;
+}

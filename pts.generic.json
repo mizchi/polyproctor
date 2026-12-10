@@ -1,0 +1,76 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    { "name": "shop-web", "kind": "static", "dir": "fixtures/shop" }
+  ],
+  "suites": [
+    {
+      "name": "node-test",
+      "adapter": "command",
+      "cwd": "fixtures/shop",
+      "defaultWorkers": 2,
+      "command": {
+        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
+        "discover": { "glob": "unit/*.test.mjs" },
+        "format": "tap",
+        "env": { "NODE_V8_COVERAGE": "{out}/coverage" }
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**", "app.mjs"], "role": "unit", "inputs": ["src/**", "unit/**"] }
+    },
+    {
+      "name": "shop-e2e",
+      "adapter": "command",
+      "cwd": "fixtures/shop",
+      "services": ["browser", "shop-web"],
+      "defaultWorkers": 2,
+      "command": {
+        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": "e2e/*.spec.ts" },
+        "format": "tap",
+        "env": { "PTS_COVERAGE_DIR": "{out}/coverage" },
+        "perUnitOverheadPriorMs": 20
+      },
+      "coverage": { "format": "v8", "path": "coverage", "webRoot": ".", "include": ["src/**", "app.mjs"], "role": "e2e", "inputs": ["src/**", "e2e/**", "app.mjs", "index.html", "playwright.config.ts"] }
+    },
+    {
+      "name": "vitest",
+      "adapter": "command",
+      "cwd": "fixtures/vitest",
+      "defaultWorkers": 3,
+      "command": {
+        "run": ["{root}/node_modules/.bin/vitest", "run", "--reporter=junit", "--outputFile={out}/junit.xml", "--maxWorkers={workers}", "{units}"],
+        "discover": { "glob": "tests/*.test.ts" },
+        "format": "junit",
+        "report": "{out}/junit.xml",
+        "perUnitOverheadPriorMs": 80
+      }
+    },
+    {
+      "name": "pytest",
+      "adapter": "command",
+      "cwd": "fixtures/pytest",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "command": {
+        "run": ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml={out}/junit.xml", "{units}"],
+        "discover": { "glob": "tests/test_*.py" },
+        "format": "junit",
+        "report": "{out}/junit.xml",
+        "perUnitOverheadPriorMs": 5
+      }
+    },
+    {
+      "name": "go",
+      "adapter": "command",
+      "cwd": "fixtures/go",
+      "defaultWorkers": 4,
+      "command": {
+        "run": ["go", "test", "-json", "-count=1", "-p={workers}", "{units}"],
+        "discover": ["go", "list", "./..."],
+        "format": "go-json",
+        "perUnitOverheadPriorMs": 300
+      }
+    }
+  ]
+}

@@ -1,0 +1,883 @@
+{
+  "lowerBound": {
+    "ms": 12967.444720266449,
+    "binding": "area",
+    "areaMs": 12967.444720266449,
+    "longestSuiteMs": 4218.506322097444,
+    "longestSuite": "playwright",
+    "resourceMs": 0,
+    "resource": ""
+  },
+  "rows": [
+    {
+      "run": "2026-12-08T07-17-30-698Z-sequential-calibrate",
+      "kind": "calibrate",
+      "label": "sequential",
+      "wallMs": 27878.897202,
+      "gap": 1.1499144822594747,
+      "cert": {
+        "last": "go",
+        "releaseMs": 24591.741557,
+        "waitMs": 2.209154000000126,
+        "runMs": 3280.103325,
+        "tailMs": 4.843165999998746,
+        "busyShare": 0.46988946173452734,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (previous)",
+        "e2e (previous)",
+        "pytest (previous)",
+        "go (previous)"
+      ],
+      "slack": {
+        "vitest": -2.8421709430404007e-13,
+        "playwright": 0,
+        "e2e": 0,
+        "pytest": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-17-58-582Z-sequential-calibrate-k1",
+      "kind": "calibrate",
+      "label": "sequential",
+      "wallMs": 40124.681712000005,
+      "cert": {
+        "last": "go",
+        "releaseMs": 32042.111099,
+        "waitMs": 86.83687600000121,
+        "runMs": 7993.2842789999995,
+        "tailMs": 2.449458000002778,
+        "busyShare": 0.26891179043977453,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (previous)",
+        "e2e (previous)",
+        "go (previous)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "playwright": 0,
+        "e2e": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-18-38-711Z-sequential-calibrate-k2",
+      "kind": "calibrate",
+      "label": "sequential",
+      "wallMs": 10156.945185000004,
+      "cert": {
+        "last": "go",
+        "releaseMs": 6007.281375999999,
+        "waitMs": 1.9635220000054687,
+        "runMs": 4146.270378000001,
+        "tailMs": 1.4299089999985881,
+        "busyShare": 0.49104331166083753,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "go (previous)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-18-48-870Z-sequential-calibrate-k3",
+      "kind": "calibrate",
+      "label": "sequential",
+      "wallMs": 12717.045786000002,
+      "cert": {
+        "last": "go",
+        "releaseMs": 9570.391837999996,
+        "waitMs": 54.31814000000304,
+        "runMs": 3090.3964810000034,
+        "tailMs": 1.9393270000000484,
+        "busyShare": 0.6497185068796447,
+        "holds": true
+      },
+      "chain": [
+        "browser",
+        "playwright (services)",
+        "e2e (previous)",
+        "go (previous)"
+      ],
+      "slack": {
+        "playwright": 0,
+        "e2e": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-19-01-589Z-sequential-calibrate-k4",
+      "kind": "calibrate",
+      "label": "sequential",
+      "wallMs": 11912.446255000003,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 7812.602218,
+        "waitMs": 2.278407000005245,
+        "runMs": 4035.267869000003,
+        "tailMs": 62.29776099999435,
+        "busyShare": 0.7955964540886818,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (previous)",
+        "e2e (previous)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "playwright": 0,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-19-13-575Z-optimized-learn0",
+      "kind": "learn",
+      "label": "vitest 1x4, playwright 1x4, e2e 1x3, pytest 1x1, go 1x3; lpt, 1.5C",
+      "wallMs": 14806.03415800001,
+      "gap": 0.1417850222149073,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 119.38862700000755,
+        "waitMs": 9515.603671000004,
+        "runMs": 5115.444441999993,
+        "tailMs": 55.597418000004836,
+        "busyDuringWait": 0.8940007602598268,
+        "lostMs": 1008.6467547948018,
+        "busyShare": 0.8911907036814761,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "pytest": 5517.570382999998,
+        "playwright": 0,
+        "go": 881.9504860000015,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-19-28-469Z-optimized-learn1",
+      "kind": "learn",
+      "label": "vitest 1x4, playwright 1x4, e2e 1x2, pytest 2x1, go 1x3; area, 2C",
+      "wallMs": 14562.174080000012,
+      "gap": 0.12297946080627635,
+      "cert": {
+        "last": "playwright",
+        "releaseMs": 178.38099600000714,
+        "waitMs": 6515.73421699999,
+        "runMs": 7811.392462000018,
+        "tailMs": 56.6664049999963,
+        "busyDuringWait": 0.9958811931673865,
+        "lostMs": 26.837050612472826,
+        "busyShare": 0.9119517406565703,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (cores)"
+      ],
+      "slack": {
+        "go": 1269.0447480000148,
+        "vitest": 0,
+        "pytest#1": 6944.185464000009,
+        "pytest#2": 3253.261895000018,
+        "e2e": 1269.0447480000148,
+        "playwright": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-19-43-143Z-optimized-learn2",
+      "kind": "learn",
+      "label": "vitest 1x4, playwright 1x4, e2e 1x2, pytest 1x1, go 2x1; lpt, 2C",
+      "wallMs": 14433.71187899998,
+      "gap": 0.11307294462122863,
+      "cert": {
+        "last": "playwright",
+        "releaseMs": 135.56996799999615,
+        "waitMs": 6043.288708000007,
+        "runMs": 8194.31549899999,
+        "tailMs": 60.53770399998757,
+        "busyDuringWait": 0.9902660043764123,
+        "lostMs": 58.8253458357489,
+        "busyShare": 0.9181629861464424,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (cores)"
+      ],
+      "slack": {
+        "go#1": 487.54020099999616,
+        "vitest": 0,
+        "go#2": 7268.139452000003,
+        "pytest": 1316.5872779999918,
+        "e2e": 487.54020099999616,
+        "playwright": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-19-57-580Z-sequential-rep0",
+      "kind": "sequential",
+      "label": "sequential",
+      "wallMs": 26881.117000999977,
+      "gap": 1.0729694693811378,
+      "cert": {
+        "last": "go",
+        "releaseMs": 23663.333914999996,
+        "waitMs": 1.6616729999950621,
+        "runMs": 3214.5800189999864,
+        "tailMs": 1.5413939999998547,
+        "busyShare": 0.47347362832900647,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (previous)",
+        "e2e (previous)",
+        "pytest (previous)",
+        "go (previous)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "playwright": 0,
+        "e2e": 0,
+        "pytest": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-20-24-468Z-parallel-rep0",
+      "kind": "parallel",
+      "label": "parallel",
+      "wallMs": 14287.485837000015,
+      "gap": 0.10179654860379019,
+      "cert": {
+        "last": "pytest",
+        "releaseMs": 0,
+        "waitMs": 5.466711999994004,
+        "runMs": 14258.607073000021,
+        "tailMs": 23.412051999999676,
+        "busyShare": 0.9098871661754625,
+        "holds": true
+      },
+      "chain": [
+        "pytest"
+      ],
+      "slack": {
+        "vitest": 3824.65248400002,
+        "playwright": 33.04419400001643,
+        "e2e": 2808.9314140000206,
+        "pytest": 0,
+        "go": 6488.230663000024
+      }
+    },
+    {
+      "run": "2026-12-08T07-20-38-819Z-optimized-rep0",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 2x2, e2e 1x4, pytest 1x1, go 1x3; area, 1C",
+      "wallMs": 15923.649711000005,
+      "gap": 0.22797128150570703,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 108.61564699999872,
+        "waitMs": 11956.823881000018,
+        "runMs": 3784.099427999987,
+        "tailMs": 74.11075500000152,
+        "busyDuringWait": 0.8682031362094343,
+        "lostMs": 1575.871888411942,
+        "busyShare": 0.8302116813627008,
+        "holds": false
+      },
+      "chain": [
+        "pytest",
+        "playwright#2 (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "vitest": 4122.812841000006,
+        "go": 4122.812841000006,
+        "pytest": 0,
+        "playwright#1": 4122.812841000006,
+        "playwright#2": 0,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-20-54-806Z-optimized-rep0",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 1x4, e2e 1x4, pytest 1x1, go 1x2; area, 1.5C",
+      "wallMs": 15212.824670000002,
+      "gap": 0.17315515879734678,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 110.58719999997993,
+        "waitMs": 10492.464015000005,
+        "runMs": 4548.868778000004,
+        "tailMs": 60.90467700001318,
+        "busyDuringWait": 0.9162209951703143,
+        "lostMs": 879.0481933879888,
+        "busyShare": 0.8765630505357029,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "go": 649.3091349999886,
+        "vitest": 0,
+        "playwright": 0,
+        "pytest": 649.3091349999886,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-21-10-175Z-optimized-rep0",
+      "kind": "optimized",
+      "label": "first model: vitest 2x1, playwright 1x4, e2e 2x1, pytest 1x1, go 1x1; lpt, 2C",
+      "wallMs": 13861.331012999988,
+      "gap": 0.0689331099546937,
+      "cert": {
+        "last": "playwright",
+        "releaseMs": 183.6769440000062,
+        "waitMs": 8049.580031999998,
+        "runMs": 5572.9008399999875,
+        "tailMs": 55.173196999996435,
+        "busyDuringWait": 0.9921577980674455,
+        "lostMs": 63.12643208320227,
+        "busyShare": 0.940025166975645,
+        "holds": true
+      },
+      "chain": [
+        "browser",
+        "e2e#1 (services)",
+        "playwright (cores)"
+      ],
+      "slack": {
+        "e2e#2": 5626.916476999992,
+        "e2e#1": 0,
+        "vitest#1": 4381.6402989999915,
+        "vitest#2": 4123.406281000003,
+        "go": 2801.4368780000077,
+        "pytest": 2216.7715390000085,
+        "playwright": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-21-24-039Z-sequential-rep1",
+      "kind": "sequential",
+      "label": "sequential",
+      "wallMs": 26948.35085799999,
+      "gap": 1.0781542886304487,
+      "cert": {
+        "last": "go",
+        "releaseMs": 23812.18918799999,
+        "waitMs": 1.7670130000042263,
+        "runMs": 3132.756236999994,
+        "tailMs": 1.6384200000029523,
+        "busyShare": 0.4750754533166322,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (previous)",
+        "e2e (previous)",
+        "pytest (previous)",
+        "go (previous)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "playwright": 0,
+        "e2e": 0,
+        "pytest": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-21-50-994Z-parallel-rep1",
+      "kind": "parallel",
+      "label": "parallel",
+      "wallMs": 14037.112660999992,
+      "gap": 0.08248872185757536,
+      "cert": {
+        "last": "pytest",
+        "releaseMs": 0,
+        "waitMs": 5.370824000012362,
+        "runMs": 14030.178858,
+        "tailMs": 1.5629789999802597,
+        "busyShare": 0.9093750480086716,
+        "holds": true
+      },
+      "chain": [
+        "pytest"
+      ],
+      "slack": {
+        "vitest": 3086.2366049999837,
+        "playwright": 148.23595100003877,
+        "e2e": 2994.08855700001,
+        "pytest": 0,
+        "go": 5923.638840000029
+      }
+    },
+    {
+      "run": "2026-12-08T07-22-05-092Z-optimized-rep1",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 2x2, e2e 1x4, pytest 1x1, go 1x3; area, 1C",
+      "wallMs": 15856.24257100001,
+      "gap": 0.22277309933072176,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 110.23856900003739,
+        "waitMs": 11785.322478999966,
+        "runMs": 3899.650706000044,
+        "tailMs": 61.03081699996255,
+        "busyDuringWait": 0.8844685224471946,
+        "lostMs": 1361.5757194351568,
+        "busyShare": 0.8375250277949341,
+        "holds": false
+      },
+      "chain": [
+        "pytest",
+        "playwright#2 (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "vitest": 4014.8177020000294,
+        "go": 4014.8177020000294,
+        "pytest": 0,
+        "playwright#1": 4014.8177020000294,
+        "playwright#2": 0,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-22-21-011Z-optimized-rep1",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 1x4, e2e 1x4, pytest 1x1, go 1x2; area, 1.5C",
+      "wallMs": 15037.698426000017,
+      "gap": 0.15965008915735174,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 94.11769499996444,
+        "waitMs": 10624.91032700002,
+        "runMs": 4245.633078999992,
+        "tailMs": 73.03732500004116,
+        "busyDuringWait": 0.9270442743021039,
+        "lostMs": 775.148043381357,
+        "busyShare": 0.8886000783801052,
+        "holds": false
+      },
+      "chain": [
+        "vitest",
+        "playwright (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "go": 338.2126189999981,
+        "vitest": 0,
+        "playwright": 0,
+        "pytest": 338.2126189999981,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-22-36-209Z-optimized-rep1",
+      "kind": "optimized",
+      "label": "first model: vitest 2x1, playwright 1x4, e2e 2x1, pytest 1x1, go 1x1; lpt, 2C",
+      "wallMs": 14050.919657999999,
+      "gap": 0.08355346493517093,
+      "cert": {
+        "last": "playwright",
+        "releaseMs": 176.22253400000045,
+        "waitMs": 7803.260773000016,
+        "runMs": 6018.106733000022,
+        "tailMs": 53.32961799995974,
+        "busyDuringWait": 0.9956113879938111,
+        "lostMs": 34.24548391581072,
+        "busyShare": 0.9362376499327644,
+        "holds": true
+      },
+      "chain": [
+        "browser",
+        "e2e#2 (services)",
+        "playwright (cores)"
+      ],
+      "slack": {
+        "e2e#1": 6048.668800000043,
+        "e2e#2": 0,
+        "vitest#2": 5165.054845000035,
+        "vitest#1": 3891.3701720000245,
+        "go": 2591.439079999982,
+        "pytest": 1950.3259870000184,
+        "playwright": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-22-50-262Z-sequential-rep2",
+      "kind": "sequential",
+      "label": "sequential",
+      "wallMs": 26918.734782000014,
+      "gap": 1.0758704095286786,
+      "cert": {
+        "last": "go",
+        "releaseMs": 23750.257172000012,
+        "waitMs": 1.5880590000306256,
+        "runMs": 3165.5804639999988,
+        "tailMs": 1.309086999972351,
+        "busyShare": 0.4710473988725074,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (previous)",
+        "e2e (previous)",
+        "pytest (previous)",
+        "go (previous)"
+      ],
+      "slack": {
+        "vitest": 0,
+        "playwright": 0,
+        "e2e": 0,
+        "pytest": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-23-17-187Z-parallel-rep2",
+      "kind": "parallel",
+      "label": "parallel",
+      "wallMs": 14318.842751000018,
+      "gap": 0.10421467450881115,
+      "cert": {
+        "last": "playwright",
+        "releaseMs": 135.99735700001474,
+        "waitMs": 0.5914910000283271,
+        "runMs": 14127.627408,
+        "tailMs": 54.626494999974966,
+        "busyShare": 0.9096405503224304,
+        "holds": true
+      },
+      "chain": [
+        "browser",
+        "playwright (services)"
+      ],
+      "slack": {
+        "vitest": 3337.3831040000077,
+        "playwright": 0,
+        "e2e": 2785.1559480000287,
+        "pytest": 162.40861799998675,
+        "go": 6444.147950000013
+      }
+    },
+    {
+      "run": "2026-12-08T07-23-31-567Z-optimized-rep2",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 2x2, e2e 1x4, pytest 1x1, go 1x3; area, 1C",
+      "wallMs": 15812.298916,
+      "gap": 0.21938433184815584,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 137.75496499997098,
+        "waitMs": 11908.25484400004,
+        "runMs": 3712.3796389999916,
+        "tailMs": 53.909467999998014,
+        "busyDuringWait": 0.8635333847667636,
+        "lostMs": 1625.0792318954775,
+        "busyShare": 0.8420660443325507,
+        "holds": false
+      },
+      "chain": [
+        "pytest",
+        "playwright#2 (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "vitest": 3788.195936000033,
+        "go": 3788.195936000033,
+        "pytest": 0,
+        "playwright#1": 3788.195936000033,
+        "playwright#2": 0,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-23-47-441Z-optimized-rep2",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 1x4, e2e 1x4, pytest 1x1, go 1x2; area, 1.5C",
+      "wallMs": 15237.80849799997,
+      "gap": 0.17508181655752378,
+      "cert": {
+        "last": "e2e",
+        "releaseMs": 151.04436800000258,
+        "waitMs": 10599.022174999991,
+        "runMs": 4425.245493999973,
+        "tailMs": 62.496461000002455,
+        "busyDuringWait": 0.9352183379464402,
+        "lostMs": 686.6222726390362,
+        "busyShare": 0.8769305639819458,
+        "holds": true
+      },
+      "chain": [
+        "vitest",
+        "playwright (cores)",
+        "e2e (cores)"
+      ],
+      "slack": {
+        "go": 418.84052999998676,
+        "vitest": 0,
+        "playwright": 0,
+        "pytest": 418.84052999998676,
+        "e2e": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-24-02-832Z-optimized-rep2",
+      "kind": "optimized",
+      "label": "first model: vitest 2x1, playwright 1x4, e2e 2x1, pytest 1x1, go 1x1; lpt, 2C",
+      "wallMs": 14205.863768999989,
+      "gap": 0.09550216526452973,
+      "cert": {
+        "last": "playwright",
+        "releaseMs": 186.84914900001604,
+        "waitMs": 7817.137482999999,
+        "runMs": 6135.058319000003,
+        "tailMs": 66.81881799997063,
+        "busyDuringWait": 0.9953527137648229,
+        "lostMs": 36.32847542323264,
+        "busyShare": 0.9351772068228968,
+        "holds": true
+      },
+      "chain": [
+        "browser",
+        "e2e#2 (services)",
+        "playwright (cores)"
+      ],
+      "slack": {
+        "e2e#1": 6151.429485999979,
+        "e2e#2": 0,
+        "vitest#2": 4320.087462999974,
+        "vitest#1": 3876.786759999988,
+        "go": 2771.5020779999904,
+        "pytest": 2506.925089999975,
+        "playwright": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-25-03-559Z-optimized",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 1x4, e2e 1x3, pytest 1x1, go 1x4; lpt, 1C",
+      "wallMs": 16684.33449,
+      "gap": 0.28663239750885783,
+      "cert": {
+        "last": "go",
+        "releaseMs": 0,
+        "waitMs": 13423.530449,
+        "runMs": 3257.8839449999996,
+        "tailMs": 2.9200960000016494,
+        "busyDuringWait": 0.8408953892575389,
+        "lostMs": 2135.745586877719,
+        "busyShare": 0.7956565488396654,
+        "holds": false
+      },
+      "chain": [
+        "vitest",
+        "e2e (cores)",
+        "playwright (cores)",
+        "go (cores)"
+      ],
+      "slack": {
+        "vitest": 1.1368683772161603e-13,
+        "pytest": 8647.034581,
+        "e2e": 0,
+        "playwright": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-25-20-361Z-optimized",
+      "kind": "optimized",
+      "label": "vitest 1x2, playwright 4x1, e2e 3x1, pytest 1x1, go 1x4; lpt, 1C",
+      "wallMs": 19181.107767,
+      "gap": 0.47917405323674883,
+      "cert": {
+        "last": "go",
+        "releaseMs": 0,
+        "waitMs": 15704.097389,
+        "runMs": 3473.9965790000006,
+        "tailMs": 3.01379900000029,
+        "busyDuringWait": 0.7350346123539214,
+        "lostMs": 4161.042252308155,
+        "busyShare": 0.720239944836133,
+        "holds": false
+      },
+      "chain": [
+        "pytest",
+        "playwright#2 (cores)",
+        "e2e#2 (cores)",
+        "go (cores)"
+      ],
+      "slack": {
+        "vitest": 703.5433470000023,
+        "pytest": -2.2737367544323206e-13,
+        "playwright#1": 3683.076495000002,
+        "playwright#4": 703.5433470000025,
+        "playwright#2": 0,
+        "e2e#1": 703.5433470000025,
+        "playwright#3": 3683.076495000001,
+        "e2e#2": 0,
+        "e2e#3": 703.5433470000025,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-25-39-669Z-optimized",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 1x4, e2e 1x3, pytest 1x1, go 1x4; lpt, 1C",
+      "wallMs": 16590.548177999997,
+      "gap": 0.27939995395323364,
+      "cert": {
+        "last": "go",
+        "releaseMs": 0,
+        "waitMs": 13398.872956,
+        "runMs": 3188.700854999999,
+        "tailMs": 2.9743669999988924,
+        "busyDuringWait": 0.8374851037012278,
+        "lostMs": 2177.5164489647636,
+        "busyShare": 0.7972913166028119,
+        "holds": false
+      },
+      "chain": [
+        "vitest",
+        "e2e (cores)",
+        "playwright (cores)",
+        "go (cores)"
+      ],
+      "slack": {
+        "vitest": 2.1316282072803006e-13,
+        "pytest": 8473.898376,
+        "e2e": 0,
+        "playwright": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-25-56-388Z-optimized",
+      "kind": "optimized",
+      "label": "vitest 1x2, playwright 4x1, e2e 3x1, pytest 1x1, go 1x4; lpt, 1C",
+      "wallMs": 19288.347560000002,
+      "gap": 0.48744397806105894,
+      "cert": {
+        "last": "go",
+        "releaseMs": 0,
+        "waitMs": 15687.589506,
+        "runMs": 3598.024752000001,
+        "tailMs": 2.733302000000549,
+        "busyDuringWait": 0.7499764418227879,
+        "lostMs": 3922.266947513613,
+        "busyShare": 0.7131248520492751,
+        "holds": false
+      },
+      "chain": [
+        "pytest",
+        "playwright#2 (cores)",
+        "e2e#2 (cores)",
+        "go (cores)"
+      ],
+      "slack": {
+        "vitest": 990.8327320000021,
+        "pytest": -3.979039320256561e-13,
+        "playwright#1": 3804.9653510000016,
+        "playwright#4": 990.8327320000026,
+        "playwright#2": 0,
+        "e2e#1": 990.8327320000026,
+        "playwright#3": 3804.9653510000007,
+        "e2e#2": 0,
+        "e2e#3": 990.8327320000026,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-26-15-784Z-optimized",
+      "kind": "optimized",
+      "label": "vitest 1x3, playwright 1x4, e2e 1x3, pytest 1x1, go 1x4; lpt, 1C",
+      "wallMs": 16542.342227,
+      "gap": 0.2756824944197716,
+      "cert": {
+        "last": "go",
+        "releaseMs": 0,
+        "waitMs": 13451.274443,
+        "runMs": 3088.093992,
+        "tailMs": 2.973792000000685,
+        "busyDuringWait": 0.8413625213910207,
+        "lostMs": 2133.876261714922,
+        "busyShare": 0.8024861182192733,
+        "holds": false
+      },
+      "chain": [
+        "vitest",
+        "e2e (cores)",
+        "playwright (cores)",
+        "go (cores)"
+      ],
+      "slack": {
+        "vitest": -1.1368683772161603e-13,
+        "pytest": 8299.908475,
+        "e2e": 0,
+        "playwright": 0,
+        "go": 0
+      }
+    },
+    {
+      "run": "2026-12-08T07-26-32-436Z-optimized",
+      "kind": "optimized",
+      "label": "vitest 1x2, playwright 4x1, e2e 3x1, pytest 1x1, go 1x4; lpt, 1C",
+      "wallMs": 20149.383076,
+      "gap": 0.5538437611003734,
+      "cert": {
+        "last": "go",
+        "releaseMs": 0,
+        "waitMs": 16481.936303,
+        "runMs": 3664.010105000001,
+        "tailMs": 3.4366679999984626,
+        "busyDuringWait": 0.7404261117692787,
+        "lostMs": 4278.280291740789,
+        "busyShare": 0.7168953980137235,
+        "holds": false
+      },
+      "chain": [
+        "pytest",
+        "playwright#2 (cores)",
+        "e2e#2 (cores)",
+        "go (cores)"
+      ],
+      "slack": {
+        "vitest": 731.3207409999994,
+        "pytest": 8.526512829121202e-14,
+        "playwright#1": 3897.192220000001,
+        "playwright#4": 731.3207409999995,
+        "playwright#2": 0,
+        "e2e#1": 731.3207409999995,
+        "playwright#3": 3897.192220000001,
+        "e2e#2": 0,
+        "e2e#3": 731.3207409999995,
+        "go": 0
+      }
+    }
+  ]
+}

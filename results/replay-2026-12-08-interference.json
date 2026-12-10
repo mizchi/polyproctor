@@ -1,0 +1,102 @@
+{
+  "worstGraph": 1.8189894035458565e-12,
+  "rows": [
+    {
+      "label": "sequential",
+      "strategy": "sequential",
+      "firstModel": false,
+      "runs": 3,
+      "actualMs": 26918.734782000014,
+      "replannedMs": 27558.778514481,
+      "replayedMs": 27558.778514481,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "label": "parallel",
+      "strategy": "parallel",
+      "firstModel": false,
+      "runs": 3,
+      "actualMs": 14287.485837000015,
+      "replannedMs": 15169.064739634112,
+      "replayedMs": 15169.064739634112,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "label": "vitest 1x3, playwright 2x2, e2e 1x4, pytest 1x1, go 1x3; area, 1C",
+      "strategy": "optimized",
+      "firstModel": false,
+      "runs": 3,
+      "actualMs": 15856.24257100001,
+      "replannedMs": 16296.347959238823,
+      "replayedMs": 16296.347959238823,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "label": "vitest 1x3, playwright 1x4, e2e 1x4, pytest 1x1, go 1x2; area, 1.5C",
+      "strategy": "optimized",
+      "firstModel": false,
+      "runs": 3,
+      "actualMs": 15212.824670000002,
+      "replannedMs": 15085.448899516645,
+      "replayedMs": 15085.448899516645,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "label": "first model: vitest 2x1, playwright 1x4, e2e 2x1, pytest 1x1, go 1x1; lpt, 2C",
+      "strategy": "optimized",
+      "firstModel": true,
+      "runs": 3,
+      "actualMs": 14050.919657999999,
+      "replayedMs": 14473.31950542637,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "label": "vitest 1x3, playwright 1x4, e2e 1x3, pytest 1x1, go 1x4; lpt, 1C",
+      "strategy": "optimized",
+      "firstModel": false,
+      "runs": 3,
+      "actualMs": 16590.548177999997,
+      "replannedMs": 16809.874722714878,
+      "replayedMs": 16809.874722714878,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "label": "vitest 1x2, playwright 4x1, e2e 3x1, pytest 1x1, go 1x4; lpt, 1C",
+      "strategy": "optimized",
+      "firstModel": false,
+      "runs": 3,
+      "actualMs": 19288.347560000002,
+      "replannedMs": 18657.63919078635,
+      "replayedMs": 18657.63919078635,
+      "swapped": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

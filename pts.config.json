@@ -1,0 +1,14 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    { "name": "web", "kind": "static", "dir": "fixtures/app" }
+  ],
+  "suites": [
+    { "name": "vitest", "adapter": "vitest", "cwd": "fixtures/vitest", "defaultWorkers": 3 },
+    { "name": "playwright", "adapter": "playwright", "cwd": "fixtures/playwright", "services": ["browser", "web"], "defaultWorkers": 2 },
+    { "name": "e2e", "adapter": "e2e", "cwd": "fixtures/e2e", "services": ["browser", "web"], "defaultWorkers": 2 },
+    { "name": "pytest", "adapter": "pytest", "cwd": "fixtures/pytest", "maxWorkers": 1, "defaultWorkers": 1 },
+    { "name": "go", "adapter": "go", "cwd": "fixtures/go", "defaultWorkers": 4 }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "plans": [
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "shapes": "vitest=1x3,playwright=1x4,e2e=1x3,pytest=1x1,go=1x4",
+      "admit": "1"
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "shapes": "vitest=1x2,playwright=4x1,e2e=3x1,pytest=1x1,go=1x4",
+      "admit": "1"
+    }
+  ],
+  "rows": [
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "rep": 0,
+      "dir": ".pts/runs/2026-12-08T05-47-51-088Z-optimized",
+      "wallMs": 15865.634188999999,
+      "estMs": 16221.314772066422,
+      "estFlatMs": 15847.645788096474,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "rep": 0,
+      "dir": ".pts/runs/2026-12-08T05-48-07-074Z-optimized",
+      "wallMs": 18807.472919,
+      "estMs": 18652.119352065907,
+      "estFlatMs": 18637.00283504014,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "rep": 1,
+      "dir": ".pts/runs/2026-12-08T05-48-26-001Z-optimized",
+      "wallMs": 16500.410690999997,
+      "estMs": 16221.314772066422,
+      "estFlatMs": 15847.645788096474,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "rep": 1,
+      "dir": ".pts/runs/2026-12-08T05-48-42-606Z-optimized",
+      "wallMs": 18167.905613,
+      "estMs": 18652.119352065907,
+      "estFlatMs": 18637.00283504014,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 7 (k=4)",
+      "rep": 2,
+      "dir": ".pts/runs/2026-12-08T05-49-00-877Z-optimized",
+      "wallMs": 15932.069906,
+      "estMs": 16221.314772066422,
+      "estFlatMs": 15847.645788096474,
+      "ok": true
+    },
+    {
+      "label": "rigid of bench 8b (e2e 3x1)",
+      "rep": 2,
+      "dir": ".pts/runs/2026-12-08T05-49-16-910Z-optimized",
+      "wallMs": 18356.675807,
+      "estMs": 18652.119352065907,
+      "estFlatMs": 18637.00283504014,
+      "ok": true
+    }
+  ]
+}

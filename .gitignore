@@ -1,0 +1,8 @@
+node_modules/
+.pts/
+fixtures/**/.e2e/
+fixtures/**/.pts-out/
+fixtures/**/test-results/
+fixtures/**/__pycache__/
+fixtures/**/.pytest_cache/
+test-results/

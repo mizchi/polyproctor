@@ -1,0 +1,2103 @@
+{
+  "mutants": [
+    {
+      "mutant": "price: qty ignored",
+      "selected": 7,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: negative rate accepted",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: comment only",
+      "selected": 0,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: unknown message",
+      "selected": 1,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "coupon: minimum message (no test runs it)",
+      "selected": 0,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/coupon.test.mjs"
+      ]
+    },
+    {
+      "mutant": "coupon: fixed may go negative",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/coupon.test.mjs"
+      ]
+    },
+    {
+      "mutant": "format: no minus sign",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/format.test.mjs"
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "selected": 5,
+      "failing": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "selected": 7,
+      "failing": [
+        "node-test > unit/cart.test.mjs"
+      ]
+    },
+    {
+      "mutant": "cart: add replaces the quantity",
+      "selected": 2,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "cart: setQty on a missing sku is ignored",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/cart.test.mjs"
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "selected": 6,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "selected": 6,
+      "failing": [
+        "node-test > unit/address.test.mjs"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "page: imports a missing module",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "price: qty first (same)",
+      "selected": 7,
+      "failing": []
+    },
+    {
+      "mutant": "price: qty doubled",
+      "selected": 7,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "node-test > unit/smoke.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "price: rate first (same)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "price: trunc (same here)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "price: shipping test negated (same)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "format: double quotes (same)",
+      "selected": 6,
+      "failing": []
+    },
+    {
+      "mutant": "format: space after the sign",
+      "selected": 6,
+      "failing": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "format: n for 1 (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "cart: count renamed (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "cart: add spelled out (same)",
+      "selected": 2,
+      "failing": []
+    },
+    {
+      "mutant": "address: fields swapped (same)",
+      "selected": 6,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: undefined check (same)",
+      "selected": 4,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: HALF fields swapped (same)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "page: double quotes (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "page: || for ?? (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "page: count, template literal (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "page: total by index (same)",
+      "selected": 5,
+      "failing": []
+    }
+  ],
+  "contested": [
+    "price: qty ignored",
+    "price: tax rounds up",
+    "price: free shipping from above 5000",
+    "price: a line inserted in tax",
+    "coupon: HALF is 40%",
+    "format: 1 items",
+    "cart: imports swapped",
+    "cart: count counts lines",
+    "address: email kept as typed",
+    "page: empty cart message",
+    "page: coupon error not shown",
+    "page html: button label",
+    "price: qty doubled",
+    "price: free shipping from 7000",
+    "format: space after the sign",
+    "page: empty cart message with a period",
+    "page: coupon error in capitals",
+    "page: count as pieces",
+    "page: count of lines",
+    "page: total shows the subtotal",
+    "page: total plus shipping again"
+  ],
+  "contestedE2e": [
+    "price: qty ignored",
+    "format: 1 items",
+    "cart: count counts lines",
+    "page: empty cart message",
+    "page: coupon error not shown",
+    "page html: button label",
+    "price: qty doubled",
+    "price: free shipping from 7000",
+    "format: space after the sign",
+    "page: empty cart message with a period",
+    "page: coupon error in capitals",
+    "page: count as pieces",
+    "page: count of lines",
+    "page: total shows the subtotal",
+    "page: total plus shipping again"
+  ],
+  "offline": [
+    {
+      "policy": "alphabetical",
+      "loo": 0.245669455527686,
+      "perMutant": {
+        "price: qty ignored": 0.0014388225888601453,
+        "price: tax rounds up": 0.0026108115464563925,
+        "price: free shipping from above 5000": 0.0026108115464563925,
+        "price: a line inserted in tax": 0.0026108115464563925,
+        "coupon: HALF is 40%": 0.0020161334088355178,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.0012004015570829178,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.25710123816460306,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.25710123816460306,
+        "price: qty doubled": 0.0014388225888601453,
+        "price: free shipping from 7000": 0.0026108115464563925,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.25710123816460306,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.25710123816460306,
+        "page: count of lines": 0.6358339402767662,
+        "page: total shows the subtotal": 0.6358339402767662,
+        "page: total plus shipping again": 0.8368536052439912
+      },
+      "looE2e": 0.5652249344044425,
+      "perMutantE2e": {
+        "price: qty ignored": 0.5625546806649169,
+        "format: 1 items": 0.3088363954505687,
+        "cart: count counts lines": 0.6358339402767662,
+        "page: empty cart message": 0.25710123816460306,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.25710123816460306,
+        "price: qty doubled": 0.5625546806649169,
+        "price: free shipping from 7000": 0.6358339402767662,
+        "format: space after the sign": 0.6358339402767662,
+        "page: empty cart message with a period": 0.25710123816460306,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.25710123816460306,
+        "page: count of lines": 0.6358339402767662,
+        "page: total shows the subtotal": 0.6358339402767662,
+        "page: total plus shipping again": 0.8368536052439912
+      },
+      "stream": 0.24566945552767935,
+      "streamE2e": 0.5652249344044404
+    },
+    {
+      "policy": "longest first",
+      "loo": 0.6407891043070769,
+      "perMutant": {
+        "price: qty ignored": 0.5600046273278158,
+        "price: tax rounds up": 0.9976355995823488,
+        "price: free shipping from above 5000": 0.9976355995823488,
+        "price: a line inserted in tax": 0.9976355995823488,
+        "coupon: HALF is 40%": 1,
+        "format: 1 items": 0.30838895222001106,
+        "cart: imports swapped": 0.998832657636207,
+        "cart: count counts lines": 0.46775472667369794,
+        "address: email kept as typed": 1,
+        "page: empty cart message": 0.25710123816460306,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.25710123816460306,
+        "price: qty doubled": 0.5600046273278158,
+        "price: free shipping from 7000": 0.46654894899009053,
+        "format: space after the sign": 0.4677525754880548,
+        "page: empty cart message with a period": 0.25710123816460306,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.25710123816460306,
+        "page: count of lines": 0.46831755280407866,
+        "page: total shows the subtotal": 0.46831755280407866,
+        "page: total plus shipping again": 0.6693372177713037
+      },
+      "looE2e": 0.49821837941536745,
+      "perMutantE2e": {
+        "price: qty ignored": 0.5625546806649169,
+        "format: 1 items": 0.3088363954505687,
+        "cart: count counts lines": 0.46831755280407866,
+        "page: empty cart message": 0.25710123816460306,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.25710123816460306,
+        "price: qty doubled": 0.5625546806649169,
+        "price: free shipping from 7000": 0.46831755280407866,
+        "format: space after the sign": 0.46831755280407866,
+        "page: empty cart message with a period": 0.25710123816460306,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.25710123816460306,
+        "page: count of lines": 0.46831755280407866,
+        "page: total shows the subtotal": 0.46831755280407866,
+        "page: total plus shipping again": 0.6693372177713037
+      },
+      "stream": 0.6407891043070691,
+      "streamE2e": 0.4982183794153644
+    },
+    {
+      "policy": "shortest first",
+      "loo": 0.17752616968267437,
+      "perMutant": {
+        "price: qty ignored": 0.0028380198425194177,
+        "price: tax rounds up": 0.003776505500164425,
+        "price: free shipping from above 5000": 0.003776505500164425,
+        "price: a line inserted in tax": 0.003776505500164425,
+        "coupon: HALF is 40%": 0.0008167122343904508,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.002367743920875895,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.3306627822286963,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.0013991972536592729,
+        "price: free shipping from 7000": 0.003776505500164425,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.3306627822286963,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.7428987618353969,
+        "page: count of lines": 0.7428987618353969,
+        "page: total shows the subtotal": 0.5316824471959214,
+        "page: total plus shipping again": 0.5316824471959214
+      },
+      "looE2e": 0.5230677374359523,
+      "perMutantE2e": {
+        "price: qty ignored": 0.6911636045494314,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.7428987618353969,
+        "page: empty cart message": 0.3306627822286963,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.4374453193350831,
+        "price: free shipping from 7000": 0.7428987618353969,
+        "format: space after the sign": 0.5316824471959214,
+        "page: empty cart message with a period": 0.3306627822286963,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.7428987618353969,
+        "page: count of lines": 0.7428987618353969,
+        "page: total shows the subtotal": 0.5316824471959214,
+        "page: total plus shipping again": 0.5316824471959214
+      },
+      "stream": 0.1775261696826747,
+      "streamE2e": 0.523067737435962
+    },
+    {
+      "policy": "kind",
+      "loo": 0.17752616968267437,
+      "perMutant": {
+        "price: qty ignored": 0.0028380198425194177,
+        "price: tax rounds up": 0.003776505500164425,
+        "price: free shipping from above 5000": 0.003776505500164425,
+        "price: a line inserted in tax": 0.003776505500164425,
+        "coupon: HALF is 40%": 0.0008167122343904508,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.002367743920875895,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.3306627822286963,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.0013991972536592729,
+        "price: free shipping from 7000": 0.003776505500164425,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.3306627822286963,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.7428987618353969,
+        "page: count of lines": 0.7428987618353969,
+        "page: total shows the subtotal": 0.5316824471959214,
+        "page: total plus shipping again": 0.5316824471959214
+      },
+      "looE2e": 0.5230677374359523,
+      "perMutantE2e": {
+        "price: qty ignored": 0.6911636045494314,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.7428987618353969,
+        "page: empty cart message": 0.3306627822286963,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.4374453193350831,
+        "price: free shipping from 7000": 0.7428987618353969,
+        "format: space after the sign": 0.5316824471959214,
+        "page: empty cart message with a period": 0.3306627822286963,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.7428987618353969,
+        "page: count of lines": 0.7428987618353969,
+        "page: total shows the subtotal": 0.5316824471959214,
+        "page: total plus shipping again": 0.5316824471959214
+      },
+      "stream": 0.1775261696826747,
+      "streamE2e": 0.523067737435962
+    },
+    {
+      "policy": "test",
+      "loo": 0.2328880340035177,
+      "perMutant": {
+        "price: qty ignored": 0.0016949676602901636,
+        "price: tax rounds up": 0.0014121050825132884,
+        "price: free shipping from above 5000": 0.0014121050825132884,
+        "price: a line inserted in tax": 0.0014121050825132884,
+        "coupon: HALF is 40%": 0.0008167122343904508,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.0012004015570829178,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.8324836125273124,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.0016949676602901636,
+        "price: free shipping from 7000": 0.0014121050825132884,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.8324836125273124,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.2112163146394756,
+        "page: count of lines": 0.2112163146394756,
+        "page: total shows the subtotal": 0.2112163146394756,
+        "page: total plus shipping again": 0.41223597960670066
+      },
+      "looE2e": 0.4676722705121923,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2537182852143482,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.2112163146394756,
+        "page: empty cart message": 0.8324836125273124,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.2537182852143482,
+        "price: free shipping from 7000": 0.2112163146394756,
+        "format: space after the sign": 0.2112163146394756,
+        "page: empty cart message with a period": 0.8324836125273124,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.2112163146394756,
+        "page: count of lines": 0.2112163146394756,
+        "page: total shows the subtotal": 0.2112163146394756,
+        "page: total plus shipping again": 0.41223597960670066
+      },
+      "stream": 0.2127944466534067,
+      "streamE2e": 0.47756740045756063
+    },
+    {
+      "policy": "file",
+      "loo": 0.2800215268762677,
+      "perMutant": {
+        "price: qty ignored": 0.0016949676602901636,
+        "price: tax rounds up": 0.0014121050825132884,
+        "price: free shipping from above 5000": 0.0014121050825132884,
+        "price: a line inserted in tax": 0.0014121050825132884,
+        "coupon: HALF is 40%": 0.0008167122343904508,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.0012004015570829178,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.8324836125273124,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.0016949676602901636,
+        "price: free shipping from 7000": 0.0014121050825132884,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.8324836125273124,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.41223597960670066,
+        "page: count of lines": 0.41223597960670066,
+        "page: total shows the subtotal": 0.2112163146394756,
+        "page: total plus shipping again": 1
+      },
+      "looE2e": 0.5507992430783492,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2537182852143482,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.2112163146394756,
+        "page: empty cart message": 0.8324836125273124,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.2537182852143482,
+        "price: free shipping from 7000": 0.2112163146394756,
+        "format: space after the sign": 0.46831755280407866,
+        "page: empty cart message with a period": 0.8324836125273124,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.41223597960670066,
+        "page: count of lines": 0.41223597960670066,
+        "page: total shows the subtotal": 0.2112163146394756,
+        "page: total plus shipping again": 1
+      },
+      "stream": 0.24071865444229146,
+      "streamE2e": 0.518483125273338
+    },
+    {
+      "policy": "line",
+      "loo": 0.08937192399068523,
+      "perMutant": {
+        "price: qty ignored": 0.0016949676602901636,
+        "price: tax rounds up": 0.0014121050825132884,
+        "price: free shipping from above 5000": 0.0014121050825132884,
+        "price: a line inserted in tax": 0.0014121050825132884,
+        "coupon: HALF is 40%": 0.0008167122343904508,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.0012004015570829178,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.16751638747268754,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.0016949676602901636,
+        "price: free shipping from 7000": 0.0014121050825132884,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.16751638747268754,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.2112163146394756,
+        "page: count of lines": 0.2112163146394756,
+        "page: total shows the subtotal": 0.20101966496722506,
+        "page: total plus shipping again": 0.41223597960670066
+      },
+      "looE2e": 0.2838897990385336,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2537182852143482,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.2112163146394756,
+        "page: empty cart message": 0.16751638747268754,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.2537182852143482,
+        "price: free shipping from 7000": 0.2112163146394756,
+        "format: space after the sign": 0.46831755280407866,
+        "page: empty cart message with a period": 0.16751638747268754,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.2112163146394756,
+        "page: count of lines": 0.2112163146394756,
+        "page: total shows the subtotal": 0.20101966496722506,
+        "page: total plus shipping again": 0.41223597960670066
+      },
+      "stream": 0.17037799364325146,
+      "streamE2e": 0.42187044757910075
+    },
+    {
+      "policy": "oracle",
+      "loo": 0.07928772255651684,
+      "perMutant": {
+        "price: qty ignored": 0.0014388225888601453,
+        "price: tax rounds up": 0.0014121050825132884,
+        "price: free shipping from above 5000": 0.0014121050825132884,
+        "price: a line inserted in tax": 0.0014121050825132884,
+        "coupon: HALF is 40%": 0.0008167122343904508,
+        "format: 1 items": 0.0014488034349217649,
+        "cart: imports swapped": 0.0012004015570829178,
+        "cart: count counts lines": 0.0012018044743588327,
+        "address: email kept as typed": 0.0017376954786356893,
+        "page: empty cart message": 0.16751638747268754,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.0013991972536592729,
+        "price: free shipping from 7000": 0.0014121050825132884,
+        "format: space after the sign": 0.0012063979080882703,
+        "page: empty cart message with a period": 0.16751638747268754,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.2112163146394756,
+        "page: count of lines": 0.2112163146394756,
+        "page: total shows the subtotal": 0.20101966496722506,
+        "page: total plus shipping again": 0.20101966496722506
+      },
+      "looE2e": 0.20509471397405743,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2537182852143482,
+        "format: 1 items": 0.3088363954505687,
+        "cart: count counts lines": 0.2112163146394756,
+        "page: empty cart message": 0.16751638747268754,
+        "page: coupon error not shown": 0.16314639475600873,
+        "page html: button label": 0.16314639475600873,
+        "price: qty doubled": 0.24146981627296588,
+        "price: free shipping from 7000": 0.2112163146394756,
+        "format: space after the sign": 0.20101966496722506,
+        "page: empty cart message with a period": 0.16751638747268754,
+        "page: coupon error in capitals": 0.16314639475600873,
+        "page: count as pieces": 0.2112163146394756,
+        "page: count of lines": 0.2112163146394756,
+        "page: total shows the subtotal": 0.20101966496722506,
+        "page: total plus shipping again": 0.20101966496722506
+      },
+      "stream": 0.0792877225565171,
+      "streamE2e": 0.2050947139740626
+    }
+  ],
+  "runs": [
+    {
+      "mutant": "price: qty ignored",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7645.990685,
+      "firstFailureMs": 252.50245900000004,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.32) unit/price.test.mjs (0.52) unit/smoke.test.mjs (0.31)",
+        "shop-e2e: e2e/checkout.spec.ts (0.40) e2e/coupon.spec.ts (0.33) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: qty ignored",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7628.067697,
+      "firstFailureMs": 272.22454799999997,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": 2433.0512495966746,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.52) unit/cart.test.mjs (0.32) unit/smoke.test.mjs (0.31)",
+        "shop-e2e: e2e/checkout.spec.ts (0.40) e2e/coupon.spec.ts (0.33) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: qty ignored",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7727.878738,
+      "firstFailureMs": 274.033865,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": 2433.0512495966746,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.52) unit/cart.test.mjs (0.32) unit/smoke.test.mjs (0.31)",
+        "shop-e2e: e2e/checkout.spec.ts (0.40) e2e/coupon.spec.ts (0.33) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: qty ignored",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7646.113702,
+      "firstFailureMs": 267.80496700000003,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.32) unit/price.test.mjs (0.52) unit/smoke.test.mjs (0.31)",
+        "shop-e2e: e2e/checkout.spec.ts (0.40) e2e/coupon.spec.ts (0.33) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 2247.4992190000003,
+      "firstFailureMs": 283.65258,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.08) unit/price.test.mjs (0.39) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/cart.spec.ts (0.03) e2e/checkout.spec.ts (0.14) e2e/coupon.spec.ts (0.07)"
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 2068.385748,
+      "firstFailureMs": 241.63338500000003,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 3475.6906730081714,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.39) unit/cart.test.mjs (0.08) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/checkout.spec.ts (0.14) e2e/coupon.spec.ts (0.07) e2e/cart.spec.ts (0.03)"
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 2015.3229860000001,
+      "firstFailureMs": 254.92293999999998,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 3475.6906730081714,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.39) unit/cart.test.mjs (0.08) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/checkout.spec.ts (0.14) e2e/coupon.spec.ts (0.07) e2e/cart.spec.ts (0.03)"
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 2010.69581,
+      "firstFailureMs": 255.20466800000003,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.08) unit/price.test.mjs (0.39) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/cart.spec.ts (0.03) e2e/checkout.spec.ts (0.14) e2e/coupon.spec.ts (0.07)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 2062.101024,
+      "firstFailureMs": 248.874675,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.09) unit/price.test.mjs (0.52) unit/smoke.test.mjs (0.05)",
+        "shop-e2e: e2e/cart.spec.ts (0.03) e2e/checkout.spec.ts (0.42) e2e/coupon.spec.ts (0.08)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 2101.665016,
+      "firstFailureMs": 243.46204300000002,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 2914.439141848902,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.52) unit/cart.test.mjs (0.09) unit/smoke.test.mjs (0.05)",
+        "shop-e2e: e2e/checkout.spec.ts (0.42) e2e/coupon.spec.ts (0.08) e2e/cart.spec.ts (0.03)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 2164.860354,
+      "firstFailureMs": 241.436827,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 2914.439141848902,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.52) unit/cart.test.mjs (0.09) unit/smoke.test.mjs (0.05)",
+        "shop-e2e: e2e/checkout.spec.ts (0.42) e2e/coupon.spec.ts (0.08) e2e/cart.spec.ts (0.03)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 2091.848129,
+      "firstFailureMs": 251.71597500000001,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.09) unit/price.test.mjs (0.52) unit/smoke.test.mjs (0.05)",
+        "shop-e2e: e2e/cart.spec.ts (0.03) e2e/checkout.spec.ts (0.42) e2e/coupon.spec.ts (0.08)"
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 2045.1992579999999,
+      "firstFailureMs": 238.754363,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.18) unit/price.test.mjs (0.68) unit/smoke.test.mjs (0.11)",
+        "shop-e2e: e2e/cart.spec.ts (0.06) e2e/checkout.spec.ts (0.32) e2e/coupon.spec.ts (0.15)"
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 2049.258629,
+      "firstFailureMs": 221.54565499999995,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 2385.6864485084493,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.68) unit/cart.test.mjs (0.18) unit/smoke.test.mjs (0.11)",
+        "shop-e2e: e2e/checkout.spec.ts (0.32) e2e/coupon.spec.ts (0.15) e2e/cart.spec.ts (0.06)"
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 2177.159319,
+      "firstFailureMs": 267.335357,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 2385.6864485084493,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.68) unit/cart.test.mjs (0.18) unit/smoke.test.mjs (0.11)",
+        "shop-e2e: e2e/checkout.spec.ts (0.32) e2e/coupon.spec.ts (0.15) e2e/cart.spec.ts (0.06)"
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 2134.33241,
+      "firstFailureMs": 256.585053,
+      "failed": [
+        "node-test > unit/price.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.18) unit/price.test.mjs (0.68) unit/smoke.test.mjs (0.11)",
+        "shop-e2e: e2e/cart.spec.ts (0.06) e2e/checkout.spec.ts (0.32) e2e/coupon.spec.ts (0.15)"
+      ]
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 2203.8455449999997,
+      "firstFailureMs": 247.413871,
+      "failed": [
+        "node-test > unit/coupon.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.07) unit/coupon.test.mjs (0.18) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/cart.spec.ts (0.10) e2e/checkout.spec.ts (0.12) e2e/coupon.spec.ts (0.20)"
+      ]
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 2196.414623,
+      "firstFailureMs": 268.13306,
+      "failed": [
+        "node-test > unit/coupon.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 4084.106239354524,
+      "batches": [
+        "node-test: unit/coupon.test.mjs (0.18) unit/cart.test.mjs (0.07) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/coupon.spec.ts (0.20) e2e/checkout.spec.ts (0.12) e2e/cart.spec.ts (0.10)"
+      ]
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 2135.641645,
+      "firstFailureMs": 240.365918,
+      "failed": [
+        "node-test > unit/coupon.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 4084.106239354524,
+      "batches": [
+        "node-test: unit/coupon.test.mjs (0.18) unit/cart.test.mjs (0.07) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/coupon.spec.ts (0.20) e2e/checkout.spec.ts (0.12) e2e/cart.spec.ts (0.10)"
+      ]
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 2023.144059,
+      "firstFailureMs": 264.980929,
+      "failed": [
+        "node-test > unit/coupon.test.mjs"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.07) unit/coupon.test.mjs (0.18) unit/smoke.test.mjs (0.04)",
+        "shop-e2e: e2e/cart.spec.ts (0.10) e2e/checkout.spec.ts (0.12) e2e/coupon.spec.ts (0.20)"
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7321.366968,
+      "firstFailureMs": 252.276096,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3904.8542024013723,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.29)",
+        "shop-e2e: e2e/checkout.spec.ts (0.20) e2e/coupon.spec.ts (0.21) e2e/cart.spec.ts (0.04)"
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7275.964931,
+      "firstFailureMs": 228.586306,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3904.8542024013723,
+      "estVerdictMs": 3065.227186798519,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.29)",
+        "shop-e2e: e2e/coupon.spec.ts (0.21) e2e/checkout.spec.ts (0.20) e2e/cart.spec.ts (0.04)"
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7432.566736000001,
+      "firstFailureMs": 220.666852,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3904.8542024013723,
+      "estVerdictMs": 3065.227186798519,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.29)",
+        "shop-e2e: e2e/coupon.spec.ts (0.21) e2e/checkout.spec.ts (0.20) e2e/cart.spec.ts (0.04)"
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7690.939199,
+      "firstFailureMs": 251.48024599999997,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3904.8542024013723,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.29)",
+        "shop-e2e: e2e/checkout.spec.ts (0.20) e2e/coupon.spec.ts (0.21) e2e/cart.spec.ts (0.04)"
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 2291.5820209999997,
+      "firstFailureMs": 249.91928000000001,
+      "failed": [
+        "node-test > unit/cart.test.mjs"
+      ],
+      "estMakespanMs": 4660,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.42) unit/smoke.test.mjs (0.10)",
+        "shop-e2e: e2e/cart.spec.ts (0.13) e2e/checkout.spec.ts (0.38) e2e/coupon.spec.ts (0.15)"
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 2309.916564,
+      "firstFailureMs": 281.993151,
+      "failed": [
+        "node-test > unit/cart.test.mjs"
+      ],
+      "estMakespanMs": 4660,
+      "estVerdictMs": 2973.211739657412,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.42) unit/smoke.test.mjs (0.10)",
+        "shop-e2e: e2e/checkout.spec.ts (0.38) e2e/coupon.spec.ts (0.15) e2e/cart.spec.ts (0.13)"
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 2342.960473,
+      "firstFailureMs": 287.39099500000003,
+      "failed": [
+        "node-test > unit/cart.test.mjs"
+      ],
+      "estMakespanMs": 4660,
+      "estVerdictMs": 2973.211739657412,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.42) unit/smoke.test.mjs (0.10)",
+        "shop-e2e: e2e/checkout.spec.ts (0.38) e2e/coupon.spec.ts (0.15) e2e/cart.spec.ts (0.13)"
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 2166.335144,
+      "firstFailureMs": 257.70369400000004,
+      "failed": [
+        "node-test > unit/cart.test.mjs"
+      ],
+      "estMakespanMs": 4660,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.42) unit/smoke.test.mjs (0.10)",
+        "shop-e2e: e2e/cart.spec.ts (0.13) e2e/checkout.spec.ts (0.38) e2e/coupon.spec.ts (0.15)"
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7533.04175,
+      "firstFailureMs": 241.89699,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.28)",
+        "shop-e2e: e2e/cart.spec.ts (0.11) e2e/checkout.spec.ts (0.16) e2e/coupon.spec.ts (0.10)"
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7573.789951,
+      "firstFailureMs": 245.17537500000003,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": 3236.485727966125,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.28)",
+        "shop-e2e: e2e/checkout.spec.ts (0.16) e2e/cart.spec.ts (0.11) e2e/coupon.spec.ts (0.10)"
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7543.530405,
+      "firstFailureMs": 253.52607600000002,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": 3236.485727966125,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.28)",
+        "shop-e2e: e2e/checkout.spec.ts (0.16) e2e/cart.spec.ts (0.11) e2e/coupon.spec.ts (0.10)"
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7511.549521,
+      "firstFailureMs": 251.55803400000002,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.28)",
+        "shop-e2e: e2e/cart.spec.ts (0.11) e2e/checkout.spec.ts (0.16) e2e/coupon.spec.ts (0.10)"
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 2190.6682969999997,
+      "firstFailureMs": 259.9963,
+      "failed": [
+        "node-test > unit/address.test.mjs"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/address.test.mjs (0.05)",
+        "shop-e2e: e2e/cart.spec.ts (0.22) e2e/checkout.spec.ts (0.22) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 2172.918546,
+      "firstFailureMs": 265.829627,
+      "failed": [
+        "node-test > unit/address.test.mjs"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": 3624.154440005257,
+      "batches": [
+        "node-test: unit/address.test.mjs (0.05)",
+        "shop-e2e: e2e/cart.spec.ts (0.22) e2e/checkout.spec.ts (0.22) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 2184.623139,
+      "firstFailureMs": 243.03293200000002,
+      "failed": [
+        "node-test > unit/address.test.mjs"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": 3624.154440005257,
+      "batches": [
+        "node-test: unit/address.test.mjs (0.05)",
+        "shop-e2e: e2e/cart.spec.ts (0.22) e2e/checkout.spec.ts (0.22) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 2206.611558,
+      "firstFailureMs": 240.529649,
+      "failed": [
+        "node-test > unit/address.test.mjs"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/address.test.mjs (0.05)",
+        "shop-e2e: e2e/cart.spec.ts (0.22) e2e/checkout.spec.ts (0.22) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 12822.413328,
+      "firstFailureMs": 6178.032261,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.55) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.21)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 12827.134461,
+      "firstFailureMs": 6137.414474,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2736.510530367956,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.55) e2e/coupon.spec.ts (0.21) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 12849.148944,
+      "firstFailureMs": 6187.746736,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2736.510530367956,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.55) e2e/coupon.spec.ts (0.21) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 12882.7524,
+      "firstFailureMs": 6205.068711999999,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.55) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.21)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7223.430437,
+      "firstFailureMs": 7136.595174,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.18) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.41)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7142.121206,
+      "firstFailureMs": 7083.809573,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2878.0815884635767,
+      "batches": [
+        "shop-e2e: e2e/coupon.spec.ts (0.41) e2e/cart.spec.ts (0.18) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7322.252988,
+      "firstFailureMs": 7235.829561,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2878.0815884635767,
+      "batches": [
+        "shop-e2e: e2e/coupon.spec.ts (0.41) e2e/cart.spec.ts (0.18) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7167.596412,
+      "firstFailureMs": 7092.5984229999995,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.18) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.41)"
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 92394.63975,
+      "firstFailureMs": 31312.16271,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.05) e2e/checkout.spec.ts (0.05) e2e/coupon.spec.ts (0.05)"
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 92331.348807,
+      "firstFailureMs": 31198.693993,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 3287.8501815847176,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.05) e2e/checkout.spec.ts (0.05) e2e/coupon.spec.ts (0.05)"
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 92301.072902,
+      "firstFailureMs": 31296.82789,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 3287.8501815847176,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.05) e2e/checkout.spec.ts (0.05) e2e/coupon.spec.ts (0.05)"
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 92151.28760400001,
+      "firstFailureMs": 31170.916512,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.05) e2e/checkout.spec.ts (0.05) e2e/coupon.spec.ts (0.05)"
+      ]
+    },
+    {
+      "mutant": "price: qty doubled",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 12954.198035,
+      "firstFailureMs": 265.56400099999996,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "node-test > unit/smoke.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.28) unit/price.test.mjs (0.49) unit/smoke.test.mjs (0.01)",
+        "shop-e2e: e2e/checkout.spec.ts (0.35) e2e/coupon.spec.ts (0.04) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: qty doubled",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 12930.55891,
+      "firstFailureMs": 258.580289,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "node-test > unit/smoke.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": 2778.635238199187,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.49) unit/cart.test.mjs (0.28) unit/smoke.test.mjs (0.01)",
+        "shop-e2e: e2e/checkout.spec.ts (0.35) e2e/coupon.spec.ts (0.04) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: qty doubled",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 12924.266049,
+      "firstFailureMs": 273.427415,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "node-test > unit/smoke.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": 2778.635238199187,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.49) unit/cart.test.mjs (0.28) unit/smoke.test.mjs (0.01)",
+        "shop-e2e: e2e/checkout.spec.ts (0.35) e2e/coupon.spec.ts (0.04) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: qty doubled",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 12941.15944,
+      "firstFailureMs": 264.330896,
+      "failed": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "node-test > unit/smoke.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 5004.854202401372,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.28) unit/price.test.mjs (0.49) unit/smoke.test.mjs (0.01)",
+        "shop-e2e: e2e/checkout.spec.ts (0.35) e2e/coupon.spec.ts (0.04) e2e/cart.spec.ts (0.02)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7634.137917999999,
+      "firstFailureMs": 257.087621,
+      "failed": [
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.10) unit/price.test.mjs (0.47) unit/smoke.test.mjs (0.06)",
+        "shop-e2e: e2e/cart.spec.ts (0.03) e2e/checkout.spec.ts (0.11) e2e/coupon.spec.ts (0.08)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7644.2939719999995,
+      "firstFailureMs": 262.54166699999996,
+      "failed": [
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 3184.653023322043,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.47) unit/cart.test.mjs (0.10) unit/smoke.test.mjs (0.06)",
+        "shop-e2e: e2e/checkout.spec.ts (0.11) e2e/coupon.spec.ts (0.08) e2e/cart.spec.ts (0.03)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7657.738083,
+      "firstFailureMs": 261.396128,
+      "failed": [
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": 3184.653023322043,
+      "batches": [
+        "node-test: unit/price.test.mjs (0.47) unit/cart.test.mjs (0.10) unit/smoke.test.mjs (0.06)",
+        "shop-e2e: e2e/checkout.spec.ts (0.11) e2e/coupon.spec.ts (0.08) e2e/cart.spec.ts (0.03)"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7630.302102,
+      "firstFailureMs": 261.024053,
+      "failed": [
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 5210,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/cart.test.mjs (0.10) unit/price.test.mjs (0.47) unit/smoke.test.mjs (0.06)",
+        "shop-e2e: e2e/cart.spec.ts (0.03) e2e/checkout.spec.ts (0.11) e2e/coupon.spec.ts (0.08)"
+      ]
+    },
+    {
+      "mutant": "format: space after the sign",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 12867.323112,
+      "firstFailureMs": 293.17424500000004,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.44)",
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.07) e2e/coupon.spec.ts (0.08)"
+      ]
+    },
+    {
+      "mutant": "format: space after the sign",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 12725.230953,
+      "firstFailureMs": 237.51662500000003,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": 2849.378273723012,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.44)",
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/coupon.spec.ts (0.08) e2e/checkout.spec.ts (0.07)"
+      ]
+    },
+    {
+      "mutant": "format: space after the sign",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 12564.030402,
+      "firstFailureMs": 230.71371499999998,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": 2849.378273723012,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.44)",
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/coupon.spec.ts (0.08) e2e/checkout.spec.ts (0.07)"
+      ]
+    },
+    {
+      "mutant": "format: space after the sign",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 12590.22458,
+      "firstFailureMs": 235.965123,
+      "failed": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 4110,
+      "estVerdictMs": null,
+      "batches": [
+        "node-test: unit/format.test.mjs (0.44)",
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.07) e2e/coupon.spec.ts (0.08)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 12606.996299,
+      "firstFailureMs": 6100.415094,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.50) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.21)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 12618.815763999999,
+      "firstFailureMs": 6159.167318000001,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2781.1096733093846,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.50) e2e/coupon.spec.ts (0.21) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 12604.350445,
+      "firstFailureMs": 6061.735324,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2781.1096733093846,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.50) e2e/coupon.spec.ts (0.21) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 12592.454409,
+      "firstFailureMs": 6109.666399,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.50) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.21)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7010.592513,
+      "firstFailureMs": 6924.217108,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.38)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7063.046155,
+      "firstFailureMs": 6961.64027,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2903.7024139305927,
+      "batches": [
+        "shop-e2e: e2e/coupon.spec.ts (0.38) e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7304.150675000001,
+      "firstFailureMs": 7228.270565000001,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2903.7024139305927,
+      "batches": [
+        "shop-e2e: e2e/coupon.spec.ts (0.38) e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.17)"
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7299.470649,
+      "firstFailureMs": 7220.082861,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.17) e2e/coupon.spec.ts (0.38)"
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 12916.778249,
+      "firstFailureMs": 6456.223852,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.15) e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.21)"
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 12948.001136,
+      "firstFailureMs": 6423.597133,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2914.0889470115417,
+      "batches": [
+        "shop-e2e: e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.21) e2e/cart.spec.ts (0.15)"
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 12971.672011999999,
+      "firstFailureMs": 6457.2894400000005,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2914.0889470115417,
+      "batches": [
+        "shop-e2e: e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.21) e2e/cart.spec.ts (0.15)"
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 12973.402376,
+      "firstFailureMs": 6492.01397,
+      "failed": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.15) e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.21)"
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7774.232596,
+      "firstFailureMs": 6872.062184,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.41) e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7549.843232,
+      "firstFailureMs": 6760.924608,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2826.435155557204,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.41) e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7324.799014,
+      "firstFailureMs": 6550.4335,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2826.435155557204,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.41) e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7381.771417,
+      "firstFailureMs": 6560.531031,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.41) e2e/checkout.spec.ts (0.36) e2e/coupon.spec.ts (0.22)"
+      ]
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 13073.232277000001,
+      "firstFailureMs": 6796.592349,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.12) e2e/coupon.spec.ts (0.38)"
+      ]
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 13085.766139,
+      "firstFailureMs": 6803.216784,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2905.9267044022868,
+      "batches": [
+        "shop-e2e: e2e/coupon.spec.ts (0.38) e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.12)"
+      ]
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 13183.991482000001,
+      "firstFailureMs": 6848.727498,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2905.9267044022868,
+      "batches": [
+        "shop-e2e: e2e/coupon.spec.ts (0.38) e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.12)"
+      ]
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 13016.653173,
+      "firstFailureMs": 6841.719183,
+      "failed": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.12) e2e/coupon.spec.ts (0.38)"
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "order": "makespan",
+      "rep": 0,
+      "wallMs": 7615.712786,
+      "firstFailureMs": 6955.525095,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.41) e2e/coupon.spec.ts (0.38)"
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "order": "fail-first",
+      "rep": 0,
+      "wallMs": 7593.591897,
+      "firstFailureMs": 6944.360324,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2814.472236484733,
+      "batches": [
+        "shop-e2e: e2e/checkout.spec.ts (0.41) e2e/coupon.spec.ts (0.38) e2e/cart.spec.ts (0.19)"
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "order": "fail-first",
+      "rep": 1,
+      "wallMs": 7598.80035,
+      "firstFailureMs": 6967.392491,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": 2814.472236484733,
+      "batches": [
+        "shop-e2e: e2e/checkout.spec.ts (0.41) e2e/coupon.spec.ts (0.38) e2e/cart.spec.ts (0.19)"
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "order": "makespan",
+      "rep": 1,
+      "wallMs": 7632.194138000001,
+      "firstFailureMs": 6980.190297,
+      "failed": [
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ],
+      "estMakespanMs": 3360,
+      "estVerdictMs": null,
+      "batches": [
+        "shop-e2e: e2e/cart.spec.ts (0.19) e2e/checkout.spec.ts (0.41) e2e/coupon.spec.ts (0.38)"
+      ]
+    }
+  ]
+}

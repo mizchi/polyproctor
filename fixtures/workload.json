@@ -1,0 +1,34 @@
+{
+  "itersPerMs": {
+    "js": 153274,
+    "py": 14743,
+    "go": 162950
+  },
+  "suites": {
+    "vitest": {
+      "files": 40,
+      "cpuMs": 8559,
+      "maxMs": 2000
+    },
+    "playwright": {
+      "files": 12,
+      "cpuMs": 10833,
+      "maxMs": 2500
+    },
+    "e2e": {
+      "files": 6,
+      "cpuMs": 5460,
+      "maxMs": 1500
+    },
+    "pytest": {
+      "files": 16,
+      "cpuMs": 12964,
+      "maxMs": 3000
+    },
+    "go": {
+      "files": 6,
+      "cpuMs": 7350,
+      "maxMs": 3000
+    }
+  }
+}

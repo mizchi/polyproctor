@@ -1,0 +1,767 @@
+// Coverage without a language: what each test ran, as lines of source files, read from the formats
+// tools already write, so that suites in different runners (a unit suite in node:test, an e2e suite
+// in Playwright driving a browser) can be compared line for line.
+//
+//   v8        a directory of V8 ScriptCoverage JSON: NODE_V8_COVERAGE (one file per process, so per
+//             test file under node --test), or Chromium's page.coverage written per test
+//             (fixtures/shop/e2e/cov.ts). Block counts become lines below.
+//   lcov      LCOV tracefiles (c8, nyc, coverage.py `coverage lcov`, node --test-reporter=lcov,
+//             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test
+//   go        go test -coverprofile: blocks of statements, one profile per package
+//   istanbul  coverage-final.json (vitest/jest with the istanbul or v8 provider): statements
+//
+// A line counts as run when the innermost V8 range that holds all of its code ran: `if (x) {` runs
+// with the if, though the block it opens does not; a line inside a block runs with the block. A
+// line that declares a function (nothing before the function but export, async or `const f =`)
+// runs when the function is called. Lines that hold no code (blank, comment, brackets, imports)
+// are not counted.
+//
+// On top: the overlap of suites and tests, the lines only one test reaches, a minimal set of tests
+// that keeps every line (greedy weighted set cover, weight = the test's time), and what that says
+// for a unit suite beside an e2e suite (coverage(): which unit tests the e2e run over, which e2e
+// tests reach logic no unit test does, which tests add no line at all).
+
+import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export type CoverageFormat = 'v8' | 'lcov' | 'go' | 'istanbul';
+export const COVERAGE_FORMATS: CoverageFormat[] = ['v8', 'lcov', 'go', 'istanbul'];
+
+/** What one test ran (or one unit, when the tool measures a whole process). */
+export interface Coverage {
+  suite: string;
+  /** the unit (test file, package) it belongs to */
+  unit?: string;
+  /** the test's names; empty when the coverage is the unit's as a whole */
+  name: string[];
+  /** lines run, by source file (relative to the project root) */
+  lines: Map<string, Set<number>>;
+  /** lines that hold code, by source file, as far as the format says */
+  executable: Map<string, Set<number>>;
+  /** what it costs to run, ms, when known */
+  ms?: number;
+  /** whether its cases passed, when known */
+  ok?: boolean;
+  /**
+   * V8 only: the characters of code run, as [start, end) offsets by file: finer than lines, so that
+   * `if (!c) return x` runs its return only when the test takes it
+   */
+  spans?: Map<string, Span[]>;
+}
+
+/** [start, end) character offsets, sorted and disjoint */
+export type Span = [number, number];
+
+export const coverageId = (c: Coverage) => `${c.suite}:${c.unit ?? ''}${c.name.length ? ` > ${c.name.join(' > ')}` : ''}`;
+
+export interface ReadOptions {
+  suite: string;
+  /** the project root: files are named relative to it */
+  root: string;
+  /** where the runner ran: relative paths in the coverage are relative to it (default root) */
+  cwd?: string;
+  /** v8 from a browser: the directory the page's URLs are served from, relative to cwd */
+  webRoot?: string;
+  /** source files to count, globs relative to cwd; default every file but node_modules */
+  include?: string[];
+  /** the units the coverage can belong to: a V8 process belongs to the unit among its scripts */
+  units?: string[];
+  /** unit and name when the input says nothing (a file per test, named by the caller) */
+  unit?: string;
+  name?: string[];
+  /** go: the module path (from go.mod in cwd when not given) */
+  goModule?: string;
+}
+
+// ---- globs -----------------------------------------------------------------------------------
+
+/** a glob (*, **, ?) as a regex over '/'-separated relative paths */
+export function globRe(g: string): RegExp {
+  let re = '';
+  for (let i = 0; i < g.length; i++) {
+    const ch = g[i];
+    if (ch === '*' && g[i + 1] === '*') {
+      re += g[i + 2] === '/' ? '(?:.*/)?' : '.*';
+      i += g[i + 2] === '/' ? 2 : 1;
+    } else if (ch === '*') re += '[^/]*';
+    else if (ch === '?') re += '[^/]';
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+function includer(o: ReadOptions): (fileFromCwd: string) => boolean {
+  const res = (o.include ?? []).map(globRe);
+  return (f) => !f.startsWith('..') && !/(^|\/)node_modules\//.test(f) && (res.length === 0 || res.some((r) => r.test(f)));
+}
+
+// ---- source lines ----------------------------------------------------------------------------
+
+/** Start offset of each line (0-based index = line - 1). */
+function lineStarts(src: string): number[] {
+  const out = [0];
+  for (let i = 0; i < src.length; i++) if (src.charCodeAt(i) === 10) out.push(i + 1);
+  return out;
+}
+
+/** Lines of JS/TS that hold code, with the offsets of their first and last character of code. */
+export function codeLines(src: string): Map<number, { first: number; last: number }> {
+  const starts = lineStarts(src);
+  const out = new Map<number, { first: number; last: number }>();
+  let inBlock = false;
+  for (let i = 0; i < starts.length; i++) {
+    const end = i + 1 < starts.length ? starts[i + 1] - 1 : src.length;
+    const text = src.slice(starts[i], end);
+    let from = 0;
+    if (inBlock) {
+      const close = text.indexOf('*/');
+      if (close < 0) continue;
+      inBlock = false;
+      from = close + 2;
+    }
+    let t = text.slice(from).trim();
+    if (t.startsWith('/*')) {
+      const close = text.indexOf('*/', text.indexOf('/*') + 2);
+      if (close < 0) {
+        inBlock = true;
+        continue;
+      }
+      from = close + 2;
+      t = text.slice(from).trim();
+    }
+    if (!t || t.startsWith('//') || /^[})\]\s;,]*$/.test(t) || /^(import|export)\s.*\bfrom\s/.test(t) || /^import\s+['"]/.test(t)) continue;
+    // code ends before a trailing // comment
+    const code = text.replace(/\s*\/\/[^'"`]*$/, '').replace(/\s+$/, '');
+    const first = from + text.slice(from).search(/\S/);
+    out.set(i + 1, { first: starts[i] + first, last: starts[i] + code.length - 1 });
+  }
+  return out;
+}
+
+interface V8Range {
+  startOffset: number;
+  endOffset: number;
+  count: number;
+}
+interface V8Script {
+  url: string;
+  functions: { functionName?: string; ranges: V8Range[]; isBlockCoverage?: boolean }[];
+}
+
+const DECLARES = /^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*=\s*)?(?:async\s+)?(?:static\s+)?$/;
+
+/** Lines run in one script, by the innermost range that holds each line's code. */
+export function v8Lines(src: string, fns: V8Script['functions']): { run: Set<number>; code: Set<number>; spans: Span[] } {
+  const rs = fns.flatMap((f) => f.ranges.map((r, i) => ({ ...r, fn: i === 0 })));
+  // parents before children: by start, the wider first; V8's ranges nest
+  const order = rs.map((_, i) => i).sort((a, b) => rs[a].startOffset - rs[b].startOffset || rs[b].endOffset - rs[a].endOffset);
+  const parent = new Int32Array(rs.length).fill(-1);
+  const depth = new Int32Array(rs.length);
+  const stack: number[] = [];
+  for (const i of order) {
+    while (stack.length && rs[stack[stack.length - 1]].endOffset <= rs[i].startOffset) stack.pop();
+    if (stack.length) {
+      parent[i] = stack[stack.length - 1];
+      depth[i] = depth[parent[i]] + 1;
+    }
+    stack.push(i);
+  }
+  const at = new Int32Array(src.length + 1).fill(-1);
+  for (const i of order) at.fill(i, Math.max(0, rs[i].startOffset), Math.min(src.length, rs[i].endOffset));
+  const common = (a: number, b: number) => {
+    while (a !== b && a >= 0 && b >= 0) {
+      if (depth[a] >= depth[b]) a = parent[a];
+      else b = parent[b];
+    }
+    return a === b ? a : -1;
+  };
+  const run = new Set<number>();
+  const code = new Set<number>();
+  const spans: Span[] = [];
+  const lines = codeLines(src);
+  for (const { first, last } of lines.values())
+    for (let i = first; i <= last; i++) {
+      // a character runs with its innermost range; blanks join their neighbours
+      if (/\s/.test(src[i]) || at[i] < 0 || rs[at[i]].count <= 0) continue;
+      const top = spans[spans.length - 1];
+      if (top && /^\s*$/.test(src.slice(top[1], i))) top[1] = i + 1;
+      else spans.push([i, i + 1]);
+    }
+  for (const [line, { first, last }] of lines) {
+    code.add(line);
+    const inner = at[last];
+    // a line that declares a function: the function's count
+    const declares = inner >= 0 && rs[inner].fn && rs[inner].startOffset >= first && DECLARES.test(src.slice(first, rs[inner].startOffset));
+    const r = declares ? inner : common(at[first], at[last]);
+    if (r >= 0 && rs[r].count > 0) run.add(line);
+  }
+  return { run, code, spans };
+}
+
+// ---- readers ---------------------------------------------------------------------------------
+
+const addAll = (m: Map<string, Set<number>>, f: string, ls: Iterable<number>) => {
+  const s = m.get(f) ?? new Set<number>();
+  for (const l of ls) s.add(l);
+  m.set(f, s);
+};
+
+/** A script's URL as a path relative to cwd: file:// as it is, http(s):// under the web root. */
+function urlPath(url: string, cwd: string, webRoot?: string): string | undefined {
+  if (url.startsWith('file://')) return relative(cwd, fileURLToPath(url));
+  if (/^https?:\/\//.test(url) && webRoot !== undefined) return relative(cwd, join(resolve(cwd, webRoot), decodeURIComponent(new URL(url).pathname)));
+  if (isAbsolute(url)) return relative(cwd, url);
+  return undefined;
+}
+
+/**
+ * A directory of V8 coverage JSON: one Coverage per file, or per test where the file says which
+ * (`test: { file, name, ms }`, as fixtures/shop/e2e/cov.ts writes), else the unit among its
+ * scripts (node --test runs each test file in a process of its own).
+ */
+export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const keep = includer(o);
+  const sources = new Map<string, string | undefined>();
+  const source = (f: string) => {
+    if (!sources.has(f)) sources.set(f, existsSync(join(cwd, f)) ? readFileSync(join(cwd, f), 'utf8') : undefined);
+    return sources.get(f);
+  };
+  const byTest = new Map<string, Coverage>();
+  const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
+  for (const f of files) {
+    const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; test?: { file?: string; name?: string[]; ms?: number } };
+    const paths = j.result.map((s) => urlPath(s.url, cwd, o.webRoot));
+    const unit = j.test?.file ?? o.unit ?? (o.units ? paths.find((p) => p !== undefined && o.units!.includes(p)) : undefined);
+    if (o.units && unit === undefined) continue; // the runner's own process: no test file in it
+    const name = j.test?.name ?? o.name ?? [];
+    const key = `${unit}\0${name.join('\0')}`;
+    const cov: Coverage = byTest.get(key) ?? { suite: o.suite, ...(unit !== undefined ? { unit } : {}), name, lines: new Map(), executable: new Map(), ...(j.test?.ms !== undefined ? { ms: j.test.ms } : {}) };
+    byTest.set(key, cov);
+    j.result.forEach((s, i) => {
+      const p = paths[i];
+      if (p === undefined || !keep(p) || (o.units?.includes(p) ?? false)) return;
+      const src = source(p);
+      if (src === undefined) return;
+      const { run, code, spans } = v8Lines(src, s.functions);
+      const file = relative(o.root, join(cwd, p));
+      addAll(cov.lines, file, run);
+      addAll(cov.executable, file, code);
+      cov.spans ??= new Map();
+      cov.spans.set(file, spanUnion(cov.spans.get(file) ?? [], spans));
+    });
+  }
+  return [...byTest.values()];
+}
+
+/** LCOV: a Coverage per test name (TN), or one for the file. */
+export function readLcov(text: string, o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const keep = includer(o);
+  const byTest = new Map<string, Coverage>();
+  let tn = '';
+  let file: string | undefined;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('TN:')) tn = line.slice(3);
+    else if (line.startsWith('SF:')) {
+      const p = line.slice(3);
+      const fromCwd = isAbsolute(p) ? relative(cwd, p) : p;
+      file = keep(fromCwd) ? relative(o.root, join(cwd, fromCwd)) : undefined;
+    } else if (line.startsWith('DA:') && file !== undefined) {
+      const [l, n] = line.slice(3).split(',');
+      const name = tn ? [tn] : (o.name ?? []);
+      const key = name.join('\0');
+      const cov = byTest.get(key) ?? { suite: o.suite, ...(o.unit !== undefined ? { unit: o.unit } : {}), name, lines: new Map(), executable: new Map() };
+      byTest.set(key, cov);
+      addAll(cov.executable, file, [Number(l)]);
+      if (Number(n) > 0) addAll(cov.lines, file, [Number(l)]);
+    } else if (line === 'end_of_record') file = undefined;
+  }
+  return [...byTest.values()];
+}
+
+/** go test -coverprofile: one Coverage (a package's, or the whole run's). */
+export function readGoProfile(text: string, o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const keep = includer(o);
+  const mod = o.goModule ?? (existsSync(join(cwd, 'go.mod')) ? /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))?.[1] : undefined);
+  const cov: Coverage = { suite: o.suite, ...(o.unit !== undefined ? { unit: o.unit } : {}), name: o.name ?? [], lines: new Map(), executable: new Map() };
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(.+):(\d+)\.\d+,(\d+)\.\d+ (\d+) (\d+)$/.exec(line.trim());
+    if (!m) continue;
+    const fromCwd = mod && m[1].startsWith(`${mod}/`) ? m[1].slice(mod.length + 1) : m[1];
+    if (!keep(fromCwd)) continue;
+    const file = relative(o.root, join(cwd, fromCwd));
+    const ls = [];
+    for (let l = Number(m[2]); l <= Number(m[3]); l++) ls.push(l);
+    addAll(cov.executable, file, ls);
+    if (Number(m[5]) > 0) addAll(cov.lines, file, ls);
+  }
+  return [cov];
+}
+
+/** istanbul's coverage-final.json: statements by their first line. */
+export function readIstanbul(text: string, o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const keep = includer(o);
+  const j = JSON.parse(text) as Record<string, { path?: string; statementMap: Record<string, { start: { line: number } }>; s: Record<string, number> }>;
+  const cov: Coverage = { suite: o.suite, ...(o.unit !== undefined ? { unit: o.unit } : {}), name: o.name ?? [], lines: new Map(), executable: new Map() };
+  for (const [k, fc] of Object.entries(j)) {
+    const p = fc.path ?? k;
+    const fromCwd = isAbsolute(p) ? relative(cwd, p) : p;
+    if (!keep(fromCwd)) continue;
+    const file = relative(o.root, join(cwd, fromCwd));
+    for (const [id, st] of Object.entries(fc.statementMap)) {
+      addAll(cov.executable, file, [st.start.line]);
+      if ((fc.s[id] ?? 0) > 0) addAll(cov.lines, file, [st.start.line]);
+    }
+  }
+  return [cov];
+}
+
+export function readCoverage(format: CoverageFormat, path: string, o: ReadOptions): Coverage[] {
+  if (format === 'v8') return readV8(statSync(path).isDirectory() ? path : [path], o);
+  const text = readFileSync(path, 'utf8');
+  if (format === 'lcov') return readLcov(text, o);
+  if (format === 'go') return readGoProfile(text, o);
+  return readIstanbul(text, o);
+}
+
+/**
+ * The code lines of the source files the globs name, relative to the root, so that a file no test
+ * loads still counts (JS and TS only: other languages' tools list their files themselves).
+ */
+export function sourceCode(root: string, cwd: string, include: string[]): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  for (const f of new Set(include.flatMap((g) => globSync(g, { cwd })))) {
+    if (!/\.[cm]?[jt]sx?$/.test(f) || /(^|\/)node_modules\//.test(f)) continue;
+    out.set(relative(root, join(cwd, f)), new Set(codeLines(readFileSync(join(cwd, f), 'utf8')).keys()));
+  }
+  return out;
+}
+
+// ---- spans ---------------------------------------------------------------------------------
+
+export function spanUnion(a: Span[], b: Span[]): Span[] {
+  const all = [...a, ...b].sort((x, y) => x[0] - y[0]);
+  const out: Span[] = [];
+  for (const [s, e] of all) {
+    const top = out[out.length - 1];
+    if (top && s <= top[1]) top[1] = Math.max(top[1], e);
+    else out.push([s, e]);
+  }
+  return out;
+}
+
+export function spanMinus(a: Span[], b: Span[]): Span[] {
+  const out: Span[] = [];
+  let j = 0;
+  for (const [s0, e] of a) {
+    let s = s0;
+    while (j < b.length && b[j][1] <= s) j++;
+    let k = j;
+    while (k < b.length && b[k][0] < e) {
+      if (b[k][0] > s) out.push([s, b[k][0]]);
+      s = Math.max(s, b[k][1]);
+      k++;
+    }
+    if (s < e) out.push([s, e]);
+  }
+  return out;
+}
+
+export const spanSize = (a: Span[]) => a.reduce((n, [s, e]) => n + e - s, 0);
+
+/** The source of each span with its line, for a report: `12: return { total, error: 'unknown code' }` */
+export function spanText(src: string, spans: Span[]): { line: number; text: string }[] {
+  const starts = lineStarts(src);
+  const lineOf = (off: number) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= off) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+  return spans.map(([s, e]) => ({ line: lineOf(s), text: src.slice(s, e).replace(/\s+/g, ' ').trim() })).filter((x) => /[\w'"`]/.test(x.text));
+}
+
+// ---- line sets -------------------------------------------------------------------------------
+
+/** "file:line" keys: what set operations work on */
+export function keys(m: Map<string, Set<number>>): Set<string> {
+  const out = new Set<string>();
+  for (const [f, ls] of m) for (const l of ls) out.add(`${f}:${l}`);
+  return out;
+}
+const union = (sets: Iterable<Set<string>>) => {
+  const out = new Set<string>();
+  for (const s of sets) for (const k of s) out.add(k);
+  return out;
+};
+const minus = (a: Set<string>, b: Set<string>) => new Set([...a].filter((k) => !b.has(k)));
+const inter = (a: Set<string>, b: Set<string>) => new Set([...a].filter((k) => b.has(k)));
+const fileOfKey = (k: string) => k.slice(0, k.lastIndexOf(':'));
+
+/** Coverages merged into one LCOV tracefile (a record per file); code: files no coverage names (sourceCode). */
+export function toLcov(covs: Coverage[], testName = '', code: Map<string, Set<number>> = new Map()): string {
+  const lines = new Map<string, Set<number>>();
+  const exec = new Map<string, Set<number>>();
+  for (const [f, ls] of code) addAll(exec, f, ls);
+  for (const c of covs) {
+    for (const [f, ls] of c.lines) addAll(lines, f, ls);
+    for (const [f, ls] of c.executable) addAll(exec, f, ls);
+  }
+  const out: string[] = [];
+  for (const f of [...exec.keys()].sort()) {
+    const ex = [...exec.get(f)!].sort((a, b) => a - b);
+    const run = lines.get(f) ?? new Set();
+    out.push(`TN:${testName}`, `SF:${f}`, ...ex.map((l) => `DA:${l},${run.has(l) ? 1 : 0}`), `LH:${ex.filter((l) => run.has(l)).length}`, `LF:${ex.length}`, 'end_of_record');
+  }
+  return out.join('\n') + '\n';
+}
+
+/**
+ * The finest pieces of code the coverages can be compared on, per coverage: where every coverage
+ * of a file has V8 spans, the segments between all their boundaries (`file@start-end`); elsewhere
+ * its lines (`file:line`). Set cover and redundancy work on these.
+ */
+export function atoms(covs: Coverage[]): Set<string>[] {
+  const files = new Map<string, { spans: boolean; cuts: Set<number> }>();
+  for (const c of covs)
+    for (const f of new Set([...c.lines.keys(), ...c.executable.keys()])) {
+      const e = files.get(f) ?? { spans: true, cuts: new Set<number>() };
+      const sp = c.spans?.get(f);
+      if (!sp) e.spans = false;
+      else for (const [a, b] of sp) e.cuts.add(a).add(b);
+      files.set(f, e);
+    }
+  const cutsOf = new Map([...files].filter(([, e]) => e.spans).map(([f, e]) => [f, [...e.cuts].sort((a, b) => a - b)]));
+  return covs.map((c) => {
+    const out = new Set<string>();
+    for (const [f, ls] of c.lines) if (!cutsOf.has(f)) for (const l of ls) out.add(`${f}:${l}`);
+    for (const [f, sp] of c.spans ?? []) {
+      const cuts = cutsOf.get(f);
+      if (!cuts) continue;
+      let i = 0;
+      for (const [a, b] of sp) {
+        while (cuts[i] < a) i++;
+        for (let j = i; cuts[j] < b; j++) out.add(`${f}@${cuts[j]}-${cuts[j + 1]}`);
+      }
+    }
+    return out;
+  });
+}
+
+// ---- overlap ---------------------------------------------------------------------------------
+
+export interface TestOverlap {
+  id: string;
+  suite: string;
+  unit?: string;
+  name: string[];
+  ms?: number;
+  lines: number;
+  /** lines no other test (of any suite) runs */
+  unique: number;
+  /** lines no other test of its own suite runs */
+  uniqueInSuite: number;
+  /** share of its lines each other suite runs too */
+  coveredBy: Record<string, number>;
+}
+
+export interface SuitePair {
+  a: string;
+  b: string;
+  aLines: number;
+  bLines: number;
+  both: number;
+  /** share of a's lines b runs too */
+  aInB: number;
+  /** share of b's lines a runs too */
+  bInA: number;
+}
+
+export interface CoverCut {
+  /** suites whose tests are all kept */
+  keep: string[];
+  kept: string[];
+  dropped: { id: string; ms?: number }[];
+  savedMs: number;
+  keptMs: number;
+}
+
+export interface CoverageReport {
+  files: { file: string; code: number; run: number; bySuite: Record<string, number> }[];
+  suites: { suite: string; tests: number; lines: number; ms: number }[];
+  total: { code: number; run: number };
+  pairs: SuitePair[];
+  tests: TestOverlap[];
+  /** lines no test runs */
+  unrun: Record<string, number[]>;
+  cuts: CoverCut[];
+}
+
+/**
+ * The smallest-cost set of tests that keeps every line the given tests run, greedily: the test with
+ * the least cost per line not yet kept, until none adds a line (Chvatal's greedy set cover, within
+ * H(n) of the optimum). Tests of the suites in keep are kept first, whatever they cost.
+ */
+export function minimalCover(tests: { id: string; suite: string; set: Set<string>; ms?: number }[], keep: string[] = []): CoverCut {
+  const need = union(tests.map((t) => t.set));
+  const covered = new Set<string>();
+  const kept: string[] = [];
+  const take = (t: (typeof tests)[number]) => {
+    kept.push(t.id);
+    for (const k of t.set) covered.add(k);
+  };
+  for (const t of tests) if (keep.includes(t.suite)) take(t);
+  let rest = tests.filter((t) => !keep.includes(t.suite));
+  // a test with no time costs as much as the slowest known (a cost of 0 would always win)
+  const known = tests.map((t) => t.ms).filter((x): x is number => x !== undefined);
+  const dflt = known.length ? Math.max(...known) : 1;
+  const cost = (t: (typeof tests)[number]) => Math.max(t.ms ?? dflt, 1e-3);
+  while (covered.size < need.size) {
+    let best: (typeof tests)[number] | undefined;
+    let bestRatio = Infinity;
+    for (const t of rest) {
+      let gain = 0;
+      for (const k of t.set) if (!covered.has(k)) gain++;
+      if (gain === 0) continue;
+      const r = cost(t) / gain;
+      if (r < bestRatio || (r === bestRatio && best && t.id < best.id)) [best, bestRatio] = [t, r];
+    }
+    if (!best) break;
+    take(best);
+    rest = rest.filter((t) => t !== best);
+  }
+  const keptSet = new Set(kept);
+  const dropped = tests.filter((t) => !keptSet.has(t.id)).map((t) => ({ id: t.id, ...(t.ms !== undefined ? { ms: t.ms } : {}) }));
+  return {
+    keep,
+    kept,
+    dropped,
+    savedMs: dropped.reduce((a, t) => a + (t.ms ?? 0), 0),
+    keptMs: tests.filter((t) => keptSet.has(t.id)).reduce((a, t) => a + (t.ms ?? 0), 0),
+  };
+}
+
+/** code: more code lines (sourceCode), for the files no coverage names */
+export function overlap(covs: Coverage[], code0: Map<string, Set<number>> = new Map()): CoverageReport {
+  const tests = covs.map((c) => ({ c, id: coverageId(c), suite: c.suite, set: keys(c.lines), ms: c.ms }));
+  const suites = [...new Set(covs.map((c) => c.suite))];
+  const bySuite = new Map(suites.map((s) => [s, union(tests.filter((t) => t.suite === s).map((t) => t.set))]));
+  const exec = new Map<string, Set<number>>();
+  for (const [f, ls] of code0) addAll(exec, f, ls);
+  for (const c of covs) for (const [f, ls] of c.executable) addAll(exec, f, ls);
+  const code = keys(exec);
+  const run = union(bySuite.values());
+
+  const files = [...exec.keys()].sort().map((file) => {
+    const ex = exec.get(file)!;
+    const ofSuite = (s: string) => [...bySuite.get(s)!].filter((k) => fileOfKey(k) === file).length;
+    return { file, code: ex.size, run: [...run].filter((k) => fileOfKey(k) === file).length, bySuite: Object.fromEntries(suites.map((s) => [s, ofSuite(s)])) };
+  });
+
+  const pairs: SuitePair[] = [];
+  for (let i = 0; i < suites.length; i++)
+    for (let j = i + 1; j < suites.length; j++) {
+      const a = bySuite.get(suites[i])!;
+      const b = bySuite.get(suites[j])!;
+      const both = inter(a, b).size;
+      pairs.push({ a: suites[i], b: suites[j], aLines: a.size, bLines: b.size, both, aInB: a.size ? both / a.size : 1, bInA: b.size ? both / b.size : 1 });
+    }
+
+  const counts = new Map<string, number>();
+  const countsIn = new Map<string, Map<string, number>>();
+  for (const t of tests)
+    for (const k of t.set) {
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+      const m = countsIn.get(t.suite) ?? new Map<string, number>();
+      m.set(k, (m.get(k) ?? 0) + 1);
+      countsIn.set(t.suite, m);
+    }
+  const overlaps: TestOverlap[] = tests.map((t) => {
+    const coveredBy: Record<string, number> = {};
+    for (const s of suites) if (s !== t.suite) coveredBy[s] = t.set.size ? inter(t.set, bySuite.get(s)!).size / t.set.size : 1;
+    return {
+      id: t.id,
+      suite: t.suite,
+      ...(t.c.unit !== undefined ? { unit: t.c.unit } : {}),
+      name: t.c.name,
+      ...(t.ms !== undefined ? { ms: t.ms } : {}),
+      lines: t.set.size,
+      unique: [...t.set].filter((k) => counts.get(k) === 1).length,
+      uniqueInSuite: [...t.set].filter((k) => countsIn.get(t.suite)!.get(k) === 1).length,
+      coveredBy,
+    };
+  });
+
+  const unrun: Record<string, number[]> = {};
+  for (const k of minus(code, run)) {
+    const f = fileOfKey(k);
+    (unrun[f] ??= []).push(Number(k.slice(f.length + 1)));
+  }
+  for (const f in unrun) unrun[f].sort((a, b) => a - b);
+
+  // on the finest pieces of code: a test that runs a branch no other runs is not redundant
+  const fine = atoms(covs);
+  const fineTests = tests.map((t, i) => ({ ...t, set: fine[i] }));
+  const cuts = [minimalCover(fineTests), ...suites.map((s) => minimalCover(fineTests, [s]))];
+  return {
+    files,
+    suites: suites.map((s) => ({ suite: s, tests: tests.filter((t) => t.suite === s).length, lines: bySuite.get(s)!.size, ms: tests.filter((t) => t.suite === s).reduce((a, t) => a + (t.ms ?? 0), 0) })),
+    total: { code: code.size, run: run.size },
+    pairs,
+    tests: overlaps,
+    unrun,
+    cuts,
+  };
+}
+
+// ---- unit beside e2e -------------------------------------------------------------------------
+
+/** code a test runs that another suite does not, as source: from V8's spans, finer than lines */
+export interface Excerpt {
+  file: string;
+  line: number;
+  text: string;
+}
+
+export interface UnitVsE2e {
+  unit: string;
+  e2e: string;
+  /** files only the e2e suite runs (the page's own code, typically): no unit test can reach them as they are */
+  e2eOnlyFiles: string[];
+  /**
+   * unit tests whose every line the e2e suite runs too; notInE2e: code within those lines that only
+   * the unit test runs (a branch on a shared line), when both suites have V8 spans
+   */
+  unitCoveredByE2e: { id: string; ms?: number; notInE2e: Excerpt[] }[];
+  /** e2e tests that run code of shared files (logic both suites load) no unit test runs: unit tests to write */
+  logicOnlyE2e: { id: string; ms?: number; lines: Record<string, number[]>; code: Excerpt[] }[];
+  /** e2e tests that each add no line beyond the unit suite and all the other e2e tests */
+  e2eAddsNothing: { id: string; ms?: number }[];
+  /** unit tests that each add no line beyond all the other unit tests */
+  unitAddsNothing: { id: string; ms?: number }[];
+}
+
+/**
+ * What a unit suite and an e2e suite say about each other, line for line (and character for
+ * character where V8 says). Coverage says which code ran, not what was checked: a test that runs a
+ * line another runs may still be the only one that asserts on it. These are candidates to look at,
+ * with what each costs. root: where the files are, for the excerpts.
+ */
+export function unitVsE2e(covs: Coverage[], unit: string, e2e: string, root?: string): UnitVsE2e {
+  const fine = atoms(covs);
+  const tests = covs.map((c, i) => ({ c, id: coverageId(c), set: keys(c.lines), fine: fine[i] }));
+  const U = tests.filter((t) => t.c.suite === unit);
+  const E = tests.filter((t) => t.c.suite === e2e);
+  const uAll = union(U.map((t) => t.set));
+  const eAll = union(E.map((t) => t.set));
+  const uFiles = new Set([...covs.filter((c) => c.suite === unit).flatMap((c) => [...c.executable.keys()])]);
+  const eFiles = new Set([...covs.filter((c) => c.suite === e2e).flatMap((c) => [...c.executable.keys()])]);
+  const spansOf = (ts: typeof tests) => {
+    const m = new Map<string, Span[]>();
+    for (const t of ts) for (const [f, sp] of t.c.spans ?? []) m.set(f, spanUnion(m.get(f) ?? [], sp));
+    return m;
+  };
+  const uSpans = spansOf(U);
+  const eSpans = spansOf(E);
+  const sources = new Map<string, string | undefined>();
+  const source = (f: string) => {
+    if (!sources.has(f)) sources.set(f, root && existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : undefined);
+    return sources.get(f);
+  };
+  /** t's code in these files that the other suite's spans do not hold */
+  const excerpts = (t: (typeof tests)[number], other: Map<string, Span[]>, files: Set<string>): Excerpt[] =>
+    [...(t.c.spans ?? [])].flatMap(([f, sp]) => {
+      const src = source(f);
+      if (!files.has(f) || !other.has(f) || src === undefined) return [];
+      return spanText(src, spanMinus(sp, other.get(f)!)).map((x) => ({ file: f, ...x }));
+    });
+  const ms = (t: (typeof tests)[number]) => (t.c.ms !== undefined ? { ms: t.c.ms } : {});
+  const grouped = (ks: Set<string>) => {
+    const out: Record<string, number[]> = {};
+    for (const k of ks) (out[fileOfKey(k)] ??= []).push(Number(k.slice(fileOfKey(k).length + 1)));
+    for (const f in out) out[f].sort((a, b) => a - b);
+    return out;
+  };
+  // redundancy on the finest pieces: a test that alone takes a branch adds something
+  const without = (ts: typeof tests, t: (typeof tests)[number]) => union(ts.filter((x) => x !== t).map((x) => x.fine));
+  const uFine = union(U.map((t) => t.fine));
+  return {
+    unit,
+    e2e,
+    e2eOnlyFiles: [...eFiles].filter((f) => !uFiles.has(f)).sort(),
+    unitCoveredByE2e: U.filter((t) => t.set.size > 0 && [...t.set].every((k) => eAll.has(k))).map((t) => ({ id: t.id, ...ms(t), notInE2e: excerpts(t, eSpans, eFiles) })),
+    logicOnlyE2e: E.flatMap((t) => {
+      const ks = new Set([...t.set].filter((k) => uFiles.has(fileOfKey(k)) && !uAll.has(k)));
+      const code = excerpts(t, uSpans, uFiles);
+      return ks.size || code.length ? [{ id: t.id, ...ms(t), lines: grouped(ks), code }] : [];
+    }),
+    e2eAddsNothing: E.filter((t) => {
+      const rest = union([uFine, without(E, t)]);
+      return [...t.fine].every((k) => rest.has(k));
+    }).map((t) => ({ id: t.id, ...ms(t) })),
+    unitAddsNothing: U.filter((t) => {
+      const rest = without(U, t);
+      return [...t.fine].every((k) => rest.has(k));
+    }).map((t) => ({ id: t.id, ...ms(t) })),
+  };
+}
+
+// ---- text ------------------------------------------------------------------------------------
+
+const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
+const msText = (x?: number) => (x === undefined ? '?' : x >= 1000 ? `${(x / 1000).toFixed(1)}s` : `${x.toFixed(0)}ms`);
+const ranges = (ls: number[]) => {
+  const out: string[] = [];
+  for (let i = 0; i < ls.length; i++) {
+    let j = i;
+    while (j + 1 < ls.length && ls[j + 1] === ls[j] + 1) j++;
+    out.push(i === j ? `${ls[i]}` : `${ls[i]}-${ls[j]}`);
+    i = j;
+  }
+  return out.join(',');
+};
+
+export function coverageText(r: CoverageReport, pairs: UnitVsE2e[] = []): string {
+  const out: string[] = [];
+  const suites = r.suites.map((s) => s.suite);
+  out.push(`lines run: ${r.total.run} of ${r.total.code} (${pct(r.total.code ? r.total.run / r.total.code : 1)})`, '');
+  out.push(['file'.padEnd(28), 'code', 'run ', ...suites.map((s) => s.padStart(10))].join('  '));
+  for (const f of r.files) out.push([f.file.padEnd(28), String(f.code).padStart(4), String(f.run).padStart(4), ...suites.map((s) => String(f.bySuite[s]).padStart(10))].join('  '));
+  out.push('');
+  for (const s of r.suites) out.push(`${s.suite}: ${s.tests} tests, ${s.lines} lines, ${msText(s.ms)}`);
+  for (const p of r.pairs) out.push(`${p.a} and ${p.b}: ${p.both} lines in both; ${pct(p.aInB)} of ${p.a}'s lines run in ${p.b}, ${pct(p.bInA)} of ${p.b}'s in ${p.a}`);
+  out.push('', 'tests: lines, run by no other test, by no other test of its suite, share run by each other suite');
+  for (const t of [...r.tests].sort((a, b) => a.suite.localeCompare(b.suite) || a.id.localeCompare(b.id)))
+    out.push(`  ${t.id.padEnd(64)} ${String(t.lines).padStart(4)} ${String(t.unique).padStart(4)} ${String(t.uniqueInSuite).padStart(4)}  ${Object.entries(t.coveredBy).map(([s, x]) => `${s} ${pct(x)}`).join(', ')}  ${msText(t.ms)}`);
+  const unrun = Object.entries(r.unrun);
+  out.push('', `lines no test runs: ${unrun.length ? unrun.map(([f, ls]) => `${f}:${ranges(ls)}`).join('; ') : 'none'}`);
+  out.push('', 'smallest-cost set of tests that keeps all the code run (V8: every piece of code, else every line; greedy set cover, cost = time):');
+  for (const c of r.cuts)
+    out.push(`  ${c.keep.length ? `keeping all of ${c.keep.join(', ')}` : 'any test'}: drop ${c.dropped.length} (${msText(c.savedMs)}): ${c.dropped.map((d) => d.id).join(', ') || '-'}`);
+  for (const p of pairs) {
+    out.push('', `${p.unit} beside ${p.e2e}:`);
+    out.push(`  files only ${p.e2e} runs: ${p.e2eOnlyFiles.join(', ') || '-'}`);
+    const ex = (xs: Excerpt[]) => xs.map((x) => `${x.file}:${x.line} ${JSON.stringify(x.text.length > 50 ? `${x.text.slice(0, 47)}...` : x.text)}`).join('; ');
+    out.push(`  ${p.unit} tests whose every line ${p.e2e} runs too (delete, or keep as the cheap check):`);
+    for (const t of p.unitCoveredByE2e) out.push(`    ${t.id} (${msText(t.ms)})${t.notInE2e.length ? `, but within those lines only it runs ${ex(t.notInE2e)}` : ''}`);
+    if (!p.unitCoveredByE2e.length) out.push('    -');
+    out.push(`  ${p.e2e} tests that reach logic no ${p.unit} test runs (move it into unit tests, then thin the e2e):`);
+    for (const t of p.logicOnlyE2e) {
+      const ls = Object.entries(t.lines).map(([f, xs]) => `${f}:${ranges(xs)}`).join('; ');
+      out.push(`    ${t.id} (${msText(t.ms)}): ${[ls && `lines ${ls}`, t.code.length && `code ${ex(t.code)}`].filter(Boolean).join('; ')}`);
+    }
+    if (!p.logicOnlyE2e.length) out.push('    -');
+    out.push(`  ${p.e2e} tests that each run nothing ${p.unit} and all the other ${p.e2e} tests do not (one at a time: the set cover above drops them together): ${p.e2eAddsNothing.map((t) => `${t.id} (${msText(t.ms)})`).join(', ') || '-'}`);
+    out.push(`  ${p.unit} tests that each run nothing all the other ${p.unit} tests do not: ${p.unitAddsNothing.map((t) => `${t.id} (${msText(t.ms)})`).join(', ') || '-'}`);
+  }
+  return out.join('\n');
+}

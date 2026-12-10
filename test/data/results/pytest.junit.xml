@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="4" time="0.015" timestamp="2026-12-10T02:26:43.844683+00:00" hostname="vm"><testcase classname="tests.test_price" name="test_total" file="tests/test_price.py" line="2" time="0.000" /><testcase classname="tests.test_price" name="test_tax" file="tests/test_price.py" line="5" time="0.000"><failure message="assert 1 == 2">def test_tax():
+&gt;       assert 1 == 2
+E       assert 1 == 2
+
+tests/test_price.py:7: AssertionError</failure></testcase><testcase classname="tests.test_price" name="test_later" file="tests/test_price.py" line="8" time="0.000"><skipped type="pytest.skip" message="not now">/repo/tests/test_price.py:9: not now</skipped></testcase><testcase classname="tests.test_price.TestCart" name="test_adds" file="tests/test_price.py" line="13" time="0.001" /></testsuite></testsuites>

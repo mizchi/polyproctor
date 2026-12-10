@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Shop</title></head>
+  <body>
+    <main>
+      <h1>Shop</h1>
+      <button type="button" data-add="tea" data-price="1200">Add tea</button>
+      <button type="button" data-add="cup" data-price="2400">Add cup</button>
+      <ul id="items"></ul>
+      <p><span id="count"></span>: <output role="status" id="total"></output></p>
+      <input id="coupon" aria-label="Coupon" />
+      <button type="button" id="apply">Apply</button>
+      <p role="alert" id="error"></p>
+    </main>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

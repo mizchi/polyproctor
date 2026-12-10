@@ -1,0 +1,3422 @@
+{
+  "rows": [
+    {
+      "exp": "learn",
+      "label": "optimized #1",
+      "strategy": "optimized",
+      "wallMs": 13356,
+      "estMs": 13574,
+      "lbMs": 13380,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 4
+          },
+          "playwright": {
+            "m": 1,
+            "k": 4
+          },
+          "e2e": {
+            "m": 1,
+            "k": 1
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 4
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 876
+      },
+      "samplerTickMs": 1.8457036710525465
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #1",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 4,
+      "wallMs": 4728,
+      "estMs": 7300,
+      "planCores": 3.3835616438356166,
+      "planWeight": 1,
+      "cores": 4.426054379929581,
+      "weight": 1.3294097946686347,
+      "share": 0.5294359012428352,
+      "modelRate": 0.6154004064616573,
+      "cpuMs": 11080,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #1",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 3800,
+      "estMs": 3100,
+      "planCores": 2.032258064516129,
+      "planWeight": 1,
+      "cores": 3.608864747206716,
+      "weight": 1.101172405226368,
+      "share": 0.5432280707070899,
+      "modelRate": 0.6864938705415023,
+      "cpuMs": 7450,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #1",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 9271,
+      "estMs": 8480,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9920543030076849,
+      "weight": 1.20006485912646,
+      "share": 0.7861068940569712,
+      "modelRate": 0.6498488152056161,
+      "cpuMs": 7230,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #1",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 1,
+      "wallMs": 9534,
+      "estMs": 5800,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2257899294955321,
+      "weight": 1.2260840206479702,
+      "share": 0.6585513007672404,
+      "modelRate": 0.6583933392346532,
+      "cpuMs": 6180,
+      "serviceCpuMs": 1516
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #1",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 4,
+      "wallMs": 4761,
+      "estMs": 3560,
+      "planCores": 2.3146067415730336,
+      "planWeight": 1,
+      "cores": 3.6538361845464453,
+      "weight": 1.015744146363533,
+      "share": 0.8084890286618035,
+      "modelRate": 0.9231986416262151,
+      "cpuMs": 11670,
+      "serviceCpuMs": 2394
+    },
+    {
+      "exp": "learn",
+      "label": "optimized #2",
+      "strategy": "optimized",
+      "wallMs": 13755,
+      "estMs": 12861,
+      "lbMs": 12853,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 3
+          },
+          "playwright": {
+            "m": 1,
+            "k": 4
+          },
+          "e2e": {
+            "m": 1,
+            "k": 4
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 2,
+        "evaluations": 876
+      },
+      "samplerTickMs": 1.7901399871794312
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #2",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 5018,
+      "estMs": 3775,
+      "planCores": 3.780058618685247,
+      "planWeight": 1.3294097946686347,
+      "cores": 3.340331206620388,
+      "weight": 1.32901900005008,
+      "share": 0.6502300715389725,
+      "modelRate": 0.7161454203668188,
+      "cpuMs": 10900,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #2",
+      "suite": "go",
+      "id": "go",
+      "workers": 1,
+      "wallMs": 9032,
+      "estMs": 7237,
+      "planCores": 1.101172405226368,
+      "planWeight": 1.101172405226368,
+      "cores": 1.256053092054284,
+      "weight": 1.2333722115847165,
+      "share": 0.6637493017211541,
+      "modelRate": 0.6759552022860399,
+      "cpuMs": 7530,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #2",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 9431,
+      "estMs": 6025,
+      "planCores": 1.20006485912646,
+      "planWeight": 1.20006485912646,
+      "cores": 0.9917474840078094,
+      "weight": 1.1618441132703108,
+      "share": 0.7794370262324818,
+      "modelRate": 0.6653256670834877,
+      "cpuMs": 7290,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #2",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 4,
+      "wallMs": 6355,
+      "estMs": 4415,
+      "planCores": 3.226753738781029,
+      "planWeight": 1.015744146363533,
+      "cores": 4.140959040555577,
+      "weight": 1.1460659843253234,
+      "share": 0.5283563055966046,
+      "modelRate": 0.5648052271672394,
+      "cpuMs": 11720,
+      "serviceCpuMs": 2185
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #2",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 4,
+      "wallMs": 4654,
+      "estMs": 2220,
+      "planCores": 3.4665664559803573,
+      "planWeight": 1.2260840206479702,
+      "cores": 4.418153163798431,
+      "weight": 1.169846434854829,
+      "share": 0.5132846341849173,
+      "modelRate": 0.68149497683685,
+      "cpuMs": 8540,
+      "serviceCpuMs": 2015
+    },
+    {
+      "exp": "learn",
+      "label": "optimized #3",
+      "strategy": "optimized",
+      "wallMs": 13863,
+      "estMs": 12985,
+      "lbMs": 12936,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 4
+          },
+          "playwright": {
+            "m": 1,
+            "k": 3
+          },
+          "e2e": {
+            "m": 1,
+            "k": 4
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 3
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 2,
+        "evaluations": 876
+      },
+      "samplerTickMs": 1.8482124749997184
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #3",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 4,
+      "wallMs": 4573,
+      "estMs": 2928,
+      "planCores": 4.530749530623488,
+      "planWeight": 1.3292143973593573,
+      "cores": 4.560632947604434,
+      "weight": 1.3765544741388194,
+      "share": 0.5288617088284501,
+      "modelRate": 0.6093838534419026,
+      "cpuMs": 11030,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #3",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 4802,
+      "estMs": 3090,
+      "planCores": 1.1809544861983854,
+      "planWeight": 1.1809544861983854,
+      "cores": 1.0045900136579182,
+      "weight": 1.2472261973172374,
+      "share": 0.7691136274023775,
+      "modelRate": 0.6194897694729228,
+      "cpuMs": 3710,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #3",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 5203,
+      "estMs": 3209,
+      "planCores": 1.1809544861983854,
+      "planWeight": 1.1809544861983854,
+      "cores": 1.0018376072501587,
+      "weight": 1.1738672876669136,
+      "share": 0.7155691225245051,
+      "modelRate": 0.6107028154408053,
+      "cpuMs": 3730,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #3",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 4,
+      "wallMs": 5547,
+      "estMs": 2632,
+      "planCores": 3.48196593049098,
+      "planWeight": 1.1979652277513995,
+      "cores": 4.043594522736058,
+      "weight": 1.1405514991144554,
+      "share": 0.4739119994557794,
+      "modelRate": 0.5735372852554822,
+      "cpuMs": 8670,
+      "serviceCpuMs": 1959.9999999999998
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #3",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 3,
+      "wallMs": 7741,
+      "estMs": 5154,
+      "planCores": 2.761649224919579,
+      "planWeight": 1.080905065344428,
+      "cores": 2.8664764453688387,
+      "weight": 1.0666465617215788,
+      "share": 0.6111388092797015,
+      "modelRate": 0.6027410792280083,
+      "cpuMs": 11250,
+      "serviceCpuMs": 2310
+    },
+    {
+      "exp": "batch",
+      "parent": "learn/optimized #3",
+      "suite": "go",
+      "id": "go",
+      "workers": 3,
+      "wallMs": 3496,
+      "estMs": 2346,
+      "planCores": 3.332271898934551,
+      "planWeight": 1.1672723084055423,
+      "cores": 3.217645812258518,
+      "weight": 1.068106093383722,
+      "share": 0.6614708071925628,
+      "modelRate": 0.8088607576287186,
+      "cpuMs": 7440,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "sequential",
+      "strategy": "sequential",
+      "wallMs": 24606,
+      "estMs": 23844,
+      "lbMs": 13173,
+      "ok": true,
+      "samplerTickMs": 1.0478540075754692,
+      "est_workers": 23844,
+      "est_util": 23844,
+      "est_learned": 23844
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 3804,
+      "estMs": 3670,
+      "planCores": 3.7467845920751865,
+      "planWeight": 1.3528844357490883,
+      "cores": 3.115813535216479,
+      "weight": 1.2401706083332498,
+      "share": 0.9163667753879036,
+      "modelRate": 1,
+      "cpuMs": 10860,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 6400,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 2.045404817085075,
+      "weight": 1.0977923646900893,
+      "share": 0.9732015372880217,
+      "modelRate": 1,
+      "cpuMs": 10750,
+      "serviceCpuMs": 1990
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 4143,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.157748692001576,
+      "weight": 1.083362057862863,
+      "share": 0.9362999702237582,
+      "modelRate": 1,
+      "cpuMs": 6850,
+      "serviceCpuMs": 1520
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 7283,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9983773302695317,
+      "weight": 0.9981923487611002,
+      "share": 0.9998147178398155,
+      "modelRate": 1,
+      "cpuMs": 7270,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 2919,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.0200442099604294,
+      "weight": 1.0603405225427454,
+      "share": 0.8371528536942558,
+      "modelRate": 1,
+      "cpuMs": 7380,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "parallel",
+      "strategy": "parallel",
+      "wallMs": 12772,
+      "estMs": 13855,
+      "lbMs": 13173,
+      "ok": true,
+      "samplerTickMs": 2.151230164383752,
+      "est_workers": 13339,
+      "est_util": 12001,
+      "est_learned": 13855
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 9881,
+      "estMs": 3670,
+      "planCores": 3.7467845920751865,
+      "planWeight": 1.3528844357490883,
+      "cores": 3.449749261197133,
+      "weight": 1.366774340671162,
+      "share": 0.3200764356813141,
+      "modelRate": 0.3414767899839729,
+      "cpuMs": 10910,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 12504,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 2.2335247315767828,
+      "weight": 1.2146244211467703,
+      "share": 0.4719348011939119,
+      "modelRate": 0.48114124548032533,
+      "cpuMs": 10760,
+      "serviceCpuMs": 2420
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 9881,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.650024664162296,
+      "weight": 1.288639185863528,
+      "share": 0.3112461869369574,
+      "modelRate": 0.3440021531961962,
+      "cpuMs": 6910,
+      "serviceCpuMs": 1240
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 12766,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 1.001782782087789,
+      "weight": 1.1615220033630316,
+      "share": 0.5645396867235652,
+      "modelRate": 0.4869009251029587,
+      "cpuMs": 7220,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 7058,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.864810324845648,
+      "weight": 1.2519621844407518,
+      "share": 0.271657685034031,
+      "modelRate": 0.30616474857726783,
+      "cpuMs": 7410,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (rigid, admit=C)",
+      "strategy": "optimized",
+      "wallMs": 16716,
+      "estMs": 14450,
+      "lbMs": 13173,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 2
+          },
+          "e2e": {
+            "m": 2,
+            "k": 2
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 2,
+            "k": 2
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 327
+      },
+      "samplerTickMs": 1.2752186494863522,
+      "model": "learned"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 2,
+      "wallMs": 5522,
+      "estMs": 5314,
+      "planCores": 2.587176031240698,
+      "planWeight": 1.3528844357490883,
+      "cores": 2.1147923535981987,
+      "weight": 1.163137284764972,
+      "share": 0.9205446550896665,
+      "modelRate": 1,
+      "cpuMs": 10750,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 7372,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9982236853722136,
+      "weight": 0.9902347874353323,
+      "share": 0.9919968860146787,
+      "modelRate": 1,
+      "cpuMs": 7300,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "e2e",
+      "id": "e2e#2",
+      "workers": 2,
+      "wallMs": 3025,
+      "estMs": 3019,
+      "planCores": 1.754300558213089,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.1097247877352165,
+      "weight": 1.0216796392643335,
+      "share": 0.7482877838011541,
+      "modelRate": 1,
+      "cpuMs": 4090,
+      "serviceCpuMs": 685
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "e2e",
+      "id": "e2e#1",
+      "workers": 2,
+      "wallMs": 3407,
+      "estMs": 2802,
+      "planCores": 1.9591039354367452,
+      "planWeight": 1.1692583634329274,
+      "cores": 1.9775651145840634,
+      "weight": 0.9696266145732804,
+      "share": 0.7910960447476856,
+      "modelRate": 1,
+      "cpuMs": 4320,
+      "serviceCpuMs": 1010
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 8766,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 1.6906372005367805,
+      "weight": 0.7820052383330393,
+      "share": 0.866058600231268,
+      "modelRate": 1,
+      "cpuMs": 10760,
+      "serviceCpuMs": 2075
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "go",
+      "id": "go#2",
+      "workers": 2,
+      "wallMs": 2078,
+      "estMs": 2087,
+      "planCores": 2.0137489750093036,
+      "planWeight": 1.1176892008946322,
+      "cores": 1.983747603031872,
+      "weight": 1.0559840706374224,
+      "share": 0.9096191946947431,
+      "modelRate": 1,
+      "cpuMs": 3750,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "go",
+      "id": "go#1",
+      "workers": 2,
+      "wallMs": 2894,
+      "estMs": 2537,
+      "planCores": 1.4555467134143927,
+      "planWeight": 1.1176892008946322,
+      "cores": 1.4027985829671652,
+      "weight": 1.023789588357757,
+      "share": 0.9088538915985245,
+      "modelRate": 1,
+      "cpuMs": 3690,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched)",
+      "strategy": "optimized",
+      "wallMs": 12931,
+      "estMs": 13223,
+      "lbMs": 13173,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 3
+          },
+          "e2e": {
+            "m": 1,
+            "k": 2
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 4
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 1308
+      },
+      "samplerTickMs": 1.6600971052641016,
+      "model": "learned"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 3546,
+      "estMs": 3052,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.993973217840814,
+      "weight": 1.0581288337980688,
+      "share": 0.9845347388544486,
+      "modelRate": 0.9248412208394428,
+      "cpuMs": 3470,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 4037,
+      "estMs": 3159,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9967383105650264,
+      "weight": 1.0726673884682916,
+      "share": 0.9692729136783885,
+      "modelRate": 0.9006626442105135,
+      "cpuMs": 3900,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 2,
+      "wallMs": 5753,
+      "estMs": 5314,
+      "planCores": 2.587176031240698,
+      "planWeight": 1.3528844357490883,
+      "cores": 2.3350208484557298,
+      "weight": 1.261331174217225,
+      "share": 0.8017149606567744,
+      "modelRate": 0.8968408904070776,
+      "cpuMs": 10770,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 5327,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.1691886027826897,
+      "weight": 1.0232264088706473,
+      "share": 0.7011231478820461,
+      "modelRate": 0.7922670608810537,
+      "cpuMs": 6880,
+      "serviceCpuMs": 1222
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 3,
+      "wallMs": 6633,
+      "estMs": 4905,
+      "planCores": 2.8157397995071483,
+      "planWeight": 1.0737758135330036,
+      "cores": 3.1673886719852162,
+      "weight": 1.1909310538186093,
+      "share": 0.6463027936300193,
+      "modelRate": 0.6519487156778426,
+      "cpuMs": 11130,
+      "serviceCpuMs": 2448
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 4049,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.9125704000824424,
+      "weight": 1.0378776755152312,
+      "share": 0.46708824715880354,
+      "modelRate": 0.6224183428533863,
+      "cpuMs": 7400,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched, old model)",
+      "strategy": "optimized",
+      "wallMs": 13217,
+      "estMs": 11871,
+      "lbMs": 11176,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 3,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 2,
+            "k": 1
+          },
+          "pytest": {
+            "m": 3,
+            "k": 1
+          },
+          "go": {
+            "m": 4,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 1740
+      },
+      "samplerTickMs": 1.8779703763433135,
+      "model": "workers"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#1",
+      "workers": 1,
+      "wallMs": 3116,
+      "estMs": 2537,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.235358534111217,
+      "weight": 1.206757666812223,
+      "share": 0.7532533210026572,
+      "modelRate": 0.7711058682613238,
+      "cpuMs": 2900,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#3",
+      "workers": 1,
+      "wallMs": 3789,
+      "estMs": 3569,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.3323164479301168,
+      "weight": 1.251162319340845,
+      "share": 0.7288896401081432,
+      "modelRate": 0.7761676013017699,
+      "cpuMs": 3680,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#2",
+      "workers": 1,
+      "wallMs": 3902,
+      "estMs": 3670,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.3482992227518418,
+      "weight": 1.2386717282271138,
+      "share": 0.7147159583013037,
+      "modelRate": 0.7779712324953442,
+      "cpuMs": 3760,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#1",
+      "workers": 1,
+      "wallMs": 4042,
+      "estMs": 3662,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.276124400360587,
+      "weight": 1.2155593010176238,
+      "share": 0.7444247117408703,
+      "modelRate": 0.7815155855322173,
+      "cpuMs": 3840,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "e2e",
+      "id": "e2e#1",
+      "workers": 1,
+      "wallMs": 4844,
+      "estMs": 4694,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.204099990271053,
+      "weight": 1.020749534037425,
+      "share": 0.759716888076396,
+      "modelRate": 0.8961797845973875,
+      "cpuMs": 3780,
+      "serviceCpuMs": 650.8333333333333
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "e2e",
+      "id": "e2e#2",
+      "workers": 1,
+      "wallMs": 4778,
+      "estMs": 4530,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.1471781084989199,
+      "weight": 0.9779886626199654,
+      "share": 0.7652115847004398,
+      "modelRate": 0.8975911601944891,
+      "cpuMs": 3520,
+      "serviceCpuMs": 674.1666666666667
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "playwright",
+      "id": "playwright#1",
+      "workers": 1,
+      "wallMs": 7535,
+      "estMs": 6851,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.0443618630610978,
+      "weight": 0.999819629147083,
+      "share": 0.8682069497377733,
+      "modelRate": 0.9068858033165765,
+      "cpuMs": 5720,
+      "serviceCpuMs": 1112.5
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "playwright",
+      "id": "playwright#2",
+      "workers": 1,
+      "wallMs": 7059,
+      "estMs": 6667,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.064542990216598,
+      "weight": 1.0050061912635972,
+      "share": 0.8679572333884633,
+      "modelRate": 0.9193752204150707,
+      "cpuMs": 5370,
+      "serviceCpuMs": 1152.5
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#3",
+      "workers": 1,
+      "wallMs": 2632,
+      "estMs": 2116,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9921513654306399,
+      "weight": 0.991290943301335,
+      "share": 0.9648604140525554,
+      "modelRate": 0.9656978949733194,
+      "cpuMs": 2520,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 2767,
+      "estMs": 2120,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9947838650494234,
+      "weight": 0.9830451630815933,
+      "share": 0.951670995503571,
+      "modelRate": 0.9630350534402637,
+      "cpuMs": 2620,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#3",
+      "workers": 1,
+      "wallMs": 1729,
+      "estMs": 1596,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.37418123014556,
+      "weight": 1.1127205180222026,
+      "share": 0.6986425028139273,
+      "modelRate": 0.8628055278923679,
+      "cpuMs": 1660,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#2",
+      "workers": 1,
+      "wallMs": 1619,
+      "estMs": 1551,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2043206370884143,
+      "weight": 1.0859076747400815,
+      "share": 0.7948604166074834,
+      "modelRate": 0.881536087820923,
+      "cpuMs": 1550,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#4",
+      "workers": 1,
+      "wallMs": 1554,
+      "estMs": 1380,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2209872611909192,
+      "weight": 1.0867731296452559,
+      "share": 0.785222406719971,
+      "modelRate": 0.8821956760374755,
+      "cpuMs": 1490,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 2560,
+      "estMs": 2093,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9966614279041003,
+      "weight": 1.0814863916708801,
+      "share": 0.983579641682716,
+      "modelRate": 0.9064338651754618,
+      "cpuMs": 2510,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "sequential",
+      "strategy": "sequential",
+      "wallMs": 24456,
+      "estMs": 23844,
+      "lbMs": 13173,
+      "ok": true,
+      "samplerTickMs": 1.0514747272732854,
+      "est_workers": 23844,
+      "est_util": 23844,
+      "est_learned": 23844
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 3760,
+      "estMs": 3670,
+      "planCores": 3.7467845920751865,
+      "planWeight": 1.3528844357490883,
+      "cores": 3.2105371073974815,
+      "weight": 1.2441592930566696,
+      "share": 0.8970868426534956,
+      "modelRate": 1,
+      "cpuMs": 10830,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 6372,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 2.061731828581614,
+      "weight": 1.091936324302858,
+      "share": 0.959814292240326,
+      "modelRate": 1,
+      "cpuMs": 10740,
+      "serviceCpuMs": 1870
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 4072,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.1704090586542732,
+      "weight": 1.0777862750430194,
+      "share": 0.9301430807121045,
+      "modelRate": 1,
+      "cpuMs": 6700,
+      "serviceCpuMs": 1520
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 7239,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9959914540594624,
+      "weight": 0.9959317640586914,
+      "share": 0.9999400697661333,
+      "modelRate": 1,
+      "cpuMs": 7210,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 2945,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.152767117161155,
+      "weight": 1.0564772540455138,
+      "share": 0.7915856272833329,
+      "modelRate": 1,
+      "cpuMs": 7350,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "parallel",
+      "strategy": "parallel",
+      "wallMs": 12572,
+      "estMs": 13855,
+      "lbMs": 13173,
+      "ok": true,
+      "samplerTickMs": 1.7451427638896146,
+      "est_workers": 13339,
+      "est_util": 12001,
+      "est_learned": 13855
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 9419,
+      "estMs": 3670,
+      "planCores": 3.7467845920751865,
+      "planWeight": 1.3528844357490883,
+      "cores": 3.4325020857286375,
+      "weight": 1.335909728853666,
+      "share": 0.3340467781933058,
+      "modelRate": 0.3591733104700019,
+      "cpuMs": 10800,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 12400,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 2.1357395722995207,
+      "weight": 1.1321544250940012,
+      "share": 0.4946612786600808,
+      "modelRate": 0.5095317145401344,
+      "cpuMs": 10770,
+      "serviceCpuMs": 2330
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 9708,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.2031676118278947,
+      "weight": 1.20070811862772,
+      "share": 0.37496397574624407,
+      "modelRate": 0.3739197784937062,
+      "cpuMs": 6790,
+      "serviceCpuMs": 1230
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 12549,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 1.0010704693766936,
+      "weight": 1.1265758530525476,
+      "share": 0.5747122872328573,
+      "modelRate": 0.5106868725952661,
+      "cpuMs": 7220,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 6880,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.725597277933305,
+      "weight": 1.260468106728417,
+      "share": 0.28829964028585364,
+      "modelRate": 0.32294917931209005,
+      "cpuMs": 7390,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (rigid, admit=C)",
+      "strategy": "optimized",
+      "wallMs": 16585,
+      "estMs": 14450,
+      "lbMs": 13173,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 2
+          },
+          "e2e": {
+            "m": 2,
+            "k": 2
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 2,
+            "k": 2
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 327
+      },
+      "samplerTickMs": 1.2580991041656187,
+      "model": "learned"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 2,
+      "wallMs": 5457,
+      "estMs": 5314,
+      "planCores": 2.587176031240698,
+      "planWeight": 1.3528844357490883,
+      "cores": 2.1266831545080147,
+      "weight": 1.1681199017508033,
+      "share": 0.9219785835133357,
+      "modelRate": 1,
+      "cpuMs": 10700,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 7339,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.997840675198902,
+      "weight": 0.9946834983200316,
+      "share": 0.9968359909980208,
+      "modelRate": 1,
+      "cpuMs": 7300,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "e2e",
+      "id": "e2e#2",
+      "workers": 2,
+      "wallMs": 3034,
+      "estMs": 3019,
+      "planCores": 1.754300558213089,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.0688489172163007,
+      "weight": 0.9999171229029356,
+      "share": 0.7550535539018366,
+      "modelRate": 1,
+      "cpuMs": 4010,
+      "serviceCpuMs": 730
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "e2e",
+      "id": "e2e#1",
+      "workers": 2,
+      "wallMs": 3259,
+      "estMs": 2802,
+      "planCores": 1.9591039354367452,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.013294803988825,
+      "weight": 0.9807765633583606,
+      "share": 0.783439295368649,
+      "modelRate": 1,
+      "cpuMs": 4270,
+      "serviceCpuMs": 870
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 8663,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 1.707255709268465,
+      "weight": 0.7858078640190007,
+      "share": 0.8567085022871126,
+      "modelRate": 1,
+      "cpuMs": 10740,
+      "serviceCpuMs": 1930
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "go",
+      "id": "go#2",
+      "workers": 2,
+      "wallMs": 2107,
+      "estMs": 2087,
+      "planCores": 2.0137489750093036,
+      "planWeight": 1.1176892008946322,
+      "cores": 1.9567708489747535,
+      "weight": 1.045695859166953,
+      "share": 0.9094948036312597,
+      "modelRate": 1,
+      "cpuMs": 3750,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "go",
+      "id": "go#1",
+      "workers": 2,
+      "wallMs": 2939,
+      "estMs": 2537,
+      "planCores": 1.4555467134143927,
+      "planWeight": 1.1176892008946322,
+      "cores": 1.3798950757265522,
+      "weight": 1.0101952009442399,
+      "share": 0.9124446836913178,
+      "modelRate": 1,
+      "cpuMs": 3700,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched)",
+      "strategy": "optimized",
+      "wallMs": 12940,
+      "estMs": 13223,
+      "lbMs": 13173,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 3
+          },
+          "e2e": {
+            "m": 1,
+            "k": 2
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 4
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 1308
+      },
+      "samplerTickMs": 1.4949803421044827,
+      "model": "learned"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 3580,
+      "estMs": 3052,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9934700576783474,
+      "weight": 1.0370026530533758,
+      "share": 0.9813535962695612,
+      "modelRate": 0.9401571066555342,
+      "cpuMs": 3490,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 3992,
+      "estMs": 3159,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9946345922291894,
+      "weight": 1.063562888222751,
+      "share": 0.982112955598347,
+      "modelRate": 0.918463336706778,
+      "cpuMs": 3900,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 2,
+      "wallMs": 5688,
+      "estMs": 5314,
+      "planCores": 2.587176031240698,
+      "planWeight": 1.3528844357490883,
+      "cores": 2.26699053020665,
+      "weight": 1.244139290364332,
+      "share": 0.8314240509214584,
+      "modelRate": 0.9111844837175779,
+      "cpuMs": 10720,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 5323,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.2061699766280003,
+      "weight": 1.0176315886215668,
+      "share": 0.6863910216740715,
+      "modelRate": 0.7968474878225758,
+      "cpuMs": 6860,
+      "serviceCpuMs": 1200
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 3,
+      "wallMs": 6654,
+      "estMs": 4905,
+      "planCores": 2.8157397995071483,
+      "planWeight": 1.0737758135330036,
+      "cores": 3.1014404492932712,
+      "weight": 1.1483830830824513,
+      "share": 0.6542106917640734,
+      "modelRate": 0.6707730527689358,
+      "cpuMs": 11090,
+      "serviceCpuMs": 2410
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 4025,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.6493725447441054,
+      "weight": 1.0718506170271307,
+      "share": 0.5003266560045956,
+      "modelRate": 0.6521779489953581,
+      "cpuMs": 7350,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched, old model)",
+      "strategy": "optimized",
+      "wallMs": 13043,
+      "estMs": 11871,
+      "lbMs": 11176,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 3,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 2,
+            "k": 1
+          },
+          "pytest": {
+            "m": 3,
+            "k": 1
+          },
+          "go": {
+            "m": 4,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 1740
+      },
+      "samplerTickMs": 1.602391391303251,
+      "model": "workers"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#1",
+      "workers": 1,
+      "wallMs": 3147,
+      "estMs": 2537,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2973561471683221,
+      "weight": 1.2196893495956587,
+      "share": 0.7201285650684087,
+      "modelRate": 0.7659845689008618,
+      "cpuMs": 2940,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#2",
+      "workers": 1,
+      "wallMs": 3820,
+      "estMs": 3670,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.3112318506987215,
+      "weight": 1.2519849757341455,
+      "share": 0.7366075576886094,
+      "modelRate": 0.7714655605514216,
+      "cpuMs": 3690,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#3",
+      "workers": 1,
+      "wallMs": 3851,
+      "estMs": 3569,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.3491533722997875,
+      "weight": 1.2376025264572665,
+      "share": 0.7083788133637716,
+      "modelRate": 0.7722282756251744,
+      "cpuMs": 3680,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#1",
+      "workers": 1,
+      "wallMs": 4049,
+      "estMs": 3662,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2685886675670452,
+      "weight": 1.23442073787879,
+      "share": 0.7553464856440018,
+      "modelRate": 0.7762539646094834,
+      "cpuMs": 3880,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "e2e",
+      "id": "e2e#1",
+      "workers": 1,
+      "wallMs": 4639,
+      "estMs": 4694,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.1929681815058828,
+      "weight": 1.0829856899887758,
+      "share": 0.7820905180266919,
+      "modelRate": 0.8615156337596357,
+      "cpuMs": 3680,
+      "serviceCpuMs": 648.3333333333334
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "e2e",
+      "id": "e2e#2",
+      "workers": 1,
+      "wallMs": 4509,
+      "estMs": 4530,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.232337093182498,
+      "weight": 1.0631828750047343,
+      "share": 0.7441042621585731,
+      "modelRate": 0.8624925259909966,
+      "cpuMs": 3500,
+      "serviceCpuMs": 635
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "playwright",
+      "id": "playwright#1",
+      "workers": 1,
+      "wallMs": 7279,
+      "estMs": 6851,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.0775880807158311,
+      "weight": 1.0734796331344916,
+      "share": 0.8756292514419036,
+      "modelRate": 0.8789804811897213,
+      "cpuMs": 5750,
+      "serviceCpuMs": 1118.3333333333335
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "playwright",
+      "id": "playwright#2",
+      "workers": 1,
+      "wallMs": 6811,
+      "estMs": 6667,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.1388467270476152,
+      "weight": 1.0821990951176057,
+      "share": 0.8455219511461142,
+      "modelRate": 0.8897807354061985,
+      "cpuMs": 5410,
+      "serviceCpuMs": 1148.3333333333335
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 2709,
+      "estMs": 2120,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9982769371554733,
+      "weight": 1.012085503061024,
+      "share": 0.9613037010062011,
+      "modelRate": 0.9481879855153197,
+      "cpuMs": 2600,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#3",
+      "workers": 1,
+      "wallMs": 2642,
+      "estMs": 2116,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9922498455882024,
+      "weight": 1.0007318401167982,
+      "share": 0.957341587085339,
+      "modelRate": 0.9492273592990949,
+      "cpuMs": 2510,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#3",
+      "workers": 1,
+      "wallMs": 1755,
+      "estMs": 1596,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.3207403805038564,
+      "weight": 1.1045426098837157,
+      "share": 0.7206824175537986,
+      "modelRate": 0.861745270725817,
+      "cpuMs": 1670,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#4",
+      "workers": 1,
+      "wallMs": 1566,
+      "estMs": 1380,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2703762506821037,
+      "weight": 1.1032237063265213,
+      "share": 0.7540889058171822,
+      "modelRate": 0.868343048974937,
+      "cpuMs": 1500,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#2",
+      "workers": 1,
+      "wallMs": 1589,
+      "estMs": 1551,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2069250527333744,
+      "weight": 1.114227308268006,
+      "share": 0.8031955159390688,
+      "modelRate": 0.8700170811078348,
+      "cpuMs": 1540,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 2611,
+      "estMs": 2093,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9965853745161143,
+      "weight": 1.0583319914133258,
+      "share": 0.9606820124716711,
+      "modelRate": 0.9046326209145714,
+      "cpuMs": 2500,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "sequential",
+      "strategy": "sequential",
+      "wallMs": 24645,
+      "estMs": 23844,
+      "lbMs": 13173,
+      "ok": true,
+      "samplerTickMs": 1.0639214436096907,
+      "est_workers": 23844,
+      "est_util": 23844,
+      "est_learned": 23844
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 3749,
+      "estMs": 3670,
+      "planCores": 3.7467845920751865,
+      "planWeight": 1.3528844357490883,
+      "cores": 3.17845520470901,
+      "weight": 1.244051479158413,
+      "share": 0.9097761488242582,
+      "modelRate": 1,
+      "cpuMs": 10840,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 6505,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 2.029569985608229,
+      "weight": 1.0638558147774457,
+      "share": 0.9521746143073201,
+      "modelRate": 1,
+      "cpuMs": 10660,
+      "serviceCpuMs": 1910
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 4114,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.143681944877472,
+      "weight": 1.0688876674633383,
+      "share": 0.9343465986353185,
+      "modelRate": 1,
+      "cpuMs": 6730,
+      "serviceCpuMs": 1510
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 7277,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9976956860342545,
+      "weight": 0.9976518101694547,
+      "share": 0.9999560227979193,
+      "modelRate": 1,
+      "cpuMs": 7260,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/sequential",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 2932,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.1142657474881457,
+      "weight": 1.0765973389379582,
+      "share": 0.8212652422449718,
+      "modelRate": 1,
+      "cpuMs": 7500,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "parallel",
+      "strategy": "parallel",
+      "wallMs": 13041,
+      "estMs": 13855,
+      "lbMs": 13173,
+      "ok": true,
+      "samplerTickMs": 2.0968363243225974,
+      "est_workers": 13339,
+      "est_util": 12001,
+      "est_learned": 13855
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 3,
+      "wallMs": 9864,
+      "estMs": 3670,
+      "planCores": 3.7467845920751865,
+      "planWeight": 1.3528844357490883,
+      "cores": 3.539254281808801,
+      "weight": 1.3114651045701937,
+      "share": 0.3153820025428746,
+      "modelRate": 0.35678152208302516,
+      "cpuMs": 11010,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 12322,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 2.195752741717974,
+      "weight": 1.2213907697262831,
+      "share": 0.4930627918916093,
+      "modelRate": 0.4896717693206899,
+      "cpuMs": 10860,
+      "serviceCpuMs": 2480
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 9524,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.316201226285098,
+      "weight": 1.344112666352077,
+      "share": 0.37309768629017426,
+      "modelRate": 0.34927497062320517,
+      "cpuMs": 7000,
+      "serviceCpuMs": 1230
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 13036,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 1.0058851173096623,
+      "weight": 1.0804933732363593,
+      "share": 0.5513779885757466,
+      "modelRate": 0.513305242270242,
+      "cpuMs": 7230,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/parallel",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 7276,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.4897500303260194,
+      "weight": 1.2949429247172028,
+      "share": 0.2926143290820222,
+      "modelRate": 0.32158228549064827,
+      "cpuMs": 7430,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (rigid, admit=C)",
+      "strategy": "optimized",
+      "wallMs": 16617,
+      "estMs": 14450,
+      "lbMs": 13173,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 2
+          },
+          "e2e": {
+            "m": 2,
+            "k": 2
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 2,
+            "k": 2
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 327
+      },
+      "samplerTickMs": 1.3733706145867473,
+      "model": "learned"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 2,
+      "wallMs": 5514,
+      "estMs": 5314,
+      "planCores": 2.587176031240698,
+      "planWeight": 1.3528844357490883,
+      "cores": 2.139090928342579,
+      "weight": 1.1781650138820416,
+      "share": 0.9216560678579065,
+      "modelRate": 1,
+      "cpuMs": 10870,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "pytest",
+      "id": "pytest",
+      "workers": 1,
+      "wallMs": 7278,
+      "estMs": 6092,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9981798949803736,
+      "weight": 0.9920420874839428,
+      "share": 0.9938510006790394,
+      "modelRate": 1,
+      "cpuMs": 7220,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "e2e",
+      "id": "e2e#2",
+      "workers": 2,
+      "wallMs": 3047,
+      "estMs": 3019,
+      "planCores": 1.754300558213089,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.0567421788006257,
+      "weight": 1.0223724885615761,
+      "share": 0.7659392807441778,
+      "modelRate": 1,
+      "cpuMs": 4100,
+      "serviceCpuMs": 700
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "e2e",
+      "id": "e2e#1",
+      "workers": 2,
+      "wallMs": 3363,
+      "estMs": 2802,
+      "planCores": 1.9591039354367452,
+      "planWeight": 1.1692583634329274,
+      "cores": 1.9699097790337785,
+      "weight": 0.9854335904800171,
+      "share": 0.8038657272044897,
+      "modelRate": 1,
+      "cpuMs": 4330,
+      "serviceCpuMs": 995
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 2,
+      "wallMs": 8660,
+      "estMs": 6851,
+      "planCores": 2.0158376890419487,
+      "planWeight": 1.0737758135330036,
+      "cores": 1.6416038839407752,
+      "weight": 0.7901792294130026,
+      "share": 0.9007081243834568,
+      "modelRate": 1,
+      "cpuMs": 10770,
+      "serviceCpuMs": 2035
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "go",
+      "id": "go#2",
+      "workers": 2,
+      "wallMs": 2073,
+      "estMs": 2087,
+      "planCores": 2.0137489750093036,
+      "planWeight": 1.1176892008946322,
+      "cores": 1.9686747574726844,
+      "weight": 1.056023149730597,
+      "share": 0.9188523570013611,
+      "modelRate": 1,
+      "cpuMs": 3750,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (rigid, admit=C)",
+      "suite": "go",
+      "id": "go#1",
+      "workers": 2,
+      "wallMs": 2911,
+      "estMs": 2537,
+      "planCores": 1.4555467134143927,
+      "planWeight": 1.1176892008946322,
+      "cores": 1.389587257577126,
+      "weight": 1.0195564392615113,
+      "share": 0.9096162655911937,
+      "modelRate": 1,
+      "cpuMs": 3680,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched)",
+      "strategy": "optimized",
+      "wallMs": 13063,
+      "estMs": 13223,
+      "lbMs": 13173,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 3
+          },
+          "e2e": {
+            "m": 1,
+            "k": 2
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 4
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 1308
+      },
+      "samplerTickMs": 1.355679493507464,
+      "model": "learned"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 3590,
+      "estMs": 3052,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.994875136976703,
+      "weight": 1.049272957267537,
+      "share": 0.9828162984678286,
+      "modelRate": 0.9318638136900056,
+      "cpuMs": 3510,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 4194,
+      "estMs": 3159,
+      "planCores": 1.1939788147123624,
+      "planWeight": 1.1939788147123624,
+      "cores": 0.9753901865049275,
+      "weight": 1.0342666118444848,
+      "share": 0.9582712589755482,
+      "modelRate": 0.903720927766944,
+      "cpuMs": 3920,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "vitest",
+      "id": "vitest",
+      "workers": 2,
+      "wallMs": 5737,
+      "estMs": 5314,
+      "planCores": 2.587176031240698,
+      "planWeight": 1.3528844357490883,
+      "cores": 2.3227385707643897,
+      "weight": 1.2438257309275624,
+      "share": 0.8007398664178852,
+      "modelRate": 0.9023103612472166,
+      "cpuMs": 10670,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "e2e",
+      "id": "e2e",
+      "workers": 2,
+      "wallMs": 5299,
+      "estMs": 4694,
+      "planCores": 2.122712221169574,
+      "planWeight": 1.1692583634329274,
+      "cores": 2.1282940693817936,
+      "weight": 1.0247127713226913,
+      "share": 0.7186146864632451,
+      "modelRate": 0.7929388917607845,
+      "cpuMs": 6900,
+      "serviceCpuMs": 1204
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "playwright",
+      "id": "playwright",
+      "workers": 3,
+      "wallMs": 6438,
+      "estMs": 4905,
+      "planCores": 2.8157397995071483,
+      "planWeight": 1.0737758135330036,
+      "cores": 3.1936189910877046,
+      "weight": 1.1611963272937738,
+      "share": 0.6554302395513845,
+      "modelRate": 0.6698954148900087,
+      "cpuMs": 11120,
+      "serviceCpuMs": 2356
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched)",
+      "suite": "go",
+      "id": "go",
+      "workers": 4,
+      "wallMs": 4161,
+      "estMs": 2537,
+      "planCores": 3.1116481103346265,
+      "planWeight": 1.1176892008946322,
+      "cores": 3.5802424288304135,
+      "weight": 1.0038320215123695,
+      "share": 0.492749587847699,
+      "modelRate": 0.6769967701597975,
+      "cpuMs": 7340,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched, old model)",
+      "strategy": "optimized",
+      "wallMs": 13029,
+      "estMs": 11871,
+      "lbMs": 11176,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 3,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 2,
+            "k": 1
+          },
+          "pytest": {
+            "m": 3,
+            "k": 1
+          },
+          "go": {
+            "m": 4,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 1740
+      },
+      "samplerTickMs": 1.7909564623666767,
+      "model": "workers"
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#1",
+      "workers": 1,
+      "wallMs": 3093,
+      "estMs": 2537,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.312699879705287,
+      "weight": 1.2226603171753223,
+      "share": 0.7215280199956133,
+      "modelRate": 0.7746630292544449,
+      "cpuMs": 2930,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#3",
+      "workers": 1,
+      "wallMs": 3869,
+      "estMs": 3569,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2887505681399225,
+      "weight": 1.2116511852822265,
+      "share": 0.7359602100183076,
+      "modelRate": 0.7827905838828906,
+      "cpuMs": 3670,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#2",
+      "workers": 1,
+      "wallMs": 3910,
+      "estMs": 3670,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.3498553762093448,
+      "weight": 1.2078850592558936,
+      "share": 0.7010548955489018,
+      "modelRate": 0.7834542802918177,
+      "cpuMs": 3700,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "vitest",
+      "id": "vitest#1",
+      "workers": 1,
+      "wallMs": 3937,
+      "estMs": 3662,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.2168325373188162,
+      "weight": 1.2240055049805731,
+      "share": 0.7890313075130347,
+      "modelRate": 0.7844073936254949,
+      "cpuMs": 3780,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "e2e",
+      "id": "e2e#1",
+      "workers": 1,
+      "wallMs": 4722,
+      "estMs": 4694,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.1752851585222828,
+      "weight": 1.0137825728490955,
+      "share": 0.7805560166213026,
+      "modelRate": 0.9049039964774018,
+      "cpuMs": 3730,
+      "serviceCpuMs": 601.6666666666667
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "e2e",
+      "id": "e2e#2",
+      "workers": 1,
+      "wallMs": 4779,
+      "estMs": 4530,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.1220185916134817,
+      "weight": 0.9506648183350755,
+      "share": 0.7673464260151783,
+      "modelRate": 0.9056577456027466,
+      "cpuMs": 3480,
+      "serviceCpuMs": 635
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "playwright",
+      "id": "playwright#1",
+      "workers": 1,
+      "wallMs": 7394,
+      "estMs": 6851,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.0491660474362283,
+      "weight": 1.0084893632726475,
+      "share": 0.8767259870814732,
+      "modelRate": 0.9120880914062912,
+      "cpuMs": 5730,
+      "serviceCpuMs": 1071.6666666666667
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "playwright",
+      "id": "playwright#2",
+      "workers": 1,
+      "wallMs": 6851,
+      "estMs": 6667,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.0736800474999255,
+      "weight": 1.0110607248781918,
+      "share": 0.8715935785160337,
+      "modelRate": 0.9255751032110043,
+      "cpuMs": 5340,
+      "serviceCpuMs": 1071.6666666666665
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#3",
+      "workers": 1,
+      "wallMs": 2595,
+      "estMs": 2116,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9932112274166276,
+      "weight": 0.9919235231428949,
+      "share": 0.9698188091333126,
+      "modelRate": 0.9710778173089736,
+      "cpuMs": 2500,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#2",
+      "workers": 1,
+      "wallMs": 2688,
+      "estMs": 2120,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9950419088836736,
+      "weight": 0.9969384201608393,
+      "share": 0.9721032490034793,
+      "modelRate": 0.9702539825522906,
+      "cpuMs": 2600,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#3",
+      "workers": 1,
+      "wallMs": 1688,
+      "estMs": 1596,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.20893276066135,
+      "weight": 1.067969036969734,
+      "share": 0.7936601855052708,
+      "modelRate": 0.8984172442043165,
+      "cpuMs": 1620,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#4",
+      "workers": 1,
+      "wallMs": 1579,
+      "estMs": 1380,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.1963355423554318,
+      "weight": 1.0539379029469413,
+      "share": 0.7993709503956167,
+      "modelRate": 0.9073740272654954,
+      "cpuMs": 1510,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "go",
+      "id": "go#2",
+      "workers": 1,
+      "wallMs": 1593,
+      "estMs": 1551,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 1.189825709933449,
+      "weight": 1.051366618672136,
+      "share": 0.802006721719264,
+      "modelRate": 0.9076265120973936,
+      "cpuMs": 1520,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "batch",
+      "parent": "strategy/optimized (admit searched, old model)",
+      "suite": "pytest",
+      "id": "pytest#1",
+      "workers": 1,
+      "wallMs": 2536,
+      "estMs": 2093,
+      "planCores": 1,
+      "planWeight": 1,
+      "cores": 0.9936004065147903,
+      "weight": 1.0504387270219957,
+      "share": 0.9843415547032478,
+      "modelRate": 0.9310796943628566,
+      "cpuMs": 2480,
+      "serviceCpuMs": 0
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1665,
+      "batchSpanMs": 1537,
+      "browserStartupMs": 76,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 2170,
+          "serviceCpuMs": 1860,
+          "cores": 3.9160245737835657,
+          "weight": 1.0619929576880562,
+          "share": 0.6696622599394908
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2287,
+      "batchSpanMs": 2156,
+      "browserStartupMs": 74,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 780,
+          "serviceCpuMs": 376.6666666666667,
+          "cores": 1.3609293580062445,
+          "weight": 0.9848708860685522,
+          "share": 0.7059888381998951
+        },
+        {
+          "k": 1,
+          "cpuMs": 830,
+          "serviceCpuMs": 413.33333333333337,
+          "cores": 1.3521415496876017,
+          "weight": 1.000399198712343,
+          "share": 0.719854516365384
+        },
+        {
+          "k": 1,
+          "cpuMs": 850,
+          "serviceCpuMs": 468.33333333333337,
+          "cores": 1.3877074161271388,
+          "weight": 0.963876492405425,
+          "share": 0.6774713036513409
+        },
+        {
+          "k": 1,
+          "cpuMs": 820,
+          "serviceCpuMs": 511.66666666666663,
+          "cores": 1.553770436439275,
+          "weight": 1.4090751045711722,
+          "share": 0.9019856138419611
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1620,
+      "batchSpanMs": 1618,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 3860,
+          "serviceCpuMs": 0,
+          "cores": 8.766047647741852,
+          "weight": 2.413987842618813,
+          "share": 0.2721045103214752
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 1748,
+      "batchSpanMs": 1746,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 1120,
+          "serviceCpuMs": 0,
+          "cores": 2.7479086385547538,
+          "weight": 1.9189244109827825,
+          "share": 0.2740908697973538
+        },
+        {
+          "k": 1,
+          "cpuMs": 1260,
+          "serviceCpuMs": 0,
+          "cores": 2.5890391270517568,
+          "weight": 1.9482421352216017,
+          "share": 0.30235818638637135
+        },
+        {
+          "k": 1,
+          "cpuMs": 1270,
+          "serviceCpuMs": 0,
+          "cores": 2.6455687680373505,
+          "weight": 1.9057425167332052,
+          "share": 0.2935846400962329
+        },
+        {
+          "k": 1,
+          "cpuMs": 1370,
+          "serviceCpuMs": 0,
+          "cores": 2.27177607125724,
+          "weight": 1.7759570992098517,
+          "share": 0.3467193991495543
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1658,
+      "batchSpanMs": 1531,
+      "browserStartupMs": 71,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 2190,
+          "serviceCpuMs": 1830,
+          "cores": 4.1197099802785075,
+          "weight": 1.0795575949028364,
+          "share": 0.6372800386857912
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2337,
+      "batchSpanMs": 2221,
+      "browserStartupMs": 81,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 810,
+          "serviceCpuMs": 333.33333333333337,
+          "cores": 1.4540200504441823,
+          "weight": 1.0132231384382286,
+          "share": 0.6771982222765478
+        },
+        {
+          "k": 1,
+          "cpuMs": 840,
+          "serviceCpuMs": 458.33333333333337,
+          "cores": 1.3423933635908682,
+          "weight": 0.9551031419188033,
+          "share": 0.6879672948827339
+        },
+        {
+          "k": 1,
+          "cpuMs": 860,
+          "serviceCpuMs": 483.33333333333337,
+          "cores": 1.3203846245158135,
+          "weight": 0.9353444560291493,
+          "share": 0.6861787620920475
+        },
+        {
+          "k": 1,
+          "cpuMs": 840,
+          "serviceCpuMs": 595,
+          "cores": 1.5733336638611986,
+          "weight": 1.374413313159086,
+          "share": 0.8622119712286095
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1741,
+      "batchSpanMs": 1739,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 4190,
+          "serviceCpuMs": 0,
+          "cores": 9.874252338084528,
+          "weight": 2.7467309290649933,
+          "share": 0.2440579211109429
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 1859,
+      "batchSpanMs": 1857,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 1130,
+          "serviceCpuMs": 0,
+          "cores": 2.870890263789097,
+          "weight": 2.0926754996327275,
+          "share": 0.27821695478834974
+        },
+        {
+          "k": 1,
+          "cpuMs": 1300,
+          "serviceCpuMs": 0,
+          "cores": 2.446660209496007,
+          "weight": 1.9161935720951533,
+          "share": 0.31535658585099036
+        },
+        {
+          "k": 1,
+          "cpuMs": 1340,
+          "serviceCpuMs": 0,
+          "cores": 2.7001392567469336,
+          "weight": 1.8994513650067144,
+          "share": 0.2882342727705196
+        },
+        {
+          "k": 1,
+          "cpuMs": 1400,
+          "serviceCpuMs": 0,
+          "cores": 2.5344903103504492,
+          "weight": 1.6768703109111822,
+          "share": 0.2985361177398443
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1738,
+      "batchSpanMs": 1610,
+      "browserStartupMs": 77,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 2230,
+          "serviceCpuMs": 1990,
+          "cores": 3.8967020065237885,
+          "weight": 1.0349640052971074,
+          "share": 0.6724680476569785
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2374,
+      "batchSpanMs": 2271,
+      "browserStartupMs": 71,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 820,
+          "serviceCpuMs": 398.3333333333333,
+          "cores": 1.3634516595725485,
+          "weight": 1.0254729997845697,
+          "share": 0.7260226081228595
+        },
+        {
+          "k": 1,
+          "cpuMs": 840,
+          "serviceCpuMs": 430,
+          "cores": 1.3363533542097,
+          "weight": 1.0034159644948137,
+          "share": 0.7234655886843276
+        },
+        {
+          "k": 1,
+          "cpuMs": 870,
+          "serviceCpuMs": 515,
+          "cores": 1.4446714107096137,
+          "weight": 0.9781725975634249,
+          "share": 0.6549212521543347
+        },
+        {
+          "k": 1,
+          "cpuMs": 860,
+          "serviceCpuMs": 546.6666666666667,
+          "cores": 1.4852240480533945,
+          "weight": 1.3613629641045004,
+          "share": 0.9119890257344092
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1684,
+      "batchSpanMs": 1682,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 4070,
+          "serviceCpuMs": 0,
+          "cores": 9.366161271092944,
+          "weight": 2.5497794367648625,
+          "share": 0.2584096422076069
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 1825,
+      "batchSpanMs": 1823,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 1170,
+          "serviceCpuMs": 0,
+          "cores": 2.729613428020264,
+          "weight": 2.1180702029801144,
+          "share": 0.2900196531202975
+        },
+        {
+          "k": 1,
+          "cpuMs": 1300,
+          "serviceCpuMs": 0,
+          "cores": 2.7231390282536374,
+          "weight": 2.054102015403943,
+          "share": 0.29051640698048037
+        },
+        {
+          "k": 1,
+          "cpuMs": 1320,
+          "serviceCpuMs": 0,
+          "cores": 2.7287816596268897,
+          "weight": 2.012385186552199,
+          "share": 0.28918489540707437
+        },
+        {
+          "k": 1,
+          "cpuMs": 1410,
+          "serviceCpuMs": 0,
+          "cores": 2.591831563570615,
+          "weight": 1.7665535383228217,
+          "share": 0.29946914083688353
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1715,
+      "batchSpanMs": 1591,
+      "browserStartupMs": 72,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 2240,
+          "serviceCpuMs": 1970,
+          "cores": 3.9936143554601635,
+          "weight": 1.0530402949675948,
+          "share": 0.6626131866166899
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2414,
+      "batchSpanMs": 2282,
+      "browserStartupMs": 76,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 800,
+          "serviceCpuMs": 411.6666666666667,
+          "cores": 1.3502870282325754,
+          "weight": 0.9819167828613043,
+          "share": 0.7117441324133009
+        },
+        {
+          "k": 1,
+          "cpuMs": 850,
+          "serviceCpuMs": 431.6666666666667,
+          "cores": 1.4188377505900704,
+          "weight": 0.9866260697570605,
+          "share": 0.6790454144734808
+        },
+        {
+          "k": 1,
+          "cpuMs": 870,
+          "serviceCpuMs": 486.6666666666667,
+          "cores": 1.3182352241919182,
+          "weight": 0.9523053227218475,
+          "share": 0.7069069113533955
+        },
+        {
+          "k": 1,
+          "cpuMs": 860,
+          "serviceCpuMs": 570,
+          "cores": 1.530357555274947,
+          "weight": 1.408837816334261,
+          "share": 0.9165661842018112
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1708,
+      "batchSpanMs": 1707,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 4060,
+          "serviceCpuMs": 0,
+          "cores": 8.69666912717975,
+          "weight": 2.3687124027060364,
+          "share": 0.2735613373099772
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 1825,
+      "batchSpanMs": 1823,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 1150,
+          "serviceCpuMs": 0,
+          "cores": 2.657394313864055,
+          "weight": 2.0071504738464068,
+          "share": 0.27915581111062937
+        },
+        {
+          "k": 1,
+          "cpuMs": 1310,
+          "serviceCpuMs": 0,
+          "cores": 2.7758804497723792,
+          "weight": 2.1696947631691303,
+          "share": 0.29156954357217507
+        },
+        {
+          "k": 1,
+          "cpuMs": 1330,
+          "serviceCpuMs": 0,
+          "cores": 2.7434446250516165,
+          "weight": 1.994513797245164,
+          "share": 0.2842508937140887
+        },
+        {
+          "k": 1,
+          "cpuMs": 1370,
+          "serviceCpuMs": 0,
+          "cores": 2.711898843669274,
+          "weight": 1.7579127316624743,
+          "share": 0.2779949952808637
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1670,
+      "batchSpanMs": 1541,
+      "browserStartupMs": 80,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 2210,
+          "serviceCpuMs": 1910,
+          "cores": 4.046372098639079,
+          "weight": 1.078461371872082,
+          "share": 0.6609320487482279
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2347,
+      "batchSpanMs": 2239,
+      "browserStartupMs": 70,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 800,
+          "serviceCpuMs": 338.33333333333337,
+          "cores": 1.3109138673422276,
+          "weight": 0.9514132745363039,
+          "share": 0.725763376403377
+        },
+        {
+          "k": 1,
+          "cpuMs": 870,
+          "serviceCpuMs": 401.6666666666667,
+          "cores": 1.344314340714593,
+          "weight": 0.9653538731729329,
+          "share": 0.7140781889334774
+        },
+        {
+          "k": 1,
+          "cpuMs": 860,
+          "serviceCpuMs": 476.6666666666667,
+          "cores": 1.3058621866430433,
+          "weight": 0.899423339238389,
+          "share": 0.685335708931172
+        },
+        {
+          "k": 1,
+          "cpuMs": 870,
+          "serviceCpuMs": 623.3333333333334,
+          "cores": 1.594237901322057,
+          "weight": 1.4474503496368814,
+          "share": 0.9014415327205559
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 1779,
+      "batchSpanMs": 1777,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 4,
+          "cpuMs": 4290,
+          "serviceCpuMs": 0,
+          "cores": 9.565362799029666,
+          "weight": 2.6203001027780037,
+          "share": 0.25236741772030086
+        }
+      ]
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 1945,
+      "batchSpanMs": 1944,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false,
+      "cpu": [
+        {
+          "k": 1,
+          "cpuMs": 1250,
+          "serviceCpuMs": 0,
+          "cores": 2.7064989825775085,
+          "weight": 2.2553448722019924,
+          "share": 0.2990256821763709
+        },
+        {
+          "k": 1,
+          "cpuMs": 1390,
+          "serviceCpuMs": 0,
+          "cores": 3.018397764898839,
+          "weight": 2.0195513741610416,
+          "share": 0.25084862481362463
+        },
+        {
+          "k": 1,
+          "cpuMs": 1390,
+          "serviceCpuMs": 0,
+          "cores": 2.8410820917723045,
+          "weight": 2.004088061224973,
+          "share": 0.2652989617794406
+        },
+        {
+          "k": 1,
+          "cpuMs": 1500,
+          "serviceCpuMs": 0,
+          "cores": 2.659105082986659,
+          "weight": 1.9051647867157786,
+          "share": 0.29122400398440007
+        }
+      ]
+    }
+  ],
+  "gantts": {
+    "sequential": "strategy sequential: estimated 23.8s on 4 cores\nlower bound 13.2s (area: area 13.2s, longest suite playwright 4.1s)\ngap to lower bound 81.0%\ncores asked (per busy worker): vitest=3.7/3 (1.35) playwright=2.0/2 (1.07) e2e=2.1/2 (1.17) pytest=1.2/1 (1.19) go=3.1/4 (1.12)\nactual 24.6s\n[svc] browser  |─────────────────────────────────────                           | 14.3s\n[svc] web      |─────────────────────────────────────                           | 14.4s\nvitest k=3     |██████████                                                      | 3.7s\nplaywright k=2 |          █████████████████                                     | 6.5s\ne2e k=2        |                           ██████████                           | 4.1s\npytest k=1     |                                     ███████████████████        | 7.3s\ngo k=4         |                                                        ████████| 2.9s\n                0                                                          24.6s",
+    "parallel": "strategy parallel: estimated 13.9s on 4 cores\nlower bound 13.2s (area: area 13.2s, longest suite playwright 4.1s)\ngap to lower bound 5.2%\ncores asked (per busy worker): vitest=3.7/3 (1.35) playwright=2.0/2 (1.07) e2e=2.1/2 (1.17) pytest=1.2/1 (1.19) go=3.1/4 (1.12)\nactual 13.0s\n[svc] browser  |·────────────────────────────────────────────────────────────   | 12.4s\n[svc] web      |─────────────────────────────────────────────────────────────   | 12.5s\nvitest k=3     |████████████████████████████████████████████████                | 9.9s\npytest k=1     |████████████████████████████████████████████████████████████████| 13.0s\ngo k=4         |████████████████████████████████████                            | 7.3s\nplaywright k=2 | ████████████████████████████████████████████████████████████   | 12.3s\ne2e k=2        | ██████████████████████████████████████████████                 | 9.5s\n                0                                                          13.0s",
+    "optimized (rigid, admit=C)": "strategy optimized: estimated 14.5s on 4 cores\nlower bound 13.2s (area: area 13.2s, longest suite playwright 4.1s)\ngap to lower bound 9.7%\ncores asked (per busy worker): vitest=2.6/2 (1.35) pytest=1.2/1 (1.19) playwright=2.0/2 (1.07) e2e#2=1.8/2 (1.17) e2e#1=2.0/2 (1.17) go#1=1.5/2 (1.12) go#2=2.0/2 (1.12)\nshapes: vitest=1x2 playwright=1x2 e2e=2x2 pytest=1x1 go=2x2 (batches x workers), priority=lpt, admit=1xC\nactual 16.6s\n[svc] browser  |───────────────────────────────────────────────────────         | 14.1s\n[svc] web      |───────────────────────────────────────────────────────         | 14.2s\nvitest k=2     |█████████████████████                                           | 5.5s\npytest k=1     |████████████████████████████                                    | 7.3s\nplaywright k=2 |                     ██████████████████████████████████         | 8.7s\ne2e#2 k=2      |                            ████████████                        | 3.0s\ne2e#1 k=2      |                                        █████████████           | 3.4s\ngo#1 k=2       |                                                     ███████████| 2.9s\ngo#2 k=2       |                                                       ████████ | 2.1s\n                0                                                          16.6s",
+    "optimized (admit searched)": "strategy optimized: estimated 13.2s on 4 cores\nlower bound 13.2s (area: area 13.2s, longest suite playwright 4.1s)\ngap to lower bound 0.4%\ncores asked (per busy worker): pytest#1=1.2/1 (1.19) pytest#2=1.2/1 (1.19) vitest=2.6/2 (1.35) e2e=2.1/2 (1.17) playwright=2.8/3 (1.07) go=3.1/4 (1.12)\nshapes: vitest=1x2 playwright=1x3 e2e=1x2 pytest=2x1 go=1x4 (batches x workers), priority=lpt, admit=1.5xC\nactual 13.1s\n[svc] browser  |·───────────────────────────────────────────────────────────    | 12.1s\n[svc] web      |────────────────────────────────────────────────────────────    | 12.2s\npytest#1 k=1   |██████████████████                                              | 3.6s\npytest#2 k=1   |█████████████████████                                           | 4.2s\nvitest k=2     |████████████████████████████                                    | 5.7s\ne2e k=2        |                  ██████████████████████████                    | 5.3s\nplaywright k=3 |                            ████████████████████████████████    | 6.4s\ngo k=4         |                                            ████████████████████| 4.2s\n                0                                                          13.1s",
+    "optimized (admit searched, old model)": "strategy optimized: estimated 11.9s on 4 cores\nlower bound 11.2s (area: area 11.2s, longest suite playwright 3.9s)\ngap to lower bound 6.2%\nshapes: vitest=3x1 playwright=2x1 e2e=2x1 pytest=3x1 go=4x1 (batches x workers), priority=lpt, admit=1xC\nactual 13.0s\n[svc] browser    |·────────────────────────────────────────────────────           | 10.7s\n[svc] web        |─────────────────────────────────────────────────────           | 10.8s\ngo#1 k=1         |███████████████                                                 | 3.1s\nvitest#3 k=1     |███████████████████                                             | 3.9s\nvitest#1 k=1     |███████████████████                                             | 3.9s\nvitest#2 k=1     |███████████████████                                             | 3.9s\nplaywright#1 k=1 |               █████████████████████████████████████            | 7.4s\nplaywright#2 k=1 |                   ██████████████████████████████████           | 6.9s\ne2e#1 k=1        |                   ███████████████████████                      | 4.7s\ne2e#2 k=1        |                   ████████████████████████                     | 4.8s\npytest#2 k=1     |                                           █████████████        | 2.7s\npytest#3 k=1     |                                           █████████████        | 2.6s\npytest#1 k=1     |                                                    ████████████| 2.5s\ngo#3 k=1         |                                                     ████████   | 1.7s\ngo#2 k=1         |                                                        ███████ | 1.6s\ngo#4 k=1         |                                                        ███████ | 1.6s\n                  0                                                          13.0s"
+  },
+  "analysis": "suite        units  work    per-invocation  per-unit  overhead share  cores per busy worker  (overhead share: of core-time at k=1, one batch)\nvitest          40    7.0s           0.37s      69ms             31%  1.35 (n=3)\nplaywright      12   12.2s           0.66s       0ms              5%  1.07 (n=3)\ne2e              6    7.8s           0.70s       0ms              8%  1.17 (n=3)\npytest          16    5.9s           0.12s       7ms              4%  1.19 (n=4)\ngo               6    6.4s           0.00s     113ms             10%  1.12 (n=3)\nservice startup: web 72ms, browser 195ms"
+}

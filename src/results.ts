@@ -1,0 +1,519 @@
+// Test results without a language: one model of test cases, parsers that read it from the formats
+// runners already write (TAP, JUnit/xUnit XML, go test2json, CTRF, the JSON of vitest, Playwright
+// and e2e), and that read a stream as it comes (TAP and test2json line by line), so that any test
+// command's output can be scheduled, reported and compared by the same runner.
+//
+// A case is named by its suite, its file (the unit the scheduler moves around) when the format
+// says it, and its path of names (describe blocks, subtests, Go's t.Run). Statuses are the four
+// every format has a word for.
+
+export type Status = 'passed' | 'failed' | 'skipped' | 'todo';
+
+export interface TestCase {
+  suite: string;
+  /** the unit: a test file, or a Go package; undefined when the format does not say */
+  file?: string;
+  /** the names from the outermost group to the case */
+  name: string[];
+  status: Status;
+  ms?: number;
+  /** epoch ms, when the format says */
+  startedAt?: number;
+  /** the failure (or skip reason), first line */
+  message?: string;
+  /** the failure in full: stack, diff, diagnostics */
+  details?: string;
+  /** what the case printed, when the format keeps it per case */
+  output?: string;
+}
+
+export type Format = 'tap' | 'junit' | 'go-json' | 'ctrf' | 'vitest-json' | 'playwright-json' | 'e2e-json';
+export const FORMATS: Format[] = ['tap', 'junit', 'go-json', 'ctrf', 'vitest-json', 'playwright-json', 'e2e-json'];
+
+/** A parser fed a stream: each push returns the cases that are complete so far. */
+export interface StreamParser {
+  push(chunk: string): TestCase[];
+  end(): TestCase[];
+}
+
+/** Whole-document parsers become stream parsers that answer at the end. */
+function whole(parse: (text: string) => TestCase[]): StreamParser {
+  let buf = '';
+  return {
+    push(chunk) {
+      buf += chunk;
+      return [];
+    },
+    end: () => parse(buf),
+  };
+}
+
+/** Line-based parsers: complete lines go to the handler, the rest waits for the next chunk. */
+function lines(onLine: (line: string) => TestCase[], onEnd: () => TestCase[] = () => []): StreamParser {
+  let rest = '';
+  return {
+    push(chunk) {
+      const parts = (rest + chunk).split(/\r?\n/);
+      rest = parts.pop()!;
+      return parts.flatMap(onLine);
+    },
+    end() {
+      const last = rest ? onLine(rest) : [];
+      rest = '';
+      return [...last, ...onEnd()];
+    },
+  };
+}
+
+export function parser(format: Format, suite: string, opts: { relative?: (path: string) => string } = {}): StreamParser {
+  const rel = opts.relative ?? ((p: string) => p);
+  switch (format) {
+    case 'tap':
+      return tapParser(suite, rel);
+    case 'go-json':
+      return goJsonParser(suite);
+    case 'junit':
+      return whole((t) => parseJunit(t, suite, rel));
+    case 'ctrf':
+      return whole((t) => parseCtrf(t, suite, rel));
+    case 'vitest-json':
+      return whole((t) => parseVitestJson(t, suite, rel));
+    case 'playwright-json':
+      return whole((t) => parsePlaywrightJson(t, suite, rel));
+    case 'e2e-json':
+      return whole((t) => parseE2eJson(t, suite, rel));
+  }
+}
+
+export function parseAll(format: Format, text: string, suite: string, opts: { relative?: (path: string) => string } = {}): TestCase[] {
+  const p = parser(format, suite, opts);
+  return [...p.push(text), ...p.end()];
+}
+
+// ---- TAP (13 and 14) ----------------------------------------------------------------------------
+//
+// Test points `ok N - description # SKIP|TODO reason`, subtests indented by 4 spaces (TAP 14; a
+// `# Subtest: name` comment may come before them, and the parent's test point closes them), YAML
+// diagnostics indented by 2 more between `---` and `...`. node:test writes `duration_ms`,
+// `location` ('file:line:col', on failures and suites only), `error`, `stack` and `failureType`
+// there; other producers write other keys, which go to details as they are.
+//
+// A group's name and location come after its children, so the cases of a top-level test are held
+// until its test point closes it: they take the names of the groups around them, and the file of
+// the nearest group that says where it is. The stream gives cases one top-level test at a time.
+// A failed group is a case of its own only when it failed by itself (a hook): not when node:test
+// says `subtestsFailed`, nor, without a failureType, when one of its children failed.
+
+const TEST_POINT = /^(not ok|ok)\b\s*(\d+)?\s*(?:-\s*)?(.*)$/;
+
+function tapParser(suite: string, rel: (p: string) => string): StreamParser {
+  interface Point {
+    ok: boolean;
+    desc: string;
+    directive?: { kind: 'skip' | 'todo'; reason: string };
+    depth: number;
+    yaml: string[];
+    inYaml: boolean;
+  }
+  interface Held {
+    c: TestCase;
+    groups: (string | undefined)[];
+    leaf: string;
+  }
+  // names from the `# Subtest:` comments, by depth
+  const open: (string | undefined)[] = [];
+  // where the children of the group at each depth begin in held
+  const starts: (number | undefined)[] = [];
+  let held: Held[] = [];
+  let pending: Point | undefined;
+  let bailed = false;
+
+  const fileOf = (diag: Record<string, string>) => {
+    const location = diag.location !== undefined ? yamlScalar(diag.location) : undefined;
+    return location ? rel(location.replace(/:\d+(:\d+)?$/, '').replace(/^file:\/\//, '')) : undefined;
+  };
+  const release = (): TestCase[] => {
+    const out = held.map((h) => ({ ...h.c, name: [...h.groups.map((g) => g ?? '?'), h.leaf] }));
+    held = [];
+    return out;
+  };
+  const flush = (): TestCase[] => {
+    const p = pending;
+    pending = undefined;
+    if (!p) return [];
+    const d = p.depth;
+    const diag = yamlMap(p.yaml);
+    const file = fileOf(diag);
+    const from = starts[d];
+    starts.length = d;
+    const inside = from === undefined ? [] : held.slice(from);
+    for (const h of inside) {
+      h.groups[d] ??= p.desc;
+      if (h.c.file === undefined && file) h.c.file = file;
+    }
+    const failureType = diag.failureType !== undefined ? yamlScalar(diag.failureType) : undefined;
+    const isGroup = from !== undefined || diag.type === "'suite'";
+    const ownFailure = !p.ok && !p.directive && failureType !== 'subtestsFailed' && (failureType !== undefined || !inside.some((h) => h.c.status === 'failed'));
+    if (!isGroup || ownFailure) {
+      const status: Status = p.directive?.kind === 'skip' ? 'skipped' : p.directive?.kind === 'todo' ? 'todo' : p.ok ? 'passed' : 'failed';
+      const ms = diag.duration_ms !== undefined ? Number(diag.duration_ms) : undefined;
+      const message = status === 'failed' ? (diag.error !== undefined ? firstLine(yamlScalar(diag.error)) : firstLine(p.yaml.join('\n'))) : p.directive?.reason || undefined;
+      held.push({
+        c: {
+          suite,
+          ...(file ? { file } : {}),
+          name: [],
+          status,
+          ...(ms !== undefined && Number.isFinite(ms) ? { ms } : {}),
+          ...(message ? { message } : {}),
+          ...(status === 'failed' && p.yaml.length ? { details: p.yaml.join('\n') } : {}),
+        },
+        groups: open.slice(0, d),
+        leaf: p.desc,
+      });
+    }
+    open.length = d;
+    return d === 0 ? release() : [];
+  };
+
+  return lines(
+    (raw) => {
+      if (bailed) return [];
+      const indent = /^ */.exec(raw)![0].length;
+      const line = raw.slice(indent);
+      if (pending?.inYaml) {
+        if (line.trim() === '...' && indent <= pending.depth * 4 + 2) {
+          // the point is complete: a stream gives its cases now, not at the next line
+          return flush();
+        }
+        pending.yaml.push(raw.slice(Math.min(indent, pending.depth * 4 + 2)));
+        return [];
+      }
+      if (pending && line.trim() === '---' && indent === pending.depth * 4 + 2) {
+        pending.inYaml = true;
+        return [];
+      }
+      const depth = Math.floor(indent / 4);
+      if (/^Bail out!/.test(line)) {
+        bailed = true;
+        const out = flush();
+        held.push({ c: { suite, name: [], status: 'failed', message: line.replace(/^Bail out!\s*/, '') || 'bailed out' }, groups: open.slice(0, depth), leaf: 'Bail out!' });
+        return [...out, ...release()];
+      }
+      const sub = /^# Subtest:\s*(.*)$/.exec(line);
+      if (sub) {
+        const out = flush();
+        open.length = depth;
+        open[depth] = sub[1];
+        if (depth > 0) starts[depth - 1] ??= held.length;
+        return out;
+      }
+      const m = TEST_POINT.exec(line);
+      if (!m) return [];
+      const out = flush();
+      if (depth > 0) starts[depth - 1] ??= held.length;
+      let desc = m[3];
+      let directive: Point['directive'];
+      const dm = /\s+#\s*(SKIP|TODO)\b\s*(.*)$/i.exec(desc);
+      if (dm) {
+        directive = { kind: dm[1].toLowerCase() as 'skip' | 'todo', reason: dm[2] };
+        desc = desc.slice(0, dm.index);
+      }
+      desc = desc.replace(/\\#/g, '#').trim() || `test ${m[2] ?? ''}`.trim();
+      pending = { ok: m[1] === 'ok', desc, directive, depth, yaml: [], inYaml: false };
+      return out;
+    },
+    () => [...flush(), ...release()],
+  );
+}
+
+/** The top-level keys of a small YAML block, as strings (enough for TAP diagnostics). */
+function yamlMap(ls: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  let key: string | undefined;
+  for (const l of ls) {
+    const m = /^([A-Za-z_][\w-]*):\s?(.*)$/.exec(l);
+    if (m) {
+      key = m[1];
+      out[key] = m[2];
+    } else if (key && /^\s/.test(l) && (out[key] === '|-' || out[key] === '|' || out[key] === '>-' || out[key] === '' || out[key].startsWith('|'))) {
+      out[key] = out[key] && !out[key].startsWith('|') && !out[key].startsWith('>') ? `${out[key]}\n${l.trim()}` : l.trim();
+    }
+  }
+  return out;
+}
+
+/** a YAML scalar as written on one line: quotes removed ('' is a quote inside single quotes) */
+function yamlScalar(v: string): string {
+  const t = v.trim();
+  if (t.length >= 2 && t[0] === "'" && t.endsWith("'")) return t.slice(1, -1).replace(/''/g, "'");
+  if (t.length >= 2 && t[0] === '"' && t.endsWith('"')) {
+    try {
+      return JSON.parse(t);
+    } catch {
+      return t.slice(1, -1);
+    }
+  }
+  return t;
+}
+
+const firstLine = (s: string) => s.split('\n').find((l) => l.trim())?.trim();
+
+// ---- go test -json (test2json) ------------------------------------------------------------------
+
+// A test with subtests (t.Run) ends after them and fails when one does: it is a group, and a case
+// of its own only when it failed by itself.
+function goJsonParser(suite: string): StreamParser {
+  const output = new Map<string, string[]>();
+  // parents (package + test) whose subtests ended, and whether one failed
+  const parents = new Map<string, boolean>();
+  return lines((line) => {
+    if (!line.startsWith('{')) return [];
+    let e: { Action: string; Package?: string; Test?: string; Elapsed?: number; Output?: string; Time?: string };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return [];
+    }
+    if (!e.Test) return [];
+    const key = `${e.Package}\u0000${e.Test}`;
+    if (e.Action === 'output') {
+      const o = output.get(key) ?? [];
+      o.push(e.Output ?? '');
+      output.set(key, o);
+      return [];
+    }
+    if (e.Action !== 'pass' && e.Action !== 'fail' && e.Action !== 'skip') return [];
+    const out = output.get(key) ?? [];
+    output.delete(key);
+    const text = out.join('');
+    const ms = (e.Elapsed ?? 0) * 1000;
+    const status: Status = e.Action === 'pass' ? 'passed' : e.Action === 'skip' ? 'skipped' : 'failed';
+    const message = status !== 'passed' ? firstLine(text.split('\n').filter((l) => !/^\s*(=== |--- )/.test(l)).join('\n')) : undefined;
+    const slash = e.Test.lastIndexOf('/');
+    if (slash > 0) {
+      const parent = `${e.Package}\u0000${e.Test.slice(0, slash)}`;
+      parents.set(parent, (parents.get(parent) ?? false) || status === 'failed');
+    }
+    if (parents.has(key)) {
+      const childFailed = parents.get(key)!;
+      parents.delete(key);
+      if (status !== 'failed' || childFailed) return [];
+    }
+    return [
+      {
+        suite,
+        file: e.Package,
+        name: e.Test.split('/'),
+        status,
+        ms,
+        ...(e.Time ? { startedAt: Date.parse(e.Time) - ms } : {}),
+        ...(message ? { message } : {}),
+        ...(status === 'failed' ? { details: text } : {}),
+        ...(text ? { output: text } : {}),
+      },
+    ];
+  });
+}
+
+// ---- JUnit / xUnit XML --------------------------------------------------------------------------
+//
+// <testsuites><testsuite name file?><testcase classname name time file?>(<failure message>|<error>|
+// <skipped message>)?<system-out/></testcase></testsuite></testsuites>, as pytest, Maven Surefire,
+// Gradle, cargo-nextest, go-junit-report, Playwright, vitest and node:test write it. There is no
+// one schema, so the rules are a compromise:
+//  - the unit is the testcase's `file`, else its testsuite's, else a testsuite named like a path
+//    (vitest, Playwright, go-junit-report), else a classname that is a Java class (Surefire);
+//  - a testsuite's name is a group of the case (node:test writes describe blocks as nested
+//    testsuites) unless it names the file or the class, or the report says where its files are
+//    (then the outer testsuite is the tool: pytest writes "pytest");
+//  - a classname with a dot is a group (a Python module's class), less the module of the file;
+//    one without (node:test's "test") is not.
+
+interface XmlNode {
+  tag: string;
+  attrs: Record<string, string>;
+  children: XmlNode[];
+  text: string;
+}
+
+export function parseXml(xml: string): XmlNode {
+  const root: XmlNode = { tag: '#root', attrs: {}, children: [], text: '' };
+  const stack = [root];
+  const re = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/([\w:.-]+)\s*>|<([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+  for (const m of xml.matchAll(re)) {
+    const top = stack[stack.length - 1];
+    if (m[1] !== undefined) top.text += m[1];
+    else if (m[2]) {
+      if (stack.length > 1 && top.tag === m[2]) stack.pop();
+    } else if (m[3]) {
+      const attrs: Record<string, string> = {};
+      for (const a of (m[4] ?? '').matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]] = unescapeXml(a[2] ?? a[3] ?? '');
+      const node: XmlNode = { tag: m[3], attrs, children: [], text: '' };
+      top.children.push(node);
+      if (!m[5]) stack.push(node);
+    } else if (m[6] !== undefined) top.text += unescapeXml(m[6]);
+  }
+  return root;
+}
+
+const unescapeXml = (s: string) =>
+  s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (_, e: string) =>
+    e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'amp' ? '&' : e === 'quot' ? '"' : e === 'apos' ? "'" : String.fromCodePoint(e[1] === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1))),
+  );
+
+const pathLike = (s: string) => !/\s/.test(s) && (/[\\/]/.test(s) || /\.(?:[cm]?[jt]sx?|py|go|rb|rs|java|kt|cs|php|swift|exs?|feature)$/.test(s));
+const javaClass = (s: string) => /^(?:[a-z_][\w]*\.)+[A-Z][\w$]*$/.test(s);
+const pyModule = (s: string) => /^(?:[a-z_]\w*\.)+[a-z_]\w*$/.test(s);
+/** tests/test_price.py -> tests.test_price: the classname pytest gives a module */
+const moduleOf = (file: string) => file.replace(/\.[^./\\]+$/, '').replace(/[\\/]/g, '.');
+
+export function parseJunit(xml: string, suite: string, rel: (p: string) => string = (p) => p): TestCase[] {
+  const out: TestCase[] = [];
+  const root = parseXml(xml);
+  const filesSaid = /<testcase\b[^>]*\bfile=/.test(xml);
+  const walk = (n: XmlNode, groups: string[], file: string | undefined, depth: number) => {
+    if (n.tag === 'testcase') {
+      const cls = n.attrs.classname;
+      // without a file: a Java class names its file, a dotted lowercase name a module (pytest's xunit2: tests.test_price)
+      const f = n.attrs.file ?? file ?? (cls && javaClass(cls) ? cls : cls && pyModule(cls) ? cls.replace(/\./g, '/') : undefined);
+      const fail = n.children.find((c) => c.tag === 'failure' || c.tag === 'error');
+      const skip = n.children.find((c) => c.tag === 'skipped');
+      const status: Status = fail ? 'failed' : skip ? (skip.attrs.type === 'todo' ? 'todo' : 'skipped') : 'passed';
+      const sysout = n.children.filter((c) => c.tag === 'system-out').map((c) => c.text).join('');
+      const skipMessage = skip?.attrs.message && skip.attrs.message !== 'true' ? skip.attrs.message : undefined;
+      const message = fail ? (fail.attrs.message || firstLine(fail.text)) : skipMessage;
+      let clsGroup: string[] = [];
+      if (cls && cls !== f && cls.includes('.') && !(f && moduleOf(f) === cls) && !(f && cls.replace(/\./g, '/') === f)) {
+        const mod = f ? moduleOf(f) : '';
+        clsGroup = [mod && cls.startsWith(`${mod}.`) ? cls.slice(mod.length + 1) : cls];
+      }
+      out.push({
+        suite,
+        ...(f ? { file: pathLike(f) ? rel(f) : f } : {}),
+        // the JS runners put the describe path in the name: Playwright joins it with ' › ', vitest with ' > '
+        name: [...groups.filter((g) => g !== cls && g !== f), ...clsGroup, ...(cls && pathLike(cls) ? (n.attrs.name ?? '').split(/ › | > /) : [n.attrs.name ?? '(unnamed)'])],
+        status,
+        ...(n.attrs.time !== undefined && n.attrs.time !== '' ? { ms: Number(n.attrs.time) * 1000 } : {}),
+        ...(message ? { message } : {}),
+        ...(fail ? { details: fail.text.trim() } : {}),
+        ...(sysout ? { output: sysout } : {}),
+      });
+      return;
+    }
+    if (n.tag === 'testsuite') {
+      const name = n.attrs.name;
+      const named = name && pathLike(name) ? name : undefined;
+      const f = n.attrs.file ?? file ?? named;
+      const isGroup = !!name && !named && name !== n.attrs.file && !(depth === 0 && filesSaid);
+      for (const c of n.children) walk(c, isGroup ? [...groups, name] : groups, f, depth + 1);
+      return;
+    }
+    for (const c of n.children) walk(c, groups, file, depth);
+  };
+  walk(root, [], undefined, 0);
+  return out;
+}
+
+// ---- CTRF (Common Test Report Format, ctrf.io) --------------------------------------------------
+
+export function parseCtrf(text: string, suite: string, rel: (p: string) => string = (p) => p): TestCase[] {
+  const r = JSON.parse(text) as { results: { tests: { name: string; status: string; duration?: number; start?: number; filePath?: string; suite?: string | string[]; message?: string; trace?: string; stdout?: string[] }[] } };
+  const st = (s: string): Status => (s === 'passed' ? 'passed' : s === 'skipped' || s === 'pending' ? 'skipped' : s === 'other' ? 'todo' : 'failed');
+  return r.results.tests.map((t) => ({
+    suite,
+    ...(t.filePath ? { file: rel(t.filePath) } : {}),
+    name: [...(Array.isArray(t.suite) ? t.suite : t.suite ? t.suite.split(/\s*>\s*/) : []), t.name],
+    status: st(t.status),
+    ...(t.duration !== undefined ? { ms: t.duration } : {}),
+    ...(t.start ? { startedAt: t.start } : {}),
+    ...(t.message ? { message: t.message } : {}),
+    ...(t.trace ? { details: t.trace } : {}),
+    ...(t.stdout?.length ? { output: t.stdout.join('\n') } : {}),
+  }));
+}
+
+// ---- the runners' own JSON ----------------------------------------------------------------------
+
+export function parseVitestJson(text: string, suite: string, rel: (p: string) => string = (p) => p): TestCase[] {
+  const r = JSON.parse(text) as { testResults: { name: string; startTime?: number; assertionResults: { ancestorTitles: string[]; title: string; status: string; duration?: number; failureMessages?: string[] }[] }[] };
+  return r.testResults.flatMap((f) =>
+    f.assertionResults.map((a) => {
+      const status: Status = a.status === 'passed' ? 'passed' : a.status === 'failed' ? 'failed' : a.status === 'todo' ? 'todo' : 'skipped';
+      const fm = a.failureMessages ?? [];
+      return {
+        suite,
+        file: rel(f.name),
+        name: [...a.ancestorTitles, a.title],
+        status,
+        ...(a.duration !== undefined && a.duration !== null ? { ms: a.duration } : {}),
+        ...(fm.length ? { message: firstLine(fm[0]), details: fm.join('\n') } : {}),
+      };
+    }),
+  );
+}
+
+export function parsePlaywrightJson(text: string, suite: string, rel: (p: string) => string = (p) => p): TestCase[] {
+  const r = JSON.parse(text);
+  const out: TestCase[] = [];
+  const walk = (s: any, groups: string[]) => {
+    for (const sp of s.specs ?? [])
+      for (const t of sp.tests ?? []) {
+        const results = t.results ?? [];
+        const last = results[results.length - 1];
+        const status: Status = t.status === 'skipped' ? 'skipped' : t.status === 'expected' || t.status === 'flaky' ? 'passed' : 'failed';
+        const err = last?.error ?? last?.errors?.[0];
+        out.push({
+          suite,
+          file: rel(sp.file ? (r.config?.rootDir ? `${r.config.rootDir}/${sp.file}` : sp.file) : s.file),
+          name: [...groups, ...(t.projectName ? [] : []), sp.title],
+          status,
+          ms: results.reduce((a: number, x: any) => a + (x.duration ?? 0), 0),
+          ...(results[0]?.startTime ? { startedAt: Date.parse(results[0].startTime) } : {}),
+          ...(err?.message ? { message: firstLine(stripAnsi(err.message)), details: stripAnsi(err.stack ?? err.message) } : {}),
+        });
+      }
+    for (const c of s.suites ?? []) walk(c, s.file && !groups.length && c.title === s.title ? groups : [...groups, c.title]);
+  };
+  for (const s of r.suites ?? []) walk(s, []);
+  return out;
+}
+
+export function parseE2eJson(text: string, suite: string, rel: (p: string) => string = (p) => p): TestCase[] {
+  const r = JSON.parse(text).run;
+  return (r.results as any[])
+    .filter((x) => x.selected !== false)
+    .map((x) => {
+      const attempts = (x.attempts ?? []) as any[];
+      const status: Status = x.status === 'passed' ? 'passed' : x.status === 'skipped' ? 'skipped' : 'failed';
+      const err = attempts[attempts.length - 1]?.error;
+      return {
+        suite,
+        file: rel(x.file),
+        name: Array.isArray(x.titlePath) && x.titlePath.length ? x.titlePath : [x.title ?? x.name ?? x.testId ?? x.file],
+        status,
+        ms: attempts.reduce((a, t) => a + (t.durationMs ?? 0), 0),
+        ...(attempts[0]?.startedAt ? { startedAt: Date.parse(attempts[0].startedAt) } : {}),
+        ...(err ? { message: firstLine(String(err.message ?? err)) } : {}),
+      };
+    });
+}
+
+const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
+
+// ---- from cases to the scheduler's units ---------------------------------------------------------
+
+/** Cases grouped into units (files): the time of a unit is the sum of its cases, unless told. */
+export function unitsOf(cases: TestCase[], fallbackUnit?: string): { path: string; ms: number; ok: boolean; startedAt?: number }[] {
+  const acc = new Map<string, { path: string; ms: number; ok: boolean; startedAt?: number }>();
+  for (const c of cases) {
+    const path = c.file ?? fallbackUnit;
+    if (path === undefined) continue;
+    const prev = acc.get(path) ?? { path, ms: 0, ok: true };
+    prev.ms += c.ms ?? 0;
+    prev.ok &&= c.status !== 'failed';
+    if (c.startedAt !== undefined) prev.startedAt = Math.min(prev.startedAt ?? Infinity, c.startedAt);
+    acc.set(path, prev);
+  }
+  return [...acc.values()];
+}

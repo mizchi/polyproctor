@@ -1,0 +1,409 @@
+{
+  "files": [
+    {
+      "file": "fixtures/shop/app.mjs",
+      "code": 30,
+      "run": 30,
+      "bySuite": {
+        "node-test": 0,
+        "shop-e2e": 30
+      }
+    },
+    {
+      "file": "fixtures/shop/src/address.mjs",
+      "code": 9,
+      "run": 9,
+      "bySuite": {
+        "node-test": 9,
+        "shop-e2e": 0
+      }
+    },
+    {
+      "file": "fixtures/shop/src/cart.mjs",
+      "code": 24,
+      "run": 24,
+      "bySuite": {
+        "node-test": 24,
+        "shop-e2e": 18
+      }
+    },
+    {
+      "file": "fixtures/shop/src/coupon.mjs",
+      "code": 15,
+      "run": 14,
+      "bySuite": {
+        "node-test": 14,
+        "shop-e2e": 11
+      }
+    },
+    {
+      "file": "fixtures/shop/src/format.mjs",
+      "code": 5,
+      "run": 5,
+      "bySuite": {
+        "node-test": 5,
+        "shop-e2e": 5
+      }
+    },
+    {
+      "file": "fixtures/shop/src/price.mjs",
+      "code": 10,
+      "run": 10,
+      "bySuite": {
+        "node-test": 10,
+        "shop-e2e": 10
+      }
+    }
+  ],
+  "suites": [
+    {
+      "suite": "node-test",
+      "tests": 6,
+      "lines": 62,
+      "ms": 10.861362
+    },
+    {
+      "suite": "shop-e2e",
+      "tests": 5,
+      "lines": 74,
+      "ms": 1501
+    }
+  ],
+  "total": {
+    "code": 93,
+    "run": 92
+  },
+  "pairs": [
+    {
+      "a": "node-test",
+      "b": "shop-e2e",
+      "aLines": 62,
+      "bLines": 74,
+      "both": 44,
+      "aInB": 0.7096774193548387,
+      "bInA": 0.5945945945945946
+    }
+  ],
+  "tests": [
+    {
+      "id": "node-test:unit/address.test.mjs",
+      "suite": "node-test",
+      "unit": "unit/address.test.mjs",
+      "name": [],
+      "ms": 2.422545,
+      "lines": 9,
+      "unique": 9,
+      "uniqueInSuite": 9,
+      "coveredBy": {
+        "shop-e2e": 0
+      }
+    },
+    {
+      "id": "node-test:unit/cart.test.mjs",
+      "suite": "node-test",
+      "unit": "unit/cart.test.mjs",
+      "name": [],
+      "ms": 1.8282779999999998,
+      "lines": 45,
+      "unique": 6,
+      "uniqueInSuite": 10,
+      "coveredBy": {
+        "shop-e2e": 0.8666666666666667
+      }
+    },
+    {
+      "id": "node-test:unit/coupon.test.mjs",
+      "suite": "node-test",
+      "unit": "unit/coupon.test.mjs",
+      "name": [],
+      "ms": 1.162689,
+      "lines": 14,
+      "unique": 3,
+      "uniqueInSuite": 3,
+      "coveredBy": {
+        "shop-e2e": 0.7857142857142857
+      }
+    },
+    {
+      "id": "node-test:unit/format.test.mjs",
+      "suite": "node-test",
+      "unit": "unit/format.test.mjs",
+      "name": [],
+      "ms": 1.598198,
+      "lines": 5,
+      "unique": 0,
+      "uniqueInSuite": 5,
+      "coveredBy": {
+        "shop-e2e": 1
+      }
+    },
+    {
+      "id": "node-test:unit/price.test.mjs",
+      "suite": "node-test",
+      "unit": "unit/price.test.mjs",
+      "name": [],
+      "ms": 2.1401149999999998,
+      "lines": 10,
+      "unique": 0,
+      "uniqueInSuite": 0,
+      "coveredBy": {
+        "shop-e2e": 1
+      }
+    },
+    {
+      "id": "node-test:unit/smoke.test.mjs",
+      "suite": "node-test",
+      "unit": "unit/smoke.test.mjs",
+      "name": [],
+      "ms": 1.709537,
+      "lines": 29,
+      "unique": 0,
+      "uniqueInSuite": 0,
+      "coveredBy": {
+        "shop-e2e": 1
+      }
+    },
+    {
+      "id": "shop-e2e:e2e/cart.spec.ts > shows an empty cart",
+      "suite": "shop-e2e",
+      "unit": "e2e/cart.spec.ts",
+      "name": [
+        "shows an empty cart"
+      ],
+      "ms": 271,
+      "lines": 50,
+      "unique": 0,
+      "uniqueInSuite": 0,
+      "coveredBy": {
+        "node-test": 0.64
+      }
+    },
+    {
+      "id": "shop-e2e:e2e/cart.spec.ts > removes an item",
+      "suite": "shop-e2e",
+      "unit": "e2e/cart.spec.ts",
+      "name": [
+        "removes an item"
+      ],
+      "ms": 416,
+      "lines": 68,
+      "unique": 2,
+      "uniqueInSuite": 4,
+      "coveredBy": {
+        "node-test": 0.5588235294117647
+      }
+    },
+    {
+      "id": "shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+      "suite": "shop-e2e",
+      "unit": "e2e/checkout.spec.ts",
+      "name": [
+        "totals two kinds of item with tax and free shipping"
+      ],
+      "ms": 310,
+      "lines": 64,
+      "unique": 0,
+      "uniqueInSuite": 0,
+      "coveredBy": {
+        "node-test": 0.5625
+      }
+    },
+    {
+      "id": "shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total",
+      "suite": "shop-e2e",
+      "unit": "e2e/coupon.spec.ts",
+      "name": [
+        "a coupon lowers the total"
+      ],
+      "ms": 259,
+      "lines": 70,
+      "unique": 0,
+      "uniqueInSuite": 2,
+      "coveredBy": {
+        "node-test": 0.6
+      }
+    },
+    {
+      "id": "shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused",
+      "suite": "shop-e2e",
+      "unit": "e2e/coupon.spec.ts",
+      "name": [
+        "an unknown coupon is refused"
+      ],
+      "ms": 245,
+      "lines": 68,
+      "unique": 0,
+      "uniqueInSuite": 0,
+      "coveredBy": {
+        "node-test": 0.5882352941176471
+      }
+    }
+  ],
+  "unrun": {
+    "fixtures/shop/src/coupon.mjs": [
+      14
+    ]
+  },
+  "cuts": [
+    {
+      "keep": [],
+      "kept": [
+        "node-test:unit/cart.test.mjs",
+        "node-test:unit/format.test.mjs",
+        "node-test:unit/coupon.test.mjs",
+        "node-test:unit/price.test.mjs",
+        "node-test:unit/address.test.mjs",
+        "shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused",
+        "shop-e2e:e2e/cart.spec.ts > removes an item"
+      ],
+      "dropped": [
+        {
+          "id": "node-test:unit/smoke.test.mjs",
+          "ms": 1.709537
+        },
+        {
+          "id": "shop-e2e:e2e/cart.spec.ts > shows an empty cart",
+          "ms": 271
+        },
+        {
+          "id": "shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+          "ms": 310
+        },
+        {
+          "id": "shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total",
+          "ms": 259
+        }
+      ],
+      "savedMs": 841.709537,
+      "keptMs": 670.1518249999999
+    },
+    {
+      "keep": [
+        "node-test"
+      ],
+      "kept": [
+        "node-test:unit/address.test.mjs",
+        "node-test:unit/cart.test.mjs",
+        "node-test:unit/coupon.test.mjs",
+        "node-test:unit/format.test.mjs",
+        "node-test:unit/price.test.mjs",
+        "node-test:unit/smoke.test.mjs",
+        "shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused",
+        "shop-e2e:e2e/cart.spec.ts > removes an item"
+      ],
+      "dropped": [
+        {
+          "id": "shop-e2e:e2e/cart.spec.ts > shows an empty cart",
+          "ms": 271
+        },
+        {
+          "id": "shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+          "ms": 310
+        },
+        {
+          "id": "shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total",
+          "ms": 259
+        }
+      ],
+      "savedMs": 840,
+      "keptMs": 671.861362
+    },
+    {
+      "keep": [
+        "shop-e2e"
+      ],
+      "kept": [
+        "shop-e2e:e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e:e2e/cart.spec.ts > removes an item",
+        "shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total",
+        "shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused",
+        "node-test:unit/coupon.test.mjs",
+        "node-test:unit/address.test.mjs",
+        "node-test:unit/format.test.mjs",
+        "node-test:unit/cart.test.mjs",
+        "node-test:unit/price.test.mjs"
+      ],
+      "dropped": [
+        {
+          "id": "node-test:unit/smoke.test.mjs",
+          "ms": 1.709537
+        }
+      ],
+      "savedMs": 1.709537,
+      "keptMs": 1510.151825
+    }
+  ],
+  "unitVsE2e": [
+    {
+      "unit": "node-test",
+      "e2e": "shop-e2e",
+      "e2eOnlyFiles": [
+        "fixtures/shop/app.mjs"
+      ],
+      "unitCoveredByE2e": [
+        {
+          "id": "node-test:unit/format.test.mjs",
+          "ms": 1.598198,
+          "notInE2e": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "line": 5,
+              "text": "? '-'"
+            }
+          ]
+        },
+        {
+          "id": "node-test:unit/price.test.mjs",
+          "ms": 2.1401149999999998,
+          "notInE2e": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "line": 10,
+              "text": "throw new RangeError('negative tax rate');"
+            }
+          ]
+        },
+        {
+          "id": "node-test:unit/smoke.test.mjs",
+          "ms": 1.709537,
+          "notInE2e": []
+        }
+      ],
+      "logicOnlyE2e": [
+        {
+          "id": "shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused",
+          "ms": 245,
+          "lines": {},
+          "code": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "line": 12,
+              "text": "return { total, error: 'unknown code' };"
+            }
+          ]
+        }
+      ],
+      "e2eAddsNothing": [
+        {
+          "id": "shop-e2e:e2e/cart.spec.ts > shows an empty cart",
+          "ms": 271
+        },
+        {
+          "id": "shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+          "ms": 310
+        },
+        {
+          "id": "shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total",
+          "ms": 259
+        }
+      ],
+      "unitAddsNothing": [
+        {
+          "id": "node-test:unit/smoke.test.mjs",
+          "ms": 1.709537
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,281 @@
+// Adapters: the only runner-specific code. Each one knows how to
+//   discover units, build an invocation for (units, k workers), and
+//   read per-unit durations back from the runner's machine-readable report,
+//   and its test cases (src/results.ts) for the reporters.
+// The orchestrator never looks inside the runner beyond this. The 'command' adapter is all of it
+// as data: a command line, a discovery command or glob, and the format its results come in.
+
+import { execFile } from 'node:child_process';
+import { existsSync, globSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
+import type { StreamParser, TestCase } from './results.ts';
+import { parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
+
+const run = promisify(execFile);
+
+export interface Invocation {
+  argv: string[];
+  env?: Record<string, string>;
+}
+
+export interface UnitResult {
+  path: string;
+  ms: number;
+  ok: boolean;
+  /** epoch ms, when the runner reports it */
+  startedAt?: number;
+}
+
+export interface Adapter {
+  discover(cwd: string): Promise<string[]>;
+  /** grep: a regex of the test names to run, when the batch runs only some (adapters that cannot filter run all) */
+  invocation(cwd: string, units: string[], workers: number, outDir: string, grep?: string): Invocation;
+  /** cases: the batch's cases, when the executor already has them (read from the stream) */
+  parse(cwd: string, outDir: string, stdout: string, cases?: TestCase[], units?: string[]): UnitResult[];
+  /** The batch's test cases, from the same report. */
+  cases?(cwd: string, outDir: string, stdout: string, suite: string): TestCase[];
+  /** A parser for the runner's stdout as it comes, when its results are a stream there. */
+  live?(cwd: string, suite: string): StreamParser;
+  /** Prior for the per-unit isolation cost (fork, import, test binary link), before history has data. */
+  perUnitOverheadPriorMs: number;
+  /** The runner refuses to write its report outside the project directory. */
+  outDirInCwd?: boolean;
+}
+
+const bin = (root: string, name: string) => join(root, 'node_modules', '.bin', name);
+/** a path the runner reports, relative to the suite's cwd like the units */
+const relTo = (cwd: string) => (p: string) => (isAbsolute(p) ? relative(cwd, p) : p);
+
+/** The adapter of a suite; a name is enough for every adapter but 'command'. */
+export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapter {
+  const name = typeof suite === 'string' ? suite : suite.adapter;
+  switch (name) {
+    case 'command': {
+      const spec = typeof suite === 'string' ? undefined : suite.command;
+      if (!spec) throw new Error(`suite ${typeof suite === 'string' ? '' : suite.name}: adapter 'command' needs a "command" spec`);
+      return commandAdapter(spec, root);
+    }
+    case 'vitest':
+      return {
+        perUnitOverheadPriorMs: 80,
+        async discover(cwd) {
+          const { stdout } = await run(bin(root, 'vitest'), ['list', '--filesOnly', '--json'], { cwd });
+          return (JSON.parse(stdout) as { file: string }[]).map((f) => relative(cwd, f.file)).sort();
+        },
+        invocation(cwd, units, k, out) {
+          return {
+            argv: [bin(root, 'vitest'), 'run', '--reporter=json', `--outputFile=${join(out, 'vitest.json')}`, `--maxWorkers=${k}`, ...units],
+          };
+        },
+        parse(cwd, out) {
+          const r = JSON.parse(readFileSync(join(out, 'vitest.json'), 'utf8'));
+          return r.testResults.map((t: any) => ({
+            path: relative(cwd, t.name),
+            ms: t.endTime - t.startTime,
+            ok: t.status === 'passed',
+            startedAt: t.startTime,
+          }));
+        },
+        cases: (cwd, out, _stdout, suite) => parseVitestJson(readFileSync(join(out, 'vitest.json'), 'utf8'), suite, relTo(cwd)),
+      };
+
+    case 'playwright':
+      return {
+        perUnitOverheadPriorMs: 20,
+        async discover(cwd) {
+          const { stdout } = await run(bin(root, 'playwright'), ['test', '--list', '--reporter=json'], { cwd, maxBuffer: 64 << 20 });
+          const r = JSON.parse(stdout);
+          return r.suites.map((s: any) => relative(cwd, join(r.config.rootDir, s.file))).sort();
+        },
+        invocation(cwd, units, k, out) {
+          return {
+            argv: [bin(root, 'playwright'), 'test', '--reporter=json', `--workers=${k}`, ...units],
+            env: { PLAYWRIGHT_JSON_OUTPUT_FILE: join(out, 'playwright.json') },
+          };
+        },
+        parse(cwd, out) {
+          const r = JSON.parse(readFileSync(join(out, 'playwright.json'), 'utf8'));
+          const acc = new Map<string, UnitResult>();
+          const walk = (s: any) => {
+            for (const sp of s.specs ?? [])
+              for (const t of sp.tests)
+                for (const res of t.results) {
+                  const path = relative(cwd, join(r.config.rootDir, sp.file));
+                  const prev = acc.get(path);
+                  const started = Date.parse(res.startTime);
+                  acc.set(path, {
+                    path,
+                    ms: (prev?.ms ?? 0) + res.duration,
+                    ok: (prev?.ok ?? true) && (res.status === 'passed' || res.status === 'skipped'),
+                    startedAt: Math.min(prev?.startedAt ?? Infinity, started),
+                  });
+                }
+            for (const c of s.suites ?? []) walk(c);
+          };
+          for (const s of r.suites) walk(s);
+          return [...acc.values()];
+        },
+        cases: (cwd, out, _stdout, suite) => parsePlaywrightJson(readFileSync(join(out, 'playwright.json'), 'utf8'), suite, relTo(cwd)),
+      };
+
+    case 'e2e':
+      return {
+        perUnitOverheadPriorMs: 50,
+        outDirInCwd: true, // e2e run --output must be inside the project root
+        async discover(cwd) {
+          const { stdout } = await run(bin(root, 'e2e'), ['list', '--reporter', 'json'], { cwd, env: { ...process.env, E2E_TELEMETRY_DISABLED: '1' } });
+          return [...new Set((JSON.parse(stdout).pairs as { file: string }[]).map((p) => p.file))].sort();
+        },
+        invocation(cwd, units, k, out) {
+          return {
+            argv: [bin(root, 'e2e'), 'run', '--reporter', 'json', '--workers', String(k), '--output', relative(cwd, out), ...units],
+            env: { E2E_TELEMETRY_DISABLED: '1' },
+          };
+        },
+        parse(cwd, out) {
+          const r = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).run;
+          const acc = new Map<string, UnitResult>();
+          for (const x of r.results) {
+            if (!x.selected) continue;
+            for (const a of x.attempts) {
+              const prev = acc.get(x.file);
+              acc.set(x.file, {
+                path: x.file,
+                ms: (prev?.ms ?? 0) + a.durationMs,
+                ok: (prev?.ok ?? true) && x.status === 'passed',
+                startedAt: Math.min(prev?.startedAt ?? Infinity, Date.parse(a.startedAt)),
+              });
+            }
+          }
+          return [...acc.values()];
+        },
+        cases: (cwd, out, _stdout, suite) => parseE2eJson(readFileSync(join(out, 'report.json'), 'utf8'), suite, relTo(cwd)),
+      };
+
+    case 'pytest':
+      return {
+        perUnitOverheadPriorMs: 5,
+        async discover(cwd) {
+          const { stdout } = await run('python3', ['-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider'], { cwd });
+          return [...new Set(stdout.split('\n').filter((l) => l.includes('::')).map((l) => l.split('::')[0]))].sort();
+        },
+        // pytest has no workers without pytest-xdist: k is ignored, the
+        // orchestrator gets parallelism by splitting into several invocations.
+        invocation(cwd, units, _k, out) {
+          return {
+            argv: ['python3', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-o', 'junit_family=xunit1', `--junitxml=${join(out, 'junit.xml')}`, ...units],
+          };
+        },
+        parse(cwd, out) {
+          const xml = readFileSync(join(out, 'junit.xml'), 'utf8');
+          const acc = new Map<string, UnitResult>();
+          for (const m of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
+            const attr = (n: string) => new RegExp(`\\b${n}="([^"]*)"`).exec(m[1])?.[1];
+            const path = attr('file')!;
+            const failed = /<(failure|error)\b/.test(m[3] ?? '');
+            const prev = acc.get(path);
+            acc.set(path, { path, ms: (prev?.ms ?? 0) + Number(attr('time')) * 1000, ok: (prev?.ok ?? true) && !failed });
+          }
+          return [...acc.values()];
+        },
+        cases: (cwd, out, _stdout, suite) => parseJunit(readFileSync(join(out, 'junit.xml'), 'utf8'), suite, relTo(cwd)),
+      };
+
+    case 'go':
+      return {
+        perUnitOverheadPriorMs: 300, // each package is its own test binary: compile + link
+        async discover(cwd) {
+          const { stdout } = await run('go', ['list', '-f', '{{.Dir}}', './...'], { cwd });
+          return stdout.trim().split('\n').map((d) => './' + relative(cwd, d)).sort();
+        },
+        invocation(cwd, units, k) {
+          // -count=1: Go caches passing results, which would hide the work we want to schedule
+          return { argv: ['go', 'test', '-json', '-count=1', `-p=${k}`, ...units] };
+        },
+        parse(cwd, _out, stdout) {
+          const mod = /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))![1];
+          const out: UnitResult[] = [];
+          for (const line of stdout.split('\n')) {
+            if (!line.startsWith('{')) continue;
+            const e = JSON.parse(line);
+            if (e.Test || (e.Action !== 'pass' && e.Action !== 'fail')) continue;
+            const path = './' + e.Package.slice(mod.length + 1);
+            out.push({ path, ms: e.Elapsed * 1000, ok: e.Action === 'pass', startedAt: Date.parse(e.Time) - e.Elapsed * 1000 });
+          }
+          return out;
+        },
+        live: (_cwd, suite) => parser('go-json', suite),
+      };
+  }
+}
+
+// ---- 'command': any runner -----------------------------------------------------------------------
+
+/** {name} in a template; unknown names stay as they are */
+const expand = (t: string, vars: Record<string, string>) => t.replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m);
+const STREAMING = new Set(['tap', 'go-json']);
+
+/**
+ * Which unit a case belongs to: its file when that is a unit, after normalizing the spelling
+ * (./a, a/./b), or the one unit whose path ends the other's.
+ */
+export function unitOfCase(file: string | undefined, units: string[]): string | undefined {
+  if (file === undefined) return units.length === 1 ? units[0] : undefined;
+  if (units.includes(file)) return file;
+  const n = (p: string) => normalize(p).replace(/^\.\//, '').replace(/\/$/, '');
+  const f = n(file);
+  const same = units.filter((u) => n(u) === f);
+  if (same.length === 1) return same[0];
+  const tail = units.filter((u) => n(u).endsWith('/' + f) || f.endsWith('/' + n(u)));
+  if (tail.length === 1) return tail[0];
+  // a module named without its extension (pytest's xunit2 classname)
+  const bare = units.filter((u) => n(u).replace(/\.[^./]+$/, '') === f);
+  return bare.length === 1 ? bare[0] : undefined;
+}
+
+export function commandAdapter(spec: CommandSpec, root: string): Adapter {
+  const vars = (cwd: string, k = 1, out = '') => ({ root, cwd, workers: String(k), out });
+  const reportFile = (cwd: string, out: string) => (spec.report ? resolve(cwd, expand(spec.report, vars(cwd, 1, out))) : undefined);
+  const read = (cwd: string, out: string, stdout: string, suite: string) => {
+    const f = reportFile(cwd, out);
+    return parseAll(spec.format, f ? readFileSync(f, 'utf8') : stdout, suite, { relative: relTo(cwd) });
+  };
+  return {
+    perUnitOverheadPriorMs: spec.perUnitOverheadPriorMs ?? 50,
+    outDirInCwd: spec.outDirInCwd,
+    async discover(cwd) {
+      const d = spec.discover;
+      if (!d) return ['.'];
+      if (Array.isArray(d)) {
+        const argv = d.map((a) => expand(a, vars(cwd)));
+        const { stdout } = await run(argv[0], argv.slice(1), { cwd, maxBuffer: 64 << 20 });
+        return [...new Set(stdout.split('\n').map((l) => l.trim()).filter(Boolean))].sort();
+      }
+      const globs = Array.isArray(d.glob) ? d.glob : [d.glob];
+      return [...new Set(globs.flatMap((g) => globSync(g, { cwd })))].sort();
+    },
+    invocation(cwd, units, k, out, grep) {
+      const v = { ...vars(cwd, k, out), ...(grep !== undefined ? { grep } : {}) };
+      // a suite without discovery is one unit, '.', which is not an argument
+      const us = units.length === 1 && units[0] === '.' && !spec.discover ? [] : units;
+      const run = spec.run.filter((a) => grep !== undefined || !a.includes('{grep}'));
+      const argv = run.includes('{units}') ? run.flatMap((a) => (a === '{units}' ? us : [expand(a, v)])) : [...run.map((a) => expand(a, v)), ...us];
+      return { argv, env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])) };
+    },
+    parse(cwd, out, stdout, cases, units = []) {
+      const cs = cases ?? read(cwd, out, stdout, '');
+      if (!spec.discover) return unitsOf(cs.map((c) => ({ ...c, file: '.' })));
+      return unitsOf(cs.flatMap((c) => {
+        const u = unitOfCase(c.file, units);
+        return u === undefined ? [] : [{ ...c, file: u }];
+      }));
+    },
+    cases: (cwd, out, stdout, suite) => read(cwd, out, stdout, suite),
+    ...(spec.report || !STREAMING.has(spec.format) ? {} : { live: (cwd: string, suite: string) => parser(spec.format, suite, { relative: relTo(cwd) }) }),
+  };
+}
+
+export const suiteCwd = (root: string, s: SuiteSpec) => resolve(root, s.cwd);
+export const exists = existsSync;

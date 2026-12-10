@@ -1,0 +1,115 @@
+TAP version 14
+# Subtest: cart
+    # Subtest: adds an item
+    ok 1 - adds an item
+      ---
+      duration_ms: 0.429289
+      type: 'test'
+      location: /repo/test/cart.test.mjs:4:3
+      ...
+    # Subtest: rejects a negative quantity
+    not ok 2 - rejects a negative quantity
+      ---
+      duration_ms: 0.595411
+      type: 'test'
+      location: /repo/test/cart.test.mjs:5:3
+      failureType: 'testCodeFailure'
+      error: Expected values to be strictly equal:
+      stack: |-
+        AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+        
+        1 !== 2
+        
+            at TestContext.<anonymous> (file:///repo/test/cart.test.mjs:5:50)
+            at Test.runInAsyncScope (node:async_hooks:214:14)
+            at Test.run (node:internal/test_runner/test:1047:25)
+            at Suite.processPendingSubtests (node:internal/test_runner/test:744:18)
+            at Test.postRun (node:internal/test_runner/test:1173:19)
+            at Test.run (node:internal/test_runner/test:1101:12)
+            at async Promise.all (index 0)
+            at async Suite.run (node:internal/test_runner/test:1442:7)
+            at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: discounts
+        # Subtest: applies 10%
+        ok 1 - applies 10%
+          ---
+          duration_ms: 1.124676
+          type: 'test'
+          location: /repo/test/cart.test.mjs:7:5
+          ...
+        # Subtest: stacks coupons
+        ok 2 - stacks coupons # SKIP
+          ---
+          duration_ms: 0.071457
+          type: 'test'
+          location: /repo/test/cart.test.mjs:8:8
+          ...
+        # Subtest: expires
+        ok 3 - expires # TODO
+          ---
+          duration_ms: 0.056907
+          type: 'test'
+          location: /repo/test/cart.test.mjs:9:8
+          ...
+        1..3
+    ok 3 - discounts
+      ---
+      duration_ms: 1.518803
+      type: 'suite'
+      location: /repo/test/cart.test.mjs:6:3
+      ...
+    1..3
+not ok 1 - cart
+  ---
+  duration_ms: 3.277836
+  type: 'suite'
+  location: /repo/test/cart.test.mjs:3:1
+  failureType: 'subtestsFailed'
+  error: 1 subtest failed
+  ...
+# Subtest: top level
+ok 2 - top level
+  ---
+  duration_ms: 0.067611
+  type: 'test'
+  location: /repo/test/cart.test.mjs:12:1
+  ...
+# Subtest: with a failing hook
+    # Subtest: never runs
+    not ok 1 - never runs
+      ---
+      duration_ms: 0
+      type: 'test'
+      location: /repo/test/hook.test.mjs:4:3
+      failureType: 'cancelledByParent'
+      error: test did not finish before its parent and was cancelled
+      ...
+    1..1
+not ok 3 - with a failing hook
+  ---
+  duration_ms: 0.539832
+  type: 'suite'
+  location: /repo/test/hook.test.mjs:2:1
+  failureType: 'hookFailed'
+  error: db down
+  stack: |-
+    Error: db down
+        at SuiteContext.<anonymous> (file:///repo/test/hook.test.mjs:3:24)
+        at TestHook.runInAsyncScope (node:async_hooks:214:14)
+        at TestHook.run (node:internal/test_runner/test:1047:25)
+        at TestHook.run (node:internal/test_runner/test:1354:18)
+        at TestHook.run (node:internal/util:580:20)
+        at Suite.runHook (node:internal/test_runner/test:965:20)
+        at Suite.run (node:internal/test_runner/test:1436:18)
+        at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..3
+# tests 7
+# suites 3
+# pass 3
+# fail 1
+# cancelled 1
+# skipped 1
+# todo 1
+# duration_ms 52.191365

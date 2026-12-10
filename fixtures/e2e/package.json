@@ -1,0 +1,5 @@
+{
+  "name": "pts-e2e-fixture",
+  "private": true,
+  "type": "module"
+}

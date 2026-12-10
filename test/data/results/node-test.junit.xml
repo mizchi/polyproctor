@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="cart" time="0.003674" disabled="0" errors="0" tests="3" failures="1" skipped="1" hostname="vm">
+		<testcase name="adds an item" time="0.000389" classname="test"/>
+		<testcase name="rejects a negative quantity" time="0.000719" classname="test" failure="Expected values to be strictly equal:1 !== 2">
+			<failure type="testCodeFailure" message="Expected values to be strictly equal:1 !== 2">
+Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+1 !== 2
+
+    at async Promise.all (index 0) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.&lt;anonymous> (file:///repo/test/cart.test.mjs:5:50)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1442:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+			</failure>
+		</testcase>
+		<testsuite name="discounts" time="0.001816" disabled="0" errors="0" tests="3" failures="0" skipped="2" hostname="vm">
+			<testcase name="applies 10%" time="0.001171" classname="test"/>
+			<testcase name="stacks coupons" time="0.000160" classname="test">
+				<skipped type="skipped" message="true"/>
+			</testcase>
+			<testcase name="expires" time="0.000102" classname="test">
+				<skipped type="todo" message="true"/>
+			</testcase>
+		</testsuite>
+	</testsuite>
+	<testcase name="top level" time="0.000110" classname="test"/>
+	<testsuite name="with a failing hook" time="0.000838" disabled="0" errors="0" tests="1" failures="1" skipped="0" hostname="vm">
+		<testcase name="never runs" time="0.000000" classname="test" failure="test did not finish before its parent and was cancelled">
+			<failure type="cancelledByParent" message="test did not finish before its parent and was cancelled">
+[Error [ERR_TEST_FAILURE]: test did not finish before its parent and was cancelled] { code: 'ERR_TEST_FAILURE', failureType: 'cancelledByParent', cause: 'test did not finish before its parent and was cancelled' }
+			</failure>
+		</testcase>
+	</testsuite>
+	<!-- tests 7 -->
+	<!-- suites 3 -->
+	<!-- pass 3 -->
+	<!-- fail 1 -->
+	<!-- cancelled 1 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 56.080513 -->
+</testsuites>

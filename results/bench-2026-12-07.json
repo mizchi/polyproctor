@@ -1,0 +1,669 @@
+{
+  "rows": [
+    {
+      "exp": "learn",
+      "label": "optimized #1",
+      "strategy": "optimized",
+      "wallMs": 21156,
+      "estMs": 14540,
+      "lbMs": 13380,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 2
+          },
+          "playwright": {
+            "m": 1,
+            "k": 1
+          },
+          "e2e": {
+            "m": 1,
+            "k": 1
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 1308
+      }
+    },
+    {
+      "exp": "learn",
+      "label": "optimized #2",
+      "strategy": "optimized",
+      "wallMs": 14267,
+      "estMs": 13439,
+      "lbMs": 12909,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 2,
+            "k": 1
+          },
+          "playwright": {
+            "m": 1,
+            "k": 2
+          },
+          "e2e": {
+            "m": 1,
+            "k": 1
+          },
+          "pytest": {
+            "m": 1,
+            "k": 1
+          },
+          "go": {
+            "m": 2,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 2,
+        "evaluations": 1308
+      }
+    },
+    {
+      "exp": "learn",
+      "label": "optimized #3",
+      "strategy": "optimized",
+      "wallMs": 15145,
+      "estMs": 14000,
+      "lbMs": 13059,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 2,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 2,
+            "k": 1
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 2,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 2,
+        "evaluations": 2172
+      }
+    },
+    {
+      "exp": "strategy",
+      "label": "sequential",
+      "strategy": "sequential",
+      "wallMs": 27707,
+      "estMs": 30593,
+      "lbMs": 13062,
+      "ok": true
+    },
+    {
+      "exp": "strategy",
+      "label": "parallel",
+      "strategy": "parallel",
+      "wallMs": 13796,
+      "estMs": 17243,
+      "lbMs": 13062,
+      "ok": true
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (rigid, admit=C)",
+      "strategy": "optimized",
+      "wallMs": 15996,
+      "estMs": 14265,
+      "lbMs": 13062,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 1
+          },
+          "playwright": {
+            "m": 3,
+            "k": 1
+          },
+          "e2e": {
+            "m": 3,
+            "k": 1
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 435
+      }
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched)",
+      "strategy": "optimized",
+      "wallMs": 14804,
+      "estMs": 13804,
+      "lbMs": 13062,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 1,
+            "k": 1
+          },
+          "pytest": {
+            "m": 3,
+            "k": 1
+          },
+          "go": {
+            "m": 3,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 1308
+      }
+    },
+    {
+      "exp": "strategy",
+      "label": "sequential",
+      "strategy": "sequential",
+      "wallMs": 26659,
+      "estMs": 30593,
+      "lbMs": 13062,
+      "ok": true
+    },
+    {
+      "exp": "strategy",
+      "label": "parallel",
+      "strategy": "parallel",
+      "wallMs": 14521,
+      "estMs": 17243,
+      "lbMs": 13062,
+      "ok": true
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (rigid, admit=C)",
+      "strategy": "optimized",
+      "wallMs": 16030,
+      "estMs": 14265,
+      "lbMs": 13062,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 1
+          },
+          "playwright": {
+            "m": 3,
+            "k": 1
+          },
+          "e2e": {
+            "m": 3,
+            "k": 1
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 435
+      }
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched)",
+      "strategy": "optimized",
+      "wallMs": 14612,
+      "estMs": 13804,
+      "lbMs": 13062,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 1,
+            "k": 1
+          },
+          "pytest": {
+            "m": 3,
+            "k": 1
+          },
+          "go": {
+            "m": 3,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 1308
+      }
+    },
+    {
+      "exp": "strategy",
+      "label": "sequential",
+      "strategy": "sequential",
+      "wallMs": 26575,
+      "estMs": 30593,
+      "lbMs": 13062,
+      "ok": true
+    },
+    {
+      "exp": "strategy",
+      "label": "parallel",
+      "strategy": "parallel",
+      "wallMs": 14229,
+      "estMs": 17243,
+      "lbMs": 13062,
+      "ok": true
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (rigid, admit=C)",
+      "strategy": "optimized",
+      "wallMs": 15927,
+      "estMs": 14265,
+      "lbMs": 13062,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 1
+          },
+          "playwright": {
+            "m": 3,
+            "k": 1
+          },
+          "e2e": {
+            "m": 3,
+            "k": 1
+          },
+          "pytest": {
+            "m": 2,
+            "k": 1
+          },
+          "go": {
+            "m": 1,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1,
+        "evaluations": 435
+      }
+    },
+    {
+      "exp": "strategy",
+      "label": "optimized (admit searched)",
+      "strategy": "optimized",
+      "wallMs": 14885,
+      "estMs": 13804,
+      "lbMs": 13062,
+      "ok": true,
+      "search": {
+        "shapes": {
+          "vitest": {
+            "m": 1,
+            "k": 1
+          },
+          "playwright": {
+            "m": 2,
+            "k": 1
+          },
+          "e2e": {
+            "m": 1,
+            "k": 1
+          },
+          "pytest": {
+            "m": 3,
+            "k": 1
+          },
+          "go": {
+            "m": 3,
+            "k": 1
+          }
+        },
+        "priority": "lpt",
+        "admitFactor": 1.5,
+        "evaluations": 1308
+      }
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2093,
+      "batchSpanMs": 1949,
+      "browserStartupMs": 87,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2127,
+      "batchSpanMs": 1981,
+      "browserStartupMs": 89,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2006,
+      "batchSpanMs": 2005,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2131,
+      "batchSpanMs": 2130,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2337,
+      "batchSpanMs": 2184,
+      "browserStartupMs": 93,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2244,
+      "batchSpanMs": 2091,
+      "browserStartupMs": 97,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2337,
+      "batchSpanMs": 2336,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2396,
+      "batchSpanMs": 2396,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": true
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2393,
+      "batchSpanMs": 2234,
+      "browserStartupMs": 103,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2504,
+      "batchSpanMs": 2352,
+      "browserStartupMs": 100,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2278,
+      "batchSpanMs": 2277,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2450,
+      "batchSpanMs": 2449,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2317,
+      "batchSpanMs": 2156,
+      "browserStartupMs": 97,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2399,
+      "batchSpanMs": 2249,
+      "browserStartupMs": 99,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2346,
+      "batchSpanMs": 2345,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2274,
+      "batchSpanMs": 2273,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 1x4",
+      "own": false,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2278,
+      "batchSpanMs": 2110,
+      "browserStartupMs": 106,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "shared browser 4x1",
+      "own": false,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2420,
+      "batchSpanMs": 2268,
+      "browserStartupMs": 99,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 1x4",
+      "own": true,
+      "shape": {
+        "m": 1,
+        "k": 4
+      },
+      "wallMs": 2279,
+      "batchSpanMs": 2278,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false
+    },
+    {
+      "exp": "driver",
+      "label": "browser per worker 4x1",
+      "own": true,
+      "shape": {
+        "m": 4,
+        "k": 1
+      },
+      "wallMs": 2384,
+      "batchSpanMs": 2384,
+      "browserStartupMs": null,
+      "ok": true,
+      "warmup": false
+    }
+  ],
+  "gantts": {
+    "sequential": "strategy sequential: estimated 30.6s on 4 cores\nlower bound 13.1s (area: area 13.1s, longest suite playwright 5.2s)\ngap to lower bound 134.2%\nactual 26.6s\n[svc] browser  |──────────────────────────────────────                          | 15.5s\n[svc] web      |──────────────────────────────────────                          | 15.7s\nvitest k=3     |██████████                                                      | 4.2s\nplaywright k=2 |          █████████████████                                     | 7.0s\ne2e k=2        |                           ███████████                          | 4.5s\npytest k=1     |                                      ██████████████████        | 7.8s\ngo k=4         |                                                        ████████| 3.1s\n                0                                                          26.6s",
+    "parallel": "strategy parallel: estimated 17.2s on 4 cores\nlower bound 13.1s (area: area 13.1s, longest suite playwright 5.2s)\ngap to lower bound 32.0%\nactual 14.2s\n[svc] browser  |·────────────────────────────────────────────────────────────── | 13.8s\n[svc] web      |─────────────────────────────────────────────────────────────── | 13.9s\nvitest k=3     |███████████████████████████████████████████████                 | 10.5s\npytest k=1     |████████████████████████████████████████████████████████████████| 14.2s\ngo k=4         |███████████████████████████████                                 | 7.0s\nplaywright k=2 | █████████████████████████████████████████████████████████████  | 13.8s\ne2e k=2        | █████████████████████████████████████████████████              | 11.0s\n                0                                                          14.2s",
+    "optimized (rigid, admit=C)": "strategy optimized: estimated 14.3s on 4 cores\nlower bound 13.1s (area: area 13.1s, longest suite playwright 5.2s)\ngap to lower bound 9.2%\nshapes: vitest=1x1 playwright=3x1 e2e=3x1 pytest=2x1 go=1x1 (batches x workers), priority=lpt, admit=1xC\nactual 15.9s\n[svc] browser    |·───────────────────────────────────────────────────────────────| 15.8s\n[svc] web        |────────────────────────────────────────────────────────────────| 15.9s\npytest#1 k=1     |█████████████████                                               | 4.3s\npytest#2 k=1     |█████████████████                                               | 4.2s\ngo k=1           |██████████████████████████████████                              | 8.4s\nvitest k=1       |█████████████████████████████████████████████████               | 12.3s\nplaywright#3 k=1 |                 ████████████████████████                       | 6.0s\nplaywright#1 k=1 |                 █████████████████████                          | 5.1s\nplaywright#2 k=1 |                                  ██████████████████████████████| 7.5s\ne2e#3 k=1        |                                      ████████████████████      | 5.0s\ne2e#2 k=1        |                                         █████████████████      | 4.3s\ne2e#1 k=1        |                                                 █████████████  | 3.1s\n                  0                                                          15.9s",
+    "optimized (admit searched)": "strategy optimized: estimated 13.8s on 4 cores\nlower bound 13.1s (area: area 13.1s, longest suite playwright 5.2s)\ngap to lower bound 5.7%\nshapes: vitest=1x1 playwright=2x1 e2e=1x1 pytest=3x1 go=3x1 (batches x workers), priority=lpt, admit=1.5xC\nactual 14.9s\n[svc] browser    |·────────────────────────────────────────────────────────────   | 14.0s\n[svc] web        |─────────────────────────────────────────────────────────────   | 14.2s\ngo#3 k=1         |██████████████████                                              | 4.3s\npytest#2 k=1     |██████████████████████                                          | 5.1s\npytest#3 k=1     |██████████████████                                              | 4.1s\npytest#1 k=1     |████████████████                                                | 3.7s\ngo#1 k=1         |████████████████████                                            | 4.6s\nvitest k=1       |████████████████████████████████████████████████████████████████| 14.9s\nplaywright#1 k=1 |                █████████████████████████████████████████████   | 10.4s\ne2e k=1          |                  █████████████████████████████████████████     | 9.5s\nplaywright#2 k=1 |                  ███████████████████████████████████████       | 9.0s\ngo#2 k=1         |                    ███████████████                             | 3.5s\n                  0                                                          14.9s"
+  },
+  "analysis": "suite        units  work    per-invocation  per-unit  overhead share  (of core-time at k=1, one batch)\nvitest          40    8.6s           2.03s       8ms             21%\nplaywright      12   15.0s           1.13s       0ms              7%\ne2e              6    7.6s           0.95s       0ms             11%\npytest          16    8.1s           0.30s       2ms              4%\ngo               6    7.2s           0.18s     114ms             11%\nservice startup: web 123ms, browser 339ms"
+}

@@ -1,0 +1,46 @@
+lines run: 92 of 93 (99%)
+
+file                          code  run    node-test    shop-e2e
+fixtures/shop/app.mjs           30    30           0          30
+fixtures/shop/src/address.mjs     9     9           9           0
+fixtures/shop/src/cart.mjs      24    24          24          18
+fixtures/shop/src/coupon.mjs    15    14          14          11
+fixtures/shop/src/format.mjs     5     5           5           5
+fixtures/shop/src/price.mjs     10    10          10          10
+
+node-test: 6 tests, 62 lines, 11ms
+shop-e2e: 5 tests, 74 lines, 1.5s
+node-test and shop-e2e: 44 lines in both; 71% of node-test's lines run in shop-e2e, 59% of shop-e2e's in node-test
+
+tests: lines, run by no other test, by no other test of its suite, share run by each other suite
+  node-test:unit/address.test.mjs                                     9    9    9  shop-e2e 0%  2ms
+  node-test:unit/cart.test.mjs                                       45    6   10  shop-e2e 87%  2ms
+  node-test:unit/coupon.test.mjs                                     14    3    3  shop-e2e 79%  1ms
+  node-test:unit/format.test.mjs                                      5    0    5  shop-e2e 100%  2ms
+  node-test:unit/price.test.mjs                                      10    0    0  shop-e2e 100%  2ms
+  node-test:unit/smoke.test.mjs                                      29    0    0  shop-e2e 100%  2ms
+  shop-e2e:e2e/cart.spec.ts > removes an item                        68    2    4  node-test 56%  416ms
+  shop-e2e:e2e/cart.spec.ts > shows an empty cart                    50    0    0  node-test 64%  271ms
+  shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping   64    0    0  node-test 56%  310ms
+  shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total            70    0    2  node-test 60%  259ms
+  shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused         68    0    0  node-test 59%  245ms
+
+lines no test runs: fixtures/shop/src/coupon.mjs:14
+
+smallest-cost set of tests that keeps all the code run (V8: every piece of code, else every line; greedy set cover, cost = time):
+  any test: drop 4 (842ms): node-test:unit/smoke.test.mjs, shop-e2e:e2e/cart.spec.ts > shows an empty cart, shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping, shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total
+  keeping all of node-test: drop 3 (840ms): shop-e2e:e2e/cart.spec.ts > shows an empty cart, shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping, shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total
+  keeping all of shop-e2e: drop 1 (2ms): node-test:unit/smoke.test.mjs
+
+node-test beside shop-e2e:
+  files only shop-e2e runs: fixtures/shop/app.mjs
+  node-test tests whose every line shop-e2e runs too (delete, or keep as the cheap check):
+    node-test:unit/format.test.mjs (2ms), but within those lines only it runs fixtures/shop/src/format.mjs:5 "? '-'"
+    node-test:unit/price.test.mjs (2ms), but within those lines only it runs fixtures/shop/src/price.mjs:10 "throw new RangeError('negative tax rate');"
+    node-test:unit/smoke.test.mjs (2ms)
+  shop-e2e tests that reach logic no node-test test runs (move it into unit tests, then thin the e2e):
+    shop-e2e:e2e/coupon.spec.ts > an unknown coupon is refused (245ms): code fixtures/shop/src/coupon.mjs:12 "return { total, error: 'unknown code' };"
+  shop-e2e tests that each run nothing node-test and all the other shop-e2e tests do not (one at a time: the set cover above drops them together): shop-e2e:e2e/cart.spec.ts > shows an empty cart (271ms), shop-e2e:e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping (310ms), shop-e2e:e2e/coupon.spec.ts > a coupon lowers the total (259ms)
+  node-test tests that each run nothing all the other node-test tests do not: node-test:unit/smoke.test.mjs (2ms)
+
+.pts/pts.generic/runs/2026-12-10T02-45-36-439Z-parallel/coverage.json, coverage.lcov, coverage-<suite>.lcov
