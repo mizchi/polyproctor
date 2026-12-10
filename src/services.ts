@@ -11,9 +11,7 @@
 
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServer as createNetServer } from 'node:net';
 import { extname, join, resolve } from 'node:path';
 import type { ServiceSpec } from './model.ts';
 
@@ -27,8 +25,10 @@ export interface RunningService {
   stop(): Promise<void>;
 }
 
-export const freePort = () =>
-  new Promise<number>((res, rej) => {
+// node:net and node:http load when a service needs them, not with the CLI (about 10ms of every run)
+export const freePort = async () => {
+  const { createServer: createNetServer } = await import('node:net');
+  return new Promise<number>((res, rej) => {
     const s = createNetServer();
     s.once('error', rej);
     s.listen(0, '127.0.0.1', () => {
@@ -36,6 +36,7 @@ export const freePort = () =>
       s.close(() => res(port));
     });
   });
+};
 
 const fill = (template: Record<string, string>, vars: Record<string, string>) =>
   Object.fromEntries(Object.entries(template).map(([k, v]) => [k, v.replace(/\{(\w+)\}/g, (_, g) => vars[g] ?? '')]));
@@ -76,6 +77,7 @@ export async function startService(spec: ServiceSpec, root: string): Promise<Run
   if (spec.kind === 'static') {
     const dir = resolve(root, spec.dir ?? '.');
     const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+    const { createServer } = await import('node:http');
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://x');
       let p = join(dir, decodeURIComponent(url.pathname));

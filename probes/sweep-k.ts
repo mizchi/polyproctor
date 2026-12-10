@@ -38,7 +38,7 @@ else {
       const file = join(tmp, `k${k}.json`);
       writeFileSync(file, JSON.stringify(cfg));
       const before = new Set(readdirSync(join(root, '.pts/runs')));
-      execFileSync('node', [join(root, 'src/cli.ts'), 'run', '--strategy', 'sequential', '--no-learn', '--quiet', '--config', file], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
+      execFileSync('node', [join(root, 'src/cli.ts'), 'run', '--strategy', 'sequential', '--no-learn', '--measure-cpu', '--quiet', '--config', file], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
       const d = readdirSync(join(root, '.pts/runs')).find((x) => !before.has(x))!;
       dirs.push(join(root, '.pts/runs', d));
       console.error(`rep ${rep} k=${k}: ${d}`);

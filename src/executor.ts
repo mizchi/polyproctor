@@ -20,7 +20,10 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Adapter, UnitResult } from './adapters.ts';
 import { grepOf } from './affected.ts';
+import { unitOfCase } from './adapters.ts';
+import { verdictsOf } from './verdict.ts';
 import type { BatchCpu, CpuSample, Share } from './cpu.ts';
+import { mark } from './profile.ts';
 import { addShare, CpuSampler, ioStallMs, killTree, procAvailable, readWrappedCpuMs, shareOf, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
 import type { History } from './history.ts';
 import type { Batch, Config, Plan, SuiteSpec } from './model.ts';
@@ -60,6 +63,10 @@ export interface BatchRun {
   cases?: TestCase[];
   /** ms from the run's start until the orchestrator knew of a failure in it: when a streamed case said so, else when it ended */
   firstFailureMs?: number;
+  /** 1, 2, ...: a retry, in a new process, of what failed in the attempt before (0 or absent: the planned batch) */
+  attempt?: number;
+  /** the retries that followed this batch, in order (src/verdict.ts adds their cases up) */
+  retries?: BatchRun[];
 }
 
 /**
@@ -141,6 +148,15 @@ export interface ExecOptions {
   measureCpu?: boolean;
   /** each test case as it completes: while the runner writes it when its results are a stream, else at the batch's end */
   onCase?: (c: TestCase, batch: Batch) => void;
+  /**
+   * How many times pts reruns what failed in a batch of the suite (default: the suite's "retries", else 0).
+   * A retry is a new process with only the failed tests (the units' tests, through the adapter's
+   * grep; an adapter that cannot select reruns their files), or the whole batch when it failed
+   * without a failed test (a crash). It holds the batch's cores, and nothing learns from it.
+   */
+  retries?: (suite: string) => number;
+  /** why a failing test is excused (quarantined: src/flaky.ts), if it is; it then does not fail the run */
+  exonerate?: (c: TestCase) => string | undefined;
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
@@ -273,8 +289,23 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     }
   };
 
-  // ---- one batch
+  // ---- one batch, then its retries
   const runBatch = async (b: Batch): Promise<BatchRun> => {
+    const first = await runAttempt(b, 0);
+    const n = o.retries?.(b.suite) ?? suiteOf(b).retries ?? 0;
+    let last = first;
+    for (let i = 1; i <= n; i++) {
+      const r = retryOf(b, last, i, o.exonerate);
+      if (!r) break;
+      o.log(`retry ${r.id}: ${r.units.map((u) => (u.tests ? `${u.path} [${u.tests.length}]` : u.path)).join(', ')}`);
+      last = await runAttempt(r, i);
+      (first.retries ??= []).push(last);
+    }
+    await release(b);
+    return first;
+  };
+
+  const runAttempt = async (b: Batch, attempt: number): Promise<BatchRun> => {
     const s = suiteOf(b);
     const svc = await Promise.all((s.services ?? []).map((n) => running.get(n)!));
     const adapter = o.adapters.get(s.name)!;
@@ -282,8 +313,10 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const outDir = adapter.outDirInCwd ? join(cwd, '.pts-out', o.runId, b.id) : join(o.runDir, 'batches', b.id);
     mkdirSync(outDir, { recursive: true });
     // only some tests: when every unit of the batch says which (a unit that runs whole runs the rest too)
-    const grep = b.units.every((u) => u.tests?.length) ? grepOf(b.units.flatMap((u) => u.tests!)) : undefined;
-    const inv = adapter.invocation(cwd, b.units.map((u) => u.path), b.workers, outDir, grep);
+    const some = b.units.every((u) => u.tests?.length);
+    const grep = some ? grepOf(b.units.flatMap((u) => u.tests!)) : undefined;
+    const tests = some ? b.units.flatMap((u) => u.tests!.map((name) => ({ file: u.path, name }))) : undefined;
+    const inv = adapter.invocation(cwd, b.units.map((u) => u.path), b.workers, outDir, grep, tests);
     const spanId = newSpanId();
     const env = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}), TRACEPARENT: traceparent(traceId, spanId) };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
@@ -294,7 +327,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const live = adapter.live?.(cwd, s.name);
     const streamed: TestCase[] = [];
     let firstFailureMs: number | undefined;
-    const caseDone = (cs: TestCase[]) => {
+    const caseDone = (cs0: TestCase[]) => {
+      const cs = attempt ? cs0.map((c) => ({ ...c, attempt })) : cs0;
       for (const c of cs) {
         streamed.push(c);
         if (c.status === 'failed') firstFailureMs ??= now();
@@ -302,6 +336,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       }
     };
     const { code, stdout, stderr } = await new Promise<{ code: number; stdout: string; stderr: string }>((res) => {
+      mark(`spawn ${b.id}`);
       const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
       if (child.pid) sampler?.addBatch(b.id, child.pid, s.services ?? [], b.workers);
       let stdout = '';
@@ -320,6 +355,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-8000)));
       const timer = setTimeout(() => (child.pid ? killTree(child.pid) : child.kill('SIGKILL')), BATCH_TIMEOUT_MS);
       child.on('close', (c) => {
+        mark(`exit ${b.id}`);
         clearTimeout(timer);
         res({ code: c ?? 1, stdout, stderr });
       });
@@ -332,7 +368,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
         caseDone(live.end());
         cases = streamed;
       } else if (adapter.cases) {
-        cases = adapter.cases(cwd, outDir, stdout, s.name);
+        cases = adapter.cases(cwd, outDir, stdout, s.name).map((c) => (attempt ? { ...c, attempt } : c));
         for (const c of cases) {
           if (c.status === 'failed') firstFailureMs ??= endMs;
           o.onCase?.(c, b);
@@ -351,6 +387,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (code !== 0 && !error) error = stderr.slice(-2000);
     if (code !== 0 || error) firstFailureMs ??= endMs;
     const residualMs = endMs - startMs - lptMakespan(units.map((u) => u.ms), b.workers);
+    mark(`parsed ${b.id}`);
     if (adapter.outDirInCwd) {
       // the runner insisted on writing inside the project: keep a copy, leave the project clean
       cpSync(outDir, join(o.runDir, 'batches', b.id), { recursive: true });
@@ -360,8 +397,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       (cpu?.demandCores !== undefined ? `, wanted ${cpu.demandCores.toFixed(2)} cores, CPU share ${(cpu.share ?? 1).toFixed(2)}` : '') +
       (isCold(cpu?.ioStallMs, endMs - startMs) ? `, cold: machine stalled on I/O ${((cpu!.ioStallMs! / (endMs - startMs)) * 100).toFixed(0)}% of the time` : '');
     o.log(`done  ${b.id} in ${((endMs - startMs) / 1000).toFixed(1)}s exit=${code} (overhead ${(residualMs / 1000).toFixed(1)}s${cpuNote})`);
-    await release(b);
-    return { batch: b, startMs, endMs, code, units, residualMs, error, cpu, spanId, ...(cases ? { cases } : {}), ...(firstFailureMs !== undefined ? { firstFailureMs } : {}) };
+    return { batch: b, startMs, endMs, code, units, residualMs, error, cpu, spanId, ...(cases ? { cases } : {}), ...(firstFailureMs !== undefined ? { firstFailureMs } : {}), ...(attempt ? { attempt } : {}) };
   };
 
   // ---- strategies
@@ -382,6 +418,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   }
 
   sampler?.stop();
+  mark('batches done');
 
   learnFromRun(
     { config: o.config, history: o.history, variant: o.variant, perUnitPrior: (suite) => o.adapters.get(suite)!.perUnitOverheadPriorMs, learn: o.learn, learnAlone: o.learnAlone, learnAloneShare: o.learnAloneShare },
@@ -401,7 +438,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     strategy: o.plan.strategy,
     cores: o.config.cores,
     wallMs: now(),
-    ok: results.every((r) => r.code === 0 && !r.error),
+    ok: runOk(results, o.exonerate),
     batches: results,
     services: [...serviceRuns.values()],
     cpuSamples: sampler?.samples,
@@ -647,4 +684,49 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
     }
   }
 
+}
+
+/**
+ * The retry after an attempt of batch b: its failed tests, grouped by unit, in a new batch; the whole
+ * batch when it failed without a failed test, or with one that belongs to no unit of it; none when
+ * it did not fail (or every failure is exonerated: a quarantined test is not retried).
+ */
+export function retryOf(b: Batch, last: BatchRun, attempt: number, exonerate?: (c: TestCase) => string | undefined): Batch | undefined {
+  const failed = (last.cases ?? []).filter((c) => c.status === 'failed' && !exonerate?.(c));
+  const crashed = (last.code !== 0 || !!last.error) && !(last.cases ?? []).some((c) => c.status === 'failed');
+  const id = `${b.id}.retry${attempt}`;
+  if (crashed) return { ...b, id, units: last.batch.units };
+  if (!failed.length) return undefined;
+  const paths = b.units.map((u) => u.path);
+  const tests = new Map<string, Map<string, string[]>>();
+  for (const c of failed) {
+    const u = unitOfCase(c.file, paths);
+    if (u === undefined) return { ...b, id, units: last.batch.units };
+    const m = tests.get(u) ?? new Map<string, string[]>();
+    m.set(c.name.join('\u0000'), c.name);
+    tests.set(u, m);
+  }
+  const units = [...tests].map(([path, m]) => ({ suite: b.suite, path, tests: [...m.values()] }));
+  const est = b.estMs * (units.length / Math.max(1, b.units.length));
+  return { ...b, id, units, workers: Math.max(1, Math.min(b.workers, failed.length)), estMs: est, cores: undefined };
+}
+
+/** Every attempt of a batch, the planned one first. */
+export const attemptsOf = (r: BatchRun): BatchRun[] => [r, ...(r.retries ?? [])];
+
+/**
+ * A run passes when no test failed for good (a flaky one passed on a retry; an exonerated one is
+ * excused) and every batch's last attempt ran its tests to the end (a crash with no failed test fails it).
+ */
+export function runOk(results: BatchRun[], exonerate?: (c: TestCase) => string | undefined): boolean {
+  for (const r of results) {
+    const all = attemptsOf(r);
+    const last = all[all.length - 1];
+    const failedCases = (last.cases ?? []).filter((c) => c.status === 'failed');
+    if (last.error && !failedCases.length) return false;
+    if (last.code !== 0 && !failedCases.length) return false;
+    const vs = verdictsOf(all.flatMap((a) => a.cases ?? []), exonerate);
+    if (vs.some((v) => v.verdict === 'failed')) return false;
+  }
+  return true;
 }

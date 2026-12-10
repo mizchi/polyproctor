@@ -25,10 +25,12 @@ export interface TestCase {
   details?: string;
   /** what the case printed, when the format keeps it per case */
   output?: string;
+  /** set by pts on a retry's cases: 1 for the first retry (src/executor.ts) */
+  attempt?: number;
 }
 
-export type Format = 'tap' | 'junit' | 'go-json' | 'ctrf' | 'vitest-json' | 'playwright-json' | 'e2e-json';
-export const FORMATS: Format[] = ['tap', 'junit', 'go-json', 'ctrf', 'vitest-json', 'playwright-json', 'e2e-json'];
+export type Format = 'tap' | 'junit' | 'go-json' | 'libtest' | 'ctrf' | 'vitest-json' | 'playwright-json' | 'e2e-json';
+export const FORMATS: Format[] = ['tap', 'junit', 'go-json', 'libtest', 'ctrf', 'vitest-json', 'playwright-json', 'e2e-json'];
 
 /** A parser fed a stream: each push returns the cases that are complete so far. */
 export interface StreamParser {
@@ -72,6 +74,8 @@ export function parser(format: Format, suite: string, opts: { relative?: (path: 
       return tapParser(suite, rel);
     case 'go-json':
       return goJsonParser(suite);
+    case 'libtest':
+      return libtestParser(suite, rel);
     case 'junit':
       return whole((t) => parseJunit(t, suite, rel));
     case 'ctrf':
@@ -258,6 +262,110 @@ function yamlScalar(v: string): string {
 }
 
 const firstLine = (s: string) => s.split('\n').find((l) => l.trim())?.trim();
+
+// ---- cargo test (libtest) -----------------------------------------------------------------------
+//
+// cargo test's output with its stderr on the same stream (2>&1): cargo says which test binary runs
+// next (`     Running unittests src/lib.rs (target/debug/deps/x-1a2b)`, `     Running tests/api.rs
+// (...)`), then libtest writes `test path::name ... ok|FAILED|ignored`, the captured output of the
+// failures (`---- path::name stdout ----`), and `test result: ... finished in 0.52s`. The binary's
+// source is the case's file (the unit); the module path, split at ::, its names. Stable libtest
+// gives no time per test (the unit's time is the binary's "finished in"); its JSON events
+// (`--format json --report-time`, unstable: RUSTC_BOOTSTRAP=1 on stable) do, and are read too.
+// A failed case waits for its binary's result line, which comes after its captured output, so that it
+// carries the panic message; a passing one is out as soon as libtest says so.
+
+const CARGO_RUNNING = /^\s*Running (?:unittests )?(\S+) \(([^)]*)\)/;
+const LIBTEST_LINE = /^test (\S+) \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
+const LIBTEST_RESULT = /^test result: (ok|FAILED)\. .*finished in ([\d.]+)s/;
+
+/** the binary times of a cargo test output: source file -> ms of libtest's "finished in" */
+export function libtestBinaryTimes(text: string): Map<string, { ms: number; ok: boolean }> {
+  const out = new Map<string, { ms: number; ok: boolean }>();
+  let file: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const r = CARGO_RUNNING.exec(line);
+    if (r) file = r[1];
+    const m = LIBTEST_RESULT.exec(line);
+    if (m && file) {
+      const prev = out.get(file);
+      out.set(file, { ms: (prev?.ms ?? 0) + Number(m[2]) * 1000, ok: (prev?.ok ?? true) && m[1] === 'ok' });
+    }
+  }
+  return out;
+}
+
+function libtestParser(suite: string, rel: (p: string) => string): StreamParser {
+  let file: string | undefined;
+  const held: TestCase[] = [];
+  let capture: { name: string; text: string[] } | undefined;
+  const captured = new Map<string, string>();
+  const names = (path: string) => path.split('::');
+  const flush = (): TestCase[] => {
+    const out = held.splice(0).map((c) => {
+      const text = captured.get(c.name.join('::'));
+      if (!text) return c;
+      const panic = /panicked at [^\n]*:\n([^\n]+)/.exec(text)?.[1] ?? firstLine(text);
+      return { ...c, ...(panic ? { message: panic.trim() } : {}), details: text };
+    });
+    captured.clear();
+    return out;
+  };
+  const json = (line: string): TestCase[] => {
+    let e: { type?: string; event?: string; name?: string; exec_time?: number; stdout?: string; message?: string };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return [];
+    }
+    if (e.type !== 'test' || !e.name || e.event === 'started') return [];
+    const status: Status = e.event === 'ok' ? 'passed' : e.event === 'ignored' ? 'skipped' : 'failed';
+    const text = e.stdout ?? '';
+    const panic = /panicked at [^\n]*:\n([^\n]+)/.exec(text)?.[1];
+    return [{ suite, ...(file ? { file } : {}), name: names(e.name), status, ...(e.exec_time !== undefined ? { ms: e.exec_time * 1000 } : {}), ...(status === 'failed' ? { message: (panic ?? e.message ?? firstLine(text) ?? 'failed').trim(), details: text } : e.message ? { message: e.message } : {}) }];
+  };
+  return lines(
+    (line) => {
+      const r = CARGO_RUNNING.exec(line);
+      if (r) {
+        const out = flush();
+        file = rel(r[1]);
+        return out;
+      }
+      if (line.startsWith('{')) return json(line);
+      const head = /^---- (\S+) stdout ----$/.exec(line);
+      if (head) {
+        if (capture) captured.set(capture.name, capture.text.join('\n').trim());
+        capture = { name: head[1], text: [] };
+        return [];
+      }
+      if (capture) {
+        if (line === 'failures:' || line.startsWith('test result:')) {
+          captured.set(capture.name, capture.text.join('\n').trim());
+          capture = undefined;
+        } else {
+          capture.text.push(line);
+          return [];
+        }
+      }
+      if (LIBTEST_RESULT.test(line)) return flush();
+      const m = LIBTEST_LINE.exec(line);
+      if (!m) return [];
+      const status: Status = m[2] === 'ok' ? 'passed' : m[2] === 'ignored' ? 'skipped' : 'failed';
+      const c: TestCase = { suite, ...(file ? { file } : {}), name: names(m[1]), status, ...(m[4] ? { ms: Number(m[4]) * 1000 } : {}), ...(status === 'skipped' && m[3] ? { message: m[3] } : {}) };
+      if (status === 'failed') {
+        held.push(c);
+        return [];
+      }
+      return [c];
+    },
+    () => {
+      if (capture) captured.set(capture.name, capture.text.join('\n').trim());
+      capture = undefined;
+      return flush();
+    },
+  );
+}
 
 // ---- go test -json (test2json) ------------------------------------------------------------------
 

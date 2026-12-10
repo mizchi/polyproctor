@@ -8,16 +8,26 @@
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "e2e": "^0.26.1",
+    "oxc-transform": "^0.162.0",
+    "oxlint": "^1.97.0",
+    "tsrs": "^7.1.0-rc.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsrs -p .",
+    "typecheck:tsc": "tsc -p .",
+    "lint": "oxlint src test probes scripts bin",
+    "build": "node scripts/build.mjs",
+    "pts": "node bin/pts.mjs",
     "discover": "node src/cli.ts discover",
     "plan": "node src/cli.ts plan",
     "run": "node src/cli.ts run",
     "analyze": "node src/cli.ts analyze",
     "bench": "node src/cli.ts bench"
+  },
+  "bin": {
+    "pts": "bin/pts.mjs"
   }
 }

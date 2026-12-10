@@ -58,14 +58,28 @@ import { availableParallelism } from 'node:os';
 
 export const procAvailable = existsSync('/proc/self/schedstat') && existsSync('/proc/self/stat');
 
-export const CLK_TCK = (() => {
+/** clock ticks per second of /proc/<pid>/stat: AT_CLKTCK (17) of the auxiliary vector, read once when needed
+ * (spawning getconf at import cost every run about 10ms); getconf, then 100, where there is no auxv */
+let clkTck: number | undefined;
+export function CLK_TCK(): number {
+  if (clkTck !== undefined) return clkTck;
   try {
-    return Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }).trim()) || 100;
+    const a = readFileSync('/proc/self/auxv');
+    for (let i = 0; i + 16 <= a.length; i += 16) {
+      const type = a.readBigUInt64LE(i);
+      if (type === 0n) break;
+      if (type === 17n) return (clkTck = Number(a.readBigUInt64LE(i + 8)));
+    }
   } catch {
-    return 100;
+    // not Linux, or no /proc
   }
-})();
-const ticksToMs = (t: number) => (t * 1000) / CLK_TCK;
+  try {
+    return (clkTck = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }).trim()) || 100);
+  } catch {
+    return (clkTck = 100);
+  }
+}
+const ticksToMs = (t: number) => (t * 1000) / CLK_TCK();
 
 /** Fields of /proc/<pid>/stat after the command name, which may contain spaces and parentheses. */
 export function statFields(line: string): string[] {

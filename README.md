@@ -13,6 +13,7 @@ Playwright 1.6x と npm `e2e` について確かめた機能は [notes/playwrigh
 テストの結果とカバレッジも言語から外した（結果の 13）。どのランナーの出力（TAP、JUnit / xUnit、go test2json、CTRF、各ランナーの JSON）も 1 つのモデルで読み、TAP、JUnit、dot などで書き出す。コマンドと形式を書くだけで、どのランナーでも動かせる。node:test と Playwright のカバレッジを行と文字の範囲で比べ、ユニットテストに寄せる候補、消す候補を出す。
 そのカバレッジをプランナーに入れ、前回から変わった行に触れるテストだけを流せるようにした（結果の 14）。
 さらに、変わった行がこれまでにどのテストを壊したかを覚え、落ちそうなテストを先に流せるようにした（結果の 15）。
+node:test と vitest をそのまま走らせたときと比べ、pts の上乗せを 1〜7% まで縮めた。型チェック、lint、JS への変換は oxc 系の道具（tsrs、oxlint、oxc-transform）にした（結果の 16）。
 
 ## 構成
 
@@ -40,7 +41,10 @@ src/
   cpu.ts        /proc から CPU を測る: batch のプロセスツリーの CPU 時間、実行待ち（schedstat）、I/O の詰まり（PSI）
   report.ts     ASCII ガントチャート, Chrome trace（Perfetto で開ける）
   cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage
-fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）
+  profile.ts    PTS_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
+bin/pts.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
+scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）
+fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）
 probes/         ブラウザ共有や CPU の測り方などを確かめた使い捨てのスクリプト、ベンチの集計、混雑の補正の比較
 examples/       実践例のシミュレーション（1 台、複数台、makespan 以外の目的）。ランナーは動かさない
 notes/          Playwright / e2e の機能メモと、パターン集
@@ -49,6 +53,7 @@ research_notes/ その調査の観点ごとのメモ（出典つき）
 test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ
 pts.config.json サンプルの構成（4コア、5 suite、2 service）
 pts.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .pts/pts.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
+pts.bench.json  fixtures/bench を pts から走らせる構成（16）
 ```
 
 ## モデル
@@ -203,6 +208,12 @@ node src/cli.ts run --config pts.generic.json --affected --order makespan  # --a
 node probes/fail-first-mutants.ts                        # 変異の正解を取り、順序ごとの最初の失敗までの時間と、実際の実行を比べる（15。--truth <前の結果の json> で正解を使い回す、--cores 1）
 node src/cli.ts report unit=tap:a.tap py=junit:b.xml go=go-json:c.jsonl --reporter list  # 複数のランナーの結果を 1 つの報告に
 node src/cli.ts exec --format tap -- node --test --test-reporter=./src/node-test-reporter.mjs test/graph.test.ts  # 任意のコマンドの出力を読みながら報告
+node fixtures/bench/gen.mjs                     # node:test と vitest のベンチの fixture を作る（16）
+node probes/bench-native.ts --reps 10           # pts と、node --test・vitest run を直接走らせたときを比べる（16。--only node-tiny で選ぶ）
+PTS_PROFILE=1 node bin/pts.mjs run --config pts.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
+node bin/pts.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
+npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
+npm run lint                                    # oxlint
 npm test                                        # 単体テスト
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）
 node examples/multi-machine.ts
@@ -1261,6 +1272,73 @@ shop-e2e はこれを使うようにした。e2e の失敗も、そのテスト�
 - 履歴は、記録する実行（`--no-record` なし）からしか学ばない。選ばずに外したテストは流れないので、外したテストが本当は落ちたかどうかは分からない
 - 広い探索（`--search full`）は、まだ E[V] を見ない。fail-first は座標降下だけで効く
 
+### 16. node:test や vitest をそのまま走らせたときと比べる（2026-12-10）
+
+pts はランナーを外から起動するので、ランナーを直接走らせるより遅くなる。どれだけ遅いかを測り、その差を縮めた。
+
+ベンチの fixture は `fixtures/bench/`（`node fixtures/bench/gen.mjs` で作る）。40 ファイルにテストが 10 件ずつある。node:test 用と vitest 用があり、それぞれに 2 種類ある。
+
+- tiny：中身のないテスト。ランナーと pts の固定費だけが見える。
+- work：1 件ごとに 40 万回のループを回す。
+
+構成は `pts.bench.json` にある。node は command アダプター、vitest は専用のアダプターで動かす。`node probes/bench-native.ts` で測る。行を交互に 2 回のウォームアップの後 10 回ずつ走らせ、コマンド全体の経過時間の中央値を取った。4 コアで測った。
+
+- `pts parallel`：ランナーの行と同じ 1 回の起動（3 ワーカー）を pts から走らせる。これと直接の実行との差が、pts のオーバーヘッド。
+- `pts optimized`：既定の動き。4 コアに合わせて計画し、学習もする。比べる相手は、ランナーを 4 ワーカーで直接走らせた行。
+
+| fixture | 直接（3 ワーカー） | 直接（4 ワーカー） | pts parallel（`src/cli.ts`） | pts parallel | pts optimized |
+|---|---:|---:|---:|---:|---:|
+| node-tiny | 626ms | 542ms | 714ms（+88） | 668ms（+42、+7%） | 594ms |
+| vitest-tiny | 1474ms | 1257ms | 1640ms（+166） | 1541ms（+67、+5%） | 1297ms |
+| node-work | 1620ms | 1244ms | 1690ms（+70） | 1661ms（+40、+2%） | 1300ms |
+| vitest-work | 2487ms | 1958ms | 2595ms（+108） | 2504ms（+17、+1%） | 2040ms |
+
+`pts parallel` の列は `bin/pts.mjs` から起動したもの、`（src/cli.ts）` の列は TypeScript のまま起動したもの。生データは `results/bench-native-2026-12-10.{json,md}` にある。
+
+手を入れる前の最初の測定では、`pts parallel` の上乗せは +142ms（node-tiny）、+151ms（vitest-tiny）、+210ms（node-work）、+211ms（vitest-work）だった（5 回の中央値）。
+
+`PTS_PROFILE=1` を付けると、pts は段ごとの時刻を stderr に出す（`src/profile.ts`）。node-tiny の 1 回を、手を入れる前と後で分けた。
+
+| 段 | 前 | 後（`bin/pts.mjs`） |
+|---|---:|---:|
+| node の起動 | 13〜15ms | 12〜15ms |
+| モジュールの読み込み（起動からの時刻） | 87〜97ms | 30〜37ms |
+| 設定・unit・履歴、計画、plan.json | 6ms | 6ms |
+| ランナーの起動から終了まで | 572〜648ms | 578〜609ms |
+| 結果の読み取り、cases・result・trace・otlp の書き出し | 5〜15ms | 5〜10ms |
+
+効いたもの:
+
+- **TypeScript を毎回読み込まない**。`node src/cli.ts` では、起動のたびに Node が 21 個のモジュールの型を取り除く。これに約 55ms かかっていた。`bin/pts.mjs` は、`src/` を oxc-transform で JS にした `dist/` を読み込み、Node のコンパイルキャッシュ（`.pts/compile-cache`）も使う。ビルドは `scripts/build.mjs` が受け持ち、起動のたびにソースの更新時刻を見て、変わったファイルだけを変換し直す（21 ファイル全部でも 35ms）。古い `dist/` が走ることはない。素の `node -e 0` は 16ms で、pts の `report` コマンドは 102ms から 37ms になった。`node src/cli.ts` は前のまま使える。Node 22 のコンパイルキャッシュは、型を取り除いた結果をキャッシュしないので、TypeScript のままでは速くならなかった（100ms → 103ms）
+- **読み込みのたびに子プロセスを起動しない**。cpu.ts はクロック周波数（CLK_TCK）を、モジュールを読んだ時点で `getconf` を起動して取っていた。約 10ms かかる。いまは、使うときに一度だけ `/proc/self/auxv`（AT_CLKTCK）から読む。services.ts の `node:http` と `node:net` も、サービスを起動するときに読むようにした
+- **学習しない実行では CPU を測らない**。CPU を測るには、ランナーを shell の下で起動して終了後に cutime を読み、/proc を 200ms ごとに読む。直接の実行と比べて、shell のぶんが約 20ms、/proc の読み取りが 1 回 1.5〜2.7ms かかる。学習に使わないなら要らない。`--measure-cpu` を付ければ測る。CPU を読む probe（`affected-mutants`、`sweep-k`）には付けた
+
+効かなかったもの:
+
+- run が使わないモジュール（探索、再生、カバレッジ、affected、risk）を遅延読み込みにすること。JS にしてからは、全部読んでも run に要るものだけでも 33〜34ms で、差がなかった
+- 結果の書き出しを減らすこと。trace と otlp を含めて 3〜6ms しかない
+- pts の node:test reporter（場所を付けた TAP）。既定の reporter より遅くはなかった（−16ms、誤差の内）
+
+残る差は 17〜67ms。そのうち約 20ms は、素の Node より多いモジュールの評価にかかる（JS とコンパイルキャッシュでも 37ms 対 16ms）。残りは計画、結果の読み取りと書き出し、プロセスの終了にかかる。vitest-tiny の +67ms のぶれが大きいのは、vitest 自身が 40 ファイルぶんの fork を立てるからで、直接の実行も p25〜p75 で 60ms 以上ぶれる。
+
+`pts optimized` は、直接の 4 ワーカーより 40〜82ms 遅い。学習するので、CPU を測って履歴を保存する。それでも、ランナーの既定の 3 ワーカーで直接走らせるより 5〜20% 速い。これは pts が速いからではなく、4 コアを使い切る形を選んだからだ。同じワーカー数で直接走らせれば、直接のほうが速い。
+
+開発の道具も oxc 系に寄せた。
+
+| 作業 | 前 | 後 |
+|---|---|---|
+| 型チェック（`npm run typecheck`） | `tsc -p .`（TypeScript 7.0.2）325ms | `tsrs -p .`（oxc-project の TypeScript 7 の Rust 移植、7.1.0-rc.2）85ms |
+| lint（`npm run lint`） | なし | oxlint 45ms（警告だけで、エラーはない） |
+| JS への変換 | Node の型の除去（起動のたび） | oxc-transform（変わったファイルだけ） |
+
+いずれも 3 回測った値。対象は src、test、probes、examples の約 1.2 万行。tsrs は、tsc と同じ型エラー（`CLK_TCK` を関数にした直後の test/cpu.test.ts）を同じ位置で出した。`npm run typecheck:tsc` で tsc も使える。
+
+限界:
+
+- 1 台の、空いた 4 コアで測った。ランナーの起動から終了までの時間は、1 回ごとに 50ms ほどぶれる。差の小さい行（vitest-work の +17ms）は誤差に近い
+- `bin/pts.mjs` は、ソースの更新時刻で古さを判断する。時計が戻ったり、ファイルの時刻を変えずにソースを書き換えたりすると、古い `dist/` を使う
+- 学習する実行（既定）では、CPU の測定のぶんの約 20ms が今も残る
+
 ## 結論と次の一歩
 
 - **1 台の機械で CPU が律速なら、OS に任せるのが強いベースラインになる**。スケジューラの価値は、(1) 分割できないランナーを分ける、(2) クリティカルパス上の rigid なジョブを過剰投入から守る（`test/planner.test.ts` の例）、(3) 下界とのギャップで「スケジューリングの問題なのか、総作業量の問題なのか」を判定する、の 3 点だった
@@ -1278,4 +1356,5 @@ shop-e2e はこれを使うようにした。e2e の失敗も、そのテスト�
 - **結果とカバレッジは、形式をそろえれば言語に依らず扱える**（13）。7 つの結果の形式と 4 つのカバレッジの形式を 1 つのモデルで読むと、5 つのランナーを command アダプターだけで動かせた。unit の時間は専用のアダプターと ±3% で合った。node:test と Playwright のカバレッジを比べると、e2e が全行を実行するユニットテストのうち 2 つは、行の中の分岐を自分だけが実行していた。行だけで比べると、消すべきでないテストを消すことになる。この例で時間が減るのは e2e の側だった。ユニットテストを全部残しても、コードを 1 つも失わずに e2e の 56% を外せた
 - **変わった行に触れるテストだけを流すと、壊れたテストを見落とさずに、CPU を 3 分の 1 減らせた**（14）。shop の 21 個の変異で、見落としは 0、選んだのは延べ 39% だった。効いたのは、行の中の文字の範囲（負の税率の throw を通る 1 件だけを選ぶ）と、import の行の扱いだ。import の行は V8 がコードに数えないので、最初の規則では、ないモジュールの import で壊れた e2e 5 件を全部見落とすところだった。経過が減るのは e2e が丸ごと外れるときだけで（2s から 0.1s）、1 件でも選ぶと起動の固定費が残る
 - **落ちそうなテストを先に並べるには、行の粒度の履歴が要る。ただし、この shop では実際の実行は速くならなかった**（15）。同じ行が前に同じテストを壊していれば、leave-one-out で、最初の失敗までの時間は短い順の 0.184 から 0.098 になった（e2e だけでは 0.530 から 0.300。oracle は 0.079 と 0.205）。テストやファイルの粒度の履歴は、短い順より悪いことが多かった。どこを変えたかを見ないからだ。ただし、行が効く変異の族は最初の結果を見てから足したもので、最初の 37 個では行の履歴は何も足さなかった。実際の実行では、4 コアだと全部が同時に始まり、1 コアだと Playwright がファイルを名前順に並べるので、順序を変える余地がほとんどなかった。前に出すための batch は起動を 1 回増やすので、プランナーは選ばなかった。e2e の失敗を分かった時点で知らせるように、Playwright の結果を TAP で流すようにした
+- **ランナーを外から起動しても、上乗せは小さくできる**（16）。node:test と vitest を同じ形で走らせると、pts の上乗せは最初 +140〜210ms あった。いまは +17〜67ms（1〜7%）になった。大半は TypeScript の読み込み（型の除去で約 55ms）と、読み込みのたびに起動していた `getconf` だった。どちらも pts の仕事ではない。計画や結果の書き出しは、合わせても 10ms 前後だった。学習する既定の動きは、4 コアを使い切る形を選ぶので、ランナーを既定の 3 ワーカーで直接走らせるより 5〜20% 速い
 - 次にやるなら: 落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、node:test でテスト 1 件ごとのカバレッジ、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること

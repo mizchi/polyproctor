@@ -56,7 +56,7 @@ const MUTANTS: Mutant[] = [
 ];
 
 function cli(args: string[]): { runDir: string; out: string } {
-  const r = spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'run', '--config', configPath, '--only', SUITES.join(','), '--strategy', 'parallel', '--quiet', ...args], { cwd: root, encoding: 'utf8', timeout: 300_000 });
+  const r = spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'run', '--config', configPath, '--only', SUITES.join(','), '--strategy', 'parallel', '--quiet', '--measure-cpu', ...args], { cwd: root, encoding: 'utf8', timeout: 300_000 });
   const out = `${r.stdout}\n${r.stderr}`;
   const m = /trace: (.+)\/trace\.json/.exec(out);
   return { runDir: m ? m[1] : '', out };

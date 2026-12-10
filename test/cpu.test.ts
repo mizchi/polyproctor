@@ -14,7 +14,7 @@ test('stat fields survive a command name with spaces and parentheses', () => {
   assert.equal(f[0], 'S');
   assert.equal(f[1], '4200'); // ppid
   // utime 150 + stime 50 + cutime 30 + cstime 20 ticks
-  assert.equal(cpuMsOfStat(line), (250 * 1000) / CLK_TCK);
+  assert.equal(cpuMsOfStat(line), (250 * 1000) / CLK_TCK());
 });
 
 test('the wrapper passes the exit code through and measures the CPU of the whole tree', { skip: !procAvailable }, async () => {

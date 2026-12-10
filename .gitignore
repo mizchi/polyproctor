@@ -6,3 +6,4 @@ fixtures/**/test-results/
 fixtures/**/__pycache__/
 fixtures/**/.pytest_cache/
 test-results/
+dist/

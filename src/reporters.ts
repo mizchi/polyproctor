@@ -7,8 +7,39 @@
 //   dot     one character per case (. F s *), the failures at the end
 //   ctrf    CTRF JSON (ctrf.io), the cross-language JSON report
 //   list    a line per case with its status and time, and a summary
+//
+// pts retries failed tests itself (src/executor.ts), so a test can come several times, once per
+// attempt (TestCase.attempt). The streaming reporters print every attempt; the reports and the
+// summaries have one entry per test with its verdict (src/verdict.ts): flaky when it failed, then
+// passed. JUnit writes the earlier failures of a flaky test as <flakyFailure>, and of one that failed
+// every time as <rerunFailure> (Maven Surefire's rerun elements, which CI servers read); CTRF has
+// its own flaky and retries fields.
 
 import type { Status, TestCase } from './results.ts';
+import { caseKey } from './verdict.ts';
+
+/** a test's attempts as one case: the last attempt's status (passed for a flaky test), the failures before it */
+interface Final extends TestCase {
+  flaky?: boolean;
+  /** failed attempts before the last */
+  earlier: TestCase[];
+}
+
+/** one case per test (its attempts folded), in the order the tests first came */
+export function finalCases(cs: TestCase[]): Final[] {
+  const by = new Map<string, TestCase[]>();
+  for (const c of cs) {
+    const k = caseKey(c);
+    by.set(k, [...(by.get(k) ?? []), c]);
+  }
+  return [...by.values()].map((xs) => {
+    const sorted = [...xs].sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0));
+    const last = sorted[sorted.length - 1];
+    const failedBefore = sorted.slice(0, -1).filter((c) => c.status === 'failed');
+    const flaky = last.status === 'passed' && failedBefore.length > 0;
+    return { ...last, ...(flaky ? { flaky } : {}), earlier: failedBefore };
+  });
+}
 
 export interface Reporter {
   onCase(c: TestCase): void;
@@ -39,8 +70,8 @@ function collect(done: (cases: TestCase[], summary: { wallMs?: number }) => void
 }
 
 const counts = (cs: TestCase[]) => {
-  const n: Record<Status, number> = { passed: 0, failed: 0, skipped: 0, todo: 0 };
-  for (const c of cs) n[c.status]++;
+  const n: Record<Status | 'flaky', number> = { passed: 0, failed: 0, skipped: 0, todo: 0, flaky: 0 };
+  for (const c of cs) n[(c as Final).flaky ? 'flaky' : c.status]++;
   return n;
 };
 const fullName = (c: TestCase) => c.name.join(' > ');
@@ -62,7 +93,8 @@ function grouped(cs: TestCase[]): Map<string, Map<string, TestCase[]>> {
 const tapEscape = (s: string) => s.replace(/\\/g, '\\\\').replace(/#/g, '\\#').replace(/\n/g, ' ');
 const yamlString = (s: string) => (/^[\w .,:/@()-]*$/.test(s) && !/^\s|\s$|: /.test(s) ? s : JSON.stringify(s));
 
-export function toTap(cs: TestCase[]): string {
+export function toTap(cs0: TestCase[]): string {
+  const cs = finalCases(cs0);
   const out = ['TAP version 14'];
   const point = (indent: string, ok: boolean, n: number, desc: string, directive = '') => out.push(`${indent}${ok ? 'ok' : 'not ok'} ${n} - ${tapEscape(desc)}${directive}`);
   // the cases under a name prefix of length p, as subtests of their next name, in the order they came
@@ -94,6 +126,8 @@ export function toTap(cs: TestCase[]): string {
       point(ind, ok, n, c.name[c.name.length - 1] ?? '', dir);
       const y: string[] = [];
       if (c.ms !== undefined) y.push(`duration_ms: ${+c.ms.toFixed(3)}`);
+      const f = c as Final;
+      if (f.flaky) y.push('flaky: true', `retries: ${c.attempt ?? 0}`, `first_error: ${yamlString(f.earlier[0]?.message ?? 'failed')}`);
       if (c.file) y.push(`location: ${yamlString(c.file)}`);
       if (c.status === 'failed' && c.message) y.push(`error: ${yamlString(c.message)}`);
       if (c.status === 'failed' && c.details) y.push('details: |-', ...c.details.split('\n').map((l) => `  ${l}`));
@@ -105,7 +139,7 @@ export function toTap(cs: TestCase[]): string {
   // suite and file as the outer groups
   emit(cs.map((c) => ({ ...c, name: [c.suite, ...(c.file ? [c.file] : []), ...c.name] })), 0, 0);
   const n = counts(cs);
-  out.push(`# tests ${cs.length}`, `# pass ${n.passed}`, `# fail ${n.failed}`, `# skipped ${n.skipped}`, `# todo ${n.todo}`);
+  out.push(`# tests ${cs.length}`, `# pass ${n.passed + n.flaky}`, `# fail ${n.failed}`, `# skipped ${n.skipped}`, `# todo ${n.todo}`, ...(n.flaky ? [`# flaky ${n.flaky}`] : []));
   return out.join('\n') + '\n';
 }
 
@@ -115,7 +149,8 @@ const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const cdata = (s: string) => `<![CDATA[${s.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
 const sec = (ms?: number) => ((ms ?? 0) / 1000).toFixed(3);
 
-export function toJunit(cs: TestCase[], summary: { wallMs?: number } = {}): string {
+export function toJunit(cs0: TestCase[], summary: { wallMs?: number } = {}): string {
+  const cs = finalCases(cs0);
   const n = counts(cs);
   const total = cs.reduce((a, c) => a + (c.ms ?? 0), 0);
   const out = ['<?xml version="1.0" encoding="UTF-8"?>', `<testsuites name="pts" tests="${cs.length}" failures="${n.failed}" errors="0" skipped="${n.skipped + n.todo}" time="${sec(summary.wallMs ?? total)}">`];
@@ -124,10 +159,13 @@ export function toJunit(cs: TestCase[], summary: { wallMs?: number } = {}): stri
       const m = counts(cases);
       const name = file ? `${suite} ${file}` : suite;
       out.push(`  <testsuite name="${xml(name)}"${file ? ` file="${xml(file)}"` : ''} tests="${cases.length}" failures="${m.failed}" errors="0" skipped="${m.skipped + m.todo}" time="${sec(cases.reduce((a, c) => a + (c.ms ?? 0), 0))}">`);
-      for (const c of cases) {
+      for (const c of cases as Final[]) {
         const attrs = `classname="${xml(file || suite)}" name="${xml(fullName(c))}" time="${sec(c.ms)}"${file ? ` file="${xml(file)}"` : ''}`;
         const body: string[] = [];
         if (c.status === 'failed') body.push(`      <failure message="${xml(c.message ?? 'failed')}">${cdata(c.details ?? c.message ?? '')}</failure>`);
+        const tag = c.flaky ? 'flakyFailure' : 'rerunFailure';
+        // Surefire: the attempts before the last; for a test that failed every time, the failure above is the last attempt
+        for (const e of c.status === 'failed' || c.flaky ? c.earlier : []) body.push(`      <${tag} message="${xml(e.message ?? 'failed')}">${e.details ? `<stackTrace>${cdata(e.details)}</stackTrace>` : ''}</${tag}>`);
         if (c.status === 'skipped' || c.status === 'todo') body.push(`      <skipped${c.message || c.status === 'todo' ? ` message="${xml(c.message ?? 'todo')}"` : ''}/>`);
         if (c.output) body.push(`      <system-out>${cdata(c.output)}</system-out>`);
         out.push(body.length ? `    <testcase ${attrs}>\n${body.join('\n')}\n    </testcase>` : `    <testcase ${attrs}/>`);
@@ -140,7 +178,8 @@ export function toJunit(cs: TestCase[], summary: { wallMs?: number } = {}): stri
 
 // ---- CTRF ----
 
-export function toCtrf(cs: TestCase[], summary: { wallMs?: number } = {}): string {
+export function toCtrf(cs0: TestCase[], summary: { wallMs?: number } = {}): string {
+  const cs = finalCases(cs0);
   const n = counts(cs);
   const starts = cs.flatMap((c) => (c.startedAt !== undefined ? [c.startedAt] : []));
   const start = starts.length ? Math.min(...starts) : 0;
@@ -152,7 +191,7 @@ export function toCtrf(cs: TestCase[], summary: { wallMs?: number } = {}): strin
         specVersion: '0.0.0',
         results: {
           tool: { name: 'pts' },
-          summary: { tests: cs.length, passed: n.passed, failed: n.failed, skipped: n.skipped, pending: 0, other: n.todo, start, stop },
+          summary: { tests: cs.length, passed: n.passed + n.flaky, failed: n.failed, skipped: n.skipped, pending: 0, other: n.todo, start, stop },
           tests: cs.map((c) => ({
             name: c.name[c.name.length - 1],
             status: c.status === 'todo' ? 'other' : c.status,
@@ -163,6 +202,8 @@ export function toCtrf(cs: TestCase[], summary: { wallMs?: number } = {}): strin
             ...(c.message ? { message: c.message } : {}),
             ...(c.details ? { trace: c.details } : {}),
             ...(c.output ? { stdout: c.output.split('\n') } : {}),
+            ...(c.attempt ? { retries: c.attempt } : {}),
+            ...(c.flaky ? { flaky: true } : {}),
           })),
         },
       },
@@ -174,14 +215,19 @@ export function toCtrf(cs: TestCase[], summary: { wallMs?: number } = {}): strin
 
 // ---- dot, list ----
 
-function failures(cs: TestCase[]): string {
+function failures(cs0: TestCase[]): string {
+  const cs = finalCases(cs0);
   const f = cs.filter((c) => c.status === 'failed');
-  if (!f.length) return '';
-  return `\nfailures:\n${f.map((c, i) => `  ${i + 1}) ${where(c)} ${fullName(c)}\n     ${(c.message ?? '').split('\n')[0]}`).join('\n')}\n`;
+  const fl = cs.filter((c) => c.flaky);
+  return (
+    (f.length ? `\nfailures:\n${f.map((c, i) => `  ${i + 1}) ${where(c)} ${fullName(c)}${c.attempt ? ` (all ${c.attempt + 1} attempts)` : ''}\n     ${(c.message ?? '').split('\n')[0]}`).join('\n')}\n` : '') +
+    (fl.length ? `\nflaky (failed, then passed on a retry):\n${fl.map((c, i) => `  ${i + 1}) ${where(c)} ${fullName(c)} (attempt ${(c.attempt ?? 0) + 1})\n     ${(c.earlier[0]?.message ?? '').split('\n')[0]}`).join('\n')}\n` : '')
+  );
 }
-const summaryLine = (cs: TestCase[], wallMs?: number) => {
+const summaryLine = (cs0: TestCase[], wallMs?: number) => {
+  const cs = finalCases(cs0);
   const n = counts(cs);
-  return `${cs.length} tests: ${n.passed} passed, ${n.failed} failed, ${n.skipped} skipped${n.todo ? `, ${n.todo} todo` : ''}${wallMs !== undefined ? ` in ${(wallMs / 1000).toFixed(1)}s` : ''}\n`;
+  return `${cs.length} tests: ${n.passed} passed, ${n.failed} failed, ${n.flaky ? `${n.flaky} flaky, ` : ''}${n.skipped} skipped${n.todo ? `, ${n.todo} todo` : ''}${wallMs !== undefined ? ` in ${(wallMs / 1000).toFixed(1)}s` : ''}\n`;
 };
 
 function dot(write: (s: string) => void): Reporter {
@@ -205,7 +251,7 @@ function list(write: (s: string) => void): Reporter {
   return {
     onCase(c) {
       cs.push(c);
-      write(`${mark[c.status]} ${where(c)} ${fullName(c)}${c.ms !== undefined ? ` (${c.ms < 1000 ? `${c.ms.toFixed(0)}ms` : `${(c.ms / 1000).toFixed(2)}s`})` : ''}\n`);
+      write(`${mark[c.status]} ${where(c)} ${fullName(c)}${c.ms !== undefined ? ` (${c.ms < 1000 ? `${c.ms.toFixed(0)}ms` : `${(c.ms / 1000).toFixed(2)}s`})` : ''}${c.attempt ? ` [retry ${c.attempt}]` : ''}\n`);
     },
     end(s = {}) {
       write(`${failures(cs)}${summaryLine(cs, s.wallMs)}`);

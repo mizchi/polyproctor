@@ -1,0 +1,42 @@
+{
+  "cores": 4,
+  "services": [],
+  "suites": [
+    {
+      "name": "node-tiny",
+      "adapter": "command",
+      "cwd": "fixtures/bench/node-tiny",
+      "defaultWorkers": 3,
+      "command": {
+        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
+        "discover": { "glob": "tests/*.test.mjs" },
+        "format": "tap"
+      }
+    },
+    {
+      "name": "node-work",
+      "adapter": "command",
+      "cwd": "fixtures/bench/node-work",
+      "defaultWorkers": 3,
+      "command": {
+        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
+        "discover": { "glob": "tests/*.test.mjs" },
+        "format": "tap"
+      }
+    },
+    { "name": "vitest-tiny", "adapter": "vitest", "cwd": "fixtures/bench/vitest-tiny", "defaultWorkers": 3 },
+    { "name": "vitest-work", "adapter": "vitest", "cwd": "fixtures/bench/vitest-work", "defaultWorkers": 3 },
+    {
+      "name": "vitest-tiny-cmd",
+      "adapter": "command",
+      "cwd": "fixtures/bench/vitest-tiny",
+      "defaultWorkers": 3,
+      "command": {
+        "run": ["{root}/node_modules/.bin/vitest", "run", "--reporter=junit", "--outputFile={out}/junit.xml", "--maxWorkers={workers}", "{units}"],
+        "discover": { "glob": "tests/*.test.ts" },
+        "format": "junit",
+        "report": "{out}/junit.xml"
+      }
+    }
+  ]
+}

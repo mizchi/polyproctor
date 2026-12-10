@@ -22,7 +22,7 @@ export interface CoverageSpec {
   inputs?: string[];
 }
 
-export type AdapterName = 'vitest' | 'playwright' | 'e2e' | 'pytest' | 'go' | 'command';
+export type AdapterName = 'vitest' | 'playwright' | 'e2e' | 'pytest' | 'go' | 'cargo' | 'command';
 
 /**
  * adapter 'command': any runner in any language, told how to run it and which format its results
@@ -43,6 +43,12 @@ export interface CommandSpec {
   perUnitOverheadPriorMs?: number;
   /** the runner writes its report only inside its cwd */
   outDirInCwd?: boolean;
+  /**
+   * How the runner takes one test, when the batch runs only some: each selected test becomes this
+   * argument in place of the units, {file} its file and {name} its names joined by `join` (default
+   * ' '); pytest: { "arg": "{file}::{name}", "join": "::" }. Without it, {grep} does the selecting.
+   */
+  select?: { arg: string; join?: string };
 }
 
 /** A long-lived dependency that is expensive to start: a browser, a dev server, a simulator. */
@@ -85,6 +91,12 @@ export interface SuiteSpec {
   splittable?: boolean;
   /** What the runner does when nobody tells it how many workers to use. */
   defaultWorkers?: number;
+  /**
+   * How many times pts reruns a failed test (src/executor.ts, retryOf): in a new process with only
+   * the failed tests. The runner's own retries stay off (Playwright --retries=0), so that every
+   * attempt is a result pts sees and keeps (src/verdict.ts). Default 0.
+   */
+  retries?: number;
   env?: Record<string, string>;
 }
 

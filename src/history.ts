@@ -168,7 +168,7 @@ const median = (xs: number[]) => {
 };
 
 // Priors, used until a run has been observed.
-const OVERHEAD_PRIOR: Record<AdapterName, number> = { vitest: 1500, playwright: 2000, e2e: 2500, pytest: 400, go: 1500, command: 1000 };
+const OVERHEAD_PRIOR: Record<AdapterName, number> = { vitest: 1500, playwright: 2000, e2e: 2500, pytest: 400, go: 1500, cargo: 500, command: 1000 };
 const UNIT_PRIOR = 500;
 const SERVICE_PRIOR: Record<string, number> = { browser: 800, static: 50, command: 1000 };
 

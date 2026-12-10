@@ -16,11 +16,18 @@
 //                                                  tests, unit beside e2e (src/coverage.ts)
 //   node src/cli.ts coverage SUITE=FORMAT:PATH ... the same from any tool's files (v8 dir, lcov, go, istanbul)
 //   node src/cli.ts affected                       the tests a change since they last ran touches, and why
+//   node src/cli.ts shards N [--out FILE]          the split over N machines by learned cost, against an equal count
+//   node src/cli.ts merge RUN_DIR ...              the runs of the shards as one: verdicts, reporters, exit code
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
 //          (tap, junit, go-json, ctrf, vitest-json, playwright-json, e2e-json).
 // --config FILE: another config keeps its units and history in .pts/<its name>/
+// --retries N: rerun what fails up to N times (default each suite's "retries", else 0), in a new process with only
+//          the failed tests; a test that fails, then passes, is flaky, and does not fail the run (src/verdict.ts)
+// --shard i/n: run only shard i of n, split by learned cost (src/shard.ts); every machine with the same history
+//          splits the same way (the run prints the split's digest), or give --shard-plan FILE from `shards`
+// --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
 //          every run of a suite with "coverage" records what its tests ran (.pts/<config>/coverage-map.json)
@@ -43,13 +50,18 @@
 //          learned  util x the learned cores per busy worker (see src/cpu.ts)
 //          CPU use is measured and learned whatever the model.
 
+import { mark, profileReport } from './profile.ts';
+mark('cli: modules loaded');
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
 import { adapterFor } from './adapters.ts';
-import { execute } from './executor.ts';
+import { attemptsOf, execute } from './executor.ts';
+import type { ShardSplit } from './shard.ts';
+import { parseShard, splitByCount, splitShards } from './shard.ts';
+import { verdictCounts, verdictsOf } from './verdict.ts';
 import type { RunResult } from './executor.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -110,6 +122,11 @@ const { values: flags, positionals } = parseArgs({
     affected: { type: 'boolean', default: false },
     /** run: leave the coverage map as it is */
     'no-record': { type: 'boolean', default: false },
+    'measure-cpu': { type: 'boolean', default: false },
+    retries: { type: 'string' },
+    shard: { type: 'string' },
+    'shard-plan': { type: 'string' },
+    out: { type: 'string' },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
   },
@@ -257,11 +274,13 @@ async function runOnce(
 ) {
   // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units
   const plan = planWith(st.ctx(opts.config, opts.model, false, opts.chosen), strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
+  mark('plan');
   const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${strategy}${opts.label ? '-' + opts.label : ''}`;
   const runDir = join(stateDir, 'runs', runId);
   mkdirSync(runDir, { recursive: true });
   // estFlatMs: the same plan with unit durations that do not depend on k (for comparison)
   writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', opts.config) }, null, 2));
+  mark('plan.json');
   const epoch = Date.now();
   const result = await execute({
     root,
@@ -275,14 +294,22 @@ async function runOnce(
     learn: opts.learn,
     learnAlone: opts.learnAlone,
     learnAloneShare: opts.learnAloneShare,
+    // the CPU of a batch (the runner under a shell that reads its cutime, and /proc sampled) is for learning;
+    // a run that does not learn skips it unless asked (about 20ms of a 0.7s run)
+    measureCpu: opts.learn || !!opts.learnAlone || !!opts.learnAloneShare || flags['measure-cpu'],
+    ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
     env: st.chromium ? { PTS_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
   });
+  mark('execute');
   opts.reporters?.end({ wallMs: result.wallMs });
   if (opts.learn || opts.learnAlone) st.history.save();
+  mark('history saved');
   // the cases apart: result.json keeps the shape the probes read
-  writeFileSync(join(runDir, 'cases.json'), JSON.stringify(result.batches.flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })))));
+  const allCases = result.batches.flatMap(attemptsOf).flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })));
+  writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
+  writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdictsOf(allCases)));
   writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace(result, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
@@ -291,8 +318,10 @@ async function runOnce(
     join(runDir, 'otlp.json'),
     JSON.stringify(toOtlp(result, plan, { runId, decisions, provenance: (u) => provenanceOf(st.history, u), mode: (suite) => (shapes?.[suite] ? `${shapes[suite].m}x${shapes[suite].k}` : undefined) })),
   );
+  mark('cases, result, trace, otlp written');
   for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
   if (!flags['no-record']) recordCoverage(st, runDir, result);
+  mark('coverage recorded');
   return { plan, result, runDir };
 }
 
@@ -443,6 +472,19 @@ async function main() {
     return;
   }
 
+  if (cmd === 'merge') {
+    // the shards' runs as one run: their cases (attempts included), verdicts, reporters
+    const out = openReporters(flags.reporter?.length ? flags.reporter : ['dot']);
+    const all: TestCase[] = [];
+    for (const d of positionals.slice(1)) for (const c of JSON.parse(readFileSync(join(d, 'cases.json'), 'utf8')) as TestCase[]) (all.push(c), out.onCase(c));
+    out.end();
+    const vs = verdictsOf(all);
+    const vc = verdictCounts(vs);
+    console.error(`merged ${positionals.length - 1} runs: ${vs.length} tests, ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky, ${vc.exonerated} exonerated, ${vc.skipped} skipped`);
+    process.exitCode = vc.failed ? 1 : 0;
+    return;
+  }
+
   if (cmd === 'discover') {
     const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
     const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
@@ -452,6 +494,7 @@ async function main() {
   }
 
   const st = await setup({ ownBrowser: flags['own-browser']!, cores });
+  mark('setup (config, units, history)');
 
   if (cmd === 'plan') {
     const p = planWith(st.ctx(), strategy, parseAdmit(flags.admit!), flags.search as Search);
@@ -462,6 +505,28 @@ async function main() {
 
   if (cmd === 'analyze') {
     console.log(analyze(st));
+    return;
+  }
+
+  if (cmd === 'shards') {
+    const n = Number(positionals[1]);
+    const ctx = st.ctx();
+    const split = splitShards(n, { config: st.config, units: st.units, est: ctx.est });
+    const count = splitByCount(n, st.units);
+    const workOf = (sh: Record<string, Unit[]>) =>
+      Object.entries(sh).reduce((a, [suite, us]) => a + ctx.est.overheadMs(suite) + (st.config.suites.find((s) => s.name === suite)?.services ?? []).reduce((x, sv) => x + ctx.est.serviceStartMs(sv), 0) + us.reduce((x, u) => x + ctx.est.unitMs(u, st.config.suites.find((s) => s.name === suite)?.defaultWorkers ?? 1), 0), 0);
+    const planned = (sh: Record<string, Unit[]>) => {
+      const cfg = { ...st.config, suites: st.config.suites.filter((s) => sh[s.name]?.length) };
+      return cfg.suites.length ? planWith(st.ctx(cfg, undefined, false, { units: new Map(Object.entries(sh)), share: new Map() }), 'optimized', parseAdmit(flags.admit!), flags.search as Search).estMakespanMs : 0;
+    };
+    const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+    console.log(`split ${split.digest}: ${n} shards by learned cost, against an equal count of units per suite`);
+    console.log('| shard | by cost: units | work | planned | by count: units | work | planned |\n|---|---:|---:|---:|---:|---:|---:|');
+    for (let i = 0; i < n; i++) {
+      const c = (sh: Record<string, Unit[]>) => Object.values(sh).reduce((a, us) => a + us.length, 0);
+      console.log(`| ${i + 1}/${n} | ${c(split.shards[i])} | ${sec(split.workMs[i])} | ${sec(planned(split.shards[i]))} | ${c(count[i])} | ${sec(workOf(count[i]))} | ${sec(planned(count[i]))} |`);
+    }
+    if (flags.out) writeFileSync(flags.out, JSON.stringify(split, null, 2));
     return;
   }
 
@@ -491,6 +556,21 @@ async function main() {
         return;
       }
     } else if (planOrder() === 'fail-first') chosen = riskChoice(st);
+    if (flags.shard) {
+      const { i, n } = parseShard(flags.shard);
+      const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => (config ?? st.config).suites.some((x) => x.name === s)));
+      const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : splitShards(n, { config: st.config, units: pool, est: st.ctx().est });
+      if (split.n !== n) throw new Error(`--shard-plan has ${split.n} shards, --shard says ${n}`);
+      const mine = new Map(Object.entries(split.shards[i - 1]));
+      console.error(`shard ${i}/${n} of split ${split.digest}: ${[...mine].map(([s, us]) => `${s} ${us.length}`).join(', ') || 'nothing'} (estimated work ${(split.workMs[i - 1] / 1000).toFixed(1)}s)`);
+      config = { ...st.config, suites: st.config.suites.filter((s) => mine.get(s.name)?.length) };
+      if (!config.suites.length) {
+        console.error('nothing to run in this shard');
+        reporters?.end({ wallMs: 0 });
+        return;
+      }
+      chosen = { units: mine, share: chosen?.share ?? new Map() };
+    }
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
     const { plan, result, runDir } = await runOnce(st, strategy, { learn: !flags['no-learn'] && strategy !== 'parallel' && !partial, quiet: flags.quiet!, reporters, config, chosen });
@@ -498,6 +578,10 @@ async function main() {
     const say = reporters?.stdout ? console.error : console.log;
     say(summarizePlan(plan));
     say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
+    const vs = verdictsOf(result.batches.flatMap(attemptsOf).flatMap((b) => b.cases ?? []));
+    const vc = verdictCounts(vs);
+    if (vc.flaky || vc.exonerated || result.batches.some((b) => b.retries?.length))
+      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky').map((v) => `\n  flaky ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]`).join('')}`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)
@@ -508,6 +592,8 @@ async function main() {
     say(runGantt(result));
     say(`trace: ${join(runDir, 'trace.json')}`);
     process.exitCode = result.ok ? 0 : 1;
+    mark('summary printed');
+    profileReport();
     return;
   }
 

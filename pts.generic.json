@@ -25,7 +25,7 @@
       "services": ["browser", "shop-web"],
       "defaultWorkers": 2,
       "command": {
-        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--workers={workers}", "--grep={grep}", "{units}"],
+        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
         "discover": { "glob": "e2e/*.spec.ts" },
         "format": "tap",
         "env": { "PTS_COVERAGE_DIR": "{out}/coverage" },
@@ -59,6 +59,12 @@
         "report": "{out}/junit.xml",
         "perUnitOverheadPriorMs": 5
       }
+    },
+    {
+      "name": "cargo",
+      "adapter": "cargo",
+      "cwd": "fixtures/cargo",
+      "defaultWorkers": 4
     },
     {
       "name": "go",

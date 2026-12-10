@@ -11,13 +11,19 @@ import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
 import type { StreamParser, TestCase } from './results.ts';
-import { parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
+import { libtestBinaryTimes, parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
 
 const run = promisify(execFile);
 
 export interface Invocation {
   argv: string[];
   env?: Record<string, string>;
+}
+
+/** a test a batch runs alone of its unit: its file (the unit) and its names from the outermost group */
+export interface SelectedTest {
+  file: string;
+  name: string[];
 }
 
 export interface UnitResult {
@@ -30,8 +36,11 @@ export interface UnitResult {
 
 export interface Adapter {
   discover(cwd: string): Promise<string[]>;
-  /** grep: a regex of the test names to run, when the batch runs only some (adapters that cannot filter run all) */
-  invocation(cwd: string, units: string[], workers: number, outDir: string, grep?: string): Invocation;
+  /**
+   * grep: a regex of the test names to run, when the batch runs only some (adapters that cannot filter
+   * run all); tests: the same tests by file and names, for runners that take them one by one
+   */
+  invocation(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[]): Invocation;
   /** cases: the batch's cases, when the executor already has them (read from the stream) */
   parse(cwd: string, outDir: string, stdout: string, cases?: TestCase[], units?: string[]): UnitResult[];
   /** The batch's test cases, from the same report. */
@@ -91,7 +100,8 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
         },
         invocation(cwd, units, k, out) {
           return {
-            argv: [bin(root, 'playwright'), 'test', '--reporter=json', `--workers=${k}`, ...units],
+            // pts retries (src/executor.ts) and shards (src/shard.ts) itself: Playwright's retries stay off
+            argv: [bin(root, 'playwright'), 'test', '--reporter=json', '--retries=0', `--workers=${k}`, ...units],
             env: { PLAYWRIGHT_JSON_OUTPUT_FILE: join(out, 'playwright.json') },
           };
         },
@@ -183,6 +193,9 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
         cases: (cwd, out, _stdout, suite) => parseJunit(readFileSync(join(out, 'junit.xml'), 'utf8'), suite, relTo(cwd)),
       };
 
+    case 'cargo':
+      return cargoAdapter();
+
     case 'go':
       return {
         perUnitOverheadPriorMs: 300, // each package is its own test binary: compile + link
@@ -256,10 +269,13 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
       const globs = Array.isArray(d.glob) ? d.glob : [d.glob];
       return [...new Set(globs.flatMap((g) => globSync(g, { cwd })))].sort();
     },
-    invocation(cwd, units, k, out, grep) {
+    invocation(cwd, units, k, out, grep, tests) {
       const v = { ...vars(cwd, k, out), ...(grep !== undefined ? { grep } : {}) };
       // a suite without discovery is one unit, '.', which is not an argument
-      const us = units.length === 1 && units[0] === '.' && !spec.discover ? [] : units;
+      const us0 = units.length === 1 && units[0] === '.' && !spec.discover ? [] : units;
+      // the selected tests one by one in place of their files, when the runner takes them so (pytest's node ids)
+      const sel = spec.select;
+      const us = sel && tests?.length ? tests.map((t) => expand(sel.arg, { file: t.file, name: t.name.join(sel.join ?? ' ') })) : us0;
       const run = spec.run.filter((a) => grep !== undefined || !a.includes('{grep}'));
       const argv = run.includes('{units}') ? run.flatMap((a) => (a === '{units}' ? us : [expand(a, v)])) : [...run.map((a) => expand(a, v)), ...us];
       return { argv, env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])) };
@@ -279,3 +295,58 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
 
 export const suiteCwd = (root: string, s: SuiteSpec) => resolve(root, s.cwd);
 export const exists = existsSync;
+
+// ---- 'cargo': cargo test ------------------------------------------------------------------------
+
+/**
+ * cargo test. A unit is a test binary, named by its source: src/lib.rs (--lib), src/main.rs and
+ * src/bin/x.rs (--bin), tests/x.rs (--test x). Discovery reads the targets from Cargo.toml's
+ * layout (cargo metadata, no build). A batch is one cargo test over its binaries, cargo's stderr on
+ * stdout so that the stream says which binary runs (src/results.ts, libtest), with
+ * --test-threads=k; selected tests go as libtest filters with --exact. cargo runs the binaries one
+ * after another, so k is the threads inside one binary; pts gets more by running several batches.
+ */
+export function cargoAdapter(): Adapter {
+  const pkgName = (cwd: string) => /^\s*name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(cwd, 'Cargo.toml'), 'utf8'))?.[1] ?? 'main';
+  const flagOf = (cwd: string, unit: string): string[] => {
+    if (unit === 'src/lib.rs') return ['--lib'];
+    if (unit === 'src/main.rs') return ['--bin', pkgName(cwd)];
+    const bin = /^src\/bin\/([^/]+?)(?:\/main)?\.rs$/.exec(unit);
+    if (bin) return ['--bin', bin[1]];
+    const t = /^tests\/([^/]+?)(?:\/main)?\.rs$/.exec(unit);
+    if (t) return ['--test', t[1]];
+    throw new Error(`cargo: no target for ${unit}`);
+  };
+  return {
+    perUnitOverheadPriorMs: 30, // a test binary's start
+    async discover(cwd) {
+      const { stdout } = await run('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd, maxBuffer: 64 << 20 });
+      const meta = JSON.parse(stdout) as { packages: { targets: { kind: string[]; src_path: string; test?: boolean }[] }[] };
+      return meta.packages
+        .flatMap((p) => p.targets)
+        .filter((t) => t.kind.some((k) => k === 'lib' || k === 'bin' || k === 'test') && t.test !== false)
+        .map((t) => relative(cwd, t.src_path))
+        .sort();
+    },
+    invocation(cwd, units, k, _out, _grep, tests) {
+      const filters = tests?.length ? ['--exact', ...tests.map((t) => t.name.join('::'))] : [];
+      return {
+        argv: ['sh', '-c', 'exec "$@" 2>&1', 'sh', 'cargo', 'test', '--no-fail-fast', ...units.flatMap((u) => flagOf(cwd, u)), '--', `--test-threads=${k}`, ...filters],
+        env: { CARGO_TERM_COLOR: 'never' },
+      };
+    },
+    parse(cwd, _out, stdout, cases, units = []) {
+      // a binary's time is libtest's "finished in" (stable libtest times no test); cases say it otherwise
+      const times = libtestBinaryTimes(stdout);
+      const fromCases = unitsOf(cases ?? []);
+      return units.flatMap((u) => {
+        const t = times.get(u);
+        const c = fromCases.find((x) => x.path === u);
+        if (!t && !c) return [];
+        return [{ path: u, ms: c && c.ms > 0 ? c.ms : (t?.ms ?? 0), ok: (t?.ok ?? true) && (c?.ok ?? true) }];
+      });
+    },
+    cases: (cwd, _out, stdout, suite) => parseAll('libtest', stdout, suite, { relative: relTo(cwd) }),
+    live: (cwd, suite) => parser('libtest', suite, { relative: relTo(cwd) }),
+  };
+}
