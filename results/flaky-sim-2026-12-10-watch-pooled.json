@@ -1,0 +1,1566 @@
+{
+  "date": "2026-12-10",
+  "runs": 55,
+  "schedule": {
+    "K": 15,
+    "F": 25,
+    "Q": 30,
+    "M": 35,
+    "H": 42,
+    "W": 46,
+    "B": 5
+  },
+  "changes": [
+    "py: stale cache from run 15",
+    "node: deadline fixed from run 25",
+    "node: cart broken in runs 30-34",
+    "rust: RESTOCK broken in runs 35-39",
+    "node: a harmless change from run 42",
+    "web: menu broken in runs 46-50"
+  ],
+  "breaks": [
+    {
+      "name": "node",
+      "from": 30,
+      "until": 35,
+      "tests": [
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load"
+      ]
+    },
+    {
+      "name": "rust",
+      "from": 35,
+      "until": 40,
+      "tests": [
+        "flaky-rust://src/lib.rs#tests > restock_adds",
+        "flaky-rust://tests/stock.rs#restock_twice"
+      ]
+    },
+    {
+      "name": "web",
+      "from": 46,
+      "until": 51,
+      "tests": [
+        "flaky-web://e2e/menu.spec.ts#opens the menu"
+      ]
+    }
+  ],
+  "outcomes": {
+    "quarantine": {
+      "failedRunsOutsideBreaks": 1,
+      "failedRunsByFlakes": 1,
+      "failedRunsByFlakesWithoutRetries": 40,
+      "failedBy": {
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": [
+          3
+        ]
+      },
+      "breaks": [
+        {
+          "name": "node",
+          "quarantinedAtStart": [
+            "flaky-node://tests/cart.test.mjs#reserves the last items under load"
+          ],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        },
+        {
+          "name": "rust",
+          "quarantinedAtStart": [],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        },
+        {
+          "name": "web",
+          "quarantinedAtStart": [
+            "flaky-web://e2e/menu.spec.ts#opens the menu"
+          ],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        }
+      ],
+      "retryAttempts": 49,
+      "beyondRetries": 1,
+      "quarantinedRetries": 4,
+      "exonerated": 51,
+      "notEnoughToTell": 0,
+      "wallS": 144.4
+    },
+    "quarantine-nowatch": {
+      "failedRunsOutsideBreaks": 1,
+      "failedRunsByFlakes": 1,
+      "failedRunsByFlakesWithoutRetries": 46,
+      "failedBy": {
+        "flaky-py://tests/test_shop.py#test_totals_items": [
+          15
+        ]
+      },
+      "breaks": [
+        {
+          "name": "node",
+          "quarantinedAtStart": [
+            "flaky-node://tests/cart.test.mjs#reserves the last items under load"
+          ],
+          "failedRuns": 0,
+          "caughtRuns": 0,
+          "firstCaught": null
+        },
+        {
+          "name": "rust",
+          "quarantinedAtStart": [],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        },
+        {
+          "name": "web",
+          "quarantinedAtStart": [
+            "flaky-web://e2e/menu.spec.ts#opens the menu"
+          ],
+          "failedRuns": 0,
+          "caughtRuns": 0,
+          "firstCaught": null
+        }
+      ],
+      "retryAttempts": 39,
+      "beyondRetries": 0,
+      "quarantinedRetries": 0,
+      "exonerated": 82,
+      "notEnoughToTell": 0,
+      "wallS": 126.4
+    },
+    "retries": {
+      "failedRunsOutsideBreaks": 4,
+      "failedRunsByFlakes": 6,
+      "failedRunsByFlakesWithoutRetries": 39,
+      "failedBy": {
+        "flaky-web://e2e/menu.spec.ts#opens the menu": [
+          2,
+          20,
+          36
+        ],
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": [
+          18,
+          43
+        ],
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": [
+          20
+        ],
+        "flaky-py://tests/test_shop.py#test_totals_items": [
+          32
+        ]
+      },
+      "breaks": [
+        {
+          "name": "node",
+          "quarantinedAtStart": [
+            "flaky-node://tests/cart.test.mjs#reserves the last items under load"
+          ],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        },
+        {
+          "name": "rust",
+          "quarantinedAtStart": [],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        },
+        {
+          "name": "web",
+          "quarantinedAtStart": [
+            "flaky-web://e2e/menu.spec.ts#opens the menu"
+          ],
+          "failedRuns": 5,
+          "caughtRuns": 5,
+          "firstCaught": 1
+        }
+      ],
+      "retryAttempts": 124,
+      "beyondRetries": 0,
+      "quarantinedRetries": 79,
+      "exonerated": 0,
+      "notEnoughToTell": 0,
+      "wallS": 200.5
+    }
+  },
+  "alarms": [
+    {
+      "arm": "quarantine",
+      "run": 30,
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "real": true,
+      "sinceBreak": 1,
+      "attempts": 4,
+      "note": "quarantined since #18, but 4 attempts failed in a row on code it has not passed on: the flake (at most 30% per attempt, from 5/31) would do that with p = 7.7e-3"
+    },
+    {
+      "arm": "quarantine",
+      "run": 31,
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "real": true,
+      "sinceBreak": 2,
+      "attempts": 1,
+      "note": "quarantined since #18, but 5 attempts failed in a row on code it has not passed on: the flake (at most 30% per attempt, from 5/31) would do that with p = 2.3e-3"
+    },
+    {
+      "arm": "quarantine",
+      "run": 32,
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "real": true,
+      "sinceBreak": 3,
+      "attempts": 1,
+      "note": "quarantined since #18, but 6 attempts failed in a row on code it has not passed on: the flake (at most 30% per attempt, from 5/31) would do that with p = 6.8e-4"
+    },
+    {
+      "arm": "quarantine",
+      "run": 33,
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "real": true,
+      "sinceBreak": 4,
+      "attempts": 1,
+      "note": "quarantined since #18, but 7 attempts failed in a row on code it has not passed on: the flake (at most 30% per attempt, from 5/31) would do that with p = 2.0e-4"
+    },
+    {
+      "arm": "quarantine",
+      "run": 34,
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "real": true,
+      "sinceBreak": 5,
+      "attempts": 1,
+      "note": "quarantined since #18, but 8 attempts failed in a row on code it has not passed on: the flake (at most 30% per attempt, from 5/31) would do that with p = 5.9e-5"
+    },
+    {
+      "arm": "quarantine",
+      "run": 46,
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "real": true,
+      "sinceBreak": 1,
+      "attempts": 2,
+      "note": "quarantined since #5, but 2 attempts failed in a row on code it has not passed on, 2 with a reason it has not failed with (Error: expect(locator).toBeVisible() failed): the flake (at most 46% per attempt, from 16/47; with a new reason at most 9%, from 1 reason) would do that with p = 8.1e-3"
+    },
+    {
+      "arm": "quarantine",
+      "run": 47,
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "real": true,
+      "sinceBreak": 2,
+      "attempts": 1,
+      "note": "quarantined since #5, but 3 attempts failed in a row on code it has not passed on, 2 with a reason it has not failed with: the flake (at most 46% per attempt, from 16/47; with a new reason at most 9%, from 1 reason) would do that with p = 3.7e-3"
+    },
+    {
+      "arm": "quarantine",
+      "run": 48,
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "real": true,
+      "sinceBreak": 3,
+      "attempts": 1,
+      "note": "quarantined since #5, but 4 attempts failed in a row on code it has not passed on, 3 with a reason it has not failed with (Error: expect(locator).toBeVisible() failed): the flake (at most 46% per attempt, from 16/47; with a new reason at most 9%, from 1 reason) would do that with p = 3.3e-4"
+    },
+    {
+      "arm": "quarantine",
+      "run": 49,
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "real": true,
+      "sinceBreak": 4,
+      "attempts": 1,
+      "note": "quarantined since #5, but 5 attempts failed in a row on code it has not passed on, 4 with a reason it has not failed with (Error: expect(locator).toBeVisible() failed): the flake (at most 46% per attempt, from 16/47; with a new reason at most 9%, from 1 reason) would do that with p = 3.0e-5"
+    },
+    {
+      "arm": "quarantine",
+      "run": 50,
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "real": true,
+      "sinceBreak": 5,
+      "attempts": 1,
+      "note": "quarantined since #5, but 6 attempts failed in a row on code it has not passed on, 5 with a reason it has not failed with (Error: expect(locator).toBeVisible() failed): the flake (at most 46% per attempt, from 16/47; with a new reason at most 9%, from 1 reason) would do that with p = 2.7e-6"
+    }
+  ],
+  "quarantine": [
+    {
+      "test": "flaky-py://tests/test_shop.py#test_totals_items",
+      "truth": "flaky",
+      "log": [
+        [
+          18,
+          null
+        ]
+      ]
+    },
+    {
+      "test": "flaky-py://tests/test_shop.py#test_looks_up_a_price",
+      "truth": "flaky",
+      "log": [
+        [
+          19,
+          29
+        ],
+        [
+          31,
+          null
+        ]
+      ]
+    },
+    {
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "truth": "flaky",
+      "log": [
+        [
+          5,
+          null
+        ]
+      ]
+    },
+    {
+      "test": "flaky-py://tests/test_net.py#test_fetches_the_catalog",
+      "truth": "flaky",
+      "log": [
+        [
+          33,
+          null
+        ]
+      ]
+    },
+    {
+      "test": "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates",
+      "truth": "flaky",
+      "log": [
+        [
+          19,
+          29
+        ],
+        [
+          32,
+          42
+        ],
+        [
+          51,
+          null
+        ]
+      ]
+    },
+    {
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "truth": "flaky",
+      "log": [
+        [
+          18,
+          44
+        ]
+      ]
+    },
+    {
+      "test": "flaky-node://tests/debounce.test.mjs#debounces the search input",
+      "truth": "flaky",
+      "log": [
+        [
+          11,
+          33
+        ]
+      ]
+    }
+  ],
+  "changepoints": [
+    {
+      "test": "flaky-py://tests/test_shop.py#test_totals_items",
+      "run": 17,
+      "foundAtRun": 21,
+      "before": 0.02,
+      "after": 0.48,
+      "sourcesChanged": false
+    },
+    {
+      "test": "flaky-rust://src/lib.rs#tests > restock_adds",
+      "run": 35,
+      "foundAtRun": 37,
+      "before": 0.01,
+      "after": 0.91,
+      "sourcesChanged": true
+    },
+    {
+      "test": "flaky-rust://src/lib.rs#tests > restock_adds",
+      "run": 40,
+      "foundAtRun": 52,
+      "before": 0.91,
+      "after": 0.02,
+      "sourcesChanged": true
+    },
+    {
+      "test": "flaky-rust://tests/stock.rs#restock_twice",
+      "run": 35,
+      "foundAtRun": 37,
+      "before": 0.01,
+      "after": 0.91,
+      "sourcesChanged": true
+    },
+    {
+      "test": "flaky-rust://tests/stock.rs#restock_twice",
+      "run": 40,
+      "foundAtRun": 52,
+      "before": 0.91,
+      "after": 0.02,
+      "sourcesChanged": true
+    }
+  ],
+  "broken": [
+    {
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "quarantined": true,
+      "evidence": 6,
+      "segments": [
+        "1-55 flaky 11/55"
+      ]
+    },
+    {
+      "test": "flaky-rust://src/lib.rs#tests > restock_adds",
+      "quarantined": false,
+      "evidence": 0,
+      "segments": [
+        "1-34 clean 0/34",
+        "35-39 broken 5/5",
+        "40-55 clean 0/16"
+      ]
+    },
+    {
+      "test": "flaky-rust://tests/stock.rs#restock_twice",
+      "quarantined": false,
+      "evidence": 0,
+      "segments": [
+        "1-34 clean 0/34",
+        "35-39 broken 5/5",
+        "40-55 clean 0/16"
+      ]
+    },
+    {
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "quarantined": true,
+      "evidence": 18,
+      "segments": [
+        "1-55 flaky 23/55"
+      ]
+    }
+  ],
+  "fixReleased": {
+    "test": "flaky-node://tests/debounce.test.mjs#debounces the search input",
+    "releasedAtRun": 33,
+    "runsAfterFix": 9
+  },
+  "detections": [
+    {
+      "detector": "retries only",
+      "policy": {
+        "window": 30,
+        "activate": 2,
+        "deactivate": 10
+      },
+      "delays": {
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load": 10,
+        "flaky-node://tests/debounce.test.mjs#debounces the search input": 3,
+        "flaky-py://tests/test_net.py#test_fetches_the_catalog": 16,
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": 24,
+        "flaky-py://tests/test_shop.py#test_totals_items": 7,
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": 9,
+        "flaky-web://e2e/menu.spec.ts#opens the menu": 12
+      },
+      "falsePositives": [],
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "detector": "first attempts across runs",
+      "policy": {
+        "window": 30,
+        "activate": 2,
+        "deactivate": 10
+      },
+      "delays": {
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load": 10,
+        "flaky-node://tests/debounce.test.mjs#debounces the search input": 3,
+        "flaky-py://tests/test_net.py#test_fetches_the_catalog": 16,
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": 14,
+        "flaky-py://tests/test_shop.py#test_totals_items": 7,
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": 9,
+        "flaky-web://e2e/menu.spec.ts#opens the menu": 10
+      },
+      "falsePositives": [],
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "detector": "both (pts)",
+      "policy": {
+        "window": 30,
+        "activate": 2,
+        "deactivate": 10
+      },
+      "delays": {
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load": 10,
+        "flaky-node://tests/debounce.test.mjs#debounces the search input": 3,
+        "flaky-py://tests/test_net.py#test_fetches_the_catalog": 16,
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": 14,
+        "flaky-py://tests/test_shop.py#test_totals_items": 7,
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": 9,
+        "flaky-web://e2e/menu.spec.ts#opens the menu": 10
+      },
+      "falsePositives": [],
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "detector": "retries only",
+      "policy": {
+        "window": 30,
+        "activate": 3,
+        "deactivate": 10
+      },
+      "delays": {
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load": 12,
+        "flaky-node://tests/debounce.test.mjs#debounces the search input": 7,
+        "flaky-py://tests/test_net.py#test_fetches_the_catalog": 18,
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": 27,
+        "flaky-py://tests/test_shop.py#test_totals_items": 9,
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": 10,
+        "flaky-web://e2e/menu.spec.ts#opens the menu": 17
+      },
+      "falsePositives": [],
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "detector": "first attempts across runs",
+      "policy": {
+        "window": 30,
+        "activate": 3,
+        "deactivate": 10
+      },
+      "delays": {
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load": 12,
+        "flaky-node://tests/debounce.test.mjs#debounces the search input": 7,
+        "flaky-py://tests/test_net.py#test_fetches_the_catalog": 18,
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": 24,
+        "flaky-py://tests/test_shop.py#test_totals_items": 9,
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": 10,
+        "flaky-web://e2e/menu.spec.ts#opens the menu": 12
+      },
+      "falsePositives": [],
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "detector": "both (pts)",
+      "policy": {
+        "window": 30,
+        "activate": 3,
+        "deactivate": 10
+      },
+      "delays": {
+        "flaky-node://tests/cart.test.mjs#reserves the last items under load": 12,
+        "flaky-node://tests/debounce.test.mjs#debounces the search input": 7,
+        "flaky-py://tests/test_net.py#test_fetches_the_catalog": 18,
+        "flaky-py://tests/test_shop.py#test_looks_up_a_price": 24,
+        "flaky-py://tests/test_shop.py#test_totals_items": 9,
+        "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": 10,
+        "flaky-web://e2e/menu.spec.ts#opens the menu": 12
+      },
+      "falsePositives": [],
+      "precision": 1,
+      "recall": 1
+    }
+  ],
+  "runsLog": [
+    {
+      "run": 1,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2565
+    },
+    {
+      "run": 1,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2397
+    },
+    {
+      "run": 1,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2629
+    },
+    {
+      "run": 2,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2459
+    },
+    {
+      "run": 2,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2721
+    },
+    {
+      "run": 2,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 4708
+    },
+    {
+      "run": 3,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2561
+    },
+    {
+      "run": 3,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2069
+    },
+    {
+      "run": 3,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2345
+    },
+    {
+      "run": 4,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 3096
+    },
+    {
+      "run": 4,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 3177
+    },
+    {
+      "run": 4,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2291
+    },
+    {
+      "run": 5,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 3291
+    },
+    {
+      "run": 5,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 3304
+    },
+    {
+      "run": 5,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2133
+    },
+    {
+      "run": 6,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2386
+    },
+    {
+      "run": 6,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2190
+    },
+    {
+      "run": 6,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1958
+    },
+    {
+      "run": 7,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2332
+    },
+    {
+      "run": 7,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2206
+    },
+    {
+      "run": 7,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2608
+    },
+    {
+      "run": 8,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2512
+    },
+    {
+      "run": 8,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2317
+    },
+    {
+      "run": 8,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2459
+    },
+    {
+      "run": 9,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2255
+    },
+    {
+      "run": 9,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2293
+    },
+    {
+      "run": 9,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2302
+    },
+    {
+      "run": 10,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2343
+    },
+    {
+      "run": 10,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2474
+    },
+    {
+      "run": 10,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 3770
+    },
+    {
+      "run": 11,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2332
+    },
+    {
+      "run": 11,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2130
+    },
+    {
+      "run": 11,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2336
+    },
+    {
+      "run": 12,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2204
+    },
+    {
+      "run": 12,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2363
+    },
+    {
+      "run": 12,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2997
+    },
+    {
+      "run": 13,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2023
+    },
+    {
+      "run": 13,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2065
+    },
+    {
+      "run": 13,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2122
+    },
+    {
+      "run": 14,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1865
+    },
+    {
+      "run": 14,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1812
+    },
+    {
+      "run": 14,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1851
+    },
+    {
+      "run": 15,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2192
+    },
+    {
+      "run": 15,
+      "arm": "quarantine-nowatch",
+      "code": 1,
+      "wallMs": 1899
+    },
+    {
+      "run": 15,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1899
+    },
+    {
+      "run": 16,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1747
+    },
+    {
+      "run": 16,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2201
+    },
+    {
+      "run": 16,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1966
+    },
+    {
+      "run": 17,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1878
+    },
+    {
+      "run": 17,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1868
+    },
+    {
+      "run": 17,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 3406
+    },
+    {
+      "run": 18,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2311
+    },
+    {
+      "run": 18,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2430
+    },
+    {
+      "run": 18,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 2216
+    },
+    {
+      "run": 19,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2303
+    },
+    {
+      "run": 19,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1809
+    },
+    {
+      "run": 19,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2317
+    },
+    {
+      "run": 20,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1840
+    },
+    {
+      "run": 20,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2036
+    },
+    {
+      "run": 20,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 4399
+    },
+    {
+      "run": 21,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2100
+    },
+    {
+      "run": 21,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2057
+    },
+    {
+      "run": 21,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 3234
+    },
+    {
+      "run": 22,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1924
+    },
+    {
+      "run": 22,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2117
+    },
+    {
+      "run": 22,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1775
+    },
+    {
+      "run": 23,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2261
+    },
+    {
+      "run": 23,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1943
+    },
+    {
+      "run": 23,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2991
+    },
+    {
+      "run": 24,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2222
+    },
+    {
+      "run": 24,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2117
+    },
+    {
+      "run": 24,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1787
+    },
+    {
+      "run": 25,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1772
+    },
+    {
+      "run": 25,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2217
+    },
+    {
+      "run": 25,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1744
+    },
+    {
+      "run": 26,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1661
+    },
+    {
+      "run": 26,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2173
+    },
+    {
+      "run": 26,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1695
+    },
+    {
+      "run": 27,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2174
+    },
+    {
+      "run": 27,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1818
+    },
+    {
+      "run": 27,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 3971
+    },
+    {
+      "run": 28,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2018
+    },
+    {
+      "run": 28,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2066
+    },
+    {
+      "run": 28,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 3044
+    },
+    {
+      "run": 29,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1909
+    },
+    {
+      "run": 29,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1912
+    },
+    {
+      "run": 29,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2111
+    },
+    {
+      "run": 30,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 1884
+    },
+    {
+      "run": 30,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2147
+    },
+    {
+      "run": 30,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 1815
+    },
+    {
+      "run": 31,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 1813
+    },
+    {
+      "run": 31,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1811
+    },
+    {
+      "run": 31,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 2154
+    },
+    {
+      "run": 32,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2064
+    },
+    {
+      "run": 32,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1929
+    },
+    {
+      "run": 32,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 3205
+    },
+    {
+      "run": 33,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 1697
+    },
+    {
+      "run": 33,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1683
+    },
+    {
+      "run": 33,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 2113
+    },
+    {
+      "run": 34,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2302
+    },
+    {
+      "run": 34,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2040
+    },
+    {
+      "run": 34,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 3124
+    },
+    {
+      "run": 35,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2331
+    },
+    {
+      "run": 35,
+      "arm": "quarantine-nowatch",
+      "code": 1,
+      "wallMs": 1666
+    },
+    {
+      "run": 35,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 2005
+    },
+    {
+      "run": 36,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2218
+    },
+    {
+      "run": 36,
+      "arm": "quarantine-nowatch",
+      "code": 1,
+      "wallMs": 1750
+    },
+    {
+      "run": 36,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 4366
+    },
+    {
+      "run": 37,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 1751
+    },
+    {
+      "run": 37,
+      "arm": "quarantine-nowatch",
+      "code": 1,
+      "wallMs": 2174
+    },
+    {
+      "run": 37,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 1992
+    },
+    {
+      "run": 38,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2163
+    },
+    {
+      "run": 38,
+      "arm": "quarantine-nowatch",
+      "code": 1,
+      "wallMs": 1903
+    },
+    {
+      "run": 38,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 2054
+    },
+    {
+      "run": 39,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 1971
+    },
+    {
+      "run": 39,
+      "arm": "quarantine-nowatch",
+      "code": 1,
+      "wallMs": 1964
+    },
+    {
+      "run": 39,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 1764
+    },
+    {
+      "run": 40,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2035
+    },
+    {
+      "run": 40,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1964
+    },
+    {
+      "run": 40,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2287
+    },
+    {
+      "run": 41,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2012
+    },
+    {
+      "run": 41,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2125
+    },
+    {
+      "run": 41,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2256
+    },
+    {
+      "run": 42,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2071
+    },
+    {
+      "run": 42,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1968
+    },
+    {
+      "run": 42,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2380
+    },
+    {
+      "run": 43,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2315
+    },
+    {
+      "run": 43,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2415
+    },
+    {
+      "run": 43,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 2342
+    },
+    {
+      "run": 44,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2383
+    },
+    {
+      "run": 44,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1969
+    },
+    {
+      "run": 44,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2113
+    },
+    {
+      "run": 45,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2198
+    },
+    {
+      "run": 45,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2080
+    },
+    {
+      "run": 45,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2394
+    },
+    {
+      "run": 46,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 13279
+    },
+    {
+      "run": 46,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 6920
+    },
+    {
+      "run": 46,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 14289
+    },
+    {
+      "run": 47,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 2129
+    },
+    {
+      "run": 47,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2083
+    },
+    {
+      "run": 47,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 14614
+    },
+    {
+      "run": 48,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 6956
+    },
+    {
+      "run": 48,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2231
+    },
+    {
+      "run": 48,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 19285
+    },
+    {
+      "run": 49,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 7048
+    },
+    {
+      "run": 49,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 6782
+    },
+    {
+      "run": 49,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 14085
+    },
+    {
+      "run": 50,
+      "arm": "quarantine",
+      "code": 1,
+      "wallMs": 6967
+    },
+    {
+      "run": 50,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1918
+    },
+    {
+      "run": 50,
+      "arm": "retries",
+      "code": 1,
+      "wallMs": 14137
+    },
+    {
+      "run": 51,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2282
+    },
+    {
+      "run": 51,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2113
+    },
+    {
+      "run": 51,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 1916
+    },
+    {
+      "run": 52,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2210
+    },
+    {
+      "run": 52,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2321
+    },
+    {
+      "run": 52,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2024
+    },
+    {
+      "run": 53,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1867
+    },
+    {
+      "run": 53,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1967
+    },
+    {
+      "run": 53,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2339
+    },
+    {
+      "run": 54,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 1958
+    },
+    {
+      "run": 54,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 2322
+    },
+    {
+      "run": 54,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2105
+    },
+    {
+      "run": 55,
+      "arm": "quarantine",
+      "code": 0,
+      "wallMs": 2002
+    },
+    {
+      "run": 55,
+      "arm": "quarantine-nowatch",
+      "code": 0,
+      "wallMs": 1955
+    },
+    {
+      "run": 55,
+      "arm": "retries",
+      "code": 0,
+      "wallMs": 2241
+    }
+  ]
+}

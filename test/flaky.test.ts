@@ -206,6 +206,20 @@ test('with a short history, a new reason is told from the flake sooner than a kn
   db.close();
 });
 
+test("the flake's rate is its recent one: a flake a change brought in is not diluted by the older code", () => {
+  const db = new ResultDb(':memory:');
+  // 40 runs on S0 that always pass, then a change (S1) that fails half the attempts
+  for (let i = 1; i <= 40; i++) record(db, `a${i}`, { x: ['passed'] }, 'S0');
+  for (let i = 1; i <= 30; i++) record(db, `b${i}`, { x: i % 2 ? ['failed', 'passed'] : ['passed'] }, 'S1');
+  storeQuarantine(db, analyze(db.verdicts(), attemptCounts(db)));
+  const p = [...watchProfiles(db).values()][0];
+  assert.deepEqual([p.failed, p.attempts], [15, 45]);
+  assert.ok(p.pFlake > 0.45, `${p.pFlake}`);
+  // over all of it, the rate would be 15/85: a bound under the flake's 1/3
+  assert.ok(wilsonUpper(15, 85, DEFAULT_WATCH.z) < 0.27);
+  db.close();
+});
+
 test("a break the watch caught fails the run, is kept with its note, and is not taken for the flake's evidence", () => {
   const db = new ResultDb(':memory:');
   flakyHistory(db);

@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-10",
+  "db": "/home/user/playground/2026-12-07-polyglot-test-scheduler/.pts/flaky-sim/quarantine.db",
+  "episodes": 100000,
+  "policy": {
+    "alpha": 0.01,
+    "maxAttempts": 6,
+    "z": 1.645
+  },
+  "rows": [
+    {
+      "test": "flaky-node://tests/cart.test.mjs#reserves the last items under load",
+      "p": 0.15,
+      "history": "6/53",
+      "pFlake": 0.204,
+      "pNovel": 0.08,
+      "falseAlarm": 0.00359,
+      "extraAttempts": 0.173,
+      "extraAttemptsWhenFailing": 1.15,
+      "inconclusiveRuns": 0,
+      "breakSameReason": {
+        "attempts": 3,
+        "runs": 1
+      },
+      "breakNewReason": {
+        "attempts": 2,
+        "runs": 1
+      }
+    },
+    {
+      "test": "flaky-py://tests/test_net.py#test_fetches_the_catalog",
+      "p": 0.1,
+      "history": "6/57",
+      "pFlake": 0.191,
+      "pNovel": 0.075,
+      "falseAlarm": 0.00096,
+      "extraAttempts": 0.11,
+      "extraAttemptsWhenFailing": 1.1,
+      "inconclusiveRuns": 0,
+      "breakSameReason": {
+        "attempts": 3,
+        "runs": 1
+      },
+      "breakNewReason": {
+        "attempts": 2,
+        "runs": 1
+      }
+    },
+    {
+      "test": "flaky-py://tests/test_shop.py#test_looks_up_a_price",
+      "p": 0.3,
+      "history": "12/59",
+      "pFlake": 0.302,
+      "pNovel": 0.072,
+      "falseAlarm": 0.00799,
+      "extraAttempts": 0.417,
+      "extraAttemptsWhenFailing": 1.39,
+      "inconclusiveRuns": 0,
+      "breakSameReason": {
+        "attempts": 4,
+        "runs": 1
+      },
+      "breakNewReason": {
+        "attempts": 2,
+        "runs": 1
+      }
+    },
+    {
+      "test": "flaky-py://tests/test_shop.py#test_totals_items",
+      "p": 0.51,
+      "history": "20/58",
+      "pFlake": 0.452,
+      "pNovel": 0.074,
+      "falseAlarm": 0.01706,
+      "extraAttempts": 1.007,
+      "extraAttemptsWhenFailing": 1.97,
+      "inconclusiveRuns": 0,
+      "breakSameReason": {
+        "attempts": 6,
+        "runs": 1
+      },
+      "breakNewReason": {
+        "attempts": 2,
+        "runs": 1
+      }
+    },
+    {
+      "test": "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates",
+      "p": 0.15,
+      "history": "9/63",
+      "pFlake": 0.23,
+      "pNovel": 0.068,
+      "falseAlarm": 0.00045,
+      "extraAttempts": 0.176,
+      "extraAttemptsWhenFailing": 1.17,
+      "inconclusiveRuns": 0,
+      "breakSameReason": {
+        "attempts": 4,
+        "runs": 1
+      },
+      "breakNewReason": {
+        "attempts": 2,
+        "runs": 1
+      }
+    },
+    {
+      "test": "flaky-web://e2e/menu.spec.ts#opens the menu",
+      "p": 0.25,
+      "history": "18/52",
+      "pFlake": 0.46,
+      "pNovel": 0.082,
+      "falseAlarm": 0.00029,
+      "extraAttempts": 0.337,
+      "extraAttemptsWhenFailing": 1.34,
+      "inconclusiveRuns": 0,
+      "breakSameReason": {
+        "attempts": 6,
+        "runs": 1
+      },
+      "breakNewReason": {
+        "attempts": 2,
+        "runs": 1
+      }
+    }
+  ]
+}

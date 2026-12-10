@@ -18,7 +18,8 @@
 //   until its failed attempts in a row are too many for the flake: the product of p over them is
 //   below alpha, p the chance per attempt that the flake fails that way (one-sided upper bounds,
 //   Wilson, over its attempts on code it passed on): with a reason it has failed with, its failure
-//   rate; with a new one, the rate at which new reasons came up (each it knows was new once). The
+//   rate in its last 30 verdicts (older code may not have had the flake); with a new one, the rate
+//   at which new reasons came up over all of them (each it knows was new once). The
 //   attempts are this run's and earlier runs' on the same sources. Then it is a break: it fails the
 //   run, with a note. Up to maxAttempts, else excused, and the next run on the same code starts from
 //   the failures counted so far.
@@ -368,9 +369,11 @@ export interface WatchPolicy {
   maxAttempts: number;
   /** z of the one-sided upper bound on the test's failure rate per attempt */
   z: number;
+  /** its failure rate is taken from its last this many verdicts on code it passed on (the flake as it is now, not as it was on older code) */
+  window: number;
 }
 
-export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, maxAttempts: 6, z: 1.645 };
+export const DEFAULT_WATCH: WatchPolicy = { alpha: 0.01, maxAttempts: 6, z: 1.645, window: 30 };
 
 /** what the watch knows of a quarantined test, from its history */
 export interface WatchProfile {
@@ -378,14 +381,14 @@ export interface WatchProfile {
   variantHash: string;
   /** quarantined since this verdict */
   since: number;
-  /** its attempts on code it passed on, and of those the failed ones */
+  /** its attempts in its last policy.window verdicts on code it passed on, and of those the failed ones */
   attempts: number;
   failed: number;
-  /** an upper bound on its failure rate per attempt (the flake's) */
+  /** an upper bound on its failure rate per attempt (the flake's), from those */
   pFlake: number;
-  /** failure clusters it has failed with, on code it passed on */
+  /** failure clusters it has failed with, on code it passed on (all of its history) */
   clusters: Set<string>;
-  /** an upper bound on the chance per attempt that it fails with a reason it had not failed with (each of clusters was new once) */
+  /** an upper bound on the chance per attempt that it fails with a reason it had not failed with (each of clusters was new once), over all its attempts on code it passed on */
   pNovel: number;
   /** sources digests it has passed on */
   passedOn: Set<string>;
@@ -405,31 +408,35 @@ export function wilsonUpper(x: number, n: number, z: number): number {
 const NO_REASON = failureCluster('failed').id;
 const clusterOf = (c: TestCase) => failureCluster((c.message ?? 'failed').slice(0, 1024));
 
+/** What the watch knows of a test from its history in the database (since: the verdict it was quarantined at). */
+export function profileOf(db: ResultDb, testId: string, variantHash: string, since: number, policy: WatchPolicy = DEFAULT_WATCH): WatchProfile {
+  const rows = db.attemptsOf(testId, variantHash).filter((r) => r.status !== 'SKIPPED');
+  const passedOn = new Set(rows.filter((r) => r.status === 'PASSED' && r.sources).map((r) => r.sources!));
+  const known = rows.filter((r) => r.sources && passedOn.has(r.sources));
+  // the rate from recent verdicts: a flake a change brought in is not diluted by the code before it
+  const seqs = [...new Set(known.map((r) => r.seq))];
+  const recent = seqs.length > policy.window ? known.filter((r) => r.seq >= seqs[seqs.length - policy.window]) : known;
+  const failed = recent.filter((r) => r.status === 'FAILED');
+  const failedOn = new Map<string, string[]>();
+  for (const r of rows) if (r.status === 'FAILED' && r.sources && !passedOn.has(r.sources)) failedOn.set(r.sources, [...(failedOn.get(r.sources) ?? []), r.failure_cluster ?? NO_REASON]);
+  const clusters = new Set(known.filter((r) => r.status === 'FAILED').map((r) => r.failure_cluster ?? NO_REASON));
+  return {
+    testId,
+    variantHash,
+    since,
+    attempts: recent.length,
+    failed: failed.length,
+    pFlake: wilsonUpper(failed.length, recent.length, policy.z),
+    clusters,
+    pNovel: wilsonUpper(clusters.size, known.length, policy.z),
+    passedOn,
+    failedOn,
+  };
+}
+
 /** The watch's profile of every quarantined test, from the database. */
 export function watchProfiles(db: ResultDb, policy: WatchPolicy = DEFAULT_WATCH): Map<string, WatchProfile> {
-  const out = new Map<string, WatchProfile>();
-  for (const q of db.quarantined()) {
-    const rows = db.attemptsOf(q.test_id, q.variant_hash).filter((r) => r.status !== 'SKIPPED');
-    const passedOn = new Set(rows.filter((r) => r.status === 'PASSED' && r.sources).map((r) => r.sources!));
-    const known = rows.filter((r) => r.sources && passedOn.has(r.sources));
-    const failed = known.filter((r) => r.status === 'FAILED');
-    const failedOn = new Map<string, string[]>();
-    for (const r of rows) if (r.status === 'FAILED' && r.sources && !passedOn.has(r.sources)) failedOn.set(r.sources, [...(failedOn.get(r.sources) ?? []), r.failure_cluster ?? NO_REASON]);
-    const clusters = new Set(failed.map((r) => r.failure_cluster ?? NO_REASON));
-    out.set(`${q.test_id}\u0000${q.variant_hash}`, {
-      testId: q.test_id,
-      variantHash: q.variant_hash,
-      since: q.since_seq,
-      attempts: known.length,
-      failed: failed.length,
-      pFlake: wilsonUpper(failed.length, known.length, policy.z),
-      clusters,
-      pNovel: wilsonUpper(clusters.size, known.length, policy.z),
-      passedOn,
-      failedOn,
-    });
-  }
-  return out;
+  return new Map(db.quarantined().map((q) => [`${q.test_id}\u0000${q.variant_hash}`, profileOf(db, q.test_id, q.variant_hash, q.since_seq, policy)]));
 }
 
 /**
