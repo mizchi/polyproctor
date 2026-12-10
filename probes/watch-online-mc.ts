@@ -11,14 +11,23 @@
 // results database carries it. With --periods, spend and lond also spread alpha over each period of
 // that many runs (policy.period: alpha accrues by run, each watch takes half of what is left).
 //
+//
+// With --concurrent c,c: c runs at once in each of the N rounds (the CI runs of c pull requests on
+// the same code, each with a copy of the results database as the round began), merged after it; the
+// stream is the database's rows (streamOf, mergeWatches). Each way to merge: none (as before lanes:
+// a slot keeps one row, the other's is lost), repair (mergeWatches pays back what was spent twice),
+// lanes (run k of a round in lane k of c, and repair). What the watches used of alpha (their shares,
+// a watch c runs went on with c times) against what the rows account for (gamma of their slots, or
+// a period's 1).
+//
 //   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 10] [--seed 1]
-//     [--periods 1000,250] [--upfront 0.1] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
+//     [--periods 1000,250] [--upfront 0.1] [--concurrent 1,2,4] [--alpha 0.01] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { Correction, WatchPolicy, WatchProfile, WatchStream } from '../src/flaky.ts';
-import { DEFAULT_WATCH, triageOf, wilsonUpper } from '../src/flaky.ts';
+import type { Correction, RunWatch, WatchPolicy, WatchProfile, WatchRecord, WatchStream } from '../src/flaky.ts';
+import { DEFAULT_WATCH, gammaAt, mergeWatches, streamOf, triageOf, wilsonUpper } from '../src/flaky.ts';
 import { failureCluster } from '../src/resultdb.ts';
 import type { TestCase } from '../src/results.ts';
 
@@ -36,6 +45,9 @@ const { values: a } = parseArgs({
     periods: { type: 'string', default: '' },
     // with a period, the share of its alpha there at its first run
     upfront: { type: 'string', default: '0.1' },
+    // c runs at once per round, each value a table of its own (merged: none, repair, lanes)
+    concurrent: { type: 'string', default: '' },
+    alpha: { type: 'string', default: String(DEFAULT_WATCH.alpha) },
     // results/watch-online-mc-<date>[-<tag>].{json,md}
     tag: { type: 'string', default: '' },
   },
@@ -49,6 +61,8 @@ const MAX = Number(a['max-attempts']);
 const date = new Date().toISOString().slice(0, 10);
 const PERIODS = a.periods ? a.periods.split(',').map(Number) : [];
 const UPFRONT = Number(a.upfront);
+const CONCURRENT = a.concurrent ? a.concurrent.split(',').map(Number) : [];
+const ALPHA = Number(a.alpha);
 /** the corrections, and spend and lond over each period */
 interface Method {
   name: string;
@@ -129,7 +143,7 @@ interface Outcome {
 }
 function simulate(w: World, method: Method): Outcome {
   const P = method.period;
-  const policy: WatchPolicy = { ...DEFAULT_WATCH, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}) };
+  const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha: ALPHA, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}) };
   const periodAlarms: number[] = [];
   // a break in the first 5% of its period (of the whole run without one)
   const earlyAt = (r: number) => r % (P ?? N) < (P ?? N) / 20;
@@ -233,6 +247,254 @@ function simulate(w: World, method: Method): Outcome {
 }
 
 const quantile = (xs: number[], q: number) => (xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * q))] : NaN);
+type Merge = 'none' | 'repair' | 'lanes';
+interface ConcurrentOutcome {
+  falseAlarms: number;
+  trueAlarms: number;
+  breaks: number;
+  /** per break: rounds until a run failed it (1: its first round), or null */
+  delays: { runs: number | null; novel: boolean }[];
+  levels: number[];
+  /** what the watches used of alpha: their shares, once for each run that opened or went on with one (per period with one) */
+  used: number[];
+  /** what the rows account for: gamma of their slots (without a period), the shares in each period (with one) */
+  ledger: number[];
+  /** what merges found spent twice */
+  twice: number;
+}
+/** the world's draws for run k of round r: run 1 the world's own, the others their own stream */
+const drawsOf = (w: World, seed: number, r: number, k: number) => {
+  if (k === 1) return (i: number, j: number) => w.u[(r * M + i) * MAX + j];
+  const random = rng((seed ^ Math.imul(r + 1, 0x9e3779b1) ^ Math.imul(k, 0x85ebca77)) >>> 0);
+  const u = Float64Array.from({ length: M * MAX }, () => random());
+  return (i: number, j: number) => u[i * MAX + j];
+};
+function simulateConcurrent(w: World, seed: number, method: Method, c: number, merge: Merge): ConcurrentOutcome {
+  const P = method.period;
+  const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha: ALPHA, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}) };
+  const version = Array.from({ length: M }, () => 0);
+  const onNew = Array.from({ length: M }, () => false);
+  const before: string[][] = Array.from({ length: M }, () => []);
+  const broken = Array.from({ length: M }, (): number | null => null);
+  const brokenNew = Array.from({ length: M }, () => false);
+  const fixNext = Array.from({ length: M }, () => false);
+  // the results database: its watches, by slot, and the invocations it has
+  const rows = new Map<number, WatchRecord>();
+  const known = new Set<string>();
+  let runs = 0;
+  const o: ConcurrentOutcome = { falseAlarms: 0, trueAlarms: 0, breaks: 0, delays: [], levels: [], used: [], ledger: [], twice: 0 };
+  const use = (x: RunWatch, k = 1) => {
+    const b = x.period ?? 0;
+    o.used[b] = (o.used[b] ?? 0) + k * x.share;
+  };
+  const newCode = (i: number) => {
+    version[i]++;
+    onNew[i] = true;
+    before[i] = [];
+  };
+  for (let r = 0; r < N; r++) {
+    for (let i = 0; i < M; i++) {
+      if (fixNext[i]) {
+        fixNext[i] = false;
+        broken[i] = null;
+        newCode(i);
+      }
+      if (w.change[r * M + i]) newCode(i);
+    }
+    const j = w.brk[r];
+    if (j >= 0 && broken[j] === null) {
+      broken[j] = r;
+      brokenNew[j] = !!w.brkNew[r];
+      o.breaks++;
+      newCode(j);
+    }
+    const src = (i: number) => `v${version[i]}`;
+    // keyed as the database keys a test: its id and variant
+    const profiles = new Map(
+      w.profiles.map((p, i) => [`${p.testId}\u0000v`, { ...p, passedOn: new Set(onNew[i] ? [] : [src(i)]), failedOn: new Map(onNew[i] ? [[src(i), before[i]]] : []) }]),
+    );
+    const snapshot = [...rows.values()];
+    // the round's runs, each on its copy of the database as the round began
+    const copies: WatchRecord[][] = [];
+    const passed = Array.from({ length: M }, () => false);
+    const failures: string[][] = Array.from({ length: M }, () => []);
+    const caught = Array.from({ length: M }, () => false);
+    const wentOn = new Map<number, { x: RunWatch; n: number }>();
+    for (let k = 1; k <= c; k++) {
+      const inv = `r${r}.${k}`;
+      const lane = merge === 'lanes' && c > 1 ? { index: k, count: c } : undefined;
+      const stream = streamOf(snapshot, { runs, ...(P ? { period: P } : {}), ...(lane ? { lane } : {}) });
+      const t = triageOf(profiles, { key: (x) => `${x.name[0]}\u0000v`, sources: (x) => src(Number(x.name[0].slice(1))), policy, family: M, stream });
+      const u = drawsOf(w, seed, r, k);
+      const ended = new Map<string, 'alarm' | 'passed' | 'undecided'>();
+      for (let i = 0; i < M; i++) {
+        const isBroken = broken[i] !== null;
+        if (!onNew[i] && !isBroken) continue;
+        const reason = isBroken && brokenNew[i] ? NEW_REASON : REASON;
+        const now: TestCase[] = [];
+        let end: 'alarm' | 'passed' | 'undecided' = 'undecided';
+        for (let q = 0; q < MAX; q++) {
+          if (!(isBroken || u(i, q) < w.rates[i])) {
+            end = 'passed';
+            break;
+          }
+          now.push({ suite: 's', name: [`t${i}`], status: 'failed', message: reason, attempt: q });
+          const d = t(now.at(-1)!, now);
+          if (d === 'retry') continue;
+          if (d && 'fail' in d) {
+            end = 'alarm';
+            if (isBroken) {
+              o.trueAlarms++;
+              caught[i] = true;
+            } else o.falseAlarms++;
+          }
+          break;
+        }
+        if (end === 'passed') passed[i] = true;
+        failures[i].push(...now.map(() => (reason === REASON ? CLUSTER : NEW_CLUSTER)));
+        ended.set(`t${i}`, end);
+      }
+      // the run's copy: the watches it opened, and those it went on with
+      const copy: WatchRecord[] = [];
+      for (const x of t.watches()) {
+        const outcome = ended.get(x.testId) ?? 'undecided';
+        if (x.carried) {
+          const had = snapshot.find((y) => y.slot === x.slot)!;
+          copy.push({ ...had, lastInvocation: inv, outcome });
+          const g = wentOn.get(x.slot);
+          if (g) {
+            g.n++;
+            use(x);
+          } else wentOn.set(x.slot, { x, n: 1 });
+          continue;
+        }
+        use(x);
+        o.levels.push(x.alpha);
+        copy.push({
+          slot: x.slot,
+          testId: x.testId,
+          variantHash: x.variantHash,
+          sources: x.sources,
+          kind: x.kind,
+          alpha: x.alpha,
+          alarms: x.alarms,
+          skip: x.skip,
+          outcome,
+          share: x.share,
+          period: x.period,
+          lane: x.lane,
+          lanes: x.lanes,
+          openedInvocation: inv,
+          lastInvocation: inv,
+          movedFrom: null,
+        });
+      }
+      copies.push(copy);
+    }
+    // the code's history, as the merged database has it
+    for (let i = 0; i < M; i++) {
+      const isBroken = broken[i] !== null;
+      if (passed[i] && !isBroken) {
+        onNew[i] = false;
+        before[i] = [];
+      } else before[i].push(...failures[i]);
+      if (isBroken && caught[i]) {
+        o.delays.push({ runs: r - broken[i]! + 1, novel: brokenNew[i] });
+        fixNext[i] = true;
+      } else if (isBroken && r - broken[i]! + 1 >= 20) {
+        o.delays.push({ runs: null, novel: brokenNew[i] });
+        fixNext[i] = true;
+      }
+    }
+    // the copies into the database, one after another
+    for (let k = 0; k < c; k++) {
+      const inv = `r${r}.${k + 1}`;
+      if (merge === 'none') {
+        // as the merge did before: a slot keeps one row; a watch that ended takes the other's end
+        for (const y of copies[k]) {
+          const had = rows.get(y.slot);
+          rows.set(y.slot, had ? { ...had, outcome: y.outcome === 'undecided' ? had.outcome : y.outcome, lastInvocation: y.lastInvocation } : y);
+        }
+      } else {
+        // the copy has what the database had as the round began, and its own run
+        const m = mergeWatches([...rows.values()], copies[k], { existing: known, incoming: { has: (x) => x === inv || (known.has(x) && !x.startsWith(`r${r}.`)) } });
+        for (const y of m.rows) rows.set(y.slot, y);
+        o.twice += m.twice.length;
+      }
+      known.add(inv);
+    }
+    runs += c;
+  }
+  // what the rows account for
+  for (const y of rows.values()) {
+    const b = y.period ?? 0;
+    o.ledger[b] = (o.ledger[b] ?? 0) + (y.period === null ? gammaAt(y.slot) : (y.share ?? 0));
+  }
+  return o;
+}
+
+if (CONCURRENT.length) {
+  const merges: Merge[] = ['none', 'repair', 'lanes'];
+  const ms = METHODS.filter((m) => online(m.correction));
+  const rows = BREAKS.flatMap((b) =>
+    CONCURRENT.flatMap((c) => {
+      const outs = new Map<string, ConcurrentOutcome[]>();
+      for (let rep = 0; rep < REPS; rep++) {
+        const seed = (Number(a.seed) * 1_000_003 + rep * 7919 + Math.round(b * 1e6)) >>> 0;
+        const w = world(seed, b);
+        for (const m of ms) for (const g of c === 1 ? (['none'] as Merge[]) : merges) (outs.get(`${m.name}\u0000${g}`) ?? outs.set(`${m.name}\u0000${g}`, []).get(`${m.name}\u0000${g}`)!).push(simulateConcurrent(w, seed, m, c, g));
+      }
+      return [...outs].map(([key, os]) => {
+        const [name, g] = key.split('\u0000');
+        const m = ms.find((x) => x.name === name)!;
+        const mean = (f: (o: ConcurrentOutcome) => number) => os.reduce((s, o) => s + f(o), 0) / os.length;
+        const delays = os.flatMap((o) => o.delays.map((d) => d.runs ?? Infinity)).sort((x, y) => x - y);
+        const same = os.flatMap((o) => o.delays.filter((d) => !d.novel).map((d) => d.runs ?? Infinity)).sort((x, y) => x - y);
+        // the periods: whole ones only; without a period, the one stream
+        const periods = m.period ? Math.floor((N * c) / m.period) : 1;
+        const per = (o: ConcurrentOutcome, f: (k: number) => number) => Array.from({ length: periods }, (_, k) => f(k));
+        const used = os.flatMap((o) => per(o, (k) => o.used[k] ?? 0));
+        const over = os.flatMap((o) => per(o, (k) => (o.used[k] ?? 0) - (o.ledger[k] ?? 0)));
+        return {
+          breakRate: b,
+          concurrent: c,
+          correction: name,
+          merge: c === 1 ? '-' : g,
+          falseAlarmsPer1000Runs: +((mean((o) => o.falseAlarms) / (N * c)) * 1000).toFixed(3),
+          anyFalseAlarm: +mean((o) => (o.falseAlarms ? 1 : 0)).toFixed(3),
+          fdr: +mean((o) => o.falseAlarms / Math.max(1, o.falseAlarms + o.trueAlarms)).toFixed(4),
+          caught: delays.length ? +(delays.filter((d) => d !== Infinity).length / delays.length).toFixed(3) : null,
+          sameReason: same.length ? { median: quantile(same, 0.5), p90: quantile(same, 0.9), inFirstRun: +(same.filter((d) => d === 1).length / same.length).toFixed(3) } : null,
+          levelMedian: quantile(os.flatMap((o) => o.levels).sort((x, y) => x - y), 0.5),
+          // what the watches used (of 1: the stream's, or a period's), the largest, and over what the rows account for
+          usedMean: +(used.reduce((s, x) => s + x, 0) / used.length).toFixed(4),
+          usedMax: +Math.max(...used).toFixed(4),
+          overLedgerMax: +Math.max(...over).toFixed(4),
+          twicePerRound: +(mean((o) => o.twice) / N).toFixed(4),
+        };
+      });
+    }),
+  );
+  const out = join(root, `results/watch-online-mc-${date}-${a.tag || 'concurrent'}`);
+  writeFileSync(`${out}.json`, JSON.stringify({ date, m: M, rounds: N, reps: REPS, change: CHANGE, alpha: ALPHA, maxAttempts: MAX, periods: PERIODS, upfront: UPFRONT, concurrent: CONCURRENT, rows }, null, 2) + '\n');
+  const fmt = (x: number | null) => (x === null ? '-' : x === Infinity ? 'not in 20' : String(x));
+  const md = [
+    `# watch-online-mc ${date} (runs at once)`,
+    '',
+    `${M} quarantined flakes, ${N} rounds of c runs at once on the same code (each on a copy of the results database as the round began, merged after it), ${REPS} replicates. alpha ${ALPHA}, up to ${MAX} attempts a run. Used: the shares of alpha the watches used (a watch c runs went on with, c times), of the stream's 1 (no period) or of each period's 1; over the ledger: used minus what the rows account for (gamma of their slots, or the period's shares), the largest over periods and replicates (> 0: spent and not accounted for). Delays in rounds.`,
+    '',
+    '| breaks per round | c | correction | merge | false alarms per 1000 runs | any false alarm | FDR | caught | same reason: median, p90, in its first round | median level | used (mean) | used (max) | over the ledger (max) | found spent twice per round |',
+    '|---:|---:|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|',
+    ...rows.map(
+      (r) =>
+        `| ${r.breakRate} | ${r.concurrent} | ${r.correction} | ${r.merge} | ${r.falseAlarmsPer1000Runs} | ${r.anyFalseAlarm} | ${r.fdr} | ${fmt(r.caught)} | ${r.sameReason ? `${fmt(r.sameReason.median)}, ${fmt(r.sameReason.p90)}, ${(r.sameReason.inFirstRun * 100).toFixed(0)}%` : '-'} | ${r.levelMedian.toExponential(1)} | ${r.usedMean} | ${r.usedMax} | ${r.overLedgerMax} | ${r.twicePerRound} |`,
+    ),
+  ];
+  writeFileSync(`${out}.md`, md.join('\n') + '\n');
+  console.log(md.join('\n'));
+  process.exit(0);
+}
+
 const rows = BREAKS.flatMap((b) => {
   const outs = new Map<string, Outcome[]>(METHODS.map((m) => [m.name, []]));
   for (let rep = 0; rep < REPS; rep++) {

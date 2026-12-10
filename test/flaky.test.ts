@@ -3,8 +3,25 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { WatchPolicy } from '../src/flaky.ts';
-import { accruedAt, analyze, attemptCounts, DEFAULT_WATCH, gammaAt, levelOf, segment, segmentOnline, storeQuarantine, triageOf, watchAlpha, watchProfiles, wilsonUpper } from '../src/flaky.ts';
+import type { WatchPolicy, WatchRecord } from '../src/flaky.ts';
+import {
+  accruedAt,
+  analyze,
+  attemptCounts,
+  DEFAULT_WATCH,
+  gammaAt,
+  laneSlot,
+  levelOf,
+  mergeWatches,
+  segment,
+  segmentOnline,
+  storeQuarantine,
+  streamOf,
+  triageOf,
+  watchAlpha,
+  watchProfiles,
+  wilsonUpper,
+} from '../src/flaky.ts';
 import type { TestCase } from '../src/results.ts';
 import { failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
 import type { Triage } from '../src/verdict.ts';
@@ -106,7 +123,7 @@ test('databases from shards merge, with their verdicts in order after the existi
   record(b, 'b1', { x: ['failed', 'passed'] }, 'S1');
   record(b, 'b2', { x: ['failed', 'passed'] }, 'S1');
   b.close();
-  assert.equal(a.merge([join(dir, 'b.db')]), 2);
+  assert.equal(a.merge([join(dir, 'b.db')]).verdicts, 2);
   const vs = a.verdicts();
   assert.deepEqual(vs.map((v) => [v.invocation_id, v.seq, v.verdict]), [['a1', 1, 'PASSED'], ['b1', 2, 'FLAKY'], ['b2', 3, 'FLAKY']]);
   assert.equal(byName(a).x.quarantineLog[0].since, 3);
@@ -392,21 +409,22 @@ test('an undecided watch goes on in the next run on its code, with its slot and 
   db.recordWatches('r3', 'lond', [{ ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'undecided' }]);
   const ws = db.watchStream();
   assert.deepEqual(
-    [ws.last, ws.alarms, ws.open.map((w) => [w.slot, w.test_id, w.sources]), ws.alarmed.map((w) => [w.slot, w.test_id, w.sources])],
+    [ws.last, ws.alarms, [...ws.open].map(([k, w]) => [w.slot, k]), [...ws.alarmed!]],
     [
       4,
       2,
-      [[4, 't4', 'D']],
+      [[4, 't4\u0000v\u0000D']],
       [
-        [1, 't1', 'A'],
-        [3, 't3', 'C'],
+        ['t1\u0000v\u0000A', 1],
+        ['t3\u0000v\u0000C', 3],
       ],
     ],
   );
-  // a shard's database: its own slots, and the end of a watch that went on there
+  // a shard's database (a copy of this one's, after r3): its own slots, and the end of a watch that went on there
   const dir = mkdtempSync(join(tmpdir(), 'pts-watches-'));
   try {
     const other = new ResultDb(join(dir, 'shard.db'));
+    other.recordWatches('r3', 'lond', [{ ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'undecided' }]);
     other.recordWatches('r4', 'lond', [
       { ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'passed' },
       { ...base, slot: 6, testId: 't5', sources: 'E', outcome: 'undecided' },
@@ -436,12 +454,12 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
   const p = ps.get(KEY(failedAs('x', 1)[0]))!;
   const lond: WatchPolicy = { ...DEFAULT_WATCH, correction: 'lond', maxAttempts: 50, period: 100 };
   // after 30 runs: run 31 of period 1 (index 0), 0.1 + 0.9 × 31 / 100 of it accrued, nothing spent
-  const ws = db.watchStream(100);
+  const ws = db.watchStream({ period: 100 });
   assert.deepEqual(ws.period, { index: 0, run: 31, spent: 0, alarms: 0 });
   const acc = accruedAt(lond, 31);
   assert.ok(Math.abs(acc - 0.379) < 1e-12);
   assert.equal(accruedAt(lond, 100), 1);
-  const stream = { last: ws.last, alarms: ws.alarms, open: new Map(), period: ws.period! };
+  const stream = ws;
   const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream });
   const x = untilOf(t, 'x');
   assert.equal(x.n, 1 + Math.ceil(Math.log(levelOf(lond, acc / 2, 0)) / Math.log(p.pFlake)));
@@ -462,7 +480,7 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
   // the next run: what they took is spent, the alarms are the period's; a run in 2 shards counts once
   record(db, 'c1', { x: Array(x.n).fill('failed') }, 'S2');
   db.recordWatches('c1', 'lond', t.watches().map((w) => ({ ...w, outcome: 'alarm' as const })));
-  assert.deepEqual(db.watchStream(100).period, { index: 0, run: 32, spent: acc / 2 + acc / 4, alarms: 2 });
+  assert.deepEqual(db.watchStream({ period: 100 }).period, { index: 0, run: 32, spent: acc / 2 + acc / 4, alarms: 2 });
   for (const shard of ['1/2', '2/2']) db.record({ id: `d${shard}`, startedAt: 0, wallMs: 1, config: 'c', shard, ok: true, retries: 2 }, [], [], { variant: () => ({ runner: 'node' }), sources: () => 'S2' });
   assert.equal(db.runCount(), 32);
   assert.deepEqual(
@@ -473,6 +491,185 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
     ],
   );
   // with periods of 32 runs, the next run starts the second: alpha again, no alarms yet
-  assert.deepEqual(db.watchStream(32).period, { index: 1, run: 1, spent: 0, alarms: 0 });
+  assert.deepEqual(db.watchStream({ period: 32 }).period, { index: 1, run: 1, spent: 0, alarms: 0 });
   db.close();
+});
+
+/** a watch as the database keeps it, opened in invocation `opened` */
+const row = (slot: number, opened: string, more: Partial<WatchRecord> = {}): WatchRecord => ({
+  slot,
+  testId: `t${slot}`,
+  variantHash: 'v',
+  sources: 'S',
+  kind: 'code',
+  alpha: 1e-3,
+  alarms: 0,
+  skip: 1,
+  outcome: 'undecided',
+  share: gammaAt(slot),
+  period: null,
+  lane: null,
+  lanes: null,
+  openedInvocation: opened,
+  lastInvocation: opened,
+  movedFrom: null,
+  ...more,
+});
+
+test('lanes keep runs at once apart: lane i of L takes the slots i mod L, 1 / L of a period, and goes on only with its own watches', () => {
+  assert.deepEqual(
+    [laneSlot(100, 1), laneSlot(100, 3), laneSlot(100, 1, 1, 2), laneSlot(100, 2, 1, 2), laneSlot(100, 1, 2, 2), laneSlot(101, 1, 2, 2), laneSlot(0, 1, 3, 3), laneSlot(7, 2, 3, 3)],
+    [101, 103, 101, 103, 102, 102, 3, 12],
+  );
+  const db = new ResultDb(':memory:');
+  twoFlakes(db);
+  const ps = watchProfiles(db);
+  const lond: WatchPolicy = { ...DEFAULT_WATCH, correction: 'lond', maxAttempts: 50 };
+  // lane 2 of 3 after slot 10: 11, 14; its shard 1 of 2 every other of them: 11, 17
+  const slots = (stream: Parameters<typeof streamOf>[1] & { last?: number }) => {
+    const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream: { ...streamOf([row(10, 'r0')], stream), ...(stream.last ? { last: stream.last } : {}) } });
+    untilOf(t, 'x');
+    untilOf(t, 'y');
+    return t.watches().map((w) => [w.slot, w.lane, w.lanes]);
+  };
+  assert.deepEqual(slots({ runs: 30, lane: { index: 2, count: 3 } }), [
+    [11, 2, 3],
+    [14, 2, 3],
+  ]);
+  assert.deepEqual(slots({ runs: 30, lane: { index: 2, count: 3 }, shard: { index: 1, count: 2 } }), [
+    [11, 2, 3],
+    [17, 2, 3],
+  ]);
+  // the stream of lane 1 of 2: its last is past the slots of no lane of its kind, not lane 2's; it goes on with its own only; the alarms are all lanes'
+  const rows = [
+    row(1, 'r1', { outcome: 'alarm' }),
+    row(3, 'r2', { lane: 1, lanes: 2 }),
+    row(4, 'r2', { lane: 2, lanes: 2, outcome: 'alarm', sources: 'T' }),
+    row(6, 'r3', { lane: 2, lanes: 2 }),
+  ];
+  const s1 = streamOf(rows, { runs: 3, lane: { index: 1, count: 2 } });
+  assert.deepEqual([s1.last, s1.alarms, [...s1.open.values()].map((w) => w.slot), [...s1.alarmed!.values()], s1.lane], [3, 2, [3], [1, 4], { index: 1, count: 2 }]);
+  const s2 = streamOf(rows, { runs: 3, lane: { index: 2, count: 2 } });
+  assert.deepEqual([s2.last, [...s2.open.values()].map((w) => w.slot)], [6, [6]]);
+  // without a lane (lane 1 of 1): every slot is past, legacy rows are its own
+  assert.deepEqual([streamOf(rows, { runs: 3 }).last, [...streamOf([row(2, 'r1')], { runs: 1 }).open.values()].map((w) => w.slot)], [6, [2]]);
+  // a period: lane 1 of 2 has half of what accrued; it spent its own and half of what no lane spent
+  const pr = [row(1, 'r1', { share: 0.2, period: 0 }), row(3, 'r2', { share: 0.1, period: 0, lane: 1, lanes: 2 }), row(4, 'r2', { share: 0.3, period: 0, lane: 2, lanes: 2 })];
+  const sp = streamOf(pr, { runs: 60, period: 100, lane: { index: 1, count: 2 } });
+  assert.deepEqual(sp.period, { index: 0, run: 61, spent: 0.1 + 0.2 / 2, alarms: 0 });
+  const period: WatchPolicy = { ...lond, period: 100 };
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: period, stream: sp });
+  untilOf(t, 'x');
+  assert.ok(Math.abs(t.watches()[0].share - (accruedAt(period, 61) / 2 - 0.2) / 2) < 1e-15);
+  // what a lane overspent in a period it spends out of the next: 0.7 of its 0.5 in period 0
+  const over = streamOf([row(1, 'r1', { share: 0.7, period: 0, lane: 1, lanes: 2 })], { runs: 100, period: 100, lane: { index: 1, count: 2 } });
+  assert.ok(Math.abs(over.period!.spent - 0.2) < 1e-12);
+  assert.equal(over.period!.index, 1);
+  db.close();
+});
+
+test('a merge finds what runs at once spent twice and pays it back: another watch on a slot moves, one both went on with goes on with a share more; debts cover the share', () => {
+  // two runs at once from the same copy took slot 5: the other's moves past both, debts cover gamma(5)
+  const a = [row(4, 'r0'), row(5, 'ra')];
+  const m = mergeWatches(a, [row(4, 'r0'), row(5, 'rb')]);
+  const moved = m.rows.find((r) => r.kind !== 'debt')!;
+  const debts = m.rows.filter((r) => r.kind === 'debt');
+  assert.deepEqual([moved.slot, moved.movedFrom, moved.openedInvocation, m.twice], [6, 5, 'rb', [{ slot: 5, testId: 't5', how: 'slot', movedTo: 6 }]]);
+  assert.ok(debts.length >= 1 && debts.every((d, k) => d.slot === 7 + k && d.share === gammaAt(d.slot) && d.outcome === 'debt'));
+  const paid = gammaAt(6) + debts.reduce((s, d) => s + gammaAt(d.slot), 0);
+  assert.ok(paid >= gammaAt(5) && paid - gammaAt(debts.at(-1)!.slot) < gammaAt(5));
+  // merging it again changes nothing: the moved watch is the same (its first slot and invocation)
+  const merged = [...a.filter((r) => r.slot !== 4), row(4, 'r0'), ...m.rows].sort((x, y) => x.slot - y.slot);
+  assert.deepEqual(mergeWatches(merged, [row(4, 'r0'), row(5, 'rb')]), { rows: [], twice: [] });
+  // in lanes: a free slot of the moved watch's lane
+  const ml = mergeWatches([row(3, 'ra', { lane: 1, lanes: 2 })], [row(3, 'rb', { lane: 1, lanes: 2 }), row(4, 'rb', { lane: 2, lanes: 2 })]);
+  assert.deepEqual(
+    ml.rows.filter((r) => r.kind !== 'debt').map((r) => [r.slot, r.movedFrom]),
+    [
+      [4, null],
+      [5, 3],
+    ],
+  );
+  assert.ok(ml.rows.filter((r) => r.kind === 'debt').every((d) => d.slot % 2 === 1 && d.lane === 1));
+  // a watch both went on with (neither knows the other's last invocation): its share paid back once more, and it goes on
+  const ex = [row(3, 'r1', { lastInvocation: 'ra' })];
+  const both = mergeWatches(ex, [row(3, 'r1', { lastInvocation: 'rb' })]);
+  assert.deepEqual(both.twice, [{ slot: 3, testId: 't3', how: 'went on' }]);
+  assert.equal(both.rows.find((r) => r.slot === 3)!.outcome, 'undecided');
+  assert.ok(both.rows.filter((r) => r.kind === 'debt').reduce((s, d) => s + gammaAt(d.slot), 0) >= gammaAt(3));
+  assert.deepEqual([...streamOf(both.rows, { runs: 2 }).open.values()].map((w) => w.slot), [3]);
+  // the stronger outcome stays
+  assert.equal(mergeWatches(ex, [row(3, 'r1', { lastInvocation: 'rb', outcome: 'alarm' })]).rows.find((r) => r.slot === 3)!.outcome, 'alarm');
+  // one went on after the other: the later stays, whichever side it is
+  assert.deepEqual(mergeWatches(ex, [row(3, 'r1', { lastInvocation: 'rb', outcome: 'passed' })], { incoming: new Set(['ra']) }).rows.map((r) => [r.slot, r.outcome, r.lastInvocation]), [[3, 'passed', 'rb']]);
+  assert.deepEqual(mergeWatches(ex, [row(3, 'r1')]), { rows: [], twice: [] });
+  // with a period: the moved watch's share stays in its period; one both went on with owes its share there
+  const pa = [row(5, 'ra', { share: 0.1, period: 0 })];
+  const pm = mergeWatches(pa, [row(5, 'rb', { share: 0.1, period: 0 })]);
+  assert.deepEqual(
+    pm.rows.map((r) => [r.slot, r.kind, r.share, r.period]),
+    [[6, 'code', 0.1, 0]],
+  );
+  const pb = mergeWatches([row(5, 'r1', { share: 0.1, period: 0, lastInvocation: 'ra' })], [row(5, 'r1', { share: 0.1, period: 0, lastInvocation: 'rb' })]);
+  assert.deepEqual(
+    pb.rows.map((r) => [r.slot, r.kind, r.share, r.period]),
+    [
+      [5, 'code', 0.1, 0],
+      [6, 'debt', 0.1, 0],
+    ],
+  );
+  assert.ok(Math.abs(streamOf([...pb.rows], { runs: 1, period: 100 }).period!.spent - 0.2) < 1e-15);
+});
+
+test('the database merges copies of itself that ran at once: lanes take no slot twice, without them a merge moves the watch and records the debts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-lanes-'));
+  try {
+    const base = { variantHash: 'v', kind: 'code', alpha: 1e-3, alarms: 0, skip: 1, outcome: 'undecided' as const };
+    const copy = (name: string, f: (db: ResultDb) => void) => {
+      const db = new ResultDb(join(dir, name));
+      db.recordWatches('r0', 'lond', [{ ...base, slot: 1, testId: 't1', sources: 'A', share: gammaAt(1) }]);
+      f(db);
+      db.close();
+      return join(dir, name);
+    };
+    const lanes = (i: number) => (db: ResultDb) => {
+      const s = db.watchStream({ lane: { index: i, count: 2 } });
+      const slot = laneSlot(s.last, 1, i, 2);
+      db.recordWatches(`r${i}`, 'lond', [{ ...base, slot, testId: `l${i}`, sources: 'B', share: gammaAt(slot), lane: i, lanes: 2 }]);
+    };
+    const main = new ResultDb(join(dir, 'main.db'));
+    main.recordWatches('r0', 'lond', [{ ...base, slot: 1, testId: 't1', sources: 'A', share: gammaAt(1) }]);
+    const m = main.merge([copy('a.db', lanes(1)), copy('b.db', lanes(2))]);
+    assert.deepEqual(m.twice, []);
+    assert.deepEqual(
+      main.watches().map((w) => [w.slot, w.test_id, w.lane, w.lanes]),
+      [
+        [1, 't1', null, null],
+        [2, 'l2', 2, 2],
+        [3, 'l1', 1, 2],
+      ],
+    );
+    // without lanes both take slot 4: the second moves to 5, debts after it
+    const none = (id: string) => (db: ResultDb) => db.recordWatches(id, 'lond', [{ ...base, slot: 4, testId: id, sources: 'C', share: gammaAt(4) }]);
+    const n = main.merge([copy('c.db', none('rc')), copy('d.db', none('rd'))]);
+    assert.deepEqual(
+      n.twice.map((t) => [t.slot, t.testId, t.how, t.movedTo]),
+      [[4, 'rd', 'slot', 5]],
+    );
+    const ws = main.watches();
+    assert.deepEqual(
+      ws.filter((w) => w.slot >= 4 && w.kind !== 'debt').map((w) => [w.slot, w.test_id, w.moved_from, w.correction]),
+      [
+        [4, 'rc', null, 'lond'],
+        [5, 'rd', 4, 'lond'],
+      ],
+    );
+    assert.ok(ws.filter((w) => w.kind === 'debt').every((w) => w.slot > 5 && w.outcome === 'debt' && w.moved_from === 4));
+    // a debt is no alarm and no open watch; the next slot is past it
+    const s = main.watchStream();
+    assert.deepEqual([s.last, s.alarms, [...s.open.values()].map((w) => w.slot)], [ws.at(-1)!.slot, 0, [1, 4, 5]]);
+    main.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

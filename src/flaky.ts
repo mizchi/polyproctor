@@ -44,6 +44,14 @@
 //   their rate, and the period's alpha is all but spent at its end. The share depends on the past
 //   only and the shares of a period sum to 1 at most, so spending and LOND hold for each period (D:
 //   the period's alarms); a new period starts with alpha again.
+// - Runs at once (CI runs of pull requests, each with a copy of the results database): each would
+//   take the same slots and the same share of a period, and spend them twice. Lanes (lane i of L)
+//   keep them apart: lane i takes the slots t = i mod L only and 1 / L of a period's alpha, and goes
+//   on only with its own watches; runs that may run at once take different lanes, the runs of a lane
+//   one after another. Merging the databases (mergeWatches) finds what was spent twice all the same:
+//   another watch on a slot (it moves to a free slot) or a watch two runs went on with at once (each
+//   went on after an invocation the other has not seen), and pays it back with the slots after
+//   (debts, gamma of them at least the share spent twice) or out of the period.
 // - Changepoints: the rate of runs with an unexpected result along the test's history, split by
 //   Bayesian binary segmentation (LUCI's changepoint analysis: Beta-binomial marginal likelihood,
 //   prior Beta(0.3, 0.5), a split kept when the gain + ln(1e-4) > 0, then each side again). The prior
@@ -452,6 +460,8 @@ export interface WatchStream {
   shard?: { index: number; count: number };
   /** with policy.period: the period this run is in (from 0), the run in it (from 1), the shares its watches took in earlier runs, and its alarms */
   period?: { index: number; run: number; spent: number; alarms: number };
+  /** the lane of runs that may run at once (index from 1, of count): its slots are index mod count, its part of a period 1 / count; last is the lane's */
+  lane?: { index: number; count: number };
 }
 
 /** a watch this run opened or went on with */
@@ -473,6 +483,175 @@ export interface RunWatch {
   skip: number;
   /** opened in an earlier run */
   carried: boolean;
+  /** its lane (of lanes) */
+  lane: number;
+  lanes: number;
+}
+
+/** the n-th slot after last (n from 1) of lane i of L: the slots t > last with t = i mod L */
+export const laneSlot = (last: number, n: number, i = 1, L = 1) => last + ((((i - last - 1) % L) + L) % L) + 1 + (n - 1) * L;
+
+/** a watch as the results database keeps it (debt: slots that pay back what runs at once spent twice) */
+export interface WatchRecord {
+  slot: number;
+  testId: string;
+  variantHash: string;
+  sources: string | null;
+  kind: string;
+  alpha: number;
+  alarms: number;
+  skip: number;
+  outcome: string;
+  share: number | null;
+  period: number | null;
+  lane: number | null;
+  lanes: number | null;
+  openedInvocation: string;
+  lastInvocation: string;
+  movedFrom: number | null;
+}
+
+const ownLane = (r: WatchRecord, i: number, L: number) => (r.lanes ?? 1) === L && (r.lane ?? 1) === i;
+const otherLane = (r: WatchRecord, i: number, L: number) => (r.lanes ?? 1) === L && (r.lane ?? 1) !== i;
+/** the last slot a lane's next watch must come after: the lane's own and those of no lane of its kind (older ones, other lane counts) */
+const lastOf = (rows: Iterable<WatchRecord>, i: number, L: number) => {
+  let last = 0;
+  for (const r of rows) if (!otherLane(r, i, L)) last = Math.max(last, r.slot);
+  return last;
+};
+
+/**
+ * The watches' stream for the next run, from the results database's watches and runs (a run in n
+ * shards once): the lane's last slot, the alarms (all lanes'), the lane's undecided watches on code
+ * their test has not passed on, the alarms on such code (all lanes'), and with a period the one the
+ * run is in, the run in it, what the lane spent of it (its own shares, 1 / L of those of no lane of
+ * its kind, and what it overspent before) and its alarms.
+ */
+export function streamOf(rows: WatchRecord[], opts: { runs: number; period?: number; lane?: { index: number; count: number }; shard?: { index: number; count: number } }): WatchStream {
+  const i = opts.lane?.index ?? 1;
+  const L = opts.lane?.count ?? 1;
+  const key = (r: WatchRecord) => `${r.testId}\u0000${r.variantHash}\u0000${r.sources}`;
+  const watch = rows.filter((r) => r.kind !== 'debt');
+  const stream: WatchStream = {
+    last: lastOf(rows, i, L),
+    alarms: watch.filter((r) => r.outcome === 'alarm').length,
+    open: new Map(
+      watch
+        .filter((r) => ownLane(r, i, L) && r.outcome === 'undecided' && r.kind === 'code' && r.sources !== null)
+        .map((r) => [key(r), { slot: r.slot, alpha: r.alpha, skip: r.skip, alarms: r.alarms, share: r.share ?? NaN, period: r.period }]),
+    ),
+    alarmed: new Map(watch.filter((r) => r.outcome === 'alarm' && r.kind === 'code' && r.sources !== null).map((r) => [key(r), r.slot])),
+    ...(opts.shard ? { shard: opts.shard } : {}),
+    ...(L > 1 ? { lane: { index: i, count: L } } : {}),
+  };
+  if (opts.period) {
+    const N = opts.period;
+    const run = Math.floor(opts.runs + 1e-6) + 1;
+    const index = Math.floor((run - 1) / N);
+    // what the lane spent of a period: its own, its part of those of no lane of its kind; over 1 / L, it is spent out of the next
+    const spentIn = (p: number) => rows.reduce((s, r) => (r.period !== p || r.share === null ? s : ownLane(r, i, L) ? s + r.share : (r.lanes ?? 1) !== L ? s + r.share / L : s), 0);
+    let over = 0;
+    for (let p = 0; p < index; p++) over = Math.max(0, over + spentIn(p) - 1 / L);
+    stream.period = { index, run: run - index * N, spent: spentIn(index) + over, alarms: watch.filter((r) => r.period === index && r.outcome === 'alarm').length };
+  }
+  return stream;
+}
+
+const OUTCOME_RANK: Record<string, number> = { undecided: 0, passed: 1, alarm: 2 };
+
+/** what runs at once spent twice, as a merge found it */
+export interface Twice {
+  slot: number;
+  testId: string;
+  /** slot: another watch on its slot, it moved; went on: two runs went on with it at once */
+  how: 'slot' | 'went on';
+  movedTo?: number;
+}
+
+/**
+ * Another database's watches into this one's (src/resultdb.ts, merge): the rows to write, and what
+ * runs at once spent twice. A watch is its first invocation and first slot. One on a slot this one
+ * has another watch on moves to a free slot of its lane. One that both went on with, neither knowing
+ * the other's last invocation (known: the invocations each had, besides those its watches name), had
+ * one more chance to cross its level: it keeps the stronger outcome and goes on. Either way what was
+ * spent twice is paid back: with a period, a debt of that share in its period; without, debts on the
+ * lane's next slots till their gamma (with a moved watch's new slot's) covers it. A watch the other
+ * went on with after this one's last invocation replaces it.
+ *
+ * Why one share for each run at once that went on with a watch is enough: the database keeps the
+ * attempts in order, a merge adds the other's after its own, and a run sees what its copy had and its
+ * own attempts. The level is crossed by the first attempts after its skip; once the database has
+ * enough of them, every later run sees the same first ones (one chance, as in one run after
+ * another). Runs that cross it with attempts of their own each had a copy without enough, so none saw
+ * the others' attempts: they ran at once, and each but the first is found at its merge.
+ */
+export function mergeWatches(
+  existing: WatchRecord[],
+  incoming: WatchRecord[],
+  known: { existing?: { has(id: string): boolean }; incoming?: { has(id: string): boolean } } = {},
+): { rows: WatchRecord[]; twice: Twice[] } {
+  const seen = (rows: WatchRecord[], ids?: { has(id: string): boolean }) => {
+    const named = new Set(rows.flatMap((r) => [r.openedInvocation, r.lastInvocation]));
+    return { has: (id: string) => named.has(id) || !!ids?.has(id) };
+  };
+  const knows = { existing: seen(existing, known.existing), incoming: seen(incoming, known.incoming) };
+  const all = new Map(existing.map((r) => [r.slot, r]));
+  const id = (r: WatchRecord) => `${r.kind === 'debt' ? `debt\u0000${r.slot}` : r.movedFrom ?? r.slot}\u0000${r.openedInvocation}`;
+  const byId = new Map(existing.map((r) => [id(r), r]));
+  const out = new Map<number, WatchRecord>();
+  const twice: Twice[] = [];
+  const put = (r: WatchRecord) => {
+    all.set(r.slot, r);
+    byId.set(id(r), r);
+    out.set(r.slot, r);
+  };
+  // a free slot of r's lane: past this one's and the other's, so no watch of the other lands on it later
+  const free = (r: WatchRecord) => {
+    const i = r.lane ?? 1;
+    const L = r.lanes ?? 1;
+    return laneSlot(Math.max(lastOf(all.values(), i, L), lastOf(incoming, i, L)), 1, i, L);
+  };
+  const repay = (r: WatchRecord, owed: number) => {
+    const debt = (slot: number, share: number, period: number | null) => put({ ...r, slot, kind: 'debt', outcome: 'debt', share, period, alpha: 0, movedFrom: r.movedFrom ?? r.slot });
+    if (r.period !== null) return owed > 0 ? debt(free(r), owed, r.period) : undefined;
+    while (owed > 1e-15) {
+      const t = free(r);
+      debt(t, gammaAt(t), null);
+      owed -= gammaAt(t);
+    }
+  };
+  for (const inc of [...incoming].sort((a, b) => a.slot - b.slot)) {
+    const ex = byId.get(id(inc));
+    if (inc.kind === 'debt') {
+      // a debt the other paid at a merge of its own: here too, on its slot if free
+      if (ex) continue;
+      if (!all.has(inc.slot)) put(inc);
+      else repay({ ...inc, slot: inc.movedFrom ?? inc.slot }, inc.share ?? 0);
+      continue;
+    }
+    if (!ex) {
+      if (!all.has(inc.slot)) {
+        put(inc);
+        continue;
+      }
+      // another watch on this slot, from a run at once: a slot of its own, and what it spent twice paid back
+      const moved = { ...inc, slot: free(inc), movedFrom: inc.movedFrom ?? inc.slot };
+      put(moved);
+      twice.push({ slot: inc.slot, testId: inc.testId, how: 'slot', movedTo: moved.slot });
+      if (inc.period === null) repay(moved, (inc.share ?? gammaAt(inc.slot)) - gammaAt(moved.slot));
+      continue;
+    }
+    if (inc.lastInvocation === ex.lastInvocation || knows.existing.has(inc.lastInvocation)) continue;
+    if (knows.incoming.has(ex.lastInvocation)) {
+      put({ ...inc, slot: ex.slot, movedFrom: ex.movedFrom });
+      continue;
+    }
+    // two runs went on with it at once: one more chance to cross its level; it goes on unless one ended it
+    put({ ...ex, outcome: (OUTCOME_RANK[inc.outcome] ?? 0) > (OUTCOME_RANK[ex.outcome] ?? 0) ? inc.outcome : ex.outcome });
+    twice.push({ slot: ex.slot, testId: ex.testId, how: 'went on' });
+    repay(ex, ex.share ?? gammaAt(ex.slot));
+  }
+  return { rows: [...out.values()].sort((a, b) => a.slot - b.slot), twice };
 }
 
 /** what the watch knows of a quarantined test, from its history */
@@ -560,19 +739,21 @@ export function triageOf(
   let taken = 0;
   // with a period: what of it is there for this run's watches (a shard: its part), and what they took
   const pd = policy.period && stream.period ? stream.period : undefined;
-  let bank = pd ? Math.max(0, accruedAt(policy, pd.run) - pd.spent) / (stream.shard?.count ?? 1) : 0;
+  const lane = stream.lane ?? { index: 1, count: 1 };
+  let bank = pd ? Math.max(0, accruedAt(policy, pd.run) / lane.count - pd.spent) / (stream.shard?.count ?? 1) : 0;
   const watchOf = (k: string, p: WatchProfile, src: string | undefined, newCode: boolean, before: number, now: { id: string }[]): RunWatch => {
     const had = watches.get(k);
     if (had) return had;
     let w: RunWatch;
     const carried = newCode ? stream.open.get(`${k}\u0000${src}`) : undefined;
-    const base = { testId: p.testId, variantHash: p.variantHash, sources: src ?? null, kind: newCode ? ('code' as const) : ('reason' as const) };
+    const base = { testId: p.testId, variantHash: p.variantHash, sources: src ?? null, kind: newCode ? ('code' as const) : ('reason' as const), lane: lane.index, lanes: lane.count };
     const alarms = (pd ? pd.alarms : stream.alarms) + alarmed.size;
     // one that goes on keeps what it opened with
     if (carried) w = { ...base, slot: carried.slot, alpha: carried.alpha, skip: carried.skip, share: carried.share ?? NaN, period: carried.period ?? null, alarms: carried.alarms ?? alarms, carried: true };
     else {
       taken++;
-      const slot = stream.last + (stream.shard ? (taken - 1) * stream.shard.count + stream.shard.index : taken);
+      // the lane's slots after the last; a shard's: every n-th of them
+      const slot = laneSlot(stream.last, stream.shard ? (taken - 1) * stream.shard.count + stream.shard.index : taken, lane.index, lane.count);
       // the attempt that opens it: the first failure on this code, else the first with a new reason
       const at = before + (newCode ? 0 : now.findIndex((x) => !p.clusters.has(x.id)));
       // its share: half of what the period has left, or gamma_t

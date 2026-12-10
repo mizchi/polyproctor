@@ -20,7 +20,7 @@
 //   node src/cli.ts merge RUN_DIR ...              the runs of the shards as one: verdicts, reporters, exit code
 //   node src/cli.ts flaky [--json]                 flaky tests from the results database: evidence, flake and flip
 //                                                  rates, changepoints, quarantine, failure clusters (src/flaky.ts)
-//   node src/cli.ts db merge FILE ...              other results databases (the shards') into this one
+//   node src/cli.ts db merge FILE ...              other results databases (the shards', runs' at once) into this one
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
@@ -46,6 +46,9 @@
 // --watch-attempts N: attempts of a watched test in one run, its suite's retries in (default 10, at most 11)
 // --watch-period N: with spend or lond, spend alpha over each period of N runs (the results database's
 //          runs, a sharded run once), not over all the watches to come: alpha holds for each period
+// --watch-lane i/L: runs that may run at once (CI runs of pull requests on copies of the results
+//          database) each take another lane: lane i takes the slots i mod L, 1 / L of a period, and goes
+//          on only with its own watches; `db merge` pays back what runs at once spent twice anyway
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
@@ -159,6 +162,7 @@ const { values: flags, positionals } = parseArgs({
     'watch-correction': { type: 'string' },
     'watch-attempts': { type: 'string' },
     'watch-period': { type: 'string' },
+    'watch-lane': { type: 'string' },
     'sources-by': { type: 'string' },
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
@@ -403,6 +407,15 @@ const variantOfSuite = (st: Setup) => (suite: string) => ({ runner: st.config.su
  * excused, or watched for a break (src/flaky.ts, triageOf; not with --no-watch). None without a
  * quarantine.
  */
+/** --watch-lane i/L */
+function parseLane(spec: string): { index: number; count: number } {
+  const m = /^(\d+)\/(\d+)$/.exec(spec);
+  const index = Number(m?.[1]);
+  const count = Number(m?.[2]);
+  if (!m || !(index >= 1 && index <= count)) throw new Error(`--watch-lane: expected i/L with i from 1 to L, not ${spec}`);
+  return { index, count };
+}
+
 function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageOf> & { correction: Correction }) | undefined {
   if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
   const alpha = flags['watch-alpha'] === undefined ? DEFAULT_WATCH.alpha : Number(flags['watch-alpha']);
@@ -415,21 +428,15 @@ function quarantineOf(st: Setup, sources: SourcesOf): (ReturnType<typeof triageO
   const period = flags['watch-period'] === undefined ? undefined : Number(flags['watch-period']);
   if (period !== undefined && !(Number.isInteger(period) && period >= 1)) throw new Error(`--watch-period must be a whole number of runs, not ${flags['watch-period']}`);
   if (period !== undefined && !online(correction)) throw new Error(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
+  const lane = flags['watch-lane'] === undefined ? undefined : parseLane(flags['watch-lane']);
+  if (lane && !online(correction)) throw new Error(`--watch-lane needs --watch-correction spend or lond, not ${correction}`);
   const db = new ResultDb(dbPath());
   const profiles = watchProfiles(db);
-  // over all runs: the watches' stream as the database has it (a shard takes every n-th slot)
+  // over all runs: the watches' stream as the database has it (a shard takes every n-th slot of its lane)
   let stream: WatchStream | undefined;
   if (online(correction)) {
-    const ws = db.watchStream(period);
     const shard = flags.shard ? parseShard(flags.shard) : undefined;
-    stream = {
-      last: ws.last,
-      alarms: ws.alarms,
-      open: new Map(ws.open.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, { slot: w.slot, alpha: w.alpha, skip: w.skip, alarms: w.alarms, share: w.share ?? NaN, period: w.period }])),
-      ...(ws.period ? { period: ws.period } : {}),
-      alarmed: new Map(ws.alarmed.map((w) => [`${w.test_id}\u0000${w.variant_hash}\u0000${w.sources}`, w.slot])),
-      ...(shard ? { shard: { index: shard.i, count: shard.n } } : {}),
-    };
+    stream = db.watchStream({ ...(period ? { period } : {}), ...(lane ? { lane } : {}), ...(shard ? { shard: { index: shard.i, count: shard.n } } : {}) });
   }
   db.close();
   if (!profiles.size) return undefined;
@@ -665,10 +672,17 @@ async function main() {
   if (cmd === 'db') {
     if (positionals[1] !== 'merge') throw new Error('db: expected `db merge FILE ...`');
     const db = new ResultDb(dbPath());
-    const n = db.merge(positionals.slice(2));
+    const m = db.merge(positionals.slice(2));
     storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
     db.close();
-    console.error(`merged ${n} verdicts into ${dbPath()}`);
+    console.error(`merged ${m.verdicts} verdicts into ${dbPath()}`);
+    // runs at once that took the same slot, or went on with the same watch: paid back with debts
+    for (const t of m.twice)
+      console.error(
+        t.how === 'slot'
+          ? `  watch #${t.slot} (${t.testId}) of ${t.path}: another run at once took the slot; moved to #${t.movedTo}, what it spent twice paid back`
+          : `  watch #${t.slot} (${t.testId}): ${t.path} went on with it at once; it goes on, its share paid back once more`,
+      );
     return;
   }
 
