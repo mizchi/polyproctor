@@ -70,7 +70,8 @@ const fileKey = (file: string, test: string) => `${file}\0\0${test}`;
 const lineKey = (t: Touch, test: string) => `${t.file}\0${t.text.trim()}\0${test}`;
 
 const add = (t: Tally | undefined, failed: boolean): Tally => ({ n: (t?.n ?? 0) * DECAY + 1, f: (t?.f ?? 0) * DECAY + (failed ? 1 : 0) });
-const smooth = (t: Tally | undefined, prior: number, a = A) => ((t?.f ?? 0) + a * prior) / ((t?.n ?? 0) + a);
+// a weight of Infinity: the level says nothing of its own, its prior stands
+const smooth = (t: Tally | undefined, prior: number, a = A) => (a === Infinity ? prior : ((t?.f ?? 0) + a * prior) / ((t?.n ?? 0) + a));
 
 /** Count a run's observations. */
 export function observe(h: RiskHistory, obs: Observation[]): RiskHistory {
@@ -111,20 +112,22 @@ export function carryLines(h: RiskHistory, file: string, pairs: [string, string]
 
 /** levels: how far the estimate may narrow (for comparing the levels; default all of them) */
 export type RiskLevel = 'kind' | 'test' | 'file' | 'line';
+/** each level's prior weight A, in observations (default A); Infinity leaves the level out (probes/fail-first-priors.ts) */
+export type RiskWeights = Partial<Record<'test' | 'file' | 'line', number>>;
 
 /** The chance that a test fails, for this reason and these changed lines it ran. */
-export function riskOf(h: RiskHistory | undefined, test: string, kind: RiskKind, touched: Touch[] = [], level: RiskLevel = 'line'): number {
+export function riskOf(h: RiskHistory | undefined, test: string, kind: RiskKind, touched: Touch[] = [], level: RiskLevel = 'line', w: RiskWeights = {}): number {
   const hist = h ?? emptyHistory();
   const idle = smooth(hist.idle[test], PRIOR.idle, IDLE_WEIGHT);
   if (kind === 'idle') return idle;
   const pk = smooth(hist.kinds[kind], PRIOR[kind]);
   if (kind !== 'line' || level === 'kind') return Math.max(idle, pk);
-  const pt = smooth(hist.tests[test], pk);
+  const pt = smooth(hist.tests[test], pk, w.test);
   if (level === 'test' || !touched.length) return Math.max(idle, pt);
   let p = 0;
   for (const t of touched) {
-    const pf = smooth(hist.files[fileKey(t.file, test)], pt);
-    p = Math.max(p, level === 'file' ? pf : smooth(hist.lines[lineKey(t, test)], pf));
+    const pf = smooth(hist.files[fileKey(t.file, test)], pt, w.file);
+    p = Math.max(p, level === 'file' ? pf : smooth(hist.lines[lineKey(t, test)], pf, w.line));
   }
   return Math.max(idle, p);
 }

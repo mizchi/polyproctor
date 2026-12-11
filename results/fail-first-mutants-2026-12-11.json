@@ -1,0 +1,4577 @@
+{
+  "mutants": [
+    {
+      "mutant": "price: qty ignored",
+      "selected": 7,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: negative rate accepted",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs"
+      ]
+    },
+    {
+      "mutant": "price: comment only",
+      "selected": 0,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: unknown message",
+      "selected": 1,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "coupon: minimum message (no test runs it)",
+      "selected": 0,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/coupon.test.mjs"
+      ]
+    },
+    {
+      "mutant": "coupon: fixed may go negative",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/coupon.test.mjs"
+      ]
+    },
+    {
+      "mutant": "format: no minus sign",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/format.test.mjs"
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "selected": 5,
+      "failing": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "selected": 7,
+      "failing": [
+        "node-test > unit/cart.test.mjs"
+      ]
+    },
+    {
+      "mutant": "cart: add replaces the quantity",
+      "selected": 2,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "cart: setQty on a missing sku is ignored",
+      "selected": 1,
+      "failing": [
+        "node-test > unit/cart.test.mjs"
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "selected": 6,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "selected": 6,
+      "failing": [
+        "node-test > unit/address.test.mjs"
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "page: imports a missing module",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "price: qty first (same)",
+      "selected": 7,
+      "failing": []
+    },
+    {
+      "mutant": "price: qty doubled",
+      "selected": 7,
+      "failing": [
+        "node-test > unit/cart.test.mjs",
+        "node-test > unit/price.test.mjs",
+        "node-test > unit/smoke.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "price: rate first (same)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "price: trunc (same here)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "price: shipping test negated (same)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "selected": 8,
+      "failing": [
+        "node-test > unit/price.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "format: double quotes (same)",
+      "selected": 6,
+      "failing": []
+    },
+    {
+      "mutant": "format: space after the sign",
+      "selected": 6,
+      "failing": [
+        "node-test > unit/format.test.mjs",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "format: n for 1 (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "cart: count renamed (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "cart: add spelled out (same)",
+      "selected": 2,
+      "failing": []
+    },
+    {
+      "mutant": "address: fields swapped (same)",
+      "selected": 6,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: undefined check (same)",
+      "selected": 4,
+      "failing": []
+    },
+    {
+      "mutant": "coupon: HALF fields swapped (same)",
+      "selected": 8,
+      "failing": []
+    },
+    {
+      "mutant": "page: double quotes (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "page: || for ?? (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > shows an empty cart",
+        "shop-e2e > e2e/cart.spec.ts > removes an item"
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > an unknown coupon is refused"
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/cart.spec.ts > removes an item",
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping"
+      ]
+    },
+    {
+      "mutant": "page: count, template literal (same)",
+      "selected": 5,
+      "failing": []
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/checkout.spec.ts > totals two kinds of item with tax and free shipping",
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "selected": 5,
+      "failing": [
+        "shop-e2e > e2e/coupon.spec.ts > a coupon lowers the total"
+      ]
+    },
+    {
+      "mutant": "page: total by index (same)",
+      "selected": 5,
+      "failing": []
+    }
+  ],
+  "contested": [
+    "price: qty ignored",
+    "price: tax rounds up",
+    "price: free shipping from above 5000",
+    "price: a line inserted in tax",
+    "coupon: HALF is 40%",
+    "format: 1 items",
+    "cart: imports swapped",
+    "cart: count counts lines",
+    "address: email kept as typed",
+    "page: empty cart message",
+    "page: coupon error not shown",
+    "page html: button label",
+    "price: qty doubled",
+    "price: free shipping from 7000",
+    "format: space after the sign",
+    "page: empty cart message with a period",
+    "page: coupon error in capitals",
+    "page: count as pieces",
+    "page: count of lines",
+    "page: total shows the subtotal",
+    "page: total plus shipping again"
+  ],
+  "contestedE2e": [
+    "price: qty ignored",
+    "format: 1 items",
+    "cart: count counts lines",
+    "page: empty cart message",
+    "page: coupon error not shown",
+    "page html: button label",
+    "price: qty doubled",
+    "price: free shipping from 7000",
+    "format: space after the sign",
+    "page: empty cart message with a period",
+    "page: coupon error in capitals",
+    "page: count as pieces",
+    "page: count of lines",
+    "page: total shows the subtotal",
+    "page: total plus shipping again"
+  ],
+  "offline": [
+    {
+      "policy": "alphabetical",
+      "loo": 0.25050053823167007,
+      "perMutant": {
+        "price: qty ignored": 0.0014886601060409546,
+        "price: tax rounds up": 0.002698540188828225,
+        "price: free shipping from above 5000": 0.002698540188828225,
+        "price: a line inserted in tax": 0.002698540188828225,
+        "coupon: HALF is 40%": 0.002021597009275493,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.001241647101813457,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.2725274725274725,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.2725274725274725,
+        "price: qty doubled": 0.0014886601060409546,
+        "price: free shipping from 7000": 0.002698540188828225,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.2725274725274725,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.2725274725274725,
+        "page: count of lines": 0.6512820512820513,
+        "page: total shows the subtotal": 0.6512820512820513,
+        "page: total plus shipping again": 0.8454212454212454
+      },
+      "looE2e": 0.5787585341106468,
+      "perMutantE2e": {
+        "price: qty ignored": 0.5809859154929577,
+        "format: 1 items": 0.3274647887323944,
+        "cart: count counts lines": 0.6512820512820513,
+        "page: empty cart message": 0.2725274725274725,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.2725274725274725,
+        "price: qty doubled": 0.5809859154929577,
+        "price: free shipping from 7000": 0.6512820512820513,
+        "format: space after the sign": 0.6512820512820513,
+        "page: empty cart message with a period": 0.2725274725274725,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.2725274725274725,
+        "page: count of lines": 0.6512820512820513,
+        "page: total shows the subtotal": 0.6512820512820513,
+        "page: total plus shipping again": 0.8454212454212454
+      },
+      "stream": 0.25050053823166624,
+      "streamE2e": 0.5787585341106398
+    },
+    {
+      "policy": "longest first",
+      "loo": 0.6504040474923913,
+      "perMutant": {
+        "price: qty ignored": 0.5784114220375829,
+        "price: tax rounds up": 0.997768122383846,
+        "price: free shipping from above 5000": 0.997768122383846,
+        "price: a line inserted in tax": 0.997768122383846,
+        "coupon: HALF is 40%": 1,
+        "format: 1 items": 0.32698205183123824,
+        "cart: imports swapped": 0.9990065090802545,
+        "cart: count counts lines": 0.4829155296338207,
+        "address: email kept as typed": 1,
+        "page: empty cart message": 0.2725274725274725,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.2725274725274725,
+        "price: qty doubled": 0.5784114220375829,
+        "price: free shipping from 7000": 0.4817320263344943,
+        "format: space after the sign": 0.48292313443516977,
+        "page: empty cart message with a period": 0.2725274725274725,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.2725274725274725,
+        "page: count of lines": 0.4835164835164835,
+        "page: total shows the subtotal": 0.4835164835164835,
+        "page: total plus shipping again": 0.6776556776556777
+      },
+      "looE2e": 0.5116523070044197,
+      "perMutantE2e": {
+        "price: qty ignored": 0.5809859154929577,
+        "format: 1 items": 0.3274647887323944,
+        "cart: count counts lines": 0.4835164835164835,
+        "page: empty cart message": 0.2725274725274725,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.2725274725274725,
+        "price: qty doubled": 0.5809859154929577,
+        "price: free shipping from 7000": 0.4835164835164835,
+        "format: space after the sign": 0.4835164835164835,
+        "page: empty cart message with a period": 0.2725274725274725,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.2725274725274725,
+        "page: count of lines": 0.4835164835164835,
+        "page: total shows the subtotal": 0.4835164835164835,
+        "page: total plus shipping again": 0.6776556776556777
+      },
+      "stream": 0.6504040474923966,
+      "streamE2e": 0.5116523070044132
+    },
+    {
+      "policy": "shortest first",
+      "loo": 0.17254131680288443,
+      "perMutant": {
+        "price: qty ignored": 0.0026797958931570865,
+        "price: tax rounds up": 0.003690581899113993,
+        "price: free shipping from above 5000": 0.003690581899113993,
+        "price: a line inserted in tax": 0.003690581899113993,
+        "coupon: HALF is 40%": 0.0007809195339380998,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.0022351380215589398,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.32234432234432236,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.0011911357871161319,
+        "price: free shipping from 7000": 0.003690581899113993,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.32234432234432236,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.7274725274725274,
+        "page: count of lines": 0.7274725274725274,
+        "page: total shows the subtotal": 0.5164835164835165,
+        "page: total plus shipping again": 0.5164835164835165
+      },
+      "looE2e": 0.510620990902681,
+      "perMutantE2e": {
+        "price: qty ignored": 0.6725352112676056,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.7274725274725274,
+        "page: empty cart message": 0.32234432234432236,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.41901408450704225,
+        "price: free shipping from 7000": 0.7274725274725274,
+        "format: space after the sign": 0.5164835164835165,
+        "page: empty cart message with a period": 0.32234432234432236,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.7274725274725274,
+        "page: count of lines": 0.7274725274725274,
+        "page: total shows the subtotal": 0.5164835164835165,
+        "page: total plus shipping again": 0.5164835164835165
+      },
+      "stream": 0.1725413168028851,
+      "streamE2e": 0.5106209909026931
+    },
+    {
+      "policy": "kind",
+      "loo": 0.17254131680288443,
+      "perMutant": {
+        "price: qty ignored": 0.0026797958931570865,
+        "price: tax rounds up": 0.003690581899113993,
+        "price: free shipping from above 5000": 0.003690581899113993,
+        "price: a line inserted in tax": 0.003690581899113993,
+        "coupon: HALF is 40%": 0.0007809195339380998,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.0022351380215589398,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.32234432234432236,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.0011911357871161319,
+        "price: free shipping from 7000": 0.003690581899113993,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.32234432234432236,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.7274725274725274,
+        "page: count of lines": 0.7274725274725274,
+        "page: total shows the subtotal": 0.5164835164835165,
+        "page: total plus shipping again": 0.5164835164835165
+      },
+      "looE2e": 0.510620990902681,
+      "perMutantE2e": {
+        "price: qty ignored": 0.6725352112676056,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.7274725274725274,
+        "page: empty cart message": 0.32234432234432236,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.41901408450704225,
+        "price: free shipping from 7000": 0.7274725274725274,
+        "format: space after the sign": 0.5164835164835165,
+        "page: empty cart message with a period": 0.32234432234432236,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.7274725274725274,
+        "page: count of lines": 0.7274725274725274,
+        "page: total shows the subtotal": 0.5164835164835165,
+        "page: total plus shipping again": 0.5164835164835165
+      },
+      "stream": 0.1725413168028851,
+      "streamE2e": 0.5106209909026931
+    },
+    {
+      "policy": "test",
+      "loo": 0.23261302373748766,
+      "perMutant": {
+        "price: qty ignored": 0.001751453448215248,
+        "price: tax rounds up": 0.0014587042829601077,
+        "price: free shipping from above 5000": 0.0014587042829601077,
+        "price: a line inserted in tax": 0.0014587042829601077,
+        "coupon: HALF is 40%": 0.0007809195339380998,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.001241647101813457,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.7274725274725274,
+        "page: coupon error not shown": 0.7274725274725274,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.001751453448215248,
+        "price: free shipping from 7000": 0.0014587042829601077,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.8322344322344323,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.40512820512820513,
+        "page: count of lines": 0.40512820512820513,
+        "page: total shows the subtotal": 0.210989010989011,
+        "page: total plus shipping again": 0.40512820512820513
+      },
+      "looE2e": 0.46720941030800195,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2535211267605634,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.210989010989011,
+        "page: empty cart message": 0.7274725274725274,
+        "page: coupon error not shown": 0.7274725274725274,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.2535211267605634,
+        "price: free shipping from 7000": 0.210989010989011,
+        "format: space after the sign": 0.210989010989011,
+        "page: empty cart message with a period": 0.8322344322344323,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.40512820512820513,
+        "page: count of lines": 0.40512820512820513,
+        "page: total shows the subtotal": 0.210989010989011,
+        "page: total plus shipping again": 0.40512820512820513
+      },
+      "stream": 0.20852480708542298,
+      "streamE2e": 0.4719998486646434
+    },
+    {
+      "policy": "file",
+      "loo": 0.2659289141962353,
+      "perMutant": {
+        "price: qty ignored": 0.001751453448215248,
+        "price: tax rounds up": 0.0014587042829601077,
+        "price: free shipping from above 5000": 0.0014587042829601077,
+        "price: a line inserted in tax": 0.0014587042829601077,
+        "coupon: HALF is 40%": 0.0007809195339380998,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.001241647101813457,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.8322344322344323,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.001751453448215248,
+        "price: free shipping from 7000": 0.0014587042829601077,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.8322344322344323,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.40512820512820513,
+        "page: count of lines": 0.40512820512820513,
+        "page: total shows the subtotal": 0.210989010989011,
+        "page: total plus shipping again": 0.7274725274725274
+      },
+      "looE2e": 0.5320201551187467,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2535211267605634,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.210989010989011,
+        "page: empty cart message": 0.8322344322344323,
+        "page: coupon error not shown": 1,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.2535211267605634,
+        "price: free shipping from 7000": 0.210989010989011,
+        "format: space after the sign": 0.4835164835164835,
+        "page: empty cart message with a period": 0.8322344322344323,
+        "page: coupon error in capitals": 1,
+        "page: count as pieces": 0.40512820512820513,
+        "page: count of lines": 0.40512820512820513,
+        "page: total shows the subtotal": 0.210989010989011,
+        "page: total plus shipping again": 0.7274725274725274
+      },
+      "stream": 0.235650002391228,
+      "streamE2e": 0.5119326166400152
+    },
+    {
+      "policy": "line",
+      "loo": 0.08748830718419966,
+      "perMutant": {
+        "price: qty ignored": 0.001751453448215248,
+        "price: tax rounds up": 0.0014587042829601077,
+        "price: free shipping from above 5000": 0.0014587042829601077,
+        "price: a line inserted in tax": 0.0014587042829601077,
+        "coupon: HALF is 40%": 0.0007809195339380998,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.001241647101813457,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.16776556776556775,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.001751453448215248,
+        "price: free shipping from 7000": 0.0014587042829601077,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.16776556776556775,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.210989010989011,
+        "page: count of lines": 0.210989010989011,
+        "page: total shows the subtotal": 0.19413919413919414,
+        "page: total plus shipping again": 0.40512820512820513
+      },
+      "looE2e": 0.28220330530189686,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2535211267605634,
+        "format: 1 items": 1,
+        "cart: count counts lines": 0.210989010989011,
+        "page: empty cart message": 0.16776556776556775,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.2535211267605634,
+        "price: free shipping from 7000": 0.210989010989011,
+        "format: space after the sign": 0.4835164835164835,
+        "page: empty cart message with a period": 0.16776556776556775,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.210989010989011,
+        "page: count of lines": 0.210989010989011,
+        "page: total shows the subtotal": 0.19413919413919414,
+        "page: total plus shipping again": 0.40512820512820513
+      },
+      "stream": 0.1672642631559947,
+      "streamE2e": 0.4185534353557285
+    },
+    {
+      "policy": "oracle",
+      "loo": 0.07740201566075755,
+      "perMutant": {
+        "price: qty ignored": 0.0014886601060409546,
+        "price: tax rounds up": 0.0014587042829601077,
+        "price: free shipping from above 5000": 0.0014587042829601077,
+        "price: a line inserted in tax": 0.0014587042829601077,
+        "coupon: HALF is 40%": 0.0007809195339380998,
+        "format: 1 items": 0.001474164300304736,
+        "cart: imports swapped": 0.001241647101813457,
+        "cart: count counts lines": 0.0012428818936891534,
+        "address: email kept as typed": 0.001437139715548096,
+        "page: empty cart message": 0.16776556776556775,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.0011911357871161319,
+        "price: free shipping from 7000": 0.0014587042829601077,
+        "format: space after the sign": 0.0012271537818080533,
+        "page: empty cart message with a period": 0.16776556776556775,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.210989010989011,
+        "page: count of lines": 0.210989010989011,
+        "page: total shows the subtotal": 0.19413919413919414,
+        "page: total plus shipping again": 0.19413919413919414
+      },
+      "looE2e": 0.20266010593475384,
+      "perMutantE2e": {
+        "price: qty ignored": 0.2535211267605634,
+        "format: 1 items": 0.3274647887323944,
+        "cart: count counts lines": 0.210989010989011,
+        "page: empty cart message": 0.16776556776556775,
+        "page: coupon error not shown": 0.15457875457875458,
+        "page html: button label": 0.15457875457875458,
+        "price: qty doubled": 0.23327464788732394,
+        "price: free shipping from 7000": 0.210989010989011,
+        "format: space after the sign": 0.19413919413919414,
+        "page: empty cart message with a period": 0.16776556776556775,
+        "page: coupon error in capitals": 0.15457875457875458,
+        "page: count as pieces": 0.210989010989011,
+        "page: count of lines": 0.210989010989011,
+        "page: total shows the subtotal": 0.19413919413919414,
+        "page: total plus shipping again": 0.19413919413919414
+      },
+      "stream": 0.07740201566075824,
+      "streamE2e": 0.20266010593475786
+    }
+  ],
+  "runs": [],
+  "picks": [
+    {
+      "mutant": "price: qty ignored",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/cart.test.mjs"
+        ],
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: tax rounds up",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: free shipping from above 5000",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: negative rate accepted",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            }
+          ],
+          "ms": 1.9985069999999998
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: a line inserted in tax",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (rate < 0) throw new RangeError('negative tax rate');"
+            },
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: comment only",
+      "picks": [],
+      "failing": []
+    },
+    {
+      "mutant": "coupon: unknown message",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  if (!c) return { total, error: 'unknown code' };"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "an unknown coupon is refused"
+        ]
+      ]
+    },
+    {
+      "mutant": "coupon: minimum message (no test runs it)",
+      "picks": [],
+      "failing": []
+    },
+    {
+      "mutant": "coupon: HALF is 40%",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/coupon.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 1.069178
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/coupon.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "coupon: fixed may go negative",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/coupon.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "    return { total: Math.max(0, total - c.value) };"
+            }
+          ],
+          "ms": 1.069178
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/coupon.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "format: no minus sign",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/format.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 1.677123
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/format.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "format: 1 items",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/format.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 1.677123
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/format.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "removes an item"
+        ]
+      ]
+    },
+    {
+      "mutant": "cart: imports swapped",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "import { shipping, subtotal, tax } from './price.mjs';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/cart.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "cart: add replaces the quantity",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    if (it) it.qty += qty;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    if (it) it.qty += qty;"
+            }
+          ],
+          "ms": 288
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/cart.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ]
+      ]
+    },
+    {
+      "mutant": "cart: setQty on a missing sku is ignored",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    if (!it) throw new Error(`no item ${sku}`);"
+            }
+          ],
+          "ms": 1.698645
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/cart.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "cart: count counts lines",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/cart.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ]
+      ]
+    },
+    {
+      "mutant": "address: email kept as typed",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/address.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/address.mjs",
+              "text": "  return { ok: true, value: s.toLowerCase() };"
+            }
+          ],
+          "ms": 1.9645190000000001
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/address.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: empty cart message",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "shows an empty cart"
+        ],
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "removes an item"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: coupon error not shown",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "an unknown coupon is refused"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: imports a missing module",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "import { plural, yen } from './src/format.mjs';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "import { plural, yen } from './src/format.mjs';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "import { plural, yen } from './src/format.mjs';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "import { plural, yen } from './src/format.mjs';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "import { plural, yen } from './src/format.mjs';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "shows an empty cart"
+        ],
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "removes an item"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ],
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "a coupon lowers the total"
+        ],
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "an unknown coupon is refused"
+        ]
+      ]
+    },
+    {
+      "mutant": "page html: button label",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "removes an item"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ],
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "an unknown coupon is refused"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: qty first (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "price: qty doubled",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  for (const it of items) sum += it.price * it.qty;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/cart.test.mjs"
+        ],
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ],
+        [
+          "node-test",
+          "unit/smoke.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ],
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "a coupon lowers the total"
+        ]
+      ]
+    },
+    {
+      "mutant": "price: rate first (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "price: trunc (same here)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  return Math.floor(amount * rate);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "price: shipping test negated (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "price: free shipping from 7000",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.9985069999999998
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/price.mjs",
+              "text": "  if (amount >= 5000) return 0;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/price.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ]
+      ]
+    },
+    {
+      "mutant": "format: double quotes (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/format.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 1.677123
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "format: space after the sign",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/format.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 1.677123
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return (n < 0 ? '-' : '') + '¥' + s;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "node-test",
+          "unit/format.test.mjs"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ],
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "a coupon lowers the total"
+        ]
+      ]
+    },
+    {
+      "mutant": "format: n for 1 (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/format.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 1.677123
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/format.mjs",
+              "text": "  return n === 1 ? `1 ${word}` : `${n} ${word}s`;"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "cart: count renamed (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    return this.items.reduce((a, x) => a + x.qty, 0);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "cart: add spelled out (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    if (it) it.qty += qty;"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/cart.mjs",
+              "text": "    if (it) it.qty += qty;"
+            }
+          ],
+          "ms": 288
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "address: fields swapped (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/address.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/address.mjs",
+              "text": "  return { ok: true, value: s.toLowerCase() };"
+            }
+          ],
+          "ms": 1.9645190000000001
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "input",
+          "touched": [],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "coupon: undefined check (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  if (!c) return { total, error: 'unknown code' };"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/coupon.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  if (!c) return { total, error: 'unknown code' };"
+            }
+          ],
+          "ms": 1.069178
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  if (!c) return { total, error: 'unknown code' };"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  if (!c) return { total, error: 'unknown code' };"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "coupon: HALF fields swapped (same)",
+      "picks": [
+        {
+          "key": [
+            "node-test",
+            "unit/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 1.698645
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/coupon.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 1.069178
+        },
+        {
+          "key": [
+            "node-test",
+            "unit/smoke.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 1.359153
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/src/coupon.mjs",
+              "text": "  HALF: { kind: 'percent', value: 50, min: 3000 },"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "page: double quotes (same)",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "page: || for ?? (same)",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "page: empty cart message with a period",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "    li.textContent = 'Your cart is empty';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "shows an empty cart"
+        ],
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "removes an item"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: coupon error in capitals",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('error').textContent = t.error ?? '';"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "an unknown coupon is refused"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: count as pieces",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/cart.spec.ts",
+          "removes an item"
+        ],
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: count of lines",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: count, template literal (same)",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('count').textContent = plural(cart.count(), 'item');"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "page: total shows the subtotal",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/checkout.spec.ts",
+          "totals two kinds of item with tax and free shipping"
+        ],
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "a coupon lowers the total"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: total plus shipping again",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": [
+        [
+          "shop-e2e",
+          "e2e/coupon.spec.ts",
+          "a coupon lowers the total"
+        ]
+      ]
+    },
+    {
+      "mutant": "page: total by index (same)",
+      "picks": [
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "shows an empty cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 229
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/cart.spec.ts",
+            "removes an item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 372
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/checkout.spec.ts",
+            "totals two kinds of item with tax and free shipping"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 288
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "a coupon lowers the total"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 265
+        },
+        {
+          "key": [
+            "shop-e2e",
+            "e2e/coupon.spec.ts",
+            "an unknown coupon is refused"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/shop/app.mjs",
+              "text": "  $('total').textContent = yen(t.total);"
+            }
+          ],
+          "ms": 211
+        }
+      ],
+      "failing": []
+    }
+  ]
+}

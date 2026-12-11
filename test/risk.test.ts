@@ -50,6 +50,11 @@ test('risk: the narrowest level that has seen something, falling back to the wid
   // the level caps how far it narrows
   assert.ok(riskOf(h, 't', 'line', [bad], 'file') < line);
   near(riskOf(h, 't', 'line', [bad], 'kind'), riskOf(h, 'never-seen', 'line', [bad]));
+  // weights: Infinity leaves a level out (its prior stands); a heavier one moves less
+  near(riskOf(h, 't', 'line', [other], 'line', { test: Infinity }), riskOf(h, 't', 'line', [bad], 'kind'));
+  near(riskOf(h, 't', 'line', [bad], 'line', { test: Infinity, file: Infinity, line: Infinity }), riskOf(h, 't', 'line', [bad], 'kind'));
+  assert.ok(riskOf(h, 't', 'line', [bad], 'line', { line: 10 }) < line);
+  near(riskOf(h, 't', 'line', [bad], 'line', { line: 2 }), line);
 });
 
 test('risk: counts decay, so a line that stopped breaking things cools down', () => {

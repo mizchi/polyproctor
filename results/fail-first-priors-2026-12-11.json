@@ -1,0 +1,162 @@
+{
+  "shop": "/home/user/playground/2026-12-07-polyglot-test-scheduler/results/fail-first-mutants-2026-12-11.json",
+  "langs": "/home/user/playground/2026-12-07-polyglot-test-scheduler/results/affected-langs-2026-12-11.json",
+  "rows": [
+    {
+      "setting": "shortest first",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.17254131680288443,
+        "stream": 0.1725413168028851
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.510620990902681,
+        "stream": 0.510620990902693
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4172683143793161,
+        "stream": 0.4172683143793197
+      }
+    },
+    {
+      "setting": "A = 2 at every level (as now)",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.08748830718419966,
+        "stream": 0.16571651501110707
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.28220330530189686,
+        "stream": 0.41907816793926356
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4366359199538183,
+        "stream": 0.43507772103130415
+      }
+    },
+    {
+      "setting": "test and file A = 10",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.08754502793596709,
+        "stream": 0.15853887072744136
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.2640348071333987,
+        "stream": 0.41559705669917263
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4366359199538183,
+        "stream": 0.43507772103130415
+      }
+    },
+    {
+      "setting": "test and file A = 50",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.07747290423723568,
+        "stream": 0.13860399520977043
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.31768168842112504,
+        "stream": 0.4292398033500164
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4172683143793161,
+        "stream": 0.42539391824405426
+      }
+    },
+    {
+      "setting": "no test, no file level",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.07752021332865214,
+        "stream": 0.12501213097396338
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.35475128549072216,
+        "stream": 0.43269963584928867
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4172683143793161,
+        "stream": 0.42539391824405426
+      }
+    },
+    {
+      "setting": "no test level",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.08748830718419966,
+        "stream": 0.16617788041774548
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.31375397685256845,
+        "stream": 0.4544129383136464
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4366359199538183,
+        "stream": 0.43507772103130415
+      }
+    },
+    {
+      "setting": "no file level",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.08748830718419966,
+        "stream": 0.15014321690578988
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.27958645032588697,
+        "stream": 0.3921152861614174
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4366359199538183,
+        "stream": 0.43507772103130415
+      }
+    },
+    {
+      "setting": "fitted to the history (empirical Bayes)",
+      "shop": {
+        "mutants": 21,
+        "loo": 0.08762706314015076,
+        "stream": 0.16121250477187105
+      },
+      "shopE2e": {
+        "mutants": 15,
+        "loo": 0.36881721955665625,
+        "stream": 0.4531620756590884
+      },
+      "langs": {
+        "mutants": 9,
+        "loo": 0.4366359199538183,
+        "stream": 0.43507772103130415
+      }
+    }
+  ],
+  "fitted": {
+    "shop": {
+      "test": "Infinity",
+      "file": "Infinity",
+      "line": 5
+    },
+    "langs": {
+      "test": 5,
+      "file": "Infinity",
+      "line": 10
+    }
+  }
+}

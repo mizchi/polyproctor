@@ -308,6 +308,8 @@ try {
     contestedE2e: contestedE2e.map((t) => t.m.id),
     offline: offline.map((o) => ({ ...o, stream: mean(stream.get(o.policy)!), streamE2e: mean(streamE2e.get(o.policy)!) })),
     runs,
+    // per mutant, its selected tests (reason, lines, time) and those it fails: for other models of the history, offline
+    picks: truths.map((t) => ({ mutant: t.m.id, picks: picksOf(t.sel).map((p) => ({ ...p, key: p.key.split('\0') })), failing: [...t.failing].map((k) => k.split('\0')) })),
   };
   writeFileSync(join(root, `results/fail-first-mutants-${date}.json`), JSON.stringify(out, null, 2));
   const med = (xs: number[]) => {
