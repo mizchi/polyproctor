@@ -262,3 +262,75 @@ test('select: not JS, a const no coverage counts selects the tests whose code na
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('select: a test file whose blocks are read, coverage per test: only the tests whose own blocks changed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-aff-unit-'));
+  mkdirSync(join(root, 'src'));
+  const lib = `/// How many items a restock adds.
+pub const RESTOCK: u32 = 10;
+
+pub fn restock(s: u32) -> u32 {
+    s + RESTOCK
+}
+
+pub fn race() -> u64 {
+    7
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restock_adds() {
+        assert_eq!(restock(5), 15);
+    }
+
+    #[test]
+    fn race_is_in_range() {
+        assert!(race() < 100);
+    }
+}
+`;
+  writeFileSync(join(root, 'src/lib.rs'), lib);
+  const suite: SuiteSpec = { name: 'r', adapter: 'command', cwd: '.', coverage: { format: 'llvm', path: 'cov', inputs: ['src/**'] } };
+  const cov = (name: string[], ran: number[]): Coverage => ({
+    suite: 'r',
+    unit: 'src/lib.rs',
+    name,
+    lines: new Map([['src/lib.rs', new Set(ran)]]),
+    executable: new Map([['src/lib.rs', new Set([4, 5, 6, 8, 9, 10, 17, 18, 19, 22, 23, 24])]]),
+    ok: true,
+    ms: 10,
+  });
+  const map = recordRun(emptyMap(), [cov(['tests', 'restock_adds'], [4, 5, 6, 17, 18, 19]), cov(['tests', 'race_is_in_range'], [8, 9, 10, 22, 23, 24])], { root, suites: [suite], wholeUnits: new Set(['r:src/lib.rs']), wholeSuites: new Set(['r']) });
+  const units = new Map([['r', ['src/lib.rs']]]);
+  const select = (unitBlocks?: boolean) => selectAffected(map, { root, suites: [suite], units, ...(unitBlocks === false ? { unitBlocks } : {}) })[0];
+  const names = (c: ReturnType<typeof select>) => c.units.flatMap((u) => (u.tests ?? (u.picks.length ? u.picks.map((p) => p.name) : [])).map((n) => n.join(' > ')));
+  const write = (t: string) => writeFileSync(join(root, 'src/lib.rs'), t);
+  try {
+    // a comment: nothing; before, the unit whole
+    write(lib.replace('How many items a restock adds', 'How many items one restock adds'));
+    assert.deepEqual(select().units, []);
+    assert.equal(select(false).units[0].reasons[0], 'test file changed');
+    // one test's body: that test
+    write(lib.replace('assert_eq!(restock(5), 15)', 'assert_eq!(restock(5), 16)'));
+    assert.deepEqual(names(select()), ['tests > restock_adds']);
+    assert.match(select().units[0].reasons[0], /test file changed: src\/lib\.rs:18/);
+    assert.equal(select().units[0].picks[0].kind, 'unit');
+    // the const only one test's code names: that test
+    write(lib.replace('RESTOCK: u32 = 10', 'RESTOCK: u32 = 11'));
+    assert.deepEqual(names(select()), ['tests > restock_adds']);
+    // code both ran: both (by their lines, as any source)
+    write(lib.replace('    use super::*;\n', '    use super::*;\n    use std::fmt;\n'));
+    assert.deepEqual(names(select()).sort(), ['tests > race_is_in_range', 'tests > restock_adds']);
+    // a new test: the unit whole, so that it runs
+    write(lib.replace('    #[test]\n    fn race_is_in_range', '    #[test]\n    fn restock_twice() {\n        assert_eq!(restock(restock(0)), 20);\n    }\n\n    #[test]\n    fn race_is_in_range'));
+    assert.equal(select().units[0].reasons[0], 'test file changed');
+    // a renamed test too
+    write(lib.replace('fn race_is_in_range', 'fn race_is_small'));
+    assert.equal(select().units[0].reasons[0], 'test file changed');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

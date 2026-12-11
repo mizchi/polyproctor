@@ -4,9 +4,9 @@
 // and does fail-first find the failure sooner?
 //
 // 1. a full run of pts.flaky.json records the coverage map (a database of its own, nothing learned);
-// 2. per mutant (a small edit of a fixture's code: a const, a function's body, a comment), the
-//    selection the map makes, with and without the rule for blocks no coverage measures (consts,
-//    types), and the tests it breaks: those that fail every attempt in each of --reps runs of the
+// 2. per mutant (a small edit of a fixture's code: a const, a function's body, a comment; or of a
+//    test file: a test's body), the selection the map makes, with the rules for blocks no coverage
+//    measures (consts, types) and for a test file by its blocks, and before them, and the tests it breaks: those that fail every attempt in each of --reps runs of the
 //    mutant's suite (a flaky test fails a run with its retries now and then, but not every time);
 // 3. offline, per mutant whose selection runs a passing test beside the failing one: the selected
 //    tests of its suite on one worker in each policy's order, with the history learned from the
@@ -69,6 +69,16 @@ const ALL: Mutant[] = [
   M('web: the button label', 'web', 'menu.mjs', "b.textContent = 'Menu';", "b.textContent = 'Open the menu';"),
   M('node: reserve takes one more', 'node', 'src/cart.mjs', 'return stock - qty;', 'return stock - qty - 1;'),
   M('node: total ignores qty', 'node', 'src/cart.mjs', 'a + i.price * i.qty', 'a + i.price'),
+  // in test files: a test's own blocks (35), the rest of the file's tests stay out
+  M('py test: a total', 'py', 'tests/test_shop.py', '("pot", 1)]) == 7200', '("pot", 1)]) == 7300'),
+  M('py test: a method of a class', 'py', 'tests/test_shop.py', 'assert total([]) == 0', 'assert total([]) == 1'),
+  M('py test: a comment', 'py', 'tests/test_shop.py', '    assert lookup("cup") == 2400\n', '    # a cup is 2400\n    assert lookup("cup") == 2400\n'),
+  M('rust test: a unit test', 'rust', 'src/lib.rs', 'assert_eq!(restock(5), 15);', 'assert_eq!(restock(5), 16);'),
+  M('rust test: an integration test', 'rust', 'tests/stock.rs', 'assert_eq!(concurrent_take(4, 0, 0), 4);', 'assert_eq!(concurrent_take(4, 0, 0), 5);'),
+  M('moonbit test: takes nothing', 'moonbit', 'src/stock_test.mbt', 'assert_eq(@src.concurrent_take(4, 0, 0), 4)', 'assert_eq(@src.concurrent_take(4, 0, 0), 5)'),
+  M('ocaml test: takes nothing', 'ocaml', 'test/test_stock.ml', 'concurrent_take 4 0 0 = 4', 'concurrent_take 4 0 0 = 5'),
+  M('go test: takes nothing', 'go', 'stock_test.go', 'ConcurrentTake(4, 0, 0); got != 4', 'ConcurrentTake(4, 0, 0); got != 5'),
+  M('web test: the title', 'web', 'e2e/title.spec.ts', "toHaveTitle('Flaky menu')", "toHaveTitle('Flaky menus')"),
 ];
 const SUITES = flags.suites ? flags.suites.split(',') : [...new Set(ALL.map((m) => m.suite))];
 const MUTANTS = ALL.filter((m) => SUITES.includes(m.suite));
@@ -124,7 +134,7 @@ try {
       // only the mutant's suite: the others' picks are their tests that failed in the recording run
       const ours = (sel: SuiteChoice[]) => sel.filter((c) => c.suite === m.suite);
       const sel = ours(selectAffected(map, { root, suites, units }));
-      const old = ours(selectAffected(map, { root, suites, units, unmeasured: false }));
+      const old = ours(selectAffected(map, { root, suites, units, unmeasured: false, unitBlocks: false }));
       let failing: Set<string> | undefined;
       for (let r = 0; r < REPS; r++) {
         const f = broken(cli(['--only', m.suite, '--no-record']).runDir);
@@ -149,7 +159,7 @@ try {
       reasons: sel.flatMap((c) => (c.whole ? [`${c.whole}`] : c.units.flatMap((u) => u.reasons.map((r) => `${u.unit}: ${r}`)))),
     };
     rows.push(row);
-    console.error(`${m.id}: selected ${row.selected}/${ofSuite} (before the rule ${row.selectedBefore}), breaks ${failing.size}, missed ${row.missed.length} (before ${row.missedBefore.length})`);
+    console.error(`${m.id}: selected ${row.selected}/${ofSuite} (before the rules ${row.selectedBefore}), breaks ${failing.size}, missed ${row.missed.length} (before ${row.missedBefore.length})`);
   }
 } finally {
   if (backup) copyFileSync(backup, mapFile);
@@ -205,9 +215,9 @@ writeFileSync(`${base}.json`, JSON.stringify({ reps: REPS, rows, offline, picks 
 const md = [
   `# Test selection and fail-first beyond JS, on fixtures/flaky (${date})`,
   '',
-  `A full run of ${SUITES.join(', ')} recorded the map. Per mutant: the selection (with the rule for blocks no coverage measures, and before it), and the tests it breaks (failed every attempt in each of ${REPS} runs of its suite). Missed: a broken test the selection leaves out.`,
+  `A full run of ${SUITES.join(', ')} recorded the map. Per mutant: the selection (with the rules for blocks no coverage measures and for a test file by its blocks, and before them), and the tests it breaks (failed every attempt in each of ${REPS} runs of its suite). Missed: a broken test the selection leaves out.`,
   '',
-  '| mutant | selected | before the rule | breaks | missed | missed before |',
+  '| mutant | selected | before the rules | breaks | missed | missed before |',
   '|---|---:|---:|---|---|---|',
   ...rows.map((r: any) => `| ${r.mutant} | ${r.selected}/${r.tests} | ${r.selectedBefore}/${r.tests} | ${r.failing.join('<br>') || '-'} | ${r.missed.join('<br>') || '-'} | ${r.missedBefore.join('<br>') || '-'} |`),
   '',

@@ -15,7 +15,11 @@
 //   - not JS/TS: a hunk on a block the test reaches that its coverage does not measure (a const, a
 //     type: no coverage of Rust, MoonBit, OCaml or Go counts them as code) touches the test when its
 //     sources digest takes the block (src/sources.ts: a block it reaches names it)
-//   - its unit runs whole when the test file changed, or it has no record (new)
+//   - its unit runs whole when the test file changed, or it has no record (new); but in a test file
+//     whose blocks are read, with coverage per test, only the tests whose own blocks of it changed
+//     (src/sources.ts: the digest of the file as the test reaches it), unless it declares a test
+//     none of the records has (new, or renamed): a change to one test's body, a comment, a helper
+//     nothing calls, runs nothing else
 //   - it runs again when it failed last time
 //   - the suite runs whole when a file among its inputs changed that no test's coverage names (an
 //     HTML page, a JSON fixture, a config): nothing says which tests read it
@@ -28,7 +32,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { BLOCKS_VERSION, blocksOf, declaredNames, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, topIds, wordsOf } from './blocks.ts';
+import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
@@ -520,7 +524,7 @@ const lineList = (file: string, ls: number[]) => `${file}:${ls.slice(0, MAX_SHOW
  * they are now (discovery). read: a file's text now (default: from disk). unmeasured: false leaves
  * out the rule for blocks no coverage measures (as before it, for comparison).
  */
-export function selectAffected(map: CoverageMap, o: { root: string; suites: SuiteSpec[]; units: Map<string, string[]>; read?: (file: string) => string | undefined; unmeasured?: boolean }): SuiteChoice[] {
+export function selectAffected(map: CoverageMap, o: { root: string; suites: SuiteSpec[]; units: Map<string, string[]>; read?: (file: string) => string | undefined; unmeasured?: boolean; unitBlocks?: boolean }): SuiteChoice[] {
   const current = new Map<string, string | undefined>();
   const now = (file: string) => {
     if (!current.has(file)) current.set(file, o.read ? o.read(file) : read(o.root, file));
@@ -571,6 +575,49 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
     }
     return hit.size ? [...hit].sort((x, y) => x - y) : undefined;
   };
+  /**
+   * A changed test file whose blocks are read, its records per test: each record's old lines of it
+   * that a change lands on in a block the test reaches, [] when its digest of the file changed with
+   * none (a block removed), undefined when it did not change; undefined for all: the unit runs whole
+   * (a test none of the records has, a record of the unit as a whole, no snapshot of it)
+   */
+  const unitByBlocks = (es: MapEntry[], cwd: string, unitFile: string): Map<MapEntry, number[] | undefined> | undefined => {
+    const text = now(unitFile);
+    if (o.unitBlocks === false || text === undefined || !isBlockFile(unitFile)) return undefined;
+    if (es.some((e) => !e.name.length || !e.unitHash || map.snapshots[e.unitHash] === undefined)) return undefined;
+    // a test, a describe, a mod none of the snapshots declares (new, or renamed): it has no record
+    const titles = (src: string) => [...titledBlocks(src, unitFile).values()].map((p) => p.join('\0'));
+    const had = new Set(es.flatMap((e) => titles(map.snapshots[e.unitHash!])));
+    if (titles(text).some((t) => !had.has(t))) return undefined;
+    // each record's own test, by its names in the file (not a title made at run time, a case of a table)
+    if (es.some((e) => !declaresTest(map.snapshots[e.unitHash!], unitFile, e.name) || !declaresTest(text, unitFile, e.name))) return undefined;
+    const out = new Map<MapEntry, number[] | undefined>();
+    for (const e of es) {
+      const was = map.snapshots[e.unitHash!];
+      if (was === text) {
+        out.set(e, undefined);
+        continue;
+      }
+      const files = [...new Set([...Object.keys(e.files), unitFile])];
+      const apart = apartOf(e.unit);
+      const own = files.map((f) => ({ f, mf: e.files[f], ...(f === unitFile ? { name: e.name } : { apart }) }));
+      const asRan = (f: string) => (f === unitFile ? was : e.files[f] ? map.snapshots[e.files[f].hash] : now(f));
+      const before = reachOf(map, own, asRan).get(unitFile);
+      const after = reachOf(map, own, (f) => (f === unitFile ? text : asRan(f))).get(unitFile);
+      if (!before || !after || codeDigest(was, unitFile, before.skip) === codeDigest(text, unitFile, after.skip)) {
+        out.set(e, undefined);
+        continue;
+      }
+      const reached = (l: number) => ranBlocks(was, unitFile, [l]).some((id) => !before.skip.has(id));
+      const hit = new Set<number>();
+      for (const hk of diffLines(was, text)) {
+        for (let l = hk.a + 1; l <= hk.b; l++) if (reached(l)) hit.add(l);
+        if (hk.a === hk.b && hk.a > 0 && reached(hk.a) && reached(hk.a + 1)) hit.add(hk.a);
+      }
+      out.set(e, [...hit].sort((x, y) => x - y));
+    }
+    return out;
+  };
   return o.suites.map((s): SuiteChoice => {
     const units = o.units.get(s.name) ?? [];
     const entries = map.entries.filter((e) => e.suite === s.name);
@@ -602,7 +649,9 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
         choices.push(wholeUnit(u, 'unit', 'new test file'));
         continue;
       }
-      if (es.some((e) => e.unitHash !== nowHash(unitFile))) {
+      // the test file changed: by its blocks, each test's own, else the unit whole
+      const byBlocks = es.some((e) => e.unitHash !== nowHash(unitFile)) ? (unitByBlocks(es, s.cwd, unitFile) ?? null) : undefined;
+      if (byBlocks === null) {
         choices.push(wholeUnit(u, 'unit', 'test file changed'));
         continue;
       }
@@ -615,7 +664,15 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
         }
         const touched: Touch[] = [];
         const why: string[] = [];
+        const own = byBlocks?.get(e);
+        if (own) {
+          why.push(own.length ? `test file changed: ${lineList(unitFile, own)}` : 'test file changed: its blocks');
+          const oldLines = (map.snapshots[e.unitHash!] ?? '').split('\n');
+          for (const l of own) touched.push({ file: unitFile, text: oldLines[l - 1] ?? '' });
+        }
         for (const [f, mf] of Object.entries(e.files)) {
+          // the test file itself, when it changed: by its blocks, above
+          if (byBlocks && f === unitFile) continue;
           if (nowHash(f) === mf.hash) continue;
           const text = now(f);
           if (text === undefined) {
@@ -631,7 +688,9 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           const oldLines = old.split('\n');
           for (const l of hit) touched.push({ file: f, text: oldLines[l - 1] ?? '' });
         }
-        if (why.length) picked.push({ e, p: { name: e.name, kind: 'line', why: why.join(' '), touched, risk: riskOf(h, key, 'line', touched) } });
+        // its own blocks of the test file only: as a changed test file (unit), else by the lines
+        const kind: RiskKind = own && why.length === 1 ? 'unit' : 'line';
+        if (why.length) picked.push({ e, p: { name: e.name, kind, why: why.join(' '), touched, risk: riskOf(h, key, kind, touched) } });
       }
       const chosen = new Set(picked.map((p) => p.e));
       for (const e of es) if (!chosen.has(e)) skipped.push({ unit: u, name: e.name, ...(e.ms !== undefined ? { ms: e.ms } : {}) });

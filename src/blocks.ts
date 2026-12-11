@@ -501,9 +501,10 @@ export const wordsOf = (text: string) => new Set(text.match(/[A-Za-z_$][\w$']*/g
  * is in them. None when no block declares this test by its title (a title computed, as in a loop):
  * then no block is known to be another test's.
  */
-export function otherTests(src: string, file: string, name: string[]): Set<string> {
+/** a source's blocks, each one's title (a test's, a describe's, a class's, a mod's) and its titles from the top */
+function titlePaths(src: string, file: string) {
   const L = langOf(file);
-  if (!L?.title) return new Set();
+  if (!L?.title) return undefined;
   const bs = blocksOf(src, file);
   const titles = new Map(bs.map((b) => [b.id, L.title!(b.head, b.text.split('\n').map((x) => x.trim()).join('\n'))]));
   // a block's titles from the top: its describes', its class's, its mod's, then its own
@@ -513,11 +514,22 @@ export function otherTests(src: string, file: string, name: string[]): Set<strin
     const t = titles.get(b.id);
     paths.set(b.id, t === undefined ? up : [...up, t]);
   }
-  // a test's names, as they are and split at :: (a module path: tests::adds), a case without its parameters (test_x[1])
+  return { bs, titles, paths };
+}
+
+/** whether a block's titles from the top are a run of a test's names (as given, split at ::, a case without its parameters) */
+function mineOf(name: string[]) {
   const bare = name.map((n) => n.replace(/\[.*\]$/, ''));
   const runs = [bare, bare.flatMap((n) => n.split('::'))];
+  return (p: string[]) => runs.some((r) => r.some((_, i) => i + p.length <= r.length && p.every((x, j) => r[i + j] === x)));
+}
+
+export function otherTests(src: string, file: string, name: string[]): Set<string> {
+  const t = titlePaths(src, file);
+  if (!t) return new Set();
+  const { bs, titles, paths } = t;
   // the test's own blocks, or those on the way to it: their titles are a run of its names
-  const mine = (p: string[]) => runs.some((r) => r.some((_, i) => i + p.length <= r.length && p.every((x, j) => r[i + j] === x)));
+  const mine = mineOf(name);
   const titled = bs.filter((b) => titles.get(b.id) !== undefined);
   if (!titled.some((b) => mine(paths.get(b.id)!))) return new Set();
   // another test's, and what is in it (a describe, a class, a mod of other tests)
@@ -525,6 +537,19 @@ export function otherTests(src: string, file: string, name: string[]): Set<strin
   for (const b of bs) if ((titles.get(b.id) !== undefined && !mine(paths.get(b.id)!)) || (b.parent !== undefined && out.has(b.parent))) out.add(b.id);
   return out;
 }
+
+/** the ids of the blocks that declare a test, a describe, a test class or mod (a title), with their titles from the top */
+export function titledBlocks(src: string, file: string): Map<string, string[]> {
+  const t = titlePaths(src, file);
+  if (!t) return new Map();
+  return new Map(t.bs.filter((b) => t.titles.get(b.id) !== undefined).map((b) => [b.id, t.paths.get(b.id)!]));
+}
+
+/** whether the source declares the test by its names (a block whose titles from the top are a run of them) */
+export const declaresTest = (src: string, file: string, name: string[]) => {
+  const mine = mineOf(name);
+  return [...titledBlocks(src, file).values()].some(mine);
+};
 
 /**
  * Rust: the ids of the blocks compiled only into their crate's unit tests (#[cfg(test)], and what is
