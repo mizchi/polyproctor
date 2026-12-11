@@ -99,6 +99,7 @@ import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import { verdictCounts, verdictsOf } from './verdict.ts';
+import { causesOf, causesText, lineKeysOf, lineNow, type LineKey } from './causes.ts';
 import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
 import type { CodeView, SourcesOf } from './sources.ts';
 import { capturedSourcesOf, relabeled, viewSourcesOf } from './sources.ts';
@@ -402,6 +403,7 @@ async function runOnce(
   mark('cases, result, trace, otlp written');
   for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
   if (!flags['no-record']) recordCoverage(st, runDir, result);
+  if (!flags['no-record']) recordSpectra(st, runId, runDir);
   mark('coverage recorded');
   return { plan, result, runDir, verdicts };
 }
@@ -709,6 +711,65 @@ function recordResults(
   }
 }
 
+/**
+ * Each attempt's coverage of a test, retries included, with its case: coverage per test only (a
+ * unit's as a whole has other tests' lines in it), of an attempt that passed or failed.
+ */
+function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: TestCase & { batch: string } }[] {
+  const out: { c: Coverage; k: TestCase & { batch: string } }[] = [];
+  const result = JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8')) as RunResult;
+  const cases = existsSync(join(runDir, 'cases.json')) ? (JSON.parse(readFileSync(join(runDir, 'cases.json'), 'utf8')) as (TestCase & { batch: string })[]) : [];
+  for (const s of config.suites) {
+    const spec = s.coverage;
+    if (!spec) continue;
+    const cwd = join(root, s.cwd);
+    for (const b of result.batches.filter((x) => x.batch.suite === s.name).flatMap(attemptsOf)) {
+      const units = b.batch.units.map((u) => u.path);
+      const path = join(runDir, 'batches', b.batch.id, spec.path);
+      if (!existsSync(path)) continue;
+      const mine = cases.filter((c) => c.batch === b.batch.id && (c.status === 'passed' || c.status === 'failed'));
+      for (const c of readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units, ...(spec.objects ? { objects: spec.objects } : {}) })) {
+        if (!c.name.length) continue;
+        const k = mine.find((x) => unitOfCase(x.file, units) === c.unit && x.name.join('\0') === c.name.join('\0'));
+        if (k) out.push({ c, k });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The lines each attempt of a flaky test ran (src/causes.ts), into the results DB: the tests the
+ * detection has seen flake, or quarantined, this run included.
+ */
+function recordSpectra(st: Setup, runId: string, runDir: string) {
+  if (!st.config.suites.some((s) => s.coverage)) return;
+  const db = new ResultDb(dbPath());
+  try {
+    const flaky = new Set(
+      analyzeFlaky(db.verdicts(), attemptCounts(db))
+        .filter((t) => t.evidence > 0 || t.quarantined)
+        .map((t) => `${t.testId}\0${t.variantHash}`),
+    );
+    if (!flaky.size) return;
+    const v = variantOfSuite(st);
+    const texts = new Map<string, string | undefined>();
+    const text = (f: string) => {
+      if (!texts.has(f)) texts.set(f, existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : undefined);
+      return texts.get(f);
+    };
+    const rows: Parameters<ResultDb['recordSpectra']>[1] = [];
+    for (const { c, k } of attemptCoverage(st.config, runDir)) {
+      const testId = testIdOf(k);
+      const vh = variantHash(v(k.suite));
+      if (flaky.has(`${testId}\0${vh}`)) rows.push({ testId, variantHash: vh, attempt: k.attempt ?? 0, ok: k.status === 'passed', keys: lineKeysOf(c.lines, text) });
+    }
+    if (rows.length) db.recordSpectra(runId, rows);
+  } finally {
+    db.close();
+  }
+}
+
 /** What the run's tests ran, into the coverage map (src/affected.ts). */
 function recordCoverage(st: Setup, runDir: string, result: RunResult) {
   if (!st.config.suites.some((s) => s.coverage)) return;
@@ -871,8 +932,28 @@ async function main() {
     const db = new ResultDb(dbPath());
     const tests = analyzeFlaky(db.verdicts(), attemptCounts(db));
     const cs = flakyClusters(db);
+    // cause lines (src/causes.ts): of the tests shown that have spectra of both kinds
+    const shown = new Set(tests.filter((t) => t.evidence > 0 || t.quarantined).map((t) => `${t.testId}\0${t.variantHash}`));
+    const causes = db
+      .spectraTests()
+      .filter((t) => shown.has(`${t.test_id}\0${t.variant_hash}`))
+      .map((t) => {
+        const { spectra, keys } = db.spectraOf(t.test_id, t.variant_hash);
+        return { testId: t.test_id, variantHash: t.variant_hash, ...causesOf(spectra, keys) };
+      });
     db.close();
-    console.log(flags.json ? JSON.stringify({ tests, clusters: cs }, null, 2) : flakyReport(tests, cs));
+    const texts = new Map<string, string | undefined>();
+    const where = (k: LineKey) => {
+      if (!texts.has(k.file)) texts.set(k.file, existsSync(join(root, k.file)) ? readFileSync(join(root, k.file), 'utf8') : undefined);
+      const l = lineNow(k, texts.get(k.file));
+      return l ? `${k.file}:${l}` : `${k.file} (${k.block || 'gone'})`;
+    };
+    const located = causes.map((c) => ({ ...c, lines: c.lines.map((l) => ({ ...l, at: where(l) })) }));
+    if (flags.json) console.log(JSON.stringify({ tests, clusters: cs, causes: located }, null, 2));
+    else {
+      console.log(flakyReport(tests, cs));
+      if (causes.length) console.log(['', 'cause lines (Ochiai, the lines failing attempts ran more than passing ones):', ...causes.map((c) => causesText(c.testId, c, where))].join('\n'));
+    }
     return;
   }
 

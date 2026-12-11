@@ -443,6 +443,12 @@ export function ranBlocks(src: string, file: string, ran: Iterable<number>): str
   return blocks.filter((_, i) => out.has(i)).map((b) => b.id);
 }
 
+/** a line's (from 1) innermost block's id, undefined for a line no block holds */
+export function ownerOf(src: string, file: string): (line: number) => string | undefined {
+  const { blocks, owner } = read(src, file);
+  return (l) => (l > 0 && l < owner.length && owner[l] >= 0 ? blocks[owner[l]].id : undefined);
+}
+
 /** each block's id to the id of the block at the top of the file it is in (itself, at the top) */
 export function topIds(bs: Block[]): Map<string, string> {
   const out = new Map<string, string>();

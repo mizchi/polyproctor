@@ -25,6 +25,8 @@
 //                        the watch with alpha per run (--watch-correction bonferroni --watch-attempts 6,
 //                        as in 19 and 20), not over the stream of watches (lond, 10 attempts)
 //   quarantine-nowatch   --no-watch: a quarantined test's failure is always excused, not retried
+//   quarantine-norelabel --no-relabel: a test's label is its digest as the coverage of the run sees
+//                        it, not a past label that its code still gives under what coverage knows now
 //   retries              --no-quarantine: every failure is retried, a failure after the retries fails the run
 // Then, offline on the retries arm, three detectors with the same quarantine policy: evidence from
 // retries only (FLAKY verdicts), from first attempts across runs on the same code only (like Meta's
@@ -41,6 +43,7 @@ import type { FlakyPolicy } from '../src/flaky.ts';
 import { analyze, attemptCounts, DEFAULT_POLICY } from '../src/flaky.ts';
 import type { VerdictRow } from '../src/resultdb.ts';
 import { ResultDb } from '../src/resultdb.ts';
+import { causesOf } from '../src/causes.ts';
 
 const { values: a } = parseArgs({
   options: {
@@ -133,7 +136,7 @@ function apply(r: number) {
   }
 }
 
-const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-files': ['--sources-by', 'files'], 'quarantine-bonferroni': ['--watch-correction', 'bonferroni', '--watch-attempts', '6'], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
+const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-files': ['--sources-by', 'files'], 'quarantine-bonferroni': ['--watch-correction', 'bonferroni', '--watch-attempts', '6'], 'quarantine-nowatch': ['--no-watch'], 'quarantine-norelabel': ['--no-relabel'], retries: ['--no-quarantine'] };
 type Arm = keyof typeof ARMS;
 const ARM_LIST = a.arms.split(',') as Arm[];
 for (const x of ARM_LIST) if (!(x in ARMS)) throw new Error(`--arms: no arm ${x} (${Object.keys(ARMS).join(', ')})`);
@@ -165,7 +168,7 @@ else try {
 // ---- evaluation
 
 const truth = JSON.parse(readFileSync(join(root, 'fixtures/flaky/truth.json'), 'utf8')) as {
-  flaky: Record<string, { p: number; from: number | string; until?: string }>;
+  flaky: Record<string, { p: number; from: number | string; until?: string; cause?: { file: string; text: string } | null; causeWhy?: string }>;
   broken: Record<string, { from: string; until: string; why: string }>;
 };
 const SYM: Record<string, number> = { K, F, Q, M, H, W, B };
@@ -398,6 +401,27 @@ const paired = (digest: string, vs: VerdictRow[]) => {
 if (others.length) summary.paired = [paired("each test's", R.verdicts), ...others.map((o) => paired(o.label.replace(/'$/, ''), R.verdicts.map(o.to)))];
 summary.runsLog = runs;
 
+// cause lines (src/causes.ts), as the run that ends has them: where truth.json's cause ranks; a test
+// with none (timing, both ways on one line) should get none
+const causeArm: Arm = arms.retries ? 'retries' : ARM_LIST[0];
+summary.causes = {
+  arm: causeArm,
+  tests: Object.entries(truth.flaky).map(([id, f]) => {
+    const R = arms[causeArm];
+    const vh = R.db.spectraTests().find((t) => t.test_id === id)?.variant_hash;
+    const c = vh ? ((x) => causesOf(x.spectra, x.keys, 10))(R.db.spectraOf(id, vh)) : undefined;
+    const rank = c && f.cause ? c.lines.findIndex((l) => l.file === f.cause!.file && l.text === f.cause!.text) + 1 : 0;
+    return {
+      test: id,
+      failing: c?.failing ?? 0,
+      passing: c?.passing ?? 0,
+      expected: f.cause ?? null,
+      rank: rank || null,
+      top: (c?.lines ?? []).slice(0, 3).map((l) => ({ file: l.file, text: l.text, ef: l.ef, ep: l.ep, score: Number(l.score.toFixed(3)) })),
+    };
+  }),
+};
+
 const json = `${resultsBase}.json`;
 writeFileSync(json, JSON.stringify(summary, null, 2) + '\n');
 
@@ -448,6 +472,15 @@ for (const c of summary.changepoints as { test: string; run: number; foundAtRun:
   md.push(`| ${short(c.test)} | ${c.run} | ${c.foundAtRun} | ${c.before} → ${c.after} | ${c.sourcesChanged ? 'yes' : 'no'} |`);
 md.push('', '## The broken tests (quarantine arm)', '', '| test | quarantined | evidence | segments |', '|---|---|---:|---|');
 for (const b of summary.broken as { test: string; quarantined: boolean; evidence: number; segments?: string[] }[]) md.push(`| ${short(b.test)} | ${b.quarantined ? 'yes' : 'no'} | ${b.evidence} | ${(b.segments ?? []).join('; ')} |`);
+{
+  const cz = summary.causes as { arm: string; tests: { test: string; failing: number; passing: number; expected: { file: string; text: string } | null; rank: number | null; top: { file: string; text: string; ef: number; ep: number; score: number }[] }[] };
+  md.push('', `## Cause lines (${cz.arm} arm)`, '', "The lines the flaky test's failing attempts ran more than its passing ones (Ochiai, src/causes.ts), over its attempts with coverage per test in the arm's DB as the runs end; truth.json's cause line and its rank (1 = first).", '');
+  md.push('| test | attempts failing / passing | cause (truth) | rank | first lines (score, failing, passing) |', '|---|---:|---|---:|---|');
+  for (const t of cz.tests)
+    md.push(
+      `| ${short(t.test)} | ${t.failing} / ${t.passing} | ${t.expected ? `\`${t.expected.text}\`` : `none (${truth.flaky[t.test].causeWhy ?? ''})`} | ${t.expected ? (t.rank ?? '-') : ''} | ${t.top.map((l) => `\`${l.text.replace(/\|/g, '\\|')}\` ${l.score.toFixed(2)} ${l.ef}/${l.ep}`).join('<br>') || '-'} |`,
+    );
+}
 writeFileSync(json.replace(/\.json$/, '.md'), md.join('\n') + '\n');
 for (const r of Object.values(arms)) r.db.close();
 console.log(md.join('\n'));
