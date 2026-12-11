@@ -12,6 +12,9 @@
 //     lines around it
 //   - an import or re-export changed (no code to V8, but what the module loads) touches every test
 //     that loaded the file
+//   - not JS/TS: a hunk on a block the test reaches that its coverage does not measure (a const, a
+//     type: no coverage of Rust, MoonBit, OCaml or Go counts them as code) touches the test when its
+//     sources digest takes the block (src/sources.ts: a block it reaches names it)
 //   - its unit runs whole when the test file changed, or it has no record (new)
 //   - it runs again when it failed last time
 //   - the suite runs whole when a file among its inputs changed that no test's coverage names (an
@@ -25,7 +28,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { BLOCKS_VERSION, blocksOf, isBlockFile, ranBlocks, topIds } from './blocks.ts';
+import { BLOCKS_VERSION, blocksOf, declaredNames, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
@@ -69,6 +72,66 @@ export function unrunOf(map: CoverageMap, file: string, mf: MapFile): Set<string
   } else return undefined;
   return new Set(bs.filter((b) => tops.has(top.get(b.id)!)).map((b) => b.id));
 }
+
+/**
+ * What a test can reach in its own files whose blocks are read (src/blocks.ts), by its map entry's
+ * files (mf: its coverage of the file; name: the test's, in its test file; apart: the test is a
+ * crate of its own, Rust's tests/), in the files as text gives them: per file, the blocks it does
+ * not reach (skip), which are those its coverage measured and it did not run, the other tests', the
+ * functions new since it ran, the blocks only its crate's unit tests compile (apart), and the consts
+ * and types (with what is in them: a trait's items) no block of those it reaches names (over all of
+ * its files: a const that names another one). The digest of src/sources.ts takes the rest.
+ */
+export function reachOf(map: CoverageMap, own: { f: string; mf?: MapFile; name?: string[]; apart?: boolean }[], text: (f: string) => string | undefined): Map<string, { now: string; skip: Set<string> }> {
+  const read: { f: string; now: string; skip: Set<string>; named: { names: string[]; ids: string[]; texts: string[] }[] }[] = [];
+  for (const { f, mf, name, apart } of own) {
+    const now = isBlockFile(f) ? text(f) : undefined;
+    if (now === undefined) continue;
+    const skip = new Set<string>();
+    const was = mf ? map.snapshots[mf.hash] : undefined;
+    if (mf) for (const id of unrunOf(map, f, mf) ?? []) skip.add(id);
+    if (was !== undefined) for (const id of newFunctions(was, now, f)) skip.add(id);
+    if (name) for (const id of otherTests(now, f, name)) skip.add(id);
+    if (apart) for (const id of testOnlyBlocks(now, f)) skip.add(id);
+    // a const, a type: in when a block the test reaches names it (none the test ran: its coverage says so)
+    const ran = new Set(mf && was !== undefined ? ranBlocks(was, f, mf.lines) : []);
+    const named: { names: string[]; ids: string[]; texts: string[] }[] = [];
+    const groupOf = new Map<string, (typeof named)[number]>();
+    for (const b of blocksOf(now, f)) {
+      if (skip.has(b.id) || ran.has(b.id)) continue;
+      const up = b.parent === undefined ? undefined : groupOf.get(b.parent);
+      const ns = up ? undefined : declaredNames(b, f);
+      const g = up ?? (ns === undefined ? undefined : { names: ns, ids: [], texts: [] });
+      if (!g) continue;
+      if (!up) named.push(g);
+      g.ids.push(b.id);
+      g.texts.push(b.text);
+      groupOf.set(b.id, g);
+      skip.add(b.id);
+    }
+    read.push({ f, now, skip, named });
+  }
+  const words = new Set<string>();
+  const take = (t: string) => {
+    for (const w of wordsOf(t)) words.add(w);
+  };
+  for (const r of read) for (const b of blocksOf(r.now, r.f)) if (!r.skip.has(b.id)) take(b.text);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const r of read)
+      r.named = r.named.filter((g) => {
+        if (!g.names.some((n) => words.has(n))) return true;
+        for (const id of g.ids) r.skip.delete(id);
+        for (const t of g.texts) take(t);
+        grew = true;
+        return false;
+      });
+  }
+  return new Map(read.map((r) => [r.f, { now: r.now, skip: r.skip }]));
+}
+
+/** Rust: a test of tests/, benches/, examples/ is a crate of its own, which compiles no other's unit tests */
+export const apartOf = (unit: string) => /(?:^|\/)(?:tests|benches|examples)\//.test(unit);
 
 export interface MapEntry {
   suite: string;
@@ -454,9 +517,10 @@ const lineList = (file: string, ls: number[]) => `${file}:${ls.slice(0, MAX_SHOW
 
 /**
  * The tests of each suite that a change since they last ran touches. units: the suites' units as
- * they are now (discovery). read: a file's text now (default: from disk).
+ * they are now (discovery). read: a file's text now (default: from disk). unmeasured: false leaves
+ * out the rule for blocks no coverage measures (as before it, for comparison).
  */
-export function selectAffected(map: CoverageMap, o: { root: string; suites: SuiteSpec[]; units: Map<string, string[]>; read?: (file: string) => string | undefined }): SuiteChoice[] {
+export function selectAffected(map: CoverageMap, o: { root: string; suites: SuiteSpec[]; units: Map<string, string[]>; read?: (file: string) => string | undefined; unmeasured?: boolean }): SuiteChoice[] {
   const current = new Map<string, string | undefined>();
   const now = (file: string) => {
     if (!current.has(file)) current.set(file, o.read ? o.read(file) : read(o.root, file));
@@ -468,6 +532,45 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
   };
   const h = map.history;
   const diffs = new Map<string, number[] | undefined>();
+  // what each entry's test reaches, in its files as it ran on them (their snapshots)
+  const reaches = new Map<MapEntry, Map<string, { now: string; skip: Set<string> }>>();
+  const reachAsRan = (e: MapEntry, cwd: string) => {
+    let r = reaches.get(e);
+    if (!r) {
+      const unitFile = relative(o.root, join(o.root, cwd, e.unit));
+      const files = [...new Set([...Object.keys(e.files), unitFile])];
+      const apart = apartOf(e.unit);
+      r = reachOf(map, files.map((f) => ({ f, mf: e.files[f], ...(f === unitFile ? { name: e.name } : { apart }) })), (f) => {
+        const hash = f === unitFile && !e.files[f] ? e.unitHash : e.files[f]?.hash;
+        return hash ? map.snapshots[hash] : undefined;
+      });
+      reaches.set(e, r);
+    }
+    return r;
+  };
+  /**
+   * Not JS/TS: the old lines a change lands on in a block the test reaches that its coverage does not
+   * measure (it ran none of its lines, nor did it say it did not run it): a const, a type, a static,
+   * which no coverage of these languages counts as code, but the test's digest takes when a block it
+   * reaches names them (src/sources.ts)
+   */
+  const unmeasured = (e: MapEntry, cwd: string, f: string, mf: MapFile, oldText: string, newText: string): number[] | undefined => {
+    if (o.unmeasured === false || /\.[cm]?[jt]sx?$/.test(f) || !isBlockFile(f)) return undefined;
+    const r = reachAsRan(e, cwd).get(f);
+    if (!r) return undefined;
+    const ran = new Set(ranBlocks(oldText, f, mf.lines));
+    const reached = (l: number) => ranBlocks(oldText, f, [l]).filter((id) => !r.skip.has(id) && !ran.has(id));
+    const hit = new Set<number>();
+    for (const hk of diffLines(oldText, newText)) {
+      for (let l = hk.a + 1; l <= hk.b; l++) if (reached(l).length) hit.add(l);
+      // an insertion inside such a block (a field, an item of a group)
+      if (hk.a === hk.b && hk.a > 0) {
+        const [up, down] = [reached(hk.a), reached(hk.a + 1)];
+        if (up.some((id) => down.includes(id))) hit.add(hk.a);
+      }
+    }
+    return hit.size ? [...hit].sort((x, y) => x - y) : undefined;
+  };
   return o.suites.map((s): SuiteChoice => {
     const units = o.units.get(s.name) ?? [];
     const entries = map.entries.filter((e) => e.suite === s.name);
@@ -521,7 +624,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           }
           const k = `${f}\0${mf.hash}\0${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
           const old = map.snapshots[mf.hash] ?? '';
-          if (!diffs.has(k)) diffs.set(k, touches(f, mf, old, text));
+          if (!diffs.has(k)) diffs.set(k, touches(f, mf, old, text) ?? unmeasured(e, s.cwd, f, mf, old, text));
           const hit = diffs.get(k);
           if (!hit) continue;
           why.push(lineList(f, hit));

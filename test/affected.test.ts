@@ -224,3 +224,41 @@ test('grep: test names as one escaped alternation; the command drops a {grep} ar
   assert.deepEqual(a.invocation('/c', ['u'], 1, '/o').argv, ['r', 'u']);
   assert.deepEqual(a.invocation('/c', ['u'], 1, '/o', g).argv, ['r', `--grep=${g}`, 'u']);
 });
+
+test('select: not JS, a const no coverage counts selects the tests whose code names it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-aff-rs-'));
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'tests'));
+  const lib = 'pub const RESTOCK: u32 = 10;\npub const OTHER: u32 = 5;\n\npub fn restock(s: u32) -> u32 {\n    s + RESTOCK\n}\n\npub fn take(s: u32) -> u32 {\n    s - 1\n}\n';
+  writeFileSync(join(root, 'src/lib.rs'), lib);
+  writeFileSync(join(root, 'tests/stock.rs'), 'use stock::*;\n\n#[test]\nfn restock_twice() {\n    assert_eq!(restock(restock(0)), 20);\n}\n\n#[test]\nfn takes() {\n    assert_eq!(take(1), 0);\n}\n');
+  const suite: SuiteSpec = { name: 'r', adapter: 'command', cwd: '.', coverage: { format: 'lcov', path: 'cov', inputs: ['src/**', 'tests/**'] } };
+  const cov = (name: string, ran: number[]): Coverage => ({
+    suite: 'r',
+    unit: 'tests/stock.rs',
+    name: [name],
+    lines: new Map([['src/lib.rs', new Set(ran)]]),
+    executable: new Map([['src/lib.rs', new Set([4, 5, 6, 8, 9, 10])]]),
+    ok: true,
+    ms: 10,
+  });
+  const map = recordRun(emptyMap(), [cov('restock_twice', [4, 5, 6]), cov('takes', [8, 9, 10])], { root, suites: [suite], wholeUnits: new Set(['r:tests/stock.rs']), wholeSuites: new Set(['r']) });
+  const units = new Map([['r', ['tests/stock.rs']]]);
+  const select = (unmeasured?: boolean) => selectAffected(map, { root, suites: [suite], units, ...(unmeasured === false ? { unmeasured } : {}) })[0];
+  const names = (c: ReturnType<typeof select>) => c.units.flatMap((u) => u.picks.map((p) => p.name.join(' > ')));
+  try {
+    writeFileSync(join(root, 'src/lib.rs'), lib.replace('RESTOCK: u32 = 10', 'RESTOCK: u32 = 11'));
+    assert.deepEqual(names(select()), ['restock_twice']);
+    assert.match(select().units[0].reasons[0], /src\/lib\.rs:1/);
+    // before the rule: no coverage counts line 1, so nothing ran it
+    assert.deepEqual(names(select(false)), []);
+    // a const no test's code names
+    writeFileSync(join(root, 'src/lib.rs'), lib.replace('OTHER: u32 = 5', 'OTHER: u32 = 6'));
+    assert.deepEqual(names(select()), []);
+    // code the coverage counts stays with the coverage: only the test that ran it
+    writeFileSync(join(root, 'src/lib.rs'), lib.replace('s - 1', 's - 2'));
+    assert.deepEqual(names(select()), ['takes']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

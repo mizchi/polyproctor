@@ -60,13 +60,16 @@ for (const b of bins) {
         writeFileSync(join(dir, 'test.json'), JSON.stringify({ file: b.src, name: name.split('::') }));
       }
       const env = { ...process.env, CARGO_MANIFEST_DIR: cwd, ...(dir ? { LLVM_PROFILE_FILE: join(dir, '%m-%p.profraw') } : {}) };
+      const t0 = performance.now();
       const p = spawn(b.exe, ['--exact', name, '--test-threads=1'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
       const chunks = [];
       p.stdout.on('data', (c) => chunks.push(c));
       p.stderr.on('data', (c) => chunks.push(c));
       p.on('close', (code) => {
         if (code !== 0) failed = true;
-        say(Buffer.concat(chunks).toString('utf8'));
+        // the test's time, its process's (stable libtest gives none): as --report-time writes it
+        const secs = ((performance.now() - t0) / 1000).toFixed(3);
+        say(Buffer.concat(chunks).toString('utf8').replace(/^(test \S+ \.\.\. (?:ok|FAILED))$/m, `$1 <${secs}s>`));
         done();
       });
     });

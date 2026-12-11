@@ -1,0 +1,1274 @@
+{
+  "reps": 2,
+  "rows": [
+    {
+      "mutant": "py: a price",
+      "suite": "flaky-py",
+      "tests": 6,
+      "selected": 6,
+      "selectedBefore": 6,
+      "failing": [
+        "tests/test_shop.py > test_totals_items"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/test_net.py: test_fetches_the_catalog: fixtures/flaky/py/shop.py:6",
+        "tests/test_net.py: test_catalog_is_sorted: fixtures/flaky/py/shop.py:6",
+        "tests/test_shop.py: test_looks_up_a_price: fixtures/flaky/py/shop.py:6",
+        "tests/test_shop.py: test_totals_items: fixtures/flaky/py/shop.py:6",
+        "tests/test_shop.py: TestEmpty > test_total_of_nothing: fixtures/flaky/py/shop.py:6",
+        "tests/test_shop.py: TestEmpty > test_unknown_item: fixtures/flaky/py/shop.py:6"
+      ]
+    },
+    {
+      "mutant": "py: lookup of an unknown sku",
+      "suite": "flaky-py",
+      "tests": 6,
+      "selected": 3,
+      "selectedBefore": 3,
+      "failing": [
+        "tests/test_shop.py > TestEmpty > test_unknown_item"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/test_shop.py: test_looks_up_a_price: fixtures/flaky/py/shop.py:10",
+        "tests/test_shop.py: test_totals_items: fixtures/flaky/py/shop.py:10",
+        "tests/test_shop.py: TestEmpty > test_unknown_item: fixtures/flaky/py/shop.py:10"
+      ]
+    },
+    {
+      "mutant": "py: the catalog reversed",
+      "suite": "flaky-py",
+      "tests": 6,
+      "selected": 1,
+      "selectedBefore": 1,
+      "failing": [
+        "tests/test_net.py > test_fetches_the_catalog"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/test_net.py: test_fetches_the_catalog: fixtures/flaky/py/shop.py:21"
+      ]
+    },
+    {
+      "mutant": "py: a comment",
+      "suite": "flaky-py",
+      "tests": 6,
+      "selected": 0,
+      "selectedBefore": 0,
+      "failing": [],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": []
+    },
+    {
+      "mutant": "rust: RESTOCK (a const)",
+      "suite": "flaky-rust",
+      "tests": 5,
+      "selected": 3,
+      "selectedBefore": 2,
+      "failing": [
+        "src/lib.rs > tests > restock_adds",
+        "tests/stock.rs > restock_twice"
+      ],
+      "missed": [],
+      "missedBefore": [
+        "tests/stock.rs > restock_twice"
+      ],
+      "reasons": [
+        "src/lib.rs: test file changed",
+        "tests/stock.rs: restock_twice: fixtures/flaky/rust/src/lib.rs:7"
+      ]
+    },
+    {
+      "mutant": "rust: restock",
+      "suite": "flaky-rust",
+      "tests": 5,
+      "selected": 3,
+      "selectedBefore": 3,
+      "failing": [
+        "src/lib.rs > tests > restock_adds",
+        "tests/stock.rs > restock_twice"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "src/lib.rs: test file changed",
+        "tests/stock.rs: restock_twice: fixtures/flaky/rust/src/lib.rs:10"
+      ]
+    },
+    {
+      "mutant": "rust: a take loses b",
+      "suite": "flaky-rust",
+      "tests": 5,
+      "selected": 4,
+      "selectedBefore": 4,
+      "failing": [
+        "tests/stock.rs > stock_survives_concurrent_updates"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "src/lib.rs: test file changed",
+        "tests/stock.rs: stock_survives_concurrent_updates: fixtures/flaky/rust/src/lib.rs:26",
+        "tests/stock.rs: takes_nothing: fixtures/flaky/rust/src/lib.rs:26"
+      ]
+    },
+    {
+      "mutant": "rust: a comment",
+      "suite": "flaky-rust",
+      "tests": 5,
+      "selected": 2,
+      "selectedBefore": 2,
+      "failing": [],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "src/lib.rs: test file changed"
+      ]
+    },
+    {
+      "mutant": "moonbit: RESTOCK (a const)",
+      "suite": "flaky-moonbit",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 0,
+      "failing": [
+        "src/stock_test.mbt > restock adds"
+      ],
+      "missed": [],
+      "missedBefore": [
+        "src/stock_test.mbt > restock adds"
+      ],
+      "reasons": [
+        "src/stock_test.mbt: restock adds: fixtures/flaky/moonbit/src/stock.mbt:5"
+      ]
+    },
+    {
+      "mutant": "moonbit: restock",
+      "suite": "flaky-moonbit",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 1,
+      "failing": [
+        "src/stock_test.mbt > restock adds"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "src/stock_test.mbt: restock adds: fixtures/flaky/moonbit/src/stock.mbt:9"
+      ]
+    },
+    {
+      "mutant": "moonbit: a take loses b",
+      "suite": "flaky-moonbit",
+      "tests": 3,
+      "selected": 2,
+      "selectedBefore": 2,
+      "failing": [
+        "src/stock_test.mbt > survives concurrent updates"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "src/stock_test.mbt: survives concurrent updates: fixtures/flaky/moonbit/src/stock.mbt:24",
+        "src/stock_test.mbt: takes nothing: fixtures/flaky/moonbit/src/stock.mbt:24"
+      ]
+    },
+    {
+      "mutant": "ocaml: restock_by (a value)",
+      "suite": "flaky-ocaml",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 0,
+      "failing": [
+        "test/test_stock.ml > restock adds"
+      ],
+      "missed": [],
+      "missedBefore": [
+        "test/test_stock.ml > restock adds"
+      ],
+      "reasons": [
+        "test/test_stock.ml: restock adds: fixtures/flaky/ocaml/lib/stock.ml:4"
+      ]
+    },
+    {
+      "mutant": "ocaml: restock",
+      "suite": "flaky-ocaml",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 1,
+      "failing": [
+        "test/test_stock.ml > restock adds"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "test/test_stock.ml: restock adds: fixtures/flaky/ocaml/lib/stock.ml:6"
+      ]
+    },
+    {
+      "mutant": "ocaml: a take loses b",
+      "suite": "flaky-ocaml",
+      "tests": 3,
+      "selected": 2,
+      "selectedBefore": 2,
+      "failing": [],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "test/test_stock.ml: survives concurrent updates: fixtures/flaky/ocaml/lib/stock.ml:14",
+        "test/test_stock.ml: takes nothing: fixtures/flaky/ocaml/lib/stock.ml:14"
+      ]
+    },
+    {
+      "mutant": "ocaml: a comment",
+      "suite": "flaky-ocaml",
+      "tests": 3,
+      "selected": 0,
+      "selectedBefore": 0,
+      "failing": [],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": []
+    },
+    {
+      "mutant": "go: RestockBy (a const)",
+      "suite": "flaky-go",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 0,
+      "failing": [
+        "stock_test.go > TestRestockAdds"
+      ],
+      "missed": [],
+      "missedBefore": [
+        "stock_test.go > TestRestockAdds"
+      ],
+      "reasons": [
+        "stock_test.go: TestRestockAdds: fixtures/flaky/go/stock.go:8"
+      ]
+    },
+    {
+      "mutant": "go: Restock",
+      "suite": "flaky-go",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 1,
+      "failing": [
+        "stock_test.go > TestRestockAdds"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "stock_test.go: TestRestockAdds: fixtures/flaky/go/stock.go:12"
+      ]
+    },
+    {
+      "mutant": "go: a take loses b",
+      "suite": "flaky-go",
+      "tests": 3,
+      "selected": 2,
+      "selectedBefore": 2,
+      "failing": [
+        "stock_test.go > TestSurvivesConcurrentUpdates"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "stock_test.go: TestSurvivesConcurrentUpdates: fixtures/flaky/go/stock.go:25",
+        "stock_test.go: TestTakesNothing: fixtures/flaky/go/stock.go:25"
+      ]
+    },
+    {
+      "mutant": "go: a comment",
+      "suite": "flaky-go",
+      "tests": 3,
+      "selected": 0,
+      "selectedBefore": 0,
+      "failing": [],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": []
+    },
+    {
+      "mutant": "web: the menu stays hidden",
+      "suite": "flaky-web",
+      "tests": 4,
+      "selected": 1,
+      "selectedBefore": 1,
+      "failing": [
+        "e2e/menu.spec.ts > opens the menu"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "e2e/menu.spec.ts: opens the menu: fixtures/flaky/web/menu.mjs:11"
+      ]
+    },
+    {
+      "mutant": "web: the button label",
+      "suite": "flaky-web",
+      "tests": 4,
+      "selected": 2,
+      "selectedBefore": 2,
+      "failing": [],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "e2e/menu.spec.ts: opens the menu: fixtures/flaky/web/menu.mjs:5",
+        "e2e/title.spec.ts: waits for the menu button: fixtures/flaky/web/menu.mjs:5"
+      ]
+    },
+    {
+      "mutant": "node: reserve takes one more",
+      "suite": "flaky-node",
+      "tests": 3,
+      "selected": 1,
+      "selectedBefore": 1,
+      "failing": [
+        "tests/cart.test.mjs"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/cart.test.mjs: fixtures/flaky/node/src/cart.mjs:7"
+      ]
+    },
+    {
+      "mutant": "node: total ignores qty",
+      "suite": "flaky-node",
+      "tests": 3,
+      "selected": 2,
+      "selectedBefore": 2,
+      "failing": [
+        "tests/cart.test.mjs",
+        "tests/price.test.mjs"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/cart.test.mjs: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/price.test.mjs: fixtures/flaky/node/src/cart.mjs:2"
+      ]
+    }
+  ],
+  "offline": [
+    {
+      "policy": "longest first",
+      "loo": 0.9291156462585034,
+      "perMutant": {
+        "py: a price": 0.5038095238095238,
+        "py: lookup of an unknown sku": 1,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 1,
+        "go: a take loses b": 1
+      }
+    },
+    {
+      "policy": "shortest first",
+      "loo": 0.6778540486313228,
+      "perMutant": {
+        "py: a price": 0.7133333333333333,
+        "py: lookup of an unknown sku": 0.21338289962825277,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 0.49410112907314596,
+        "go: a take loses b": 0.3241609783845279
+      }
+    },
+    {
+      "policy": "kind",
+      "loo": 0.6778540486313228,
+      "perMutant": {
+        "py: a price": 0.7133333333333333,
+        "py: lookup of an unknown sku": 0.21338289962825277,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 0.49410112907314596,
+        "go: a take loses b": 0.3241609783845279
+      }
+    },
+    {
+      "policy": "test",
+      "loo": 0.7262873996669043,
+      "perMutant": {
+        "py: a price": 0.7133333333333333,
+        "py: lookup of an unknown sku": 0.5524163568773234,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 0.49410112907314596,
+        "go: a take loses b": 0.3241609783845279
+      }
+    },
+    {
+      "policy": "file",
+      "loo": 0.7262873996669043,
+      "perMutant": {
+        "py: a price": 0.7133333333333333,
+        "py: lookup of an unknown sku": 0.5524163568773234,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 0.49410112907314596,
+        "go: a take loses b": 0.3241609783845279
+      }
+    },
+    {
+      "policy": "line",
+      "loo": 0.7262873996669043,
+      "perMutant": {
+        "py: a price": 0.7133333333333333,
+        "py: lookup of an unknown sku": 0.5524163568773234,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 0.49410112907314596,
+        "go: a take loses b": 0.3241609783845279
+      }
+    },
+    {
+      "policy": "oracle",
+      "loo": 0.6069696948898262,
+      "perMutant": {
+        "py: a price": 0.21714285714285714,
+        "py: lookup of an unknown sku": 0.21338289962825277,
+        "rust: RESTOCK (a const)": 1,
+        "rust: restock": 1,
+        "rust: a take loses b": 1,
+        "moonbit: a take loses b": 0.49410112907314596,
+        "go: a take loses b": 0.3241609783845279
+      }
+    }
+  ],
+  "picks": [
+    {
+      "mutant": "py: a price",
+      "picks": [
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_net.py",
+            "test_fetches_the_catalog"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
+            }
+          ],
+          "ms": 0.261
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_net.py",
+            "test_catalog_is_sorted"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
+            }
+          ],
+          "ms": 0.254
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "test_looks_up_a_price"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
+            }
+          ],
+          "ms": 0.602
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "test_totals_items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
+            }
+          ],
+          "ms": 0.456
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "TestEmpty",
+            "test_total_of_nothing"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
+            }
+          ],
+          "ms": 0.24
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "TestEmpty",
+            "test_unknown_item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
+            }
+          ],
+          "ms": 0.287
+        }
+      ],
+      "failing": [
+        [
+          "flaky-py",
+          "tests/test_shop.py",
+          "test_totals_items"
+        ]
+      ]
+    },
+    {
+      "mutant": "py: lookup of an unknown sku",
+      "picks": [
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "test_looks_up_a_price"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "    return PRICES[sku]"
+            }
+          ],
+          "ms": 0.602
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "test_totals_items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "    return PRICES[sku]"
+            }
+          ],
+          "ms": 0.456
+        },
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_shop.py",
+            "TestEmpty",
+            "test_unknown_item"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "    return PRICES[sku]"
+            }
+          ],
+          "ms": 0.287
+        }
+      ],
+      "failing": [
+        [
+          "flaky-py",
+          "tests/test_shop.py",
+          "TestEmpty",
+          "test_unknown_item"
+        ]
+      ]
+    },
+    {
+      "mutant": "py: the catalog reversed",
+      "picks": [
+        {
+          "key": [
+            "flaky-py",
+            "tests/test_net.py",
+            "test_fetches_the_catalog"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/py/shop.py",
+              "text": "    return sorted(PRICES)"
+            }
+          ],
+          "ms": 0.261
+        }
+      ],
+      "failing": [
+        [
+          "flaky-py",
+          "tests/test_net.py",
+          "test_fetches_the_catalog"
+        ]
+      ]
+    },
+    {
+      "mutant": "py: a comment",
+      "picks": [],
+      "failing": []
+    },
+    {
+      "mutant": "rust: RESTOCK (a const)",
+      "picks": [
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "race_is_in_range"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "restock_adds"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "tests/stock.rs",
+            "restock_twice"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/rust/src/lib.rs",
+              "text": "pub const RESTOCK: u32 = 10;"
+            }
+          ],
+          "ms": 0
+        }
+      ],
+      "failing": [
+        [
+          "flaky-rust",
+          "src/lib.rs",
+          "tests",
+          "restock_adds"
+        ],
+        [
+          "flaky-rust",
+          "tests/stock.rs",
+          "restock_twice"
+        ]
+      ]
+    },
+    {
+      "mutant": "rust: restock",
+      "picks": [
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "race_is_in_range"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "restock_adds"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "tests/stock.rs",
+            "restock_twice"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/rust/src/lib.rs",
+              "text": "    stock + RESTOCK"
+            }
+          ],
+          "ms": 0
+        }
+      ],
+      "failing": [
+        [
+          "flaky-rust",
+          "src/lib.rs",
+          "tests",
+          "restock_adds"
+        ],
+        [
+          "flaky-rust",
+          "tests/stock.rs",
+          "restock_twice"
+        ]
+      ]
+    },
+    {
+      "mutant": "rust: a take loses b",
+      "picks": [
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "race_is_in_range"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "restock_adds"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "tests/stock.rs",
+            "stock_survives_concurrent_updates"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/rust/src/lib.rs",
+              "text": "        stock - a - b"
+            }
+          ],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "tests/stock.rs",
+            "takes_nothing"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/rust/src/lib.rs",
+              "text": "        stock - a - b"
+            }
+          ],
+          "ms": 0
+        }
+      ],
+      "failing": [
+        [
+          "flaky-rust",
+          "tests/stock.rs",
+          "stock_survives_concurrent_updates"
+        ]
+      ]
+    },
+    {
+      "mutant": "rust: a comment",
+      "picks": [
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "race_is_in_range"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        },
+        {
+          "key": [
+            "flaky-rust",
+            "src/lib.rs",
+            "tests",
+            "restock_adds"
+          ],
+          "kind": "unit",
+          "touched": [],
+          "ms": 0
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "moonbit: RESTOCK (a const)",
+      "picks": [
+        {
+          "key": [
+            "flaky-moonbit",
+            "src/stock_test.mbt",
+            "restock adds"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/moonbit/src/stock.mbt",
+              "text": "pub const RESTOCK : Int = 10"
+            }
+          ],
+          "ms": 320.415
+        }
+      ],
+      "failing": [
+        [
+          "flaky-moonbit",
+          "src/stock_test.mbt",
+          "restock adds"
+        ]
+      ]
+    },
+    {
+      "mutant": "moonbit: restock",
+      "picks": [
+        {
+          "key": [
+            "flaky-moonbit",
+            "src/stock_test.mbt",
+            "restock adds"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/moonbit/src/stock.mbt",
+              "text": "  stock + RESTOCK"
+            }
+          ],
+          "ms": 320.415
+        }
+      ],
+      "failing": [
+        [
+          "flaky-moonbit",
+          "src/stock_test.mbt",
+          "restock adds"
+        ]
+      ]
+    },
+    {
+      "mutant": "moonbit: a take loses b",
+      "picks": [
+        {
+          "key": [
+            "flaky-moonbit",
+            "src/stock_test.mbt",
+            "survives concurrent updates"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/moonbit/src/stock.mbt",
+              "text": "    stock - a - b"
+            }
+          ],
+          "ms": 25.338
+        },
+        {
+          "key": [
+            "flaky-moonbit",
+            "src/stock_test.mbt",
+            "takes nothing"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/moonbit/src/stock.mbt",
+              "text": "    stock - a - b"
+            }
+          ],
+          "ms": 25.943
+        }
+      ],
+      "failing": [
+        [
+          "flaky-moonbit",
+          "src/stock_test.mbt",
+          "survives concurrent updates"
+        ]
+      ]
+    },
+    {
+      "mutant": "ocaml: restock_by (a value)",
+      "picks": [
+        {
+          "key": [
+            "flaky-ocaml",
+            "test/test_stock.ml",
+            "restock adds"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/ocaml/lib/stock.ml",
+              "text": "let restock_by = 10"
+            }
+          ],
+          "ms": 0.003
+        }
+      ],
+      "failing": [
+        [
+          "flaky-ocaml",
+          "test/test_stock.ml",
+          "restock adds"
+        ]
+      ]
+    },
+    {
+      "mutant": "ocaml: restock",
+      "picks": [
+        {
+          "key": [
+            "flaky-ocaml",
+            "test/test_stock.ml",
+            "restock adds"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/ocaml/lib/stock.ml",
+              "text": "let restock stock = stock + restock_by"
+            }
+          ],
+          "ms": 0.003
+        }
+      ],
+      "failing": [
+        [
+          "flaky-ocaml",
+          "test/test_stock.ml",
+          "restock adds"
+        ]
+      ]
+    },
+    {
+      "mutant": "ocaml: a take loses b",
+      "picks": [
+        {
+          "key": [
+            "flaky-ocaml",
+            "test/test_stock.ml",
+            "survives concurrent updates"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/ocaml/lib/stock.ml",
+              "text": "let concurrent_take stock a b = if race () < 2 then stock - a else stock - a - b"
+            }
+          ],
+          "ms": 0.04
+        },
+        {
+          "key": [
+            "flaky-ocaml",
+            "test/test_stock.ml",
+            "takes nothing"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/ocaml/lib/stock.ml",
+              "text": "let concurrent_take stock a b = if race () < 2 then stock - a else stock - a - b"
+            }
+          ],
+          "ms": 0.043
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "ocaml: a comment",
+      "picks": [],
+      "failing": []
+    },
+    {
+      "mutant": "go: RestockBy (a const)",
+      "picks": [
+        {
+          "key": [
+            "flaky-go",
+            "stock_test.go",
+            "TestRestockAdds"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/go/stock.go",
+              "text": "const RestockBy = 10"
+            }
+          ],
+          "ms": 7.134
+        }
+      ],
+      "failing": [
+        [
+          "flaky-go",
+          "stock_test.go",
+          "TestRestockAdds"
+        ]
+      ]
+    },
+    {
+      "mutant": "go: Restock",
+      "picks": [
+        {
+          "key": [
+            "flaky-go",
+            "stock_test.go",
+            "TestRestockAdds"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/go/stock.go",
+              "text": "\treturn stock + RestockBy"
+            }
+          ],
+          "ms": 7.134
+        }
+      ],
+      "failing": [
+        [
+          "flaky-go",
+          "stock_test.go",
+          "TestRestockAdds"
+        ]
+      ]
+    },
+    {
+      "mutant": "go: a take loses b",
+      "picks": [
+        {
+          "key": [
+            "flaky-go",
+            "stock_test.go",
+            "TestSurvivesConcurrentUpdates"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/go/stock.go",
+              "text": "\treturn stock - a - b"
+            }
+          ],
+          "ms": 4.559
+        },
+        {
+          "key": [
+            "flaky-go",
+            "stock_test.go",
+            "TestTakesNothing"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/go/stock.go",
+              "text": "\treturn stock - a - b"
+            }
+          ],
+          "ms": 9.505
+        }
+      ],
+      "failing": [
+        [
+          "flaky-go",
+          "stock_test.go",
+          "TestSurvivesConcurrentUpdates"
+        ]
+      ]
+    },
+    {
+      "mutant": "go: a comment",
+      "picks": [],
+      "failing": []
+    },
+    {
+      "mutant": "web: the menu stays hidden",
+      "picks": [
+        {
+          "key": [
+            "flaky-web",
+            "e2e/menu.spec.ts",
+            "opens the menu"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/web/menu.mjs",
+              "text": "  menu.hidden = false;"
+            }
+          ],
+          "ms": 690
+        }
+      ],
+      "failing": [
+        [
+          "flaky-web",
+          "e2e/menu.spec.ts",
+          "opens the menu"
+        ]
+      ]
+    },
+    {
+      "mutant": "web: the button label",
+      "picks": [
+        {
+          "key": [
+            "flaky-web",
+            "e2e/menu.spec.ts",
+            "opens the menu"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/web/menu.mjs",
+              "text": "  b.textContent = 'Menu';"
+            }
+          ],
+          "ms": 690
+        },
+        {
+          "key": [
+            "flaky-web",
+            "e2e/title.spec.ts",
+            "waits for the menu button"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/web/menu.mjs",
+              "text": "  b.textContent = 'Menu';"
+            }
+          ],
+          "ms": 560
+        }
+      ],
+      "failing": []
+    },
+    {
+      "mutant": "node: reserve takes one more",
+      "picks": [
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return stock - qty;"
+            }
+          ],
+          "ms": 2.715693
+        }
+      ],
+      "failing": [
+        [
+          "flaky-node",
+          "tests/cart.test.mjs"
+        ]
+      ]
+    },
+    {
+      "mutant": "node: total ignores qty",
+      "picks": [
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 2.715693
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 12.214784
+        }
+      ],
+      "failing": [
+        [
+          "flaky-node",
+          "tests/cart.test.mjs"
+        ],
+        [
+          "flaky-node",
+          "tests/price.test.mjs"
+        ]
+      ]
+    }
+  ]
+}
