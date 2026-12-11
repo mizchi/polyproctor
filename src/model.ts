@@ -13,6 +13,8 @@ export interface CoverageSpec {
   webRoot?: string;
   /** source files to count, globs relative to cwd */
   include?: string[];
+  /** llvm: the binaries the profiles may belong to, globs relative to cwd (default the cargo adapter's, target/llvm-cov/debug/deps/*) */
+  objects?: string[];
   /** unit: tests that call the code; e2e: tests that drive it from outside. Compared pairwise. */
   role?: 'unit' | 'e2e';
   /**

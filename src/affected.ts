@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { BLOCK_FILES, blocksOf, ranBlocks } from './blocks.ts';
+import { blocksOf, isBlockFile, ranBlocks } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
@@ -37,11 +37,22 @@ export interface MapFile {
   lines: number[];
   spans?: Span[];
   /**
-   * JS/TS: the ids of the file's blocks (src/blocks.ts) the test ran, in this run and in the earlier
-   * ones on the same test file while each block is still in the file: what the test's sources digest
-   * takes of the file (src/sources.ts)
+   * A file whose blocks are read (src/blocks.ts): the ids of the blocks its coverage measured that the
+   * test did not run, in this run nor in the earlier ones on the same test file (while each block is
+   * in the file): what the test's sources digest leaves out of the file (src/sources.ts)
    */
+  unrun?: string[];
+  /** before unrun (JS/TS): the ids of the blocks the test ran; the blocks of code but these are unrun */
   blocks?: string[];
+}
+
+/** the blocks a map's file says the test did not run: unrun, or (older maps, JS/TS) the blocks of code it did not run; undefined: not known */
+export function unrunOf(map: CoverageMap, file: string, mf: MapFile): Set<string> | undefined {
+  if (mf.unrun) return new Set(mf.unrun);
+  const was = map.snapshots[mf.hash];
+  if (was === undefined || !/\.(?:[cm]?[jt]sx?)$/.test(file)) return undefined;
+  const ran = new Set([...(mf.blocks ?? []), ...ranBlocks(was, file, mf.lines)]);
+  return new Set(blocksOf(was, file).filter((b) => b.code && !ran.has(b.id)).map((b) => b.id));
 }
 
 export interface MapEntry {
@@ -77,7 +88,7 @@ export function loadMap(path: string): CoverageMap {
 }
 
 const hashOf = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 16);
-const IGNORED = /(^|\/)(node_modules|\.git|\.pts|\.pts-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage)(\/|$)/;
+const IGNORED = /(^|\/)(node_modules|\.git|\.pts|\.pts-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage|target|_build|\.mooncakes)(\/|$)/;
 
 /** The files a suite may depend on beyond its coverage: its inputs globs (default all) under its cwd, relative to the root. */
 export function inputFiles(root: string, s: SuiteSpec): string[] {
@@ -116,7 +127,7 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
     if (!s || c.unit === undefined) continue;
     const files: Record<string, MapFile> = {};
     const unitHash = snap(relative(o.root, join(o.root, s.cwd, c.unit)));
-    // the blocks it ran before stay while its test file is the same (a branch it takes on some runs only)
+    // the blocks it ran before stay run while its test file is the same (a branch it takes on some runs only)
     const was = before.get(key(c));
     const carry = was && was.unitHash === unitHash ? was : undefined;
     for (const f of new Set([...c.executable.keys(), ...c.lines.keys()])) {
@@ -124,16 +135,21 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
       if (!hash) continue;
       const sp = c.spans?.get(f);
       const lines = [...(c.lines.get(f) ?? [])].sort((a, b) => a - b);
-      let blocks: string[] | undefined;
-      if (BLOCK_FILES.test(f)) {
+      let unrun: string[] | undefined;
+      if (isBlockFile(f)) {
         const text = map.snapshots[hash];
+        const ran = new Set(ranBlocks(text, f, lines));
+        unrun = ranBlocks(text, f, [...(c.executable.get(f) ?? []), ...lines]).filter((id) => !ran.has(id));
+        // a block stays unrun only while it was unrun in each run before it (one it ran once is the test's)
         const prev = carry?.files[f];
-        const old = prev ? (prev.blocks ?? (map.snapshots[prev.hash] !== undefined ? ranBlocks(map.snapshots[prev.hash], prev.lines) : [])) : [];
-        const ids = blocksOf(text).map((b) => b.id);
-        const ran = new Set([...ranBlocks(text, lines), ...old]);
-        blocks = ids.filter((id) => ran.has(id));
+        const prevText = prev ? map.snapshots[prev.hash] : undefined;
+        const prevUnrun = prev && prevText !== undefined ? unrunOf(map, f, prev) : undefined;
+        if (prevUnrun && prevText !== undefined) {
+          const known = new Set(blocksOf(prevText, f).map((b) => b.id));
+          unrun = unrun.filter((id) => !known.has(id) || prevUnrun.has(id));
+        }
       }
-      files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(blocks ? { blocks } : {}) };
+      files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(unrun ? { unrun } : {}) };
     }
     fresh.set(key(c), { suite: c.suite, unit: c.unit, name: c.name, ...(c.ms !== undefined ? { ms: c.ms } : {}), ok: c.ok ?? true, ...(unitHash ? { unitHash } : {}), files, at });
   }

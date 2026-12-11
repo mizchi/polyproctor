@@ -7,12 +7,16 @@
     "flaky-py://tests/test_shop.py#test_looks_up_a_price": { "p": 0.3, "from": "K", "why": "the probe adds a cache to lookup() at run K that serves a stale price 30% of the time" },
     "flaky-py://tests/test_shop.py#test_totals_items": { "p": 0.51, "from": "K", "why": "two lookups through the same cache" },
     "flaky-rust://tests/stock.rs#stock_survives_concurrent_updates": { "p": 0.15, "from": 1, "why": "a lost update (race() from std's random hash keys)" },
-    "flaky-web://e2e/menu.spec.ts#opens the menu": { "p": 0.25, "from": 1, "why": "the menu button appears after 0-600ms, the click waits 450ms" }
+    "flaky-web://e2e/menu.spec.ts#opens the menu": { "p": 0.25, "from": 1, "why": "the menu button appears after 0-600ms (menu.mjs), the click waits 450ms" },
+    "flaky-moonbit://src/stock_test.mbt#survives concurrent updates": { "p": 0.2, "from": 1, "why": "a lost update (race() from the clock's last digit, src/stock.mbt)" },
+    "flaky-ocaml://test/test_stock.ml#survives concurrent updates": { "p": 0.2, "from": 1, "why": "a lost update (race() from Random.self_init, lib/stock.ml)" }
   },
   "broken": {
     "flaky-node://tests/cart.test.mjs#reserves the last items under load": { "from": "Q", "until": "Q+B", "why": "the probe makes reserveUnderLoad lose the last item every time for B runs: the flaky test, quarantined by then, breaks for real, with the flake's own failure (only 2 left)" },
     "flaky-rust://src/lib.rs#tests > restock_adds": { "from": "M", "until": "M+B", "why": "the probe changes RESTOCK for B runs, then puts it back: a real break, not a flake" },
     "flaky-rust://tests/stock.rs#restock_twice": { "from": "M", "until": "M+B", "why": "the same break" },
+    "flaky-moonbit://src/stock_test.mbt#restock adds": { "from": "M", "until": "M+B", "why": "the probe changes RESTOCK for B runs, as in rust: per-test coverage says the flaky test of the file does not reach it" },
+    "flaky-ocaml://test/test_stock.ml#restock adds": { "from": "M", "until": "M+B", "why": "the probe changes restock_by for B runs, as in rust" },
     "flaky-web://e2e/menu.spec.ts#opens the menu": { "from": "W", "until": "W+B", "why": "the probe renames Sencha on the menu for B runs: the flaky test, quarantined, breaks for real, with a failure it has not had (toBeVisible)" }
   }
 }

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './cov.ts';
 
 test('has a title', async ({ page }) => {
   await page.goto('/');

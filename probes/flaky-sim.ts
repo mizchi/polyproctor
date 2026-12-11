@@ -2,13 +2,15 @@
 // soon, and does the quarantine keep flakes from failing runs without hiding a real break, even of
 // a quarantined test (the watch)?
 //
-// N runs of pts.flaky.json (node:test, pytest, cargo test and Playwright, pts retrying every failed
-// test up to twice), with a schedule of changes to the fixtures:
+// N runs of pts.flaky.json (node:test, pytest, cargo test, Playwright, moon test and an OCaml
+// harness, pts retrying every failed test up to twice), with a schedule of changes to the fixtures:
 //   run K      a stale-price cache goes into py/shop.py lookup() (flakiness a change brings in)
 //   run F      node's debounce deadline goes from 12ms to 30ms (the fix of a flaky test)
 //   runs Q..   node's reserveUnderLoad loses the last item every time for B runs: the flaky cart test,
 //              quarantined by then, breaks for real, with the flake's own failure message
-//   runs M..   rust's RESTOCK changes for B runs, then goes back (a real break of tests not quarantined)
+//   runs M..   rust's, moonbit's and ocaml's RESTOCK changes for B runs, then goes back (a real break
+//              of tests not quarantined; new code to the flaky test beside them only by the binary's
+//              coverage, rust's: moonbit's and ocaml's say per test that it does not reach it)
 //   run H      a comment in node's cart.mjs (new code, nothing broken: the watch must not cry wolf)
 //   runs W..   the web menu's Sencha is renamed for B runs: the flaky menu test, quarantined, breaks
 //              for real, with a new failure
@@ -95,6 +97,8 @@ const CHANGES: Change[] = [
     on: (r) => r >= Q && r < Q + B,
   },
   { name: `rust: RESTOCK broken in runs ${M}-${M + B - 1}`, file: 'fixtures/flaky/rust/src/lib.rs', from: 'pub const RESTOCK: u32 = 10;', to: 'pub const RESTOCK: u32 = 11;', on: (r) => r >= M && r < M + B },
+  { name: `moonbit: RESTOCK broken in runs ${M}-${M + B - 1}`, file: 'fixtures/flaky/moonbit/src/stock.mbt', from: 'pub const RESTOCK : Int = 10', to: 'pub const RESTOCK : Int = 11', on: (r) => r >= M && r < M + B },
+  { name: `ocaml: restock_by broken in runs ${M}-${M + B - 1}`, file: 'fixtures/flaky/ocaml/lib/stock.ml', from: 'let restock_by = 10', to: 'let restock_by = 11', on: (r) => r >= M && r < M + B },
   {
     name: `node: a harmless change from run ${H}`,
     file: 'fixtures/flaky/node/src/cart.mjs',

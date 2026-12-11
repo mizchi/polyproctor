@@ -1,0 +1,4 @@
+(library
+ (name stock)
+ (instrumentation
+  (backend bisect_ppx)))

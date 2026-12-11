@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
 import { emptyMap, recordRun } from '../src/affected.ts';
-import { blocksOf, codeDigest, ranBlocks } from '../src/blocks.ts';
+import { blocksOf, codeDigest, newFunctions, otherTests, ranBlocks } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs } from '../src/resultdb.ts';
@@ -64,18 +64,20 @@ test('a block is a statement at the top of the file: comments, continuations and
   assert.equal(bs[4].text, "const url = 'http://example.com';");
   assert.equal(bs[6].text.split('\n')[0], '@sealed');
   // the blocks a test ran: those that hold a line its coverage ran
-  assert.deepEqual(ranBlocks(SRC, [9, 28]), ['export function total', "test 'a'"]);
+  assert.deepEqual(ranBlocks(SRC, 'x.mjs', [9, 28]), ['export function total', "test 'a'"]);
   // the same id again: #2
   assert.deepEqual(
     blocksOf('test(name, () => {});\ntest(name, () => {});\n').map((b) => b.id),
     ['test', 'test#2'],
   );
-  assert.deepEqual(ranBlocks(SRC, [1, 4, 99]), []);
+  assert.deepEqual(ranBlocks(SRC, 'x.mjs', [1, 4, 99]), []);
 });
 
 test("a block's digest keeps through comments, re-indents and the blocks a test did not run", () => {
-  const ran = ['export function total'];
-  const d = codeDigest(SRC, ran);
+  // a test that ran total: the other blocks of code are unrun; new functions are not its either
+  const unrun = blocksOf(SRC).filter((b) => b.code && b.id !== 'export function total').map((b) => b.id);
+  const reach = (s: string, skip = unrun) => codeDigest(s, 'x.mjs', new Set([...skip, ...newFunctions(SRC, s, 'x.mjs')]));
+  const d = reach(SRC);
   const edit = (from: string, to: string) => {
     assert.ok(SRC.includes(from), from);
     return SRC.replace(from, to);
@@ -88,17 +90,22 @@ test("a block's digest keeps through comments, re-indents and the blocks a test 
     edit('  return items', '      return items'),
     edit('/** the sum', '\n\n/** the total'),
     edit('n * 0.1', 'n * 0.2'),
-    edit("test('b', () => {});", "test('b', () => {});\ntest('c', () => {});"),
     `${SRC}\nexport function unused() {\n  return 1;\n}\n`,
   ])
-    assert.equal(codeDigest(s, ran), d, s);
-  // new code: a change in total, an import, a re-export; a statement it ran at load
-  for (const s of [edit('s + i.price', 's + i.price * i.qty'), edit("import { x } from './x.mjs';", "import { x, z } from './x.mjs';"), edit("export { y } from './y.mjs';", "export { y } from './y2.mjs';")])
-    assert.notEqual(codeDigest(s, ran), d, s);
-  assert.notEqual(codeDigest(edit('http://example.com', 'http://example.org'), [...ran, 'const url']), codeDigest(SRC, [...ran, 'const url']));
-  // without the blocks it ran (no coverage of the file): all its code, still without comments
-  assert.equal(codeDigest(edit('// a header comment', '// another'), undefined), codeDigest(SRC));
-  assert.notEqual(codeDigest(edit('n * 0.1', 'n * 0.2')), codeDigest(SRC));
+    assert.equal(reach(s), d, s);
+  // new code: a change in total, an import, a re-export; a statement it ran at load; a new one (a test call runs on load)
+  for (const s of [
+    edit('s + i.price', 's + i.price * i.qty'),
+    edit("import { x } from './x.mjs';", "import { x, z } from './x.mjs';"),
+    edit("export { y } from './y.mjs';", "export { y } from './y2.mjs';"),
+    edit("test('b', () => {});", "test('b', () => {});\ntest('c', () => {});"),
+  ])
+    assert.notEqual(reach(s), d, s);
+  const ranUrl = unrun.filter((id) => id !== 'const url');
+  assert.notEqual(reach(edit('http://example.com', 'http://example.org'), ranUrl), reach(SRC, ranUrl));
+  // nothing unrun (no coverage of the file): all its code, still without comments
+  assert.equal(codeDigest(edit('// a header comment', '// another'), 'x.mjs'), codeDigest(SRC, 'x.mjs'));
+  assert.notEqual(codeDigest(edit('n * 0.1', 'n * 0.2'), 'x.mjs'), codeDigest(SRC, 'x.mjs'));
 });
 
 /** a suite n with a module of three functions and two test files: one calls total, one all three */
@@ -122,25 +129,28 @@ function project() {
 const PRICE = { suite: 'n', file: 'tests/price.test.mjs', name: ['the total'] };
 const CART = { suite: 'n', file: 'tests/cart.test.mjs', name: ['reserves'] };
 
-test('the map keeps the blocks a test ran over its runs on the same test file', () => {
+test('the map keeps the blocks a test did not run, in none of its runs on the same test file', () => {
   const p = project();
   const m = p.record(emptyMap(), [p.cov('tests/cart.test.mjs', [1, 2])]);
-  const blocks = () => m.entries.find((e) => e.unit === 'tests/cart.test.mjs')!.files['n/src/cart.mjs'].blocks;
-  assert.deepEqual(blocks(), ['export function total']);
-  // a run that takes another branch: the union
+  const unrun = () => m.entries.find((e) => e.unit === 'tests/cart.test.mjs')!.files['n/src/cart.mjs'].unrun;
+  assert.deepEqual(unrun(), ['export function reserve', 'export function reserveUnderLoad']);
+  // a run that takes another branch: what it ran in either is its
   p.record(m, [p.cov('tests/cart.test.mjs', [5, 6])]);
-  assert.deepEqual(blocks(), ['export function total', 'export function reserve']);
+  assert.deepEqual(unrun(), ['export function reserveUnderLoad']);
   // a block gone from the file goes
   p.put('n/src/cart.mjs', p.cart.replace('export function reserve(n) {\n  return n - 1;\n}\n', ''));
   p.record(m, [p.cov('tests/cart.test.mjs', [1, 2])]);
-  assert.deepEqual(blocks(), ['export function total']);
-  // a new test file: what it ran now only
+  assert.deepEqual(unrun(), ['export function reserveUnderLoad']);
+  // a block new to the file: unrun when it did not run it now
   p.put('n/src/cart.mjs', p.cart);
+  p.record(m, [p.cov('tests/cart.test.mjs', [1, 2])]);
+  assert.deepEqual(unrun(), ['export function reserve', 'export function reserveUnderLoad']);
+  // a new test file: what it did not run now only
   p.record(m, [p.cov('tests/cart.test.mjs', [5, 6])]);
-  assert.deepEqual(blocks(), ['export function total', 'export function reserve']);
+  assert.deepEqual(unrun(), ['export function reserveUnderLoad']);
   p.put('n/tests/cart.test.mjs', "import { reserve } from '../src/cart.mjs';\nreserve(1);\n");
-  p.record(m, [p.cov('tests/cart.test.mjs', [5, 6])]);
-  assert.deepEqual(blocks(), ['export function reserve']);
+  p.record(m, [p.cov('tests/cart.test.mjs', [9, 10])]);
+  assert.deepEqual(unrun(), ['export function total', 'export function reserve']);
   rmSync(p.root, { recursive: true, force: true });
 });
 
@@ -195,11 +205,14 @@ test('by line, a change to a function a test does not call, or a comment, is no 
   rmSync(p.root, { recursive: true, force: true });
 });
 
-test("a map from before blocks: a file's blocks from its snapshot and lines", () => {
+test("a map from before unrun: a file's blocks from its snapshot and lines", () => {
   const p = project();
   const m = p.record(emptyMap(), [p.cov('tests/price.test.mjs', [1, 2])]);
   const d = p.now(m)(PRICE);
-  for (const e of m.entries) for (const f of Object.values(e.files)) delete f.blocks;
+  for (const e of m.entries) for (const f of Object.values(e.files)) delete f.unrun;
+  assert.equal(p.now(m)(PRICE), d);
+  // and from 28, the blocks it ran
+  for (const e of m.entries) for (const f of Object.values(e.files)) f.blocks = ['export function total'];
   assert.equal(p.now(m)(PRICE), d);
   // and with no snapshot either: all the file's code
   for (const e of m.entries) for (const f of Object.values(e.files)) f.hash = 'gone';
@@ -242,4 +255,232 @@ test("in a test's own test file, another test's body is no new code to it; a hel
   p.put('n/tests/cart.test.mjs', "import { test } from 'node:test';\nfor (const n of [1, 2, 3]) test(`reserves ${n}`, () => {});\n");
   assert.notEqual(p.now(m)({ ...CART, name: ['reserves 1'] }), e);
   rmSync(p.root, { recursive: true, force: true });
+});
+
+const ids = (src: string, file: string) => blocksOf(src, file).map((b) => [b.id, b.from, b.to]);
+
+test('Python: decorators go with their def, docstrings and # are comments, else goes on, indent is code', () => {
+  const py = `"""The shop."""
+import os  # the os
+
+RATE = 0.1
+
+
+@cache
+def lookup(sku):
+    """Find a sku."""
+    # by its code
+    return db[sku]
+
+
+def total(xs):
+    try:
+        return sum(xs)
+    except TypeError:
+        return 0
+try:
+    import fast
+except ImportError:
+    fast = None
+
+query = (
+    """SELECT 1"""
+)
+
+
+class TestCart:
+    def test_adds(self):
+        assert total([1]) == 1
+
+
+def test_lookup():
+    assert lookup('a')
+`;
+  assert.deepEqual(ids(py, 'shop.py'), [
+    ['import os', 2, 2],
+    ['RATE', 4, 4],
+    ['def lookup', 7, 11],
+    ['def total', 14, 18],
+    ['try', 19, 22],
+    ['query', 24, 26],
+    ['class TestCart', 29, 31],
+    ['def test_lookup', 34, 35],
+  ]);
+  const b = blocksOf(py, 'shop.py');
+  // a docstring and a comment are not its text; its indent is
+  assert.equal(b[2].text, '@cache\ndef lookup(sku):\n    return db[sku]');
+  // a string that is an argument is code
+  assert.equal(b[5].text, 'query = (\n    """SELECT 1"""\n)');
+  // new functions: a def without decorators (one with them runs them on import)
+  assert.deepEqual(newFunctions(py, `${py}\n@cache\ndef a():\n    pass\n\ndef b():\n    pass\n`, 'shop.py'), ['def b']);
+  // the other tests: by their function's or class's name
+  assert.deepEqual([...otherTests(py, 'tests/test_shop.py', ['TestCart', 'test_adds'])], ['def test_lookup']);
+  assert.deepEqual([...otherTests(py, 'tests/test_shop.py', ['test_lookup[a]'])], ['class TestCart']);
+  // a comment or a docstring keeps the digest; a re-indent does not
+  const d = codeDigest(py, 'shop.py');
+  assert.equal(codeDigest(py.replace('"""Find a sku."""', '"""Find a sku by its code."""').replace('# by its code', '# by code'), 'shop.py'), d);
+  assert.notEqual(codeDigest(py.replace('    return db[sku]', '      return db[sku]'), 'shop.py'), d);
+});
+
+test('Rust: attributes go with their item, comments nest, mod tests is a test module', () => {
+  const rs = `//! The stock.
+use std::sync::Mutex;
+
+/// How many a restock adds.
+pub const RESTOCK: u32 = 10;
+
+#[derive(Debug)]
+pub struct Stock<T> {
+    n: T,
+}
+
+impl<T: Copy> Stock<T> {
+    pub fn get(&self) -> T {
+        self.n
+    }
+}
+
+pub fn restock(n: u32) -> u32 {
+    /* add /* nested */ the */ n + RESTOCK
+}
+
+pub fn race<F>(f: F)
+where
+    F: Fn(),
+{
+    f()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn adds() {}
+}
+`;
+  assert.deepEqual(ids(rs, 'src/lib.rs'), [
+    ['use std::sync::Mutex', 2, 2],
+    ['pub const RESTOCK', 5, 5],
+    ['pub struct Stock', 7, 10],
+    ['impl Stock', 12, 16],
+    ['pub fn restock', 18, 20],
+    ['pub fn race', 22, 27],
+    ['mod tests', 29, 33],
+  ]);
+  assert.equal(blocksOf(rs, 'src/lib.rs')[4].text, 'pub fn restock(n: u32) -> u32 {\nn + RESTOCK\n}');
+  const tests = '#[test]\nfn takes() {}\n\n#[test]\nfn survives() {\n    race(|| {});\n}\n';
+  assert.deepEqual(ids(tests, 'tests/stock.rs'), [
+    ['fn takes', 1, 2],
+    ['fn survives', 4, 7],
+  ]);
+  assert.deepEqual([...otherTests(tests, 'tests/stock.rs', ['survives'])], ['fn takes']);
+  assert.deepEqual([...otherTests(rs, 'src/lib.rs', ['tests::adds'])], []);
+  assert.deepEqual(newFunctions(rs, `${rs}\npub fn more() -> u32 {\n    1\n}\n\npub const MORE: u32 = 1;\n`, 'src/lib.rs'), ['pub fn more']);
+});
+
+test('MoonBit: ///| and // are comments, test blocks by their title, methods by their path', () => {
+  const mbt = `///|
+pub const RESTOCK : Int = 10
+
+///|
+pub fn restock(n : Int) -> Int {
+  // add
+  n + RESTOCK
+}
+
+///|
+fn Stock::take(self : Stock) -> Int {
+  self.n
+}
+
+///|
+fn Stock::put(self : Stock) -> Int {
+  self.n
+}
+
+///|
+test "restock adds" {
+  assert_eq(restock(1), 11)
+}
+
+///|
+test "take" {
+  ignore(1)
+}
+`;
+  assert.deepEqual(ids(mbt, 'src/stock_test.mbt'), [
+    ['pub const RESTOCK', 2, 2],
+    ['pub fn restock', 5, 8],
+    ['fn Stock::take', 11, 13],
+    ['fn Stock::put', 16, 18],
+    ['test "restock adds"', 21, 23],
+    ['test "take"', 26, 28],
+  ]);
+  assert.deepEqual([...otherTests(mbt, 'src/stock_test.mbt', ['restock adds'])], ['test "take"']);
+});
+
+test('OCaml: (* *) nest, and/in/| go on, let () = test by its title, let f by its name', () => {
+  const ml = `(* The stock. (* nested *) *)
+type stock = { mutable n : int }
+
+let restock_by = 10
+
+let restock s =
+  s.n <- s.n + restock_by
+
+let rec even n =
+  n = 0 || odd (n - 1)
+and odd n =
+  n <> 0 && even (n - 1)
+
+let () = test "restock adds" (fun () ->
+  let s = { n = 0 } in
+  restock s;
+  assert (s.n = 10))
+
+let () = test "even" (fun () -> assert (even 2))
+`;
+  assert.deepEqual(ids(ml, 'test/test_stock.ml'), [
+    ['type stock', 2, 2],
+    ['let restock_by', 4, 4],
+    ['let restock', 6, 7],
+    ['let rec even', 9, 12],
+    ["let () 'restock adds'", 14, 17],
+    ["let () 'even'", 19, 19],
+  ]);
+  assert.deepEqual([...otherTests(ml, 'test/test_stock.ml', ['even'])], ["let () 'restock adds'"]);
+  // a change to a function's parameters keeps its id: it is no new function
+  assert.deepEqual(newFunctions(ml, ml.replace('let restock s =\n  s.n <- s.n', 'let restock t =\n  t.n <- t.n'), 'lib/stock.ml'), []);
+  assert.deepEqual(newFunctions(ml, `${ml}\nlet more x = x\n\nlet limit = 3\n`, 'lib/stock.ml'), ['let more']);
+});
+
+test('Rust: a const no block the test reaches names is not its; one that a const it reaches names is', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-rs-'));
+  const put = (f: string, s: string) => {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), s);
+  };
+  const lib = 'pub const BASE: u32 = 5;\n\npub const RESTOCK: u32 = BASE * 2;\n\npub fn restock(n: u32) -> u32 {\n    n + RESTOCK\n}\n\npub fn race() -> u32 {\n    1\n}\n';
+  put('r/src/lib.rs', lib);
+  put('r/tests/stock.rs', 'use r::*;\n\n#[test]\nfn restocks() {\n    restock(1);\n}\n\n#[test]\nfn races() {\n    race();\n}\n');
+  const suite: SuiteSpec = { name: 'r', adapter: 'cargo', cwd: 'r', coverage: { format: 'llvm', path: 'coverage' } };
+  // coverage per binary: both tests ran restock and race; one ran race only
+  const cov = (lines: number[]): Coverage => ({ suite: 'r', unit: 'tests/stock.rs', name: [], lines: new Map([['r/src/lib.rs', new Set(lines)], ['r/tests/stock.rs', new Set([4, 5, 9, 10])]]), executable: new Map([['r/src/lib.rs', new Set([5, 6, 9, 10])], ['r/tests/stock.rs', new Set([4, 5, 9, 10])]]), ok: true });
+  const units = new Map([['r', ['tests/stock.rs']]]);
+  const now = (map: CoverageMap) => testSourcesOf({ root, suites: [suite], units, map, blob: fileBlobs(root, [join(root, 'r')]), suite: () => 'SUITE' });
+  const RESTOCKS = { suite: 'r', file: 'tests/stock.rs', name: ['restocks'] };
+  const RACES = { suite: 'r', file: 'tests/stock.rs', name: ['races'] };
+  for (const [lines, changes] of [
+    [[5, 6, 9, 10], [false, false]],
+    [[9, 10], [true, true]],
+  ] as const) {
+    const m = recordRun(emptyMap(), [cov([...lines])], { root, suites: [suite], wholeUnits: new Set(), wholeSuites: new Set() });
+    const d0 = now(m);
+    const before = [d0(RESTOCKS), d0(RACES)];
+    put('r/src/lib.rs', lib.replace('BASE: u32 = 5', 'BASE: u32 = 6'));
+    const d1 = now(m);
+    // restock ran: RESTOCK and BASE are new code to both; it did not: to neither
+    assert.deepEqual([d1(RESTOCKS) === before[0], d1(RACES) === before[1]], changes);
+    put('r/src/lib.rs', lib);
+  }
+  rmSync(root, { recursive: true, force: true });
 });

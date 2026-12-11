@@ -309,11 +309,12 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
 
 async function discover(config: Config, adapters: Map<string, Adapter>, refresh: boolean): Promise<Map<string, Unit[]>> {
   const cache = join(stateDir, 'units.json');
-  if (!refresh && existsSync(cache)) {
-    return new Map(Object.entries(JSON.parse(readFileSync(cache, 'utf8')) as Record<string, Unit[]>));
-  }
+  // the cache's suites, and the suites it does not have yet (new in the config) discovered
+  const cached = !refresh && existsSync(cache) ? (JSON.parse(readFileSync(cache, 'utf8')) as Record<string, Unit[]>) : {};
+  if (config.suites.every((s) => cached[s.name])) return new Map(config.suites.map((s) => [s.name, cached[s.name]]));
   const entries = await Promise.all(
     config.suites.map(async (s) => {
+      if (cached[s.name]) return [s.name, cached[s.name]] as const;
       const paths = await adapters.get(s.name)!.discover(join(root, s.cwd));
       return [s.name, paths.map((path) => ({ suite: s.name, path }))] as const;
     }),
@@ -1024,7 +1025,7 @@ function readRunCoverage(config: Config, runDir: string): { covs: Coverage[]; co
       const units = b.batch.units.map((u) => u.path);
       const path = join(runDir, 'batches', b.batch.id, spec.path);
       if (!existsSync(path)) continue;
-      const read = readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units });
+      const read = readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units, ...(spec.objects ? { objects: spec.objects } : {}) });
       // a test's cost: its case's time; a unit's: the time of its cases
       const mine = cases.filter((c) => c.batch === b.batch.id).map((c) => ({ ...c, unit: unitOfCase(c.file, units) }));
       for (const c of read) {

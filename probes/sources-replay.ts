@@ -10,22 +10,23 @@
 //   node probes/sources-replay.ts [--config pts.generic.json --config pts.flaky.json]
 //     writes results/sources-replay-<date>.{json,md}
 //
-// --edits: real edits to each JS/TS file instead (its text, on paper), by kind: a comment in its first
-// block of code, a change in each block of code, a new function at its end, a new import at its top;
+// --edits: real edits to each file whose blocks are read (JS/TS, Python, Rust, MoonBit, OCaml) instead
+// (its text, on paper), by kind: a comment in its first block of code, a change in each block of code,
+// a new function at its end, a new import at its top (none in MoonBit, whose imports are in moon.pkg);
 // the share of the suite's tests that see new code, by file (--sources-by files) and by line (lines).
-//     writes results/sources-replay-<date>-lines.{json,md}
+//     writes results/sources-replay-<date>-lines[-<tag>].{json,md} (--tag)
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { inputFiles, loadMap } from '../src/affected.ts';
-import { BLOCK_FILES, blocksOf } from '../src/blocks.ts';
+import { blocksOf, isBlockFile, langOf } from '../src/blocks.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs } from '../src/resultdb.ts';
 import { testSourcesOf } from '../src/sources.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const { values: a } = parseArgs({ options: { config: { type: 'string', multiple: true, default: ['pts.generic.json', 'pts.flaky.json'] }, edits: { type: 'boolean', default: false } } });
+const { values: a } = parseArgs({ options: { config: { type: 'string', multiple: true, default: ['pts.generic.json', 'pts.flaky.json'] }, edits: { type: 'boolean', default: false }, tag: { type: 'string', default: '' } } });
 const date = new Date().toISOString().slice(0, 10);
 
 interface Row {
@@ -61,25 +62,34 @@ interface EditRow {
   linesNone: number;
 }
 type Edit = { kind: string; file: string; block?: string; text: string };
-/** the edits of one JS/TS file (see the top of this file) */
+/** per language: a comment, a statement inside a block (at an indent) or after one on its line, a function nothing calls, an import */
+const EDITS: Record<string, { comment: string; inside: (indent: string) => string; after: string; fn: string; import?: string }> = {
+  js: { comment: '// a note on the code', inside: (i) => `${i}void 0;`, after: ' void 0;', fn: 'export function noneCallsIt() {\n  return 1;\n}', import: "import './more.mjs';" },
+  python: { comment: '# a note on the code', inside: (i) => `${i}pass`, after: '; None', fn: 'def none_calls_it():\n    return 1', import: 'import os' },
+  rust: { comment: '// a note on the code', inside: (i) => `${i}let _ = 0;`, after: ' ;', fn: 'pub fn none_calls_it() -> u32 {\n    1\n}', import: 'use std::fmt;' },
+  moonbit: { comment: '// a note on the code', inside: (i) => `${i}let _ = 0`, after: ' ;', fn: 'pub fn none_calls_it() -> Int {\n  1\n}' },
+  ocaml: { comment: '(* a note on the code *)', inside: (i) => `${i}ignore 0;`, after: ' ;;', fn: 'let none_calls_it () = 1', import: 'open Printf' },
+};
+/** the edits of one file (see the top of this file) */
 function editsOf(file: string, src: string): Edit[] {
+  const L = EDITS[langOf(file)!.name];
   const ls = src.split('\n');
-  const bs = blocksOf(src);
-  const code = bs.filter((b) => b.code);
+  const code = blocksOf(src, file).filter((b) => b.code);
   const out: Edit[] = [];
   const at = (line: number, add: string) => [...ls.slice(0, line), add, ...ls.slice(line)].join('\n');
+  const indent = (line: number) => /^\s*/.exec(ls[line - 1])![0] || '  ';
   if (code.length) {
     const b = code[0];
-    // inside a block of several lines, else above it
-    out.push({ kind: 'comment', file, text: b.to > b.from ? at(b.from, '  // a note on the code') : at(b.from - 1, '// a note on the code') });
+    // inside a block of several lines (before its last line, at its indent), else above it
+    out.push({ kind: 'comment', file, text: b.to > b.from ? at(b.to - 1, `${indent(b.to > b.from + 1 ? b.to - 1 : b.to)}${L.comment}`) : at(b.from - 1, L.comment) });
     for (const c of code) {
-      // a statement in it (after its first line), or more on its line when it has one
-      const t = c.to > c.from ? at(c.from, '  void 0;') : ls.map((l, i) => (i === c.from - 1 ? `${l} void 0;` : l)).join('\n');
+      // a statement in it (before its last line), or more on its line when it has one
+      const t = c.to > c.from ? at(c.to - 1, L.inside(indent(c.to > c.from + 1 ? c.to - 1 : c.to))) : ls.map((l, i) => (i === c.from - 1 ? `${l}${L.after}` : l)).join('\n');
       out.push({ kind: 'code', file, block: c.id, text: t });
     }
   }
-  out.push({ kind: 'function', file, text: `${src}\nexport function noneCallsIt() {\n  return 1;\n}\n` });
-  out.push({ kind: 'import', file, text: `import './more.mjs';\n${src}` });
+  out.push({ kind: 'function', file, text: `${src}\n${L.fn}\n` });
+  if (L.import) out.push({ kind: 'import', file, text: `${L.import}\n${src}` });
   return out;
 }
 
@@ -122,7 +132,7 @@ for (const cfg of a.config!) {
       const base = { files: by('files'), lines: by('lines') };
       const covered = new Set(map.entries.filter((e) => e.suite === s.name).flatMap((e) => Object.keys(e.files)));
       const count = { files: new Map<string, number[]>(), lines: new Map<string, number[]>() };
-      for (const f of files.filter((x) => BLOCK_FILES.test(x) && inputs.has(x)))
+      for (const f of files.filter((x) => isBlockFile(x) && inputs.has(x)))
         for (const e of editsOf(f, read(f)!)) {
           const k = `${e.kind}\0${covered.has(f) ? 'covered' : 'other'}`;
           for (const m of ['files', 'lines'] as const) {
@@ -166,12 +176,12 @@ for (const cfg of a.config!) {
 }
 
 if (a.edits) {
-  const out = join(root, `results/sources-replay-${date}-lines`);
+  const out = join(root, `results/sources-replay-${date}-lines${a.tag ? `-${a.tag}` : ''}`);
   writeFileSync(`${out}.json`, JSON.stringify({ date, rows: editRows }, null, 2) + '\n');
   const md = [
     `# sources-replay --edits ${date}`,
     '',
-    "Real edits to each JS/TS file in a suite's inputs, on paper: the mean share of the suite's tests whose digest changes (new code for them), by file and by line. comment: a comment in its first block of code; code: a statement in one block (each block of code in turn); function: a new function nothing calls; import: a new import at its top. covered: a file some test's coverage names (read by the blocks each test ran); other: its test files and shared files, which no coverage names (read whole, without comments).",
+    "Real edits to each file whose blocks are read (JS/TS, Python, Rust, MoonBit, OCaml) in a suite's inputs, on paper: the mean share of the suite's tests whose digest changes (new code for them), by file and by line. comment: a comment in its first block of code; code: a statement in one block (each block of code in turn); function: a new function nothing calls; import: a new import at its top. covered: a file some test's coverage names (read by the blocks each test ran); other: its test files and shared files, which no coverage names (read whole, without comments).",
     '',
     '| config | suite | tests | file | edit | edits | by file | by line | edits by line that change no test |',
     '|---|---|---:|---|---|---:|---:|---:|---:|',

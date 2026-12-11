@@ -9,10 +9,21 @@ subtest of a group named after the class, so that its names are [Class, test], a
 report (xunit1). Setup, call and teardown add up to one point: it fails if one of them failed, and
 is skipped if setup or call skipped. The terminal reporter is off (-p no:terminal): its dots would
 land in the stream.
+
+With PTS_COVERAGE=<file>: coverage.py per test, as LCOV with a record per test (TN: its node id) in
+that file (src/coverage.ts, lcov). Coverage starts when the plugin loads, before conftest.py, and each
+test's setup, call and teardown run in a context of its own; what runs on import (no test's) goes to
+every test, but the headers of the functions at the top of each file (their decorators and def line):
+those run for every test whether it calls the function or not. The statements coverage.py finds in a
+file are its DA lines. PTS_COVERAGE_SOURCE: the directory to measure (default the cwd).
 """
 
+import ast
 import json
+import os
 import sys
+
+import pytest
 
 _out = sys.__stdout__
 _count = 0
@@ -26,6 +37,75 @@ def _yaml_string(s):
 def _emit(lines):
     _out.write("\n".join(lines) + "\n")
     _out.flush()
+
+
+_cov = None
+_tests = []
+if os.environ.get("PTS_COVERAGE"):
+    import coverage
+
+    _cov = coverage.Coverage(data_file=None, source=[os.environ.get("PTS_COVERAGE_SOURCE") or os.getcwd()], config_file=False)
+    _cov.start()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    if _cov is None:
+        yield
+        return
+    _tests.append(item.nodeid)
+    _cov.switch_context(item.nodeid)
+    try:
+        yield
+    finally:
+        _cov.switch_context("")
+
+
+def _headers(path):
+    """the lines of the headers of the functions at the top of a file: decorators to the line before the body"""
+    try:
+        tree = ast.parse(open(path, encoding="utf-8").read())
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    out = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = min([d.lineno for d in node.decorator_list] + [node.lineno])
+            end = node.body[0].lineno - 1 if node.body[0].lineno > node.lineno else node.lineno
+            out.update(range(start, end + 1))
+    return out
+
+
+def _write_coverage(path):
+    _cov.stop()
+    data = _cov.get_data()
+    per_test = {t: {} for t in _tests}
+    statements = {}
+    for f in sorted(data.measured_files()):
+        try:
+            statements[f] = sorted(_cov.analysis2(f)[1])
+        except Exception:
+            continue
+        by_line = data.contexts_by_lineno(f)
+        on_import = {l for l, cs in by_line.items() if "" in cs} - _headers(f)
+        for t in per_test:
+            per_test[t][f] = set(on_import)
+        for l, cs in by_line.items():
+            for c in cs:
+                if c in per_test:
+                    per_test[c][f].add(l)
+    out = []
+    for t, files in per_test.items():
+        out.append(f"TN:{t}")
+        for f, lines in files.items():
+            if not lines:
+                continue
+            out.append(f"SF:{f}")
+            out.extend(f"DA:{l},{1 if l in lines else 0}" for l in statements[f])
+            out.append("end_of_record")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
 
 
 def pytest_sessionstart(session):
@@ -89,3 +169,5 @@ def pytest_runtest_logreport(report):
 
 def pytest_sessionfinish(session, exitstatus):
     _emit([f"1..{_count}"])
+    if _cov is not None:
+        _write_coverage(os.environ["PTS_COVERAGE"])

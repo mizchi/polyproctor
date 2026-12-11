@@ -30,11 +30,12 @@
         "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_pts", "{units}"],
         "discover": { "glob": "tests/test_*.py" },
         "format": "tap",
-        "env": { "PYTHONPATH": "{root}/src" },
+        "env": { "PYTHONPATH": "{root}/src", "PTS_COVERAGE": "{out}/coverage.lcov" },
         "select": { "arg": "{file}::{name}", "join": "::" }
-      }
+      },
+      "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit" }
     },
-    { "name": "flaky-rust", "adapter": "cargo", "cwd": "fixtures/flaky/rust", "defaultWorkers": 2, "retries": 2 },
+    { "name": "flaky-rust", "adapter": "cargo", "cwd": "fixtures/flaky/rust", "defaultWorkers": 2, "retries": 2, "coverage": { "format": "llvm", "path": "coverage", "include": ["src/**", "tests/**"], "role": "unit" } },
     {
       "name": "flaky-web",
       "adapter": "command",
@@ -46,8 +47,44 @@
         "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
         "discover": { "glob": "e2e/*.spec.ts" },
         "format": "tap",
+        "env": { "PTS_COVERAGE_DIR": "{out}/coverage" },
         "perUnitOverheadPriorMs": 20
-      }
+      },
+      "coverage": { "format": "v8", "path": "coverage", "webRoot": ".", "include": ["*.mjs"], "role": "e2e" }
+    },
+    {
+      "name": "flaky-moonbit",
+      "adapter": "command",
+      "cwd": "fixtures/flaky/moonbit",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "splittable": false,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{root}/src/moon-tap.mjs", "--target=native", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "discover": { "glob": "src/*_test.mbt" },
+        "format": "tap",
+        "perUnitOverheadPriorMs": 200
+      },
+      "coverage": { "format": "coveralls", "path": "coverage", "role": "unit", "inputs": ["moon.mod", "src/**"] }
+    },
+    {
+      "name": "flaky-ocaml",
+      "adapter": "command",
+      "cwd": "fixtures/flaky/ocaml",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "splittable": false,
+      "retries": 2,
+      "command": {
+        "run": ["sh", "run.sh", "{units}"],
+        "discover": { "glob": "test/test_*.ml" },
+        "format": "tap",
+        "env": { "PTS_COVERAGE_DIR": "{out}/coverage" },
+        "select": { "arg": "--test={name}" },
+        "perUnitOverheadPriorMs": 300
+      },
+      "coverage": { "format": "bisect", "path": "coverage", "role": "unit", "inputs": ["dune-project", "run.sh", "lib/**", "test/**"] }
     }
   ]
 }

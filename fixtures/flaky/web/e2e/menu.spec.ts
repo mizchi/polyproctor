@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './cov.ts';
 
 // The button comes 0-600ms after load and the click waits 450ms for it: fails 25% of the time.
 test('opens the menu', async ({ page }) => {

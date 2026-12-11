@@ -6,14 +6,6 @@
     <p id="hours">Open 9-18</p>
     <div id="nav"></div>
     <ul id="menu" hidden><li>Sencha</li><li>Hojicha</li></ul>
-    <script>
-      // the menu button arrives with the rest of the page's data: 0-600ms after load
-      setTimeout(() => {
-        const b = document.createElement('button');
-        b.textContent = 'Menu';
-        b.onclick = () => (document.getElementById('menu').hidden = false);
-        document.getElementById('nav').append(b);
-      }, Math.random() * 600);
-    </script>
+    <script type="module" src="./menu.mjs"></script>
   </body>
 </html>

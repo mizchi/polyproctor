@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { Coverage } from '../src/coverage.ts';
-import { atoms, codeLines, globRe, keys, minimalCover, overlap, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
+import { atoms, codeLines, elfBuildId, globRe, keys, minimalCover, overlap, parseBisect, readBisect, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const lineSet = (c: Coverage) => Object.fromEntries([...c.lines].map(([f, ls]) => [f, [...ls].sort((a, b) => a - b)]));
@@ -150,4 +150,47 @@ test('unit beside e2e on the shop: node:test V8 per file, Chromium V8 per test (
   const lcov = toLcov(covs);
   assert.match(lcov, /SF:fixtures\/shop\/src\/coupon\.mjs\n(?:DA:\d+,\d\n)*DA:14,0\n/);
   assert.equal(keys(readLcov(lcov, { suite: 'm', root })[0].lines).size, r.total.run);
+});
+
+test('lcov: a TN that starts with a unit names the unit and the test (pytest node ids)', () => {
+  const text = 'TN:tests/test_shop.py::TestCart::test_adds\nSF:shop.py\nDA:1,1\nDA:2,0\nend_of_record\nTN:tests/test_shop.py::test_lookup\nSF:shop.py\nDA:1,1\nDA:2,1\nend_of_record\nTN:other::x\nSF:shop.py\nDA:1,1\nend_of_record\n';
+  const covs = readLcov(text, { suite: 'py', root: '/r', cwd: '/r', units: ['tests/test_shop.py'] });
+  assert.deepEqual(
+    covs.map((c) => [c.unit, c.name, [...c.lines.get('shop.py')!]]),
+    [
+      ['tests/test_shop.py', ['TestCart', 'test_adds'], [1]],
+      ['tests/test_shop.py', ['test_lookup'], [1, 2]],
+      [undefined, ['other::x'], [1]],
+    ],
+  );
+});
+
+test('coveralls and bisect: a test per file or directory that names it; a line of bisect runs when a point on it ran', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-cov-'));
+  mkdirSync(join(dir, 'lib'));
+  writeFileSync(join(dir, 'lib/stock.ml'), 'let restock_by = 10\n\nlet take s a b = if a > 0 then s - a else s - b\n');
+  // coveralls: a count or null per line
+  mkdirSync(join(dir, 'cov'));
+  writeFileSync(join(dir, 'cov/0001.json'), JSON.stringify({ test: { file: 'src/a_test.mbt', name: ['adds'] }, source_files: [{ name: 'src/a.mbt', coverage: [null, 0, 2, null] }] }));
+  const [c] = readCoveralls(join(dir, 'cov'), { suite: 'm', root: dir, cwd: dir });
+  assert.deepEqual([c.unit, c.name, [...c.lines.get('src/a.mbt')!], [...c.executable.get('src/a.mbt')!]], ['src/a_test.mbt', ['adds'], [3], [2, 3]]);
+  // bisect: offsets 34 (then, line 3) ran and 50 (else, line 3) did not; a directory without test.json is not a test's
+  const src = readFileSync(join(dir, 'lib/stock.ml'), 'utf8');
+  const at = (s: string) => src.indexOf(s);
+  const file = `BISECT-COVERAGE-4 1 12 lib/stock.ml 2 ${at('s - a')} ${at('s - b')} 2 1 0`;
+  assert.deepEqual(parseBisect(file), [{ file: 'lib/stock.ml', points: [at('s - a'), at('s - b')], counts: [1, 0] }]);
+  for (const d of ['b/0001', 'b/harness']) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, 'b/0001/bisect1.coverage'), file);
+  writeFileSync(join(dir, 'b/0001/test.json'), JSON.stringify({ file: 'test/test_stock.ml', name: ['takes'] }));
+  writeFileSync(join(dir, 'b/harness/bisect2.coverage'), file);
+  const bs = readBisect(join(dir, 'b'), { suite: 'o', root: dir, cwd: dir });
+  assert.deepEqual(
+    bs.map((x) => [x.unit, x.name, [...x.lines.get('lib/stock.ml')!], [...x.executable.get('lib/stock.ml')!]]),
+    [['test/test_stock.ml', ['takes'], [3], [3]]],
+  );
+});
+
+test("llvm: a binary's build id, as llvm-profdata names a profile's binary", { skip: process.platform !== 'linux' }, () => {
+  assert.match(elfBuildId(process.execPath) ?? '', /^[0-9a-f]{16,}$/);
+  assert.equal(elfBuildId(join(import.meta.dirname, 'coverage.test.ts')), undefined);
 });

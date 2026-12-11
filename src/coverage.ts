@@ -6,9 +6,25 @@
 //             test file under node --test), or Chromium's page.coverage written per test
 //             (fixtures/shop/e2e/cov.ts). Block counts become lines below.
 //   lcov      LCOV tracefiles (c8, nyc, coverage.py `coverage lcov`, node --test-reporter=lcov,
-//             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test
+//             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test,
+//             with its unit when it starts with one (TN:tests/test_shop.py::TestCart::test_adds, as
+//             src/pytest_pts.py writes it)
 //   go        go test -coverprofile: blocks of statements, one profile per package
 //   istanbul  coverage-final.json (vitest/jest with the istanbul or v8 provider): statements
+//   coveralls a directory of coveralls JSON (moon coverage report -f coveralls):
+//             source_files[].coverage, a count or null per line; `test: { file, name }` names the
+//             test, as src/moon-tap.mjs writes it. A line counts as run when its count is above 0:
+//             moon's is above 0 when any point on it ran (bisect-ppx-report's is 0 when one did not:
+//             read its .coverage files instead, bisect)
+//   bisect    bisect_ppx's .coverage files (OCaml): each point's offset and count, so a line runs
+//             when a point on it ran; a directory of them, or of directories of them, each with a
+//             test.json that names its test (fixtures/flaky/ocaml/test/tap.ml); a directory
+//             without one is not a test's (the harness's own process)
+//   llvm      a directory of LLVM .profraw (Rust's -C instrument-coverage, clang's
+//             -fprofile-instr-generate): each profile's binary found among the objects by its build
+//             id (ELF), merged and exported as LCOV with llvm-profdata and llvm-cov (rustup's
+//             llvm-tools first: their LLVM is rustc's); the unit is the one among the binary's
+//             sources, a library's last (a test binary of tests/x.rs runs src/lib.rs too)
 //
 // A line counts as run when the innermost V8 range that holds all of its code ran: `if (x) {` runs
 // with the if, though the block it opens does not; a line inside a block runs with the block. A
@@ -21,12 +37,18 @@
 // for a unit suite beside an e2e suite (coverage(): which unit tests the e2e run over, which e2e
 // tests reach logic no unit test does, which tests add no line at all).
 
-import { existsSync, globSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type CoverageFormat = 'v8' | 'lcov' | 'go' | 'istanbul';
-export const COVERAGE_FORMATS: CoverageFormat[] = ['v8', 'lcov', 'go', 'istanbul'];
+export type CoverageFormat = 'v8' | 'lcov' | 'go' | 'istanbul' | 'coveralls' | 'bisect' | 'llvm';
+export const COVERAGE_FORMATS: CoverageFormat[] = ['v8', 'lcov', 'go', 'istanbul', 'coveralls', 'bisect', 'llvm'];
+/** llvm: where the cargo adapter builds with -C instrument-coverage (relative to the suite's cwd), apart from the plain build */
+export const LLVM_TARGET_DIR = 'target/llvm-cov';
+/** llvm: the binaries a profile may belong to, by default (globs relative to cwd) */
+export const LLVM_OBJECTS = [`${LLVM_TARGET_DIR}/debug/deps/*`];
 
 /** What one test ran (or one unit, when the tool measures a whole process). */
 export interface Coverage {
@@ -72,6 +94,8 @@ export interface ReadOptions {
   name?: string[];
   /** go: the module path (from go.mod in cwd when not given) */
   goModule?: string;
+  /** llvm: the binaries the profiles may belong to, globs relative to cwd (default LLVM_OBJECTS) */
+  objects?: string[];
 }
 
 // ---- globs -----------------------------------------------------------------------------------
@@ -262,6 +286,13 @@ export function readLcov(text: string, o: ReadOptions): Coverage[] {
   const byTest = new Map<string, Coverage>();
   let tn = '';
   let file: string | undefined;
+  // a TN that starts with a unit: the unit and the test's names (pytest's node id)
+  const testOf = (t: string): { unit?: string; name: string[] } => {
+    if (!t) return { ...(o.unit !== undefined ? { unit: o.unit } : {}), name: o.name ?? [] };
+    const parts = t.split('::');
+    if (parts.length > 1 && o.units?.includes(parts[0])) return { unit: parts[0], name: parts.slice(1) };
+    return { ...(o.unit !== undefined ? { unit: o.unit } : {}), name: [t] };
+  };
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line.startsWith('TN:')) tn = line.slice(3);
@@ -271,9 +302,9 @@ export function readLcov(text: string, o: ReadOptions): Coverage[] {
       file = keep(fromCwd) ? relative(o.root, join(cwd, fromCwd)) : undefined;
     } else if (line.startsWith('DA:') && file !== undefined) {
       const [l, n] = line.slice(3).split(',');
-      const name = tn ? [tn] : (o.name ?? []);
-      const key = name.join('\0');
-      const cov = byTest.get(key) ?? { suite: o.suite, ...(o.unit !== undefined ? { unit: o.unit } : {}), name, lines: new Map(), executable: new Map() };
+      const t = testOf(tn);
+      const key = `${t.unit}\0${t.name.join('\0')}`;
+      const cov = byTest.get(key) ?? { suite: o.suite, ...t, lines: new Map(), executable: new Map() };
       byTest.set(key, cov);
       addAll(cov.executable, file, [Number(l)]);
       if (Number(n) > 0) addAll(cov.lines, file, [Number(l)]);
@@ -321,8 +352,208 @@ export function readIstanbul(text: string, o: ReadOptions): Coverage[] {
   return [cov];
 }
 
+/** coveralls JSON, a file or a directory of them: a Coverage per file's test (`test: { file, name }`), else the unit's. */
+export function readCoveralls(path: string, o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const keep = includer(o);
+  const files = statSync(path).isDirectory() ? readdirSync(path).filter((f) => f.endsWith('.json')).sort().map((f) => join(path, f)) : [path];
+  const byTest = new Map<string, Coverage>();
+  for (const f of files) {
+    const j = JSON.parse(readFileSync(f, 'utf8')) as { source_files?: { name: string; coverage: (number | null)[] }[]; test?: { file?: string; name?: string[] } };
+    const unit = j.test?.file ?? o.unit;
+    const name = j.test?.name ?? o.name ?? [];
+    const key = `${unit}\0${name.join('\0')}`;
+    const cov: Coverage = byTest.get(key) ?? { suite: o.suite, ...(unit !== undefined ? { unit } : {}), name, lines: new Map(), executable: new Map() };
+    byTest.set(key, cov);
+    for (const sf of j.source_files ?? []) {
+      const fromCwd = isAbsolute(sf.name) ? relative(cwd, sf.name) : sf.name;
+      if (!keep(fromCwd)) continue;
+      const file = relative(o.root, join(cwd, fromCwd));
+      sf.coverage.forEach((n, i) => {
+        if (n === null) return;
+        addAll(cov.executable, file, [i + 1]);
+        if (n > 0) addAll(cov.lines, file, [i + 1]);
+      });
+    }
+  }
+  return [...byTest.values()];
+}
+
+/** bisect_ppx's .coverage (BISECT-COVERAGE-4): per file, its points' byte offsets and their counts */
+export function parseBisect(text: string): { file: string; points: number[]; counts: number[] }[] {
+  if (!text.startsWith('BISECT-COVERAGE-4')) throw new Error('bisect: not a BISECT-COVERAGE-4 file');
+  let p = 'BISECT-COVERAGE-4'.length;
+  const int = () => {
+    while (/\s/.test(text[p])) p++;
+    const m = /^-?\d+/.exec(text.slice(p, p + 24));
+    if (!m) throw new Error(`bisect: a number expected at ${p}`);
+    p += m[0].length;
+    return Number(m[0]);
+  };
+  const ints = () => Array.from({ length: int() }, int);
+  const out = [];
+  for (let n = int(); n > 0; n--) {
+    const len = int();
+    const file = text.slice(p + 1, p + 1 + len);
+    p += 1 + len;
+    out.push({ file, points: ints(), counts: ints() });
+  }
+  return out;
+}
+
+/** bisect_ppx's .coverage files: a Coverage per directory with a test.json (`{ file, name }`), and one for those at the top */
+export function readBisect(dir: string, o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const keep = includer(o);
+  const starts = new Map<string, number[] | undefined>();
+  // a file's line starts, as byte offsets
+  const lineStarts = (f: string) => {
+    if (!starts.has(f)) {
+      const p = join(cwd, f);
+      const b = existsSync(p) ? readFileSync(p) : undefined;
+      const s = b ? [0] : undefined;
+      if (b) for (let i = 0; i < b.length; i++) if (b[i] === 10) s!.push(i + 1);
+      starts.set(f, s);
+    }
+    return starts.get(f);
+  };
+  const lineOf = (s: number[], off: number) => {
+    let lo = 0;
+    let hi = s.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (s[mid] <= off) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+  const out: Coverage[] = [];
+  const groups = [dir, ...(existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)).sort() : [])];
+  for (const g of groups) {
+    const files = existsSync(g) ? readdirSync(g).filter((f) => f.endsWith('.coverage')).sort() : [];
+    const sidecar = join(g, 'test.json');
+    if (!files.length || (g !== dir && !existsSync(sidecar))) continue;
+    const test = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { file?: string; name?: string[] }) : undefined;
+    const unit = test?.file ?? o.unit;
+    const cov: Coverage = { suite: o.suite, ...(unit !== undefined ? { unit } : {}), name: test?.name ?? o.name ?? [], lines: new Map(), executable: new Map() };
+    for (const f of files)
+      for (const x of parseBisect(readFileSync(join(g, f), 'utf8'))) {
+        const fromCwd = isAbsolute(x.file) ? relative(cwd, x.file) : x.file;
+        const s = keep(fromCwd) ? lineStarts(fromCwd) : undefined;
+        if (!s) continue;
+        const file = relative(o.root, join(cwd, fromCwd));
+        x.points.forEach((off, i) => {
+          const l = lineOf(s, off);
+          addAll(cov.executable, file, [l]);
+          if ((x.counts[i] ?? 0) > 0) addAll(cov.lines, file, [l]);
+        });
+      }
+    out.push(cov);
+  }
+  return out;
+}
+
+/** an ELF file's GNU build id, hex (what llvm-profdata show --binary-ids says of a profile's binary) */
+export function elfBuildId(file: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const at = (pos: number, n: number) => {
+      const b = Buffer.alloc(n);
+      readSync(fd!, b, 0, n, pos);
+      return b;
+    };
+    const h = at(0, 64);
+    if (h.readUInt32BE(0) !== 0x7f454c46) return undefined;
+    const is64 = h[4] === 2;
+    const le = h[5] === 1;
+    const u16 = (b: Buffer, x: number) => (le ? b.readUInt16LE(x) : b.readUInt16BE(x));
+    const u32 = (b: Buffer, x: number) => (le ? b.readUInt32LE(x) : b.readUInt32BE(x));
+    const word = (b: Buffer, x: number) => (is64 ? Number(le ? b.readBigUInt64LE(x) : b.readBigUInt64BE(x)) : u32(b, x));
+    const shoff = word(h, is64 ? 0x28 : 0x20);
+    const size = u16(h, is64 ? 0x3a : 0x2e);
+    const count = u16(h, is64 ? 0x3c : 0x30);
+    const sh = at(shoff, size * count);
+    for (let i = 0; i < count; i++) {
+      const e = i * size;
+      if (u32(sh, e + 4) !== 7) continue; // SHT_NOTE
+      const off = word(sh, e + (is64 ? 0x18 : 0x10));
+      const len = word(sh, e + (is64 ? 0x20 : 0x14));
+      const notes = at(off, len);
+      for (let p = 0; p + 12 <= len; ) {
+        const namesz = u32(notes, p);
+        const descsz = u32(notes, p + 4);
+        const type = u32(notes, p + 8);
+        const name = notes.subarray(p + 12, p + 12 + namesz).toString('latin1').replace(/\0+$/, '');
+        const desc = p + 12 + ((namesz + 3) & ~3);
+        if (type === 3 && name === 'GNU') return notes.subarray(desc, desc + descsz).toString('hex');
+        p = desc + ((descsz + 3) & ~3);
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** llvm-profdata and llvm-cov: rustup's llvm-tools (rustc's LLVM) when there, else those on PATH */
+function llvmTool(name: string): string {
+  const env = process.env[`PTS_${name.toUpperCase().replace(/-/g, '_')}`];
+  if (env) return env;
+  for (const tc of globSync('toolchains/*/lib/rustlib/*/bin', { cwd: join(process.env.RUSTUP_HOME ?? join(homedir(), '.rustup')) })) {
+    const p = join(process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'), tc, name);
+    if (existsSync(p)) return p;
+  }
+  return name;
+}
+
+/**
+ * A directory of LLVM profiles: a Coverage per binary that wrote some (a test binary: its unit), the
+ * binary found among o.objects by its build id.
+ */
+export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
+  const cwd = o.cwd ?? o.root;
+  const raws = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.profraw')).sort() : [];
+  if (!raws.length) return [];
+  const profdata = llvmTool('llvm-profdata');
+  const byId = new Map<string, string[]>();
+  for (const f of raws) {
+    const out = execFileSync(profdata, ['show', '--binary-ids', join(dir, f)], { encoding: 'utf8', maxBuffer: 64 << 20 });
+    const id = /Binary IDs:\s*\n\s*([0-9a-f]+)/i.exec(out)?.[1];
+    if (id) byId.set(id, [...(byId.get(id) ?? []), join(dir, f)]);
+  }
+  const objects = new Map<string, string>();
+  for (const g of o.objects ?? LLVM_OBJECTS)
+    for (const f of globSync(g, { cwd })) {
+      const p = join(cwd, f);
+      if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p)) continue;
+      const id = elfBuildId(p);
+      if (id && byId.has(id) && !objects.has(id)) objects.set(id, p);
+    }
+  const out: Coverage[] = [];
+  for (const [id, files] of byId) {
+    const bin = objects.get(id);
+    if (!bin) continue; // a build script's, a proc macro's
+    const merged = join(dir, `${id}.profdata`);
+    execFileSync(profdata, ['merge', '-sparse', ...files, '-o', merged]);
+    const lcov = execFileSync(llvmTool('llvm-cov'), ['export', '-format=lcov', `-instr-profile=${merged}`, '-ignore-filename-regex=/(\\.cargo/registry|\\.rustup|rustc)/', bin], { encoding: 'utf8', maxBuffer: 256 << 20 });
+    // its unit: the one among its sources, a library's last (a test binary of tests/x.rs runs src/lib.rs too)
+    const sources = [...lcov.matchAll(/^SF:(.*)$/gm)].map((m) => (isAbsolute(m[1]) ? relative(cwd, m[1]) : m[1]));
+    const units = (o.units ?? []).filter((u) => sources.includes(u)).sort((a, b) => Number(/(^|\/)lib\.rs$/.test(a)) - Number(/(^|\/)lib\.rs$/.test(b)));
+    const unit = units[0] ?? o.unit;
+    if (o.units && unit === undefined) continue;
+    out.push(...readLcov(lcov, { ...o, ...(unit !== undefined ? { unit } : {}), units: undefined }));
+  }
+  return out;
+}
+
 export function readCoverage(format: CoverageFormat, path: string, o: ReadOptions): Coverage[] {
   if (format === 'v8') return readV8(statSync(path).isDirectory() ? path : [path], o);
+  if (format === 'coveralls') return readCoveralls(path, o);
+  if (format === 'bisect') return readBisect(path, o);
+  if (format === 'llvm') return readLlvm(path, o);
   const text = readFileSync(path, 'utf8');
   if (format === 'lcov') return readLcov(text, o);
   if (format === 'go') return readGoProfile(text, o);

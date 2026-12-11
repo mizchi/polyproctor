@@ -10,6 +10,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
+import { LLVM_TARGET_DIR } from './coverage.ts';
 import type { StreamParser, TestCase } from './results.ts';
 import { libtestBinaryTimes, parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
 
@@ -194,7 +195,7 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
       };
 
     case 'cargo':
-      return cargoAdapter();
+      return cargoAdapter(typeof suite === 'string' ? undefined : suite);
 
     case 'go':
       return {
@@ -305,8 +306,12 @@ export const exists = existsSync;
  * stdout so that the stream says which binary runs (src/results.ts, libtest), with
  * --test-threads=k; selected tests go as libtest filters with --exact. cargo runs the binaries one
  * after another, so k is the threads inside one binary; pts gets more by running several batches.
+ * With coverage in the llvm format, it builds with -C instrument-coverage into a target directory
+ * of its own (target/llvm-cov, so that the plain build stays) and each binary writes its profile
+ * into the batch's coverage path (src/coverage.ts, readLlvm).
  */
-export function cargoAdapter(): Adapter {
+export function cargoAdapter(suite?: SuiteSpec): Adapter {
+  const llvm = suite?.coverage?.format === 'llvm' ? suite.coverage : undefined;
   const pkgName = (cwd: string) => /^\s*name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(cwd, 'Cargo.toml'), 'utf8'))?.[1] ?? 'main';
   const flagOf = (cwd: string, unit: string): string[] => {
     if (unit === 'src/lib.rs') return ['--lib'];
@@ -328,11 +333,14 @@ export function cargoAdapter(): Adapter {
         .map((t) => relative(cwd, t.src_path))
         .sort();
     },
-    invocation(cwd, units, k, _out, _grep, tests) {
+    invocation(cwd, units, k, out, _grep, tests) {
       const filters = tests?.length ? ['--exact', ...tests.map((t) => t.name.join('::'))] : [];
+      const cov: Record<string, string> = llvm
+        ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C instrument-coverage`.trim(), CARGO_TARGET_DIR: join(cwd, LLVM_TARGET_DIR), LLVM_PROFILE_FILE: join(out, llvm.path, '%m-%p.profraw') }
+        : {};
       return {
         argv: ['sh', '-c', 'exec "$@" 2>&1', 'sh', 'cargo', 'test', '--no-fail-fast', ...units.flatMap((u) => flagOf(cwd, u)), '--', `--test-threads=${k}`, ...filters],
-        env: { CARGO_TERM_COLOR: 'never' },
+        env: { CARGO_TERM_COLOR: 'never', ...cov },
       };
     },
     parse(cwd, _out, stdout, cases, units = []) {
