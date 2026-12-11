@@ -8,6 +8,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
 import { LLVM_TARGET_DIR } from './coverage.ts';
@@ -308,8 +309,11 @@ export const exists = existsSync;
  * after another, so k is the threads inside one binary; pts gets more by running several batches.
  * With coverage in the llvm format, it builds with -C instrument-coverage into a target directory
  * of its own (target/llvm-cov, so that the plain build stays) and each binary writes its profile
- * into the batch's coverage path (src/coverage.ts, readLlvm).
+ * into the batch's coverage path (src/coverage.ts, readLlvm). With coverage.perTest, each test runs
+ * in a process of its own (src/cargo-each.mjs, k at a time), with a profile of its own: coverage
+ * per test, not per binary.
  */
+const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
 export function cargoAdapter(suite?: SuiteSpec): Adapter {
   const llvm = suite?.coverage?.format === 'llvm' ? suite.coverage : undefined;
   const pkgName = (cwd: string) => /^\s*name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(cwd, 'Cargo.toml'), 'utf8'))?.[1] ?? 'main';
@@ -334,14 +338,15 @@ export function cargoAdapter(suite?: SuiteSpec): Adapter {
         .sort();
     },
     invocation(cwd, units, k, out, _grep, tests) {
-      const filters = tests?.length ? ['--exact', ...tests.map((t) => t.name.join('::'))] : [];
       const cov: Record<string, string> = llvm
         ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C instrument-coverage`.trim(), CARGO_TARGET_DIR: join(cwd, LLVM_TARGET_DIR), LLVM_PROFILE_FILE: join(out, llvm.path, '%m-%p.profraw') }
         : {};
-      return {
-        argv: ['sh', '-c', 'exec "$@" 2>&1', 'sh', 'cargo', 'test', '--no-fail-fast', ...units.flatMap((u) => flagOf(cwd, u)), '--', `--test-threads=${k}`, ...filters],
-        env: { CARGO_TERM_COLOR: 'never', ...cov },
-      };
+      const env = { CARGO_TERM_COLOR: 'never', ...cov };
+      const targets = units.flatMap((u) => flagOf(cwd, u));
+      // a process per test: coverage per test
+      if (llvm?.perTest) return { argv: [process.execPath, CARGO_EACH, `--threads=${k}`, `--coverage=${join(out, llvm.path)}`, ...(tests ?? []).map((t) => `--only=${t.name.join('::')}`), '--', ...targets], env };
+      const filters = tests?.length ? ['--exact', ...tests.map((t) => t.name.join('::'))] : [];
+      return { argv: ['sh', '-c', 'exec "$@" 2>&1', 'sh', 'cargo', 'test', '--no-fail-fast', ...targets, '--', `--test-threads=${k}`, ...filters], env };
     },
     parse(cwd, _out, stdout, cases, units = []) {
       // a binary's time is libtest's "finished in" (stable libtest times no test); cases say it otherwise

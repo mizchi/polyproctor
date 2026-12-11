@@ -15,6 +15,8 @@ export interface CoverageSpec {
   include?: string[];
   /** llvm: the binaries the profiles may belong to, globs relative to cwd (default the cargo adapter's, target/llvm-cov/debug/deps/*) */
   objects?: string[];
+  /** cargo (llvm): a process per test, for coverage per test (src/cargo-each.mjs), not per test binary */
+  perTest?: boolean;
   /** unit: tests that call the code; e2e: tests that drive it from outside. Compared pairwise. */
   role?: 'unit' | 'e2e';
   /**

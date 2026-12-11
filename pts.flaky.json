@@ -35,7 +35,7 @@
       },
       "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit" }
     },
-    { "name": "flaky-rust", "adapter": "cargo", "cwd": "fixtures/flaky/rust", "defaultWorkers": 2, "retries": 2, "coverage": { "format": "llvm", "path": "coverage", "include": ["src/**", "tests/**"], "role": "unit" } },
+    { "name": "flaky-rust", "adapter": "cargo", "cwd": "fixtures/flaky/rust", "defaultWorkers": 2, "retries": 2, "coverage": { "format": "llvm", "path": "coverage", "include": ["src/**", "tests/**"], "role": "unit", "perTest": true } },
     {
       "name": "flaky-web",
       "adapter": "command",

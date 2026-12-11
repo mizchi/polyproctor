@@ -528,40 +528,58 @@ function llvmTool(name: string): string {
 
 /**
  * A directory of LLVM profiles: a Coverage per binary that wrote some (a test binary: its unit), the
- * binary found among o.objects by its build id.
+ * binary found among o.objects by its build id; and a Coverage per subdirectory with a test.json,
+ * the test it names (one process per test, src/cargo-each.mjs).
  */
 export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
-  const raws = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.profraw')).sort() : [];
-  if (!raws.length) return [];
+  if (!existsSync(dir)) return [];
   const profdata = llvmTool('llvm-profdata');
-  const byId = new Map<string, string[]>();
-  for (const f of raws) {
-    const out = execFileSync(profdata, ['show', '--binary-ids', join(dir, f)], { encoding: 'utf8', maxBuffer: 64 << 20 });
-    const id = /Binary IDs:\s*\n\s*([0-9a-f]+)/i.exec(out)?.[1];
-    if (id) byId.set(id, [...(byId.get(id) ?? []), join(dir, f)]);
-  }
-  const objects = new Map<string, string>();
-  for (const g of o.objects ?? LLVM_OBJECTS)
-    for (const f of globSync(g, { cwd })) {
-      const p = join(cwd, f);
-      if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p)) continue;
-      const id = elfBuildId(p);
-      if (id && byId.has(id) && !objects.has(id)) objects.set(id, p);
+  let objects: Map<string, string> | undefined;
+  // the binaries by build id, found once
+  const objectOf = (id: string) => {
+    if (!objects) {
+      objects = new Map();
+      for (const g of o.objects ?? LLVM_OBJECTS)
+        for (const f of globSync(g, { cwd })) {
+          const p = join(cwd, f);
+          if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p)) continue;
+          const b = elfBuildId(p);
+          if (b && !objects.has(b)) objects.set(b, p);
+        }
     }
+    return objects.get(id);
+  };
   const out: Coverage[] = [];
-  for (const [id, files] of byId) {
-    const bin = objects.get(id);
-    if (!bin) continue; // a build script's, a proc macro's
-    const merged = join(dir, `${id}.profdata`);
-    execFileSync(profdata, ['merge', '-sparse', ...files, '-o', merged]);
-    const lcov = execFileSync(llvmTool('llvm-cov'), ['export', '-format=lcov', `-instr-profile=${merged}`, '-ignore-filename-regex=/(\\.cargo/registry|\\.rustup|rustc)/', bin], { encoding: 'utf8', maxBuffer: 256 << 20 });
-    // its unit: the one among its sources, a library's last (a test binary of tests/x.rs runs src/lib.rs too)
-    const sources = [...lcov.matchAll(/^SF:(.*)$/gm)].map((m) => (isAbsolute(m[1]) ? relative(cwd, m[1]) : m[1]));
-    const units = (o.units ?? []).filter((u) => sources.includes(u)).sort((a, b) => Number(/(^|\/)lib\.rs$/.test(a)) - Number(/(^|\/)lib\.rs$/.test(b)));
-    const unit = units[0] ?? o.unit;
-    if (o.units && unit === undefined) continue;
-    out.push(...readLcov(lcov, { ...o, ...(unit !== undefined ? { unit } : {}), units: undefined }));
+  const groups = [dir, ...readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)).sort()];
+  for (const g of groups) {
+    const sidecar = join(g, 'test.json');
+    if (g !== dir && !existsSync(sidecar)) continue;
+    const test = g === dir ? undefined : (JSON.parse(readFileSync(sidecar, 'utf8')) as { file?: string; name?: string[] });
+    const raws = readdirSync(g).filter((f) => f.endsWith('.profraw')).sort();
+    const byId = new Map<string, string[]>();
+    for (const f of raws) {
+      const shown = execFileSync(profdata, ['show', '--binary-ids', join(g, f)], { encoding: 'utf8', maxBuffer: 64 << 20 });
+      const id = /Binary IDs:\s*\n\s*([0-9a-f]+)/i.exec(shown)?.[1];
+      if (id) byId.set(id, [...(byId.get(id) ?? []), join(g, f)]);
+    }
+    for (const [id, files] of byId) {
+      const bin = objectOf(id);
+      if (!bin) continue; // a build script's, a proc macro's
+      const merged = join(g, `${id}.profdata`);
+      execFileSync(profdata, ['merge', '-sparse', ...files, '-o', merged]);
+      const lcov = execFileSync(llvmTool('llvm-cov'), ['export', '-format=lcov', `-instr-profile=${merged}`, '-ignore-filename-regex=/(\\.cargo/registry|\\.rustup|rustc)/', bin], { encoding: 'utf8', maxBuffer: 256 << 20 });
+      if (test) {
+        out.push(...readLcov(lcov, { ...o, ...(test.file !== undefined ? { unit: test.file } : {}), name: test.name ?? [], units: undefined }));
+        continue;
+      }
+      // its unit: the one among its sources, a library's last (a test binary of tests/x.rs runs src/lib.rs too)
+      const sources = [...lcov.matchAll(/^SF:(.*)$/gm)].map((m) => (isAbsolute(m[1]) ? relative(cwd, m[1]) : m[1]));
+      const units = (o.units ?? []).filter((u) => sources.includes(u)).sort((a, b) => Number(/(^|\/)lib\.rs$/.test(a)) - Number(/(^|\/)lib\.rs$/.test(b)));
+      const unit = units[0] ?? o.unit;
+      if (o.units && unit === undefined) continue;
+      out.push(...readLcov(lcov, { ...o, ...(unit !== undefined ? { unit } : {}), units: undefined }));
+    }
   }
   return out;
 }
