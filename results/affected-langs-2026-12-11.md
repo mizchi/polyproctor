@@ -14,33 +14,33 @@ A full run of flaky-py, flaky-rust, flaky-moonbit, flaky-ocaml, flaky-go, flaky-
 | rust: a comment | 2/5 | 2/5 | - | - | - |
 | moonbit: RESTOCK (a const) | 1/3 | 0/3 | src/stock_test.mbt > restock adds | - | src/stock_test.mbt > restock adds |
 | moonbit: restock | 1/3 | 1/3 | src/stock_test.mbt > restock adds | - | - |
-| moonbit: a take loses b | 2/3 | 2/3 | src/stock_test.mbt > survives concurrent updates | - | - |
+| moonbit: a take loses b | 1/3 | 1/3 | src/stock_test.mbt > survives concurrent updates | - | - |
 | ocaml: restock_by (a value) | 1/3 | 0/3 | test/test_stock.ml > restock adds | - | test/test_stock.ml > restock adds |
 | ocaml: restock | 1/3 | 1/3 | test/test_stock.ml > restock adds | - | - |
 | ocaml: a take loses b | 2/3 | 2/3 | - | - | - |
 | ocaml: a comment | 0/3 | 0/3 | - | - | - |
 | go: RestockBy (a const) | 1/3 | 0/3 | stock_test.go > TestRestockAdds | - | stock_test.go > TestRestockAdds |
 | go: Restock | 1/3 | 1/3 | stock_test.go > TestRestockAdds | - | - |
-| go: a take loses b | 2/3 | 2/3 | stock_test.go > TestSurvivesConcurrentUpdates | - | - |
+| go: a take loses b | 1/3 | 1/3 | stock_test.go > TestSurvivesConcurrentUpdates | - | - |
 | go: a comment | 0/3 | 0/3 | - | - | - |
 | web: the menu stays hidden | 1/4 | 1/4 | e2e/menu.spec.ts > opens the menu | - | - |
 | web: the button label | 2/4 | 2/4 | - | - | - |
 | node: reserve takes one more | 1/3 | 1/3 | tests/cart.test.mjs | - | - |
-| node: total ignores qty | 2/3 | 2/3 | tests/cart.test.mjs<br>tests/price.test.mjs | - | - |
+| node: total ignores qty | 2/3 | 2/3 | tests/price.test.mjs<br>tests/cart.test.mjs | - | - |
 
-## Fail-first, offline (7 mutants whose selection runs a passing test beside a failing one)
+## Fail-first, offline (5 mutants whose selection runs a passing test beside a failing one)
 
 The time until the first failing test ends, as a share of the selected tests' time, on one worker, the history learned from the other mutants (leave-one-out). Lower is sooner.
 
-| policy | mean | py: a price | py: lookup of an unknown sku | rust: RESTOCK (a const) | rust: restock | rust: a take loses b | moonbit: a take loses b | go: a take loses b |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| longest first | 0.929 | 0.50 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
-| shortest first | 0.678 | 0.71 | 0.21 | 1.00 | 1.00 | 1.00 | 0.49 | 0.32 |
-| kind | 0.678 | 0.71 | 0.21 | 1.00 | 1.00 | 1.00 | 0.49 | 0.32 |
-| test | 0.726 | 0.71 | 0.55 | 1.00 | 1.00 | 1.00 | 0.49 | 0.32 |
-| file | 0.726 | 0.71 | 0.55 | 1.00 | 1.00 | 1.00 | 0.49 | 0.32 |
-| line | 0.726 | 0.71 | 0.55 | 1.00 | 1.00 | 1.00 | 0.49 | 0.32 |
-| oracle | 0.607 | 0.22 | 0.21 | 1.00 | 1.00 | 1.00 | 0.49 | 0.32 |
+| policy | mean | py: a price | py: lookup of an unknown sku | rust: RESTOCK (a const) | rust: restock | rust: a take loses b |
+|---|---:|---:|---:|---:|---:|---:|
+| longest first | 0.725 | 0.52 | 1.00 | 0.75 | 0.75 | 0.60 |
+| shortest first | 0.406 | 0.66 | 0.18 | 0.25 | 0.25 | 0.69 |
+| kind | 0.388 | 0.66 | 0.18 | 0.29 | 0.29 | 0.51 |
+| test | 0.446 | 0.66 | 0.47 | 0.29 | 0.29 | 0.51 |
+| file | 0.446 | 0.66 | 0.47 | 0.29 | 0.29 | 0.51 |
+| line | 0.446 | 0.66 | 0.47 | 0.29 | 0.29 | 0.51 |
+| oracle | 0.231 | 0.18 | 0.18 | 0.25 | 0.25 | 0.29 |
 
 ## Why each was selected
 
@@ -54,14 +54,14 @@ The time until the first failing test ends, as a share of the selected tests' ti
 - rust: a comment: src/lib.rs: test file changed
 - moonbit: RESTOCK (a const): src/stock_test.mbt: restock adds: fixtures/flaky/moonbit/src/stock.mbt:5
 - moonbit: restock: src/stock_test.mbt: restock adds: fixtures/flaky/moonbit/src/stock.mbt:9
-- moonbit: a take loses b: src/stock_test.mbt: survives concurrent updates: fixtures/flaky/moonbit/src/stock.mbt:24; src/stock_test.mbt: takes nothing: fixtures/flaky/moonbit/src/stock.mbt:24
+- moonbit: a take loses b: src/stock_test.mbt: survives concurrent updates: fixtures/flaky/moonbit/src/stock.mbt:24
 - ocaml: restock_by (a value): test/test_stock.ml: restock adds: fixtures/flaky/ocaml/lib/stock.ml:4
 - ocaml: restock: test/test_stock.ml: restock adds: fixtures/flaky/ocaml/lib/stock.ml:6
 - ocaml: a take loses b: test/test_stock.ml: survives concurrent updates: fixtures/flaky/ocaml/lib/stock.ml:14; test/test_stock.ml: takes nothing: fixtures/flaky/ocaml/lib/stock.ml:14
 - ocaml: a comment: nothing
 - go: RestockBy (a const): stock_test.go: TestRestockAdds: fixtures/flaky/go/stock.go:8
 - go: Restock: stock_test.go: TestRestockAdds: fixtures/flaky/go/stock.go:12
-- go: a take loses b: stock_test.go: TestSurvivesConcurrentUpdates: fixtures/flaky/go/stock.go:25; stock_test.go: TestTakesNothing: fixtures/flaky/go/stock.go:25
+- go: a take loses b: stock_test.go: TestSurvivesConcurrentUpdates: fixtures/flaky/go/stock.go:25
 - go: a comment: nothing
 - web: the menu stays hidden: e2e/menu.spec.ts: opens the menu: fixtures/flaky/web/menu.mjs:11
 - web: the button label: e2e/menu.spec.ts: opens the menu: fixtures/flaky/web/menu.mjs:5; e2e/title.spec.ts: waits for the menu button: fixtures/flaky/web/menu.mjs:5

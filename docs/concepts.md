@@ -13,7 +13,7 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 | 実行 | 計画をオンラインに実行し、ブラウザなどのドライバを持って共有する | `src/executor.ts`、`src/services.ts` |
 | 結果 | どのランナーの出力も 1 つのモデルで読み、書き出す | `src/results.ts`、`src/reporters.ts`、`src/adapters.ts` |
 | 選択と順序 | 変わった行に触れるテストだけを、落ちそうな順に流す | `src/coverage.ts`、`src/affected.ts`、`src/risk.ts` |
-| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts`、`src/pytest_pts.py`、`src/moon-tap.mjs` |
+| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts`、`src/causes.ts`、`src/pytest_pts.py`、`src/moon-tap.mjs`、`src/go-tap.mjs`、`src/cargo-each.mjs` |
 
 ## 2. スケジューリングのモデル（README「モデル」、§1）
 
@@ -81,9 +81,10 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 - `command` アダプターは、コマンドと形式を書くだけでどのランナーも動かせる。
 - カバレッジ（V8、LCOV、go、istanbul）は、行と文字の範囲にそろえて比べる。行だけで比べると、行の中の分岐を自分だけが実行しているテストを消してしまう。
 
-## 7. 選択と順序（§14、§15）
+## 7. 選択と順序（§14、§15、§34）
 
 - **変わった行に触れるテストだけを流す**。テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、前回からの差分の行と文字の範囲に触れるテストを選ぶ。import の行は V8 がコードに数えないので、別に扱う。
+- JS/TS 以外の言語では、テストが届くのにカバレッジが測らないブロック（const、型、static）への変更でもテストを選ぶ（§34）。届くかどうかは sources digest と同じ規則（`reachOf`）で決めるので、選択と「同じコード」の判定が食い違わない。
 - **落ちそうなテストを先に流す（fail-first）**。変わった行、ファイル、テスト、失敗の理由ごとに、これまでの失敗を覚えて見積もる。順序は、判定までの時間の期待値 E[V] で選ぶ。
 
 ## 8. リトライ、シャード、判定（§17）
@@ -92,22 +93,25 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 - 判定は ResultDB v2 にならって 5 つ: passed、failed、flaky（落ちてから通った）、skipped、exonerated（落ちたが免除）。
 - シャードは、学習した時間の LPT で機械に配る（件数の等分では余りが 1 台目に寄る）。どの機械も同じ履歴から同じ分け方を計算し、その digest を出すので、ずれれば分かる。
 
-## 9. 結果の DB と flaky の検知（§18、§21、§28、§29）
+## 9. 結果の DB と flaky の検知（§18、§21、§28〜§33、§35）
 
 Chromium の ResultDB と LUCI Analysis にならった（`notes/flaky-tests.md`）。
 
-- **表**: invocations（実行）、tests（test_id と variant）、results（試行ごと）、verdicts（判定）、exonerations、quarantine、watches（見張りの列）。
+- **表**: invocations（実行）、tests（test_id と variant）、results（試行ごと）、verdicts（判定）、exonerations、quarantine、watches（見張りの列）、code_views（テストが走ったコード、§33）、spectra（試行ごとの走った行、§35）。
 - **variant** はキーと値の組で、ResultDB と同じく、並べ替えた `k:v\n` の sha256 を `variant_hash` にする。
 - **sources digest** は「同じコード」の判定。テストが触るファイル（カバレッジ）、テストのファイル、どのカバレッジにも出ない suite のファイルの digest（§21）。カバレッジがなければ suite のファイル全部。
   - JS/TS のファイルは、行の粒度で見る（§28）。ファイルの先頭の文を**ブロック**とし、テストが走らせたブロック、import、まだカバレッジを取っていない新しいブロック（関数の宣言を除く）の中身を、コメントと空白を除いて使う。テストのファイルでは、ほかのテストを宣言するブロック（タイトルで見分ける）を外す。
   - 行ではなくブロックにしたのは、flaky なテストの走る行が実行ごとに変わるからだ。走らせたブロックは、同じテストのファイルのあいだ和を取って覚える。
   - Python、Rust、MoonBit、OCaml も同じ規則で見る（§29）。言語ごとに、コメント、続きの行、デコレーターと attribute、テストと関数の宣言の書き方を表にした。覚えるのは、カバレッジが測ったのに走らせなかったブロック（**unrun**）だ。digest は、unrun、ほかのテスト、新しい関数の宣言を除いた全部のブロックから作る。
   - カバレッジが行を持たない const や型は、テストが入れるブロックに名前が出るときだけ入れる（名前の参照の不動点）。
-  - カバレッジは、pytest は coverage.py の context でテストごと、cargo test は LLVM の profile でバイナリごと（build id でバイナリを探す）、Playwright は Chromium の V8 でテストごと、moon test と OCaml の自前の TAP は 1 件ずつのプロセスでテストごとに取る。
+  - クラス、`describe`、Python のクラス、Rust の `mod`、`impl`、`trait`、OCaml の `struct` は入れ物で、中の文がそれぞれブロックになる（メンバー、§30）。行はいちばん内側のブロックで数える。Go も同じ表に入る（§31）。
+  - カバレッジは、pytest は coverage.py の context でテストごと、cargo test は LLVM の profile でバイナリごと（build id でバイナリを探す）、Playwright は Chromium の V8 でテストごと、moon test と OCaml の自前の TAP は 1 件ずつのプロセスでテストごとに取る。go test と、`perTest` の cargo test も 1 件ずつのプロセスでテストごとに取る（§31、§32）。
+  - digest はカバレッジが学ぶと変わる。そこで、テストのラベルは、過去のラベルのうち、そのコードが今の map で今と同じ digest になるいちばん新しいものにする（**relabel**、§33）。
 - **flaky の証拠**は、同じコードで通った結果と落ちた結果があること（Google の定義）。リトライの中でも、実行をまたいでもよい。
 - **隔離**はヒステリシスで決める（直近 30 判定に証拠が 2 つあれば入れ、10 回続けて通ったら出す。出たテストは新しい証拠でだけ入り直す）。隔離中のテストの失敗は免除する（exonerated）。
 - **変化点**は、ベータ二項の二分割で、壊した変更を探す。
 - **失敗の理由**は、数字を伏せたクラスタにまとめる。flip rate も出す。
+- **原因の行**（§35）: flaky なテストの試行ごとに走った行を残し、Ochiai の式 ef / √(F · (ef + ep)) で並べる。全部の試行が走った行のスコア √(F / (F + P)) を床にし、それより上の行だけを出す。行はファイル、ブロック、中身で数えるので、編集で動いても同じ行として足し合わせる。
 
 ## 10. 隔離中のテストを見張る（§19〜§27）
 

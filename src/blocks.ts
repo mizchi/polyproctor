@@ -1,10 +1,14 @@
 // The blocks of a source file, for a sources digest by line (src/sources.ts): the code a test can
-// reach in a file, not the whole file. JS/TS, Python, Rust, MoonBit and OCaml (LANGS); other files
-// count whole.
+// reach in a file, not the whole file. JS/TS, Python, Rust, MoonBit, OCaml and Go (LANGS); other
+// files count whole.
 //
 // A block is a statement at the top of the file: a line of code that starts at column 0 begins one
 // (not a comment, not a closing bracket or a continuation such as `.then(`, Python's `else:`, Rust's
-// `where`, OCaml's `and`), and it runs to the next. Decorators and attributes (`@x`, `#[test]`) go
+// `where`, OCaml's `and`), and it runs to the next. A container (a JS class or describe, a Python
+// class, a Rust mod, impl or trait, an OCaml struct module) has blocks of its own, its members: the
+// statements at the column of its shallowest inner line, with ids `class Cart > total`, nested as
+// deep as they go; the container's own text is then its header and closer. A line belongs to its
+// innermost block. Decorators and attributes (`@x`, `#[test]`) go
 // with the block after them. A block's id is its first line up to the first of ( = { : < ;
 // (`export function total`, `pub fn restock`, `def lookup`), with the title of a test it declares
 // (`test 'reserves stock'`, `let () = test 'adds the fee'`) or, in JS, of a call whose first

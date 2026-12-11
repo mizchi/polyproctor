@@ -17,7 +17,7 @@ node:test と vitest をそのまま走らせたときと比べ、pts の上乗�
 リトライとシャードを Playwright から pts に移し、どのランナーでも同じ規則で流し直し、学習した時間で機械に配るようにした。cargo test と pytest も、テスト 1 件ごとに読み、選んで流せるようにした（結果の 17）。
 Google と Chromium の LUCI にならって、試行ごとの結果を DB に溜め、同じコードで通ったか落ちたかで flaky なテストを見つけて隔離する。変化点で、壊した変更も探す（結果の 18）。
 隔離中のテストも見張り、新しいコードや新しい理由で落ち続けたら、免除せずに実行を落とす（結果の 19）。見張りの誤報は、隔離中のテストの数で割って実行あたりに抑える（結果の 20）。
-「同じコード」は、テストが触るファイル（カバレッジ）だけで見るようにした。関係のないファイルの変更では、flaky の証拠が途切れず、見張りも流し直さない（結果の 21）。さらに、その中でテストが走らせたコードのブロックだけを見る。コメント、呼ばない関数、同じファイルのほかのテストの変更は、新しいコードにしない（結果の 28）。py、rust、web のカバレッジも取り、MoonBit と OCaml の suite を足して、5 つの言語で同じように見る（結果の 29）。
+「同じコード」は、テストが触るファイル（カバレッジ）だけで見るようにした。関係のないファイルの変更では、flaky の証拠が途切れず、見張りも流し直さない（結果の 21）。さらに、その中でテストが走らせたコードのブロックだけを見る。コメント、呼ばない関数、同じファイルのほかのテストの変更は、新しいコードにしない（結果の 28）。py、rust、web のカバレッジも取り、MoonBit と OCaml の suite を足して、5 つの言語で同じように見る（結果の 29）。ブロックはクラスのメソッドや describe の中のテストまで分け（30）、Go も足した（31）。カバレッジが学んでもコードが同じなら、過去のラベルを引き継ぐ（33）。flaky なテストには、落ちた試行だけが走らせた行を原因の行として出す（35）。
 見張りの誤報が実行を重ねても積もらないように、α を実行ごとではなく、これまでの見張りの列に配るようにした（結果の 22）。運用の期間を決めれば、その中で α を配り切る（結果の 23）。期間は、実行の回数でも、90 日や暦の四半期のような時間でも区切れる（結果の 27）。同じ DB の写しから並んで走る実行（PR の CI など）には、見張りの番号と期間の α をレーンで分け、DB をまとめるときに二重に使った分を返す（結果の 24）。レーンは、CI の実行の通し番号から自動で割り当てる（結果の 25）。誤報の割合を抑える e-LOND の D は、レーンごとの警報ではなく、故障の数で数える（結果の 26）。
 入れた概念と最適化は、横に読めるように [docs/](docs/README.md) にまとめた（概念、最適化と効き目、見張りの統計）。
 
@@ -35,13 +35,13 @@ src/
   costmodel.ts  見積もりのモデルの変種（log 空間、USL、ワーカー数による干渉、因子分解）、記録からの学び直し、Monte Carlo（12）
   results.ts    テストケースのモデルと、TAP / go test2json（ストリーム）、JUnit / xUnit、CTRF、vitest・Playwright・e2e の JSON の読み込み（13）
   reporters.ts  ケースを TAP 14、JUnit XML、CTRF、dot、list で書き出す（13）
-  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）
-  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）
+  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）
+  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）
   risk.ts       テストがどれくらい落ちそうかを、変わった行、ファイル、テスト、理由ごとの履歴から見積もる（15）
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
   playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）
   history.ts    実行時間の履歴（EWMA）と、オーバーヘッドの最小二乗フィット
-  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）。`cargo` は cargo test（17）。カバレッジが llvm なら `-C instrument-coverage` で組む（29）
+  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）。`cargo` は cargo test（17）。カバレッジが llvm なら `-C instrument-coverage` で組む（29）。`coverage.perTest` なら `cargo-each.mjs` で 1 件ずつ流す（32）
   services.ts   ドライバ管理: browser（Playwright ws + CDP）, static, command
   executor.ts   計画をオンラインで実行する（コア予算、資源、サービスの寿命）。実行後に履歴と CPU 重みを学習する
   cpu.ts        /proc から CPU を測る: batch のプロセスツリーの CPU 時間、実行待ち（schedstat）、I/O の詰まり（PSI）
@@ -52,13 +52,16 @@ src/
   shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
   pytest_pts.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PTS_COVERAGE で、coverage.py のテストごとの LCOV も書く（29）
   moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）
-  resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）
+  go-tap.mjs    go test のバイナリを 1 回組み、テストを 1 件ずつ流して、TAP 14 とテストごとの coverprofile を書く（31）
+  cargo-each.mjs  cargo test のテストを 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）
+  causes.ts     flaky なテストの原因の行: 落ちた試行と通った試行のカバレッジを Ochiai で比べる（35）
+  resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）。テストが走ったコードの記録（33）と、試行ごとの走った行（35）
   flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）
-  sources.ts    テストごとの sources: そのテストが触るファイル（coverage-map）、テストのファイル、どのテストのカバレッジにも出ない入力の digest（21）。JS/TS は、走らせたブロックと import だけを、コメントを除いて使う（28）。py、rust、MoonBit、OCaml も同じ。const や型は、名前が出てくるときだけ使う（29）
-  blocks.ts     ファイルの先頭の文（ブロック）、その id と、コメントを除いた中身。テストが走らせたブロックと、ほかのテストのブロック（28）。JS/TS、Python、Rust、MoonBit、OCaml の表（29）
+  sources.ts    テストごとの sources: そのテストが触るファイル（coverage-map）、テストのファイル、どのテストのカバレッジにも出ない入力の digest（21）。JS/TS は、走らせたブロックと import だけを、コメントを除いて使う（28）。py、rust、MoonBit、OCaml も同じ。const や型は、名前が出てくるときだけ使う（29）。過去のラベルを、そのコードが今の map で同じ digest になる限り引き継ぐ（33）
+  blocks.ts     ファイルの先頭の文（ブロック）、その id と、コメントを除いた中身。テストが走らせたブロックと、ほかのテストのブロック（28）。JS/TS、Python、Rust、MoonBit、OCaml の表（29）。入れ物のメンバー（30）。Go（31）
 bin/pts.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
 scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）
-fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 6 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP）の 33 件で、9 件が既知の率で落ちる（正解は truth.json、18、29）
+fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 7 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP、go test）の 36 件で、10 件が既知の率で落ちる（正解は truth.json、18、29、31。原因の行も、35）
 probes/         ブラウザ共有や CPU の測り方などを確かめた使い捨てのスクリプト、ベンチの集計、混雑の補正の比較
 examples/       実践例のシミュレーション（1 台、複数台、makespan 以外の目的）。ランナーは動かさない
 notes/          Playwright / e2e の機能メモ、パターン集、Google と LUCI の flaky テストへの取り組み（flaky-tests.md、18）
@@ -69,7 +72,7 @@ test/           プランナー、グラフ、探索、診断、見積もりの�
 pts.config.json サンプルの構成（4コア、5 suite、2 service）
 pts.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .pts/pts.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
 pts.bench.json  fixtures/bench を pts から走らせる構成（16）
-pts.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright、moon test、OCaml で流す構成。全 suite でリトライ 2 回（18）。node:test はカバレッジも取る（21）。ほかの 5 つも取る（29）
+pts.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright、moon test、OCaml、go test で流す構成。全 suite でリトライ 2 回（18）。node:test はカバレッジも取る（21）。ほかの 5 つも取る（29）。go はテストごと（31）、cargo もテストごと（32）
 ```
 
 ## モデル
@@ -234,12 +237,13 @@ node bin/pts.mjs run --config pts.generic.json --shard 2/3  # 2 台目のぶん�
 node bin/pts.mjs merge .pts/pts.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
 node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17）
 probes/pw-retry/run.sh                                   # Playwright の自前のリトライと、別のプロセスでの流し直しの時間（17）
-node bin/pts.mjs run --config pts.flaky.json             # 結果を .pts/pts.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--db FILE、--no-record）
-node bin/pts.mjs flaky --config pts.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ（--json）
+node bin/pts.mjs run --config pts.flaky.json             # 結果を .pts/pts.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--no-relabel、--db FILE、--no-record）
+node bin/pts.mjs flaky --config pts.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ、原因の行（35。--json）
 node bin/pts.mjs db merge <シャードの results.db> ... --config pts.flaky.json  # シャードの DB や、並んで走った実行の DB をまとめる。二重に使った見張りの番号と取り分を、借りの行で返す（24）
 node bin/pts.mjs db lanes --config pts.flaky.json        # CI の実行のうち、どれがどれと同時に走ったかと、学んだレーンの数（25）
-node probes/flaky-sim.ts --tag watch                     # fixtures/flaky を変えながら 55 回流し、検知、隔離、見張りを正解と比べる（18、19。--arms quarantine,quarantine-suite,retries で腕を選ぶ、--eval-only で前の DB を評価し直す、21。quarantine-bonferroni の腕は 22）
-node probes/sources-replay.ts                            # ファイルを 1 つずつ変えたことにして、テストごとの sources が変わるテストの割合を数える（21）
+node probes/flaky-sim.ts --tag watch                     # fixtures/flaky を変えながら 55 回流し、検知、隔離、見張りを正解と比べる（18、19。--arms quarantine,quarantine-suite,retries で腕を選ぶ、--eval-only で前の DB を評価し直す、21。quarantine-bonferroni の腕は 22。quarantine-norelabel の腕は 33。原因の行の順位も出す、35）
+node probes/sources-replay.ts                            # ファイルを 1 つずつ変えたことにして、テストごとの sources が変わるテストの割合を数える（21。--edits で実際の編集、28〜30）
+node probes/affected-langs.ts --reps 2                   # fixtures/flaky の 7 つの suite に変異を入れ、選択の見落としと fail-first の順序を数える（34）
 node probes/watch-mc.ts                                  # 見張りの誤報と費用を、flaky-sim の履歴と m 件の flaky の族でオフラインに繰り返す（19、20。20 までの既定の bonferroni、6 試行で）
 node probes/watch-online-mc.ts                           # 1000 回の実行を続け、見張りの誤報と、故障を落とすまでの実行を方式ごとに比べる（22。--m 50、--max-attempts 6、--breaks 0,0.02,0.1。--periods 1000,250 で期間ごとに配る方式も、23。--concurrent 1,2,4 で並んで走る実行も、24。--bursts 4 で同時に走る数が変わる CI と、レーンの割り当て方も、25。--d-by watches,breaks で LOND の D の数え方も、26。--calendar steady,growth,lumpy で、時刻のある実行と時間の期間も、27）
 npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
@@ -2792,6 +2796,255 @@ Rust の const や struct、MoonBit の const、OCaml の型には、どのカ�
 - bisect の `.coverage` は bisect_ppx 2.x の中の形式だ。llvm は Linux の ELF（build id）だけだ。
 - OCaml の fixture は、opam の switch `default` の bisect_ppx を使う（`run.sh`）。MoonBit は `~/.moon/bin/moon` を使う（`PTS_MOON`）。
 
+### 30. ブロックを、クラスのメソッドや describe の中のテストまで分ける（2026-12-11）
+
+28 と 29 のブロックは、ファイルの先頭の文だけだった。クラスは 1 つのブロックなので、メソッドを 1 つ変えると、クラスを読み込むテストの全部で新しいコードになった。`describe` の中のテストも、`describe` ごと 1 つのブロックだった。
+
+**入れ物とメンバー**（`src/blocks.ts`）
+
+- 次の文を入れ物にした。
+  - JS/TS: クラスと、`describe`、`suite`、`context`（`test.describe` も）の呼び出し。行が `{` で終わるもの
+  - Python: `class`（`:` で終わる行）
+  - Rust: `mod`、`impl`、`trait`
+  - OCaml: `module X = struct`
+- 入れ物の開きの行より後で、入れ物より深いいちばん浅い列から始まる文を、メンバーのブロックにする。id は `class Cart > total`、`describe 'cart' > test 'adds'`、`impl Stock > pub fn get` のように、入れ物の id に続ける。入れ子も分ける。
+- 入れ物のブロックの中身は、ヘッダと閉じ括弧の行だけになる。メソッドを 1 つ変えても、ほかのメソッドのブロックは変わらない。
+- 行は、それを含むいちばん内側のブロックのものにする。走ったブロック（`ranBlocks`）も、いちばん内側で数える。
+- JS のメソッドは関数の宣言として扱う。足したメソッドは、呼ぶまで何も走らせないからだ。足したフィールドは構築のときに走るので、新しいコードになる。
+- ほかのテストのブロックは、タイトルの列で見る。`describe 'cart' > test 'adds'` は、名前が `cart > adds` のテストのものだ。別の `describe` の同じ名前のテストは、ほかのテストになる。ほかのテストのブロックの子も、ほかのテストのものだ。
+- Rust の `#[cfg(test)]` のブロック（とその子）は、結合テストのバイナリでは組まれない。そこで、結合テスト（`tests/`、`benches/`、`examples/`）の digest から外す。29 の限界の 1 つだった。
+- pytest の import のときの行から、クラスの中のメソッドのヘッダも除く（`src/pytest_pts.py`）。29 では、クラスが読み込むテストの全部に入っていた。
+
+**古い map**
+
+- map の unrun はブロックの id で持つ。id の付け方が変わったので、map のファイルに付け方の版（`bv: 2`）を書く。
+- 版のない map の unrun は、新しいブロックのうち、いちばん外側の祖先が古い unrun にあるものに写す。28 の `blocks` を持つ JS の map も同じだ。
+- 版が違う map の unrun は、次の記録で積を取らない。その実行の unrun で置き換える。
+
+**実際の編集のリプレイ**（`probes/sources-replay.ts --edits --tag members`、`--config pts.flaky.json --edits --tag members-langs`）
+
+28、29 と同じ 4 種類の編集をした。結果は `results/sources-replay-2026-12-11-lines-members.{json,md}` にある。変わったのはコードの変更だけで、コメント、呼ばない関数、import は 28、29 と同じだった。メンバーがブロックになったので、コードの変更の数（ブロックごとに 1 つ）が増えた。
+
+| suite | ファイル | コードの変更で新しいコードになるテスト（29 → 30） |
+|---|---|---|
+| flaky-py | カバレッジが挙げる | 62%（15 編集） → 54%（17 編集） |
+| flaky-rust | カバレッジが挙げる | 71%（11） → 44%（14） |
+| node-test | カバレッジが挙げる | 35%（10） → 34%（16） |
+| node-test | それ以外（テストのファイル） | 10%（10） → 10%（13） |
+| shop-e2e | カバレッジが挙げる | 96%（14） → 97%（20） |
+
+- py は、テストのファイルのクラス（`TestEmpty`）のメソッドが分かれた。1 つのメソッドの変更は、そのテストにとってだけ新しいコードになる。
+- rust は、32 のテストごとのカバレッジと合わせて 71% から 44% になった。`mod tests` の中のテストが、それぞれのブロックになった。
+- JS の shop はほとんど変わらなかった。node:test のカバレッジはファイルごとなので、メソッドが分かれても、そのファイルのテストは全部、全部のメソッドを走らせたことになる。e2e はページ全体を読む。
+
+限界:
+
+- 入れ物は、宣言の形で見分ける。JS の `Object.assign(Cart.prototype, {...})` や、Python のメタクラスで作るメソッドは、1 つのブロックのままだ。
+- 入れ物のヘッダ（`class Cart extends Base {`）を変えると、メンバーの id は同じでも、入れ物のブロックが変わる。クラスを読み込むテストの全部で新しいコードになる（保守的な側）。
+
+### 31. Go を言語の表に足す（2026-12-11）
+
+flaky の fixture に Go の suite（`fixtures/flaky/go`、flaky-go）を足した。29 の 5 つの言語と同じく、ブロックの表とテストごとのカバレッジを持つ。
+
+**ブロック**（`src/blocks.ts` の `LANGS`）
+
+- コメントは `//` と `/* */`。
+- 関数の宣言は `func`（`init` は除く。読み込みで走るからだ）。テストのタイトルは `Test`、`Benchmark`、`Example`、`Fuzz` で始まる関数だ。
+- メソッドの id は受け手の型を付ける（`func (s *Stock) Take(` は `func Stock.Take`）。同じ名前のメソッドが型ごとに分かれる。
+- 名前で入れるブロック（29）は、`type`、`const`、値がリテラルかゼロ値の `var`。`const (` のまとまりは、中の名前を全部数える。値を計算する `var` は、読み込みで走るコードなので、いつも入れる。
+
+**テストごとのカバレッジ**（`src/go-tap.mjs`、`src/coverage.ts` の `readGoDir`）
+
+- パッケージごとに、テストのバイナリを 1 回だけ組む（`go test -c -cover -covermode=count -coverpkg=./...`）。
+- テストのファイルの `func TestX(t *testing.T)` を拾い、1 件ずつ `-test.run '^X$' -test.coverprofile=DIR/NNNN/cover.out` で流す。横に `test.json`（どのテストか）を置く。
+- 出力は TAP 14 で、テストの位置と時間と最初の失敗の行を付ける。
+- fixture は MoonBit と同じ形にした。`ConcurrentTake` は、時計のマイクロ秒で 20% の確率で更新を 1 つ失う（flaky な TestSurvivesConcurrentUpdates）。`const RestockBy` は、sim の 35〜39 回目に 10 から 11 に変わる（本当の故障: TestRestockAdds）。
+
+**シミュレーション**（`probes/flaky-sim.ts --arms quarantine,quarantine-files,quarantine-norelabel,retries --tag followups`）
+
+29 と同じ 55 回を、4 つの腕で流した。7 つのランナーの 36 件で、10 件が既知の率で落ちる。35〜39 回目は、rust、MoonBit、OCaml と一緒に Go の `RestockBy` も壊す。結果は `results/flaky-sim-2026-12-11-followups.{json,md}` にある。30〜35 の節も、このシミュレーションの数字を使う。
+
+- 10 件の flaky を、誤検知なしで全部見つけた。Go の TestSurvivesConcurrentUpdates は、最初に落ちてから 7 回目で隔離した（隔離の証拠 2 つ。retries の腕のオフラインの検知）。
+- 3 つの故障は、どの腕でも最初の実行で落とした。Go の TestRestockAdds も 35 回目に落ちた。見張りの誤報は 0 だった。
+- Go の 3 件の digest は、RestockBy を使う TestRestockAdds だけが 2 つ（35〜39 回目の故障）で、ほかの 2 件は 1 つのままだった。
+
+### 32. cargo test でもテストごとにカバレッジを取る（2026-12-11）
+
+29 の rust は、テストのバイナリごとのカバレッジだった。libtest は 1 つのプロセスで全部のテストを流すので、LLVM の profile は 1 つのバイナリに 1 つしかない。そこで、MoonBit と同じく、1 件ずつのプロセスで流す道を足した（suite の `coverage.perTest: true`）。
+
+**流し方**（`src/cargo-each.mjs`）
+
+1. `cargo test --no-run --message-format=json-render-diagnostics` で、テストのバイナリと、その source を知る。
+2. バイナリごとに `--list --format terse` でテストを並べる。pts の `--exact` の選び方（17）があれば、そのテストだけにする。
+3. 1 件ずつ `<バイナリ> --exact NAME --test-threads=1` で流す。`LLVM_PROFILE_FILE` を `DIR/NNNN/%m-%p.profraw` にし、横に `test.json` を置く。K 件ずつ並べる。
+4. 出力は cargo test の形のままにする（バイナリごとの `Running` の行と、各テストの libtest の出力）。cargo アダプターの解析をそのまま使える。
+
+- 組むときと `--list` のときの profile は、別の場所に書かせる。最初は、これがテストのない profile として数えられ、バイナリごとの空の記録ができていた。
+- stable の libtest はテストごとの時間を出さない。そこで、各テストのプロセスの時間を、`--report-time` と同じ形（`<0.012s>`）で行に足す。これがないと、テストの時間がどれも 0 になり、計画も fail-first も時間を使えなかった。
+
+**結果**
+
+- rust の 5 件の記録が、テストごとになった。`restock_twice` の lib.rs の unrun は `race` と `concurrent_take` で、`stock_survives_concurrent_updates` の unrun は `restock` だ。
+- 実際の編集のリプレイでは、rust のコードの変更で新しいコードになるテストが 71% から 44% になった（30 のメンバーと合わせて）。
+- 55 回のシミュレーションで、rust の stock_survives_concurrent_updates の digest は 1 つのままだった。29 では、同じバイナリの restock_twice が restock を走らせるので、35 回目の RESTOCK の変更で新しいコードになっていた。
+- retries の腕の同じ結果に 2 通りの digest を当てると（29 と同じ比べ方）、壊した区間の外で見張りの対象になる判定は、テストごとの digest で 1 件（29 では 2 件）、ファイル全体で 3 件だった。残ったのは 25 回目の node の debounce（読み込むだけで走る `DEADLINE_MS` の const）だけだ。消えたのは 35 回目の rust だった。
+
+限界:
+
+- 1 件ずつプロセスを起こす。fixture の 5 件では 1 件 3〜8ms だったが、起動の重いバイナリ（静的な初期化、大きなテスト）では効く。`perTest` は suite ごとに選ぶ。
+- テストどうしが同じプロセスの状態を共有する前提のテストは、1 件ずつでは振る舞いが変わる（`--test-threads=1` は同じだが、前のテストの状態は残らない）。
+
+### 33. カバレッジが学ぶと digest が変わる: 過去のラベルを引き継ぐ（2026-12-11）
+
+digest は、コードと、map がそのテストについて知っていること（走らせたブロック、読むファイル）で決まる。29 の web の 2 件は、コードを変えないのに 2 回目と 7 回目に digest が変わった。メニューのボタンの関数を、その実行で初めて走らせ、unrun から抜けたからだ。変わる前の結果は「同じコード」と数えられず、flaky の証拠が分かれる。
+
+**方式**（`src/sources.ts` の `capturedSourcesOf`、`viewSourcesOf`、`relabeled`）
+
+- 実行ごとに、テストが走ったコードを DB に残す（CodeView）。suite ごとの入力のファイルとその blob、ブロックで読むファイルの中身だ（`code_views`、`code_trees`、`code_texts`。木は中身の hash で共有する）。
+- テストのラベルは、次のように決める。
+  1. 今のコードの digest を、今の map で計算する。
+  2. そのテストの過去のラベルを、新しい順に最大 8 つ見る。それぞれ、そのラベルを付けた実行のコードの digest を、今の map で計算し直す。
+  3. 今の digest と同じになる、いちばん新しい過去のラベルを使う。なければ今の digest を使う。
+- コードが同じなら、map が学んでも、過去のラベルがそのまま残る。ラベルは「テストが届くコードの名前」で、カバレッジが学んだことで付け替えない。
+- `--no-relabel` で切れる。DB のマージ（`pts db merge`）は、コードの記録も運ぶ。
+
+**結果**（55 回のシミュレーションの quarantine の腕と quarantine-norelabel の腕）
+
+ラベルが変わった実行（数字はラベルの番号で、初めて出た順）:
+
+| テスト | 引き継ぐ（既定） | `--no-relabel` |
+|---|---|---|
+| web: shows the opening hours | 1 回目: 1、46 回目: 2、51 回目: 1 | 1 回目: 1、3 回目: 2、46 回目: 3、51 回目: 2 |
+| web: has a title | 1 回目: 1、46 回目: 2、51 回目: 1 | 1 回目: 1、2 回目: 2、46 回目: 3、51 回目: 2 |
+| web: waits for the menu button | 1 回目: 1、46 回目: 2、51 回目: 1 | 1 回目: 1、46 回目: 2、51 回目: 1 |
+
+- 引き継がないと、2 件のラベルが、コードを変えないのに 2、3 回目に変わった（29 の 2 回目と 7 回目と同じ現象）。引き継ぐと、ラベルが変わるのは、メニューを本当に変えた 46 回目と、戻した 51 回目だけになった。
+- テスト 1 件あたりのラベルの数は 1.58 から 1.53 になった。ファイル全体の digest の腕は 2.28 だ。
+- 腕ごとの失敗の数は flake の乱数で変わるので、この 2 つの腕の比較には使わない。
+
+限界:
+
+- 過去の実行のコードを残すので、DB が大きくなる。中身はブロックで読むファイルだけで、同じ blob は 1 回だけ持つ。
+- 見るのは最大 8 つの過去のラベルだ。それより前のコードに戻ったときは、新しいラベルになる。
+
+### 34. 選択と fail-first を、JS 以外の言語で確かめる（2026-12-11）
+
+14 の選択と 15 の fail-first は、shop の JS の変異でしか確かめていなかった。この節では、flaky の fixture の 7 つの suite で変異を入れた。
+
+**変異**（`probes/affected-langs.ts --reps 2`）
+
+- 7 つの suite を全部流して map を記録する。そのあと、変異ごとに選択を計算し、その suite を 2 回流した。2 回とも全部の試行で落ちたテストを、その変異が壊したテストとした。
+- 変異は 23 個: py 4、rust 4、MoonBit 3、OCaml 4、Go 4、web 2、node 2。値の変更、関数の中の変更、コメントを、各言語で入れた。
+- 結果は `results/affected-langs-2026-12-11.{json,md}` にある。
+
+**最初の結果: const の変更を見落とした**
+
+rust の `RESTOCK`、MoonBit の `RESTOCK`、OCaml の `restock_by`、Go の `RestockBy` の変更を、選択は見落とした（4 個とも、壊したテストを選ばなかった）。どのカバレッジも、この行を持たないからだ。14 の選択は、テストが走らせた行への変更でしか選ばない。29 の digest は名前で入れるので、同じ変更を新しいコードとみなしていた。選択と digest で、答えが食い違っていた。
+
+**規則を足す**（`src/affected.ts` の `selectAffected`）
+
+- JS/TS 以外のブロックで読むファイルでは、テストが届くブロック（digest に入れるもの、`reachOf`）のうち、カバレッジが測らないブロックへの変更でもテストを選ぶ。
+- 測らないブロックは、そのテストが行を走らせず、走らせなかった（unrun）とも言っていないブロックだ。const、型、static がそうだ。
+- その中に行を足す変更（フィールド、まとまりの中の項目）でも選ぶ。
+- 届くかどうかは、digest と同じ `reachOf` で決める（`src/sources.ts` から移した）。digest と選択が同じ答えを出す。
+- JS/TS は 14 の規則のままにした。V8 は import の行以外の全部の行を数えるからだ。
+
+**結果**
+
+| suite | 変異 | テスト（延べ） | 選んだ（延べ） | 規則の前 | 見落とし | 規則の前の見落とし |
+|---|---:|---:|---:|---:|---:|---:|
+| flaky-py | 4 | 24 | 10（42%） | 10 | 0 | 0 |
+| flaky-rust | 4 | 20 | 12（60%） | 11 | 0 | 1 |
+| flaky-moonbit | 3 | 9 | 3（33%） | 2 | 0 | 1 |
+| flaky-ocaml | 4 | 12 | 4（33%） | 3 | 0 | 1 |
+| flaky-go | 4 | 12 | 3（25%） | 2 | 0 | 1 |
+| flaky-web | 2 | 8 | 3（38%） | 3 | 0 | 0 |
+| flaky-node | 2 | 6 | 3（50%） | 3 | 0 | 0 |
+| 計 | 23 | 91 | 38（42%） | 34（37%） | 0 | 4 |
+
+- 規則を足すと、見落としは 0 になった。代わりに選ぶテストは延べ 4 件増えた。どれも const の変更で、その const を使う関数を走らせたテストだ。
+- コメントの変更では、rust 以外のどの言語でも 0 件を選んだ。rust の 2 件は、`src/lib.rs` の `mod tests` のテストだ。lib.rs はテストのファイルでもあるので、どの変更でも「テストのファイルが変わった」で選ぶ（下の限界）。
+- 選択は、記録した実行のカバレッジで変わる。Go の TestTakesNothing と MoonBit の takes nothing は、`ConcurrentTake` の 2 つの分岐のどちらを通ったかで、`stock - a - b` の変異に選ばれたり選ばれなかったりした。どちらの分岐でも通るテストなので、見落としにはならない。
+
+**fail-first**（オフライン、leave-one-out）
+
+選んだテストに、通るテストと落ちるテストが混ざる 5 個の変異で、1 つのワーカーで流したときの最初の失敗までの時間を比べた（選んだテストの時間に対する割合。小さいほど早い）。履歴は、ほかの変異の結果から学んだ。
+
+| 順序 | 平均 |
+|---|---:|
+| 長い順 | 0.725 |
+| 短い順 | 0.406 |
+| 種類（kind） | 0.388 |
+| テスト、ファイル、行の履歴 | 0.446 |
+| oracle | 0.231 |
+
+- 種類の事前分布は、短い順よりわずかに早かった。テスト、ファイル、行の履歴は、短い順より遅かった。
+- この fixture では、変異ごとに壊すテストが違う。ほかの変異で落ちたテストを先に流すことになり、外れる。15 の shop では、同じ行が前に同じテストを壊した変異の族があったので、行の履歴が効いた。ここにはそれがない。
+- 最初は、全部の方式が同じ値になった。原因は 2 つあった。
+  - pytest のテストは 1 件 1ms かからない。p/t の t を 1ms で切っていたので、p が同じなら全部が同点になり、同点を長い順に並べていた。t を切る下限を 1µs にし、同点は短い順にした（probe の中だけの話。プランナーは unit の時間で並べる）。
+  - cargo test のテストの時間が 0 だった。stable の libtest はテストごとの時間を出さないからだ。32 の `cargo-each` で、各テストのプロセスの時間を足した。
+
+限界:
+
+- 変異は 1 つの suite に 2〜4 個しかない。fail-first の履歴を学ぶには少ない。
+- 壊したテストは、2 回の実行のどちらでも、リトライまで全部の試行で落ちたものだ。20% で落ちる flaky なテストを、変異が壊したことにしてしまう確率は 0.2 の 2 乗より小さい。
+- rust の lib.rs のように、テストを中に持つソースは、テストのファイルとして全体で見る。中のテストのブロックだけを見るなら、テストのファイルにもブロックの規則を使う必要がある。
+
+### 35. 通った試行と落ちた試行のカバレッジから、原因の行を出す（2026-12-11）
+
+flaky なテストを隔離しても、なぜ落ちるのかは分からない。テストごとのカバレッジがあれば、同じテストの落ちた試行と通った試行で、走った行を比べられる。落ちた試行だけが通る分岐（古い値を返すキャッシュ、失われる更新）は、そこで見える。
+
+**方式**（`src/causes.ts`）
+
+- spectrum-based fault localization の Ochiai の式を、多くのテストではなく、1 つのテストの試行に当てる。
+  - ochiai(l) = ef / √(F · (ef + ep))
+  - ef、ep は行 l を走らせた落ちた試行と通った試行の数、F は落ちた試行の数、P は通った試行の数だ。
+- 全部の試行が走らせた行は √(F / (F + P)) になる。落ちた試行と通った試行で同じ割合だけ走った行は、それ以下になる。これを床とし、床より上の行だけを原因の行とする。
+- 落ちた試行だけが走らせる行は 1 になる。タイミングの故障（締め切り、遅れて現れる要素）は、どちらでも同じ行を走るので、原因の行が出ない。
+- 行は、ファイル、ブロック（`src/blocks.ts`）、中身（前後の空白を除く）で数える。行の番号ではないので、行を動かす編集のあとも同じ行として数え、変わっていくコードの上の試行を足し合わせられる。閉じ括弧だけの行は数えない。
+- 使うのはテストごとのカバレッジだけだ。unit ごとのカバレッジ（node --test のファイルごと）は、ほかのテストの行が混ざる。リトライは落ちたテストだけを流すので、1 回目の試行より走る行が少なく、通った試行の側に偏る。
+
+**記録と表示**
+
+- 実行のあと、flaky の証拠があるか隔離中のテストについて、リトライを含む各試行のカバレッジを DB に入れる（`spectra`、`line_keys`。`src/cli.ts` の `recordSpectra`）。その実行で初めて flake したテストも入る。
+- `pts flaky` は、各テストの原因の行を、今のファイルの行の番号で出す。行の番号は、ブロックと中身で今のファイルから探す。`--json` でも出す。
+- `pts db merge` は、これらの表も運ぶ。
+
+```
+cause lines (Ochiai, the lines failing attempts ran more than passing ones):
+flaky-go://stock_test.go#TestSurvivesConcurrentUpdates: 1 failing, 3 passing attempts with coverage
+  1.00 fixtures/flaky/go/stock.go:23  return stock - a  (failing 1/1, passing 0/3)
+```
+
+**シミュレーション**
+
+truth.json に、flaky なテストごとの原因の行（ファイルと中身）を書いた。行で言えない 4 件（タイミングの 2 件と、2 つの分岐が 1 行にある 2 件）は、原因の行なしとした。
+
+retries の腕の DB で、55 回のあとの原因の行を数えた。
+
+| テスト | 試行（落ちた / 通った） | 原因の行（truth） | 順位 | 出た行（Ochiai、落ちた、通った） |
+|---|---:|---|---:|---|
+| py: test_fetches_the_catalog | 3 / 14 | `raise TimeoutError(...)` | 1 | `raise TimeoutError(...)` 1.00 3/0 |
+| py: test_looks_up_a_price | 11 / 39 | `return PRICES[sku] - 100` | 1 | `return PRICES[sku] - 100` 1.00 11/0<br>`from shop import fetch_catalog` 0.48 10/30 |
+| py: test_totals_items | 43 / 36 | `return PRICES[sku] - 100` | 1 | `return PRICES[sku] - 100` 1.00 43/0 |
+| rust: stock_survives_concurrent_updates | 10 / 54 | `stock - a` | 1 | `stock - a` 1.00 10/0 |
+| MoonBit: survives concurrent updates | 11 / 55 | `stock - a` | 1 | `stock - a` 1.00 11/0 |
+| Go: TestSurvivesConcurrentUpdates | 14 / 52 | `return stock - a` | 1 | `return stock - a` 1.00 14/0 |
+| web: opens the menu | 33 / 47 | なし（タイミング） | | なし |
+| OCaml: survives concurrent updates | 17 / 53 | なし（1 行に 2 つの分岐） | | なし |
+| node: reserves the last items under load | 0 / 0 | なし（1 行の `?:`、ファイルごとのカバレッジ） | | なし |
+| node: debounces the search input | 0 / 0 | なし（タイミング） | | なし |
+
+- 原因の行がある 6 件は、どれも 1 位で、スコアは 1.00 だった（落ちた試行だけが走らせた）。
+- 原因の行がない 4 件では、どの行も出なかった。web の 80 試行と OCaml の 70 試行でも、床より上の行はなかった。node は、カバレッジがファイルごとなので記録しない。
+- 2 位に出た行が 1 つあった。py の test_looks_up_a_price の `from shop import fetch_catalog`（0.48、床は 0.47）だ。これは test_net.py の import の行で、import のときの行は同じプロセスの全部のテストに渡す（29）。1 回目の試行は 2 つのテストのファイルを同じプロセスで流すが、リトライは落ちたテストだけを流す。落ちた試行はほとんど 1 回目で、通った試行の多くはリトライなので、この行が落ちた側に偏った。`causes.ts` の頭に書いたリトライの偏りが、import の行で出た形だ。
+
+限界:
+
+- 1 行に 2 つの分岐があると、行のカバレッジでは分けられない。OCaml の `if … then … else …` と、node の `?:` がそうだ。bisect と V8 は行の中の範囲を持つので、範囲で数えれば分けられる（14 の文字の範囲と同じ）。
+- 原因の行は、落ちた試行で走った行だ。落ちる理由そのもの（乱数、時計）は、どちらの試行でも走るので出ない。出るのは、その結果として分かれた道だ。
+- flaky と分かる前の実行の試行は残さない。最初に flake した実行からの試行で数える。
+
 ## 結論と次の一歩
 
 - **1 台の機械で CPU が律速なら、OS に任せるのが強いベースラインになる**。スケジューラの価値は、(1) 分割できないランナーを分ける、(2) クリティカルパス上の rigid なジョブを過剰投入から守る（`test/planner.test.ts` の例）、(3) 下界とのギャップで「スケジューリングの問題なのか、総作業量の問題なのか」を判定する、の 3 点だった
@@ -2823,4 +3076,10 @@ Rust の const や struct、MoonBit の const、OCaml の型には、どのカ�
 - **見張りの期間は、実行の回数ではなく、時間でも区切れる**（27）。`--watch-period 3mo` は暦の四半期で、α は経った時間で貯まる。実行の時刻で期間を決める。90 日の平均の実行の数（450 回）で区切ると、実行の数が変わる世界では、四半期の 34〜70% で α を 1 より多く使った（最大 2.16）。混み具合が一定でも、切れ目がずれて 41% の四半期で 1 を超えた。時間で区切ると、どの四半期でも 1 以下だった。α は静かな四半期に多く、混んだ四半期に少なく回る（spend で、最初の実行で落とす割合が 43% → 48%、44% → 38%）。中央値と p90 は変わらなかった。時計が狂っても期間の 1 は超えないが、遅れた時計の実行は取り分が小さく、故障を見逃しうる
 - **「同じコード」は、テストが走らせたコードのブロックで見る**（28）。JS/TS のファイルを先頭の文（ブロック）に分け、digest には次のブロックの中身だけを、コメントを除いて入れる: テストが走らせたブロック、import、カバレッジを取ったあとに足されたブロック（関数の宣言を除く）。実際の編集のリプレイでは、27 個のコメントが、どのテストにとっても新しいコードにならなくなった（ファイル全体の digest では、テストの 17〜100%）。カバレッジが挙げるファイルに、呼ばない関数を足しても同じだった。テストのファイルでは、ほかのテストのブロックを外した。そのため、コードの変更で新しいコードになるテストは、flaky-node で 33% から 13% になった。一方、走らせたブロックの変更では、ほとんど減らなかった。node:test のカバレッジはプロセスごとなので、同じファイルのテストは、どれも同じブロックを走らせたことになるからだ。55 回のシミュレーションでは、テストあたりの digest が 2.37 から 1.81 に減り、42 回目のコメントは見張りの対象から外れた。行ではなくブロックにしたのは、flaky なテストでは、走る行が実行ごとに変わるからだ
 - **5 つの言語のカバレッジを、同じブロックの規則で sources に使える**（29）。pytest は coverage.py の context でテストごとに、cargo test は `-C instrument-coverage` でバイナリごとに、Playwright は Chromium の V8 でテストごとに取った。MoonBit と OCaml はテストを 1 件ずつのプロセスで流し、テストごとに取った。言語ごとの違いは、コメント、続きの行、テストと関数の宣言の書き方の表に閉じ込めた。カバレッジが行を持たない const や型は、テストが入れるブロックに名前が出るときだけ入れた。実際の編集のリプレイでは、どの言語でも、コメントと、カバレッジが挙げるファイルへの呼ばない関数の追加が、新しいコードにならなくなった。また、コードの変更で新しいコードになるテストは、テストごとのカバレッジで 100% から 50〜75% になった。55 回のシミュレーションでは、テストあたりの digest が 2.3 から 1.7 に減り、壊した区間の外で見張りの対象になる判定は 4 から 2 になった。MoonBit と OCaml の flaky なテストは、隣のテストを壊した RESTOCK の変更でも、同じコードのままだった。bisect-ppx-report の coveralls は、点のどれかが走らない行を 0 にするので、走った関数を走らせなかったものとして外してしまう。そこで `.coverage` を直接読んだ
-- 次にやるなら: sources のブロックを、クラスのメソッドと `describe` の中のテストまで分ける、cargo test でもテストごとのカバレッジを取る（1 件ずつのプロセス）、De-Flake のように通った試行と落ちた試行のカバレッジを比べて原因の行を出す、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、node:test でテスト 1 件ごとのカバレッジ、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること
+- **ブロックは、クラスのメソッド、describe の中のテスト、impl や mod の中の関数まで分けられる**（30）。入れ物の中の、いちばん浅い列の文をメンバーにし、行はいちばん内側のブロックで数える。実際の編集で、py のコードの変更で新しいコードになるテストは 62% から 54%、rust は 32 と合わせて 71% から 44% になった。node:test はカバレッジがファイルごとなので、ほとんど変わらなかった。
+- **Go も同じ表に入る**（31）。`func (s *Stock) Take` を `func Stock.Take` とし、テストのバイナリを 1 回組んで 1 件ずつ流す。55 回のシミュレーションで、Go の flaky を見つけ、RestockBy の故障を最初の実行で落とした。
+- **cargo test も 1 件ずつのプロセスにすれば、テストごとにカバレッジを取れる**（32）。stable の libtest はテストの時間を出さないので、プロセスの時間を足した。29 で 35 回目に新しいコードになった rust の flaky なテストは、digest が 1 つのままになった。
+- **digest は、カバレッジが学ぶと変わる。過去のラベルを、そのコードが今の map で同じ digest になる限り引き継ぐ**（33）。web の 2 件は、コードを変えないのに 2、3 回目にラベルが変わっていた。引き継ぐと、ラベルが変わるのは本当にメニューを変えた実行だけになった。
+- **選択と digest は、同じ「届くブロック」で決めないと食い違う**（34）。JS 以外の 23 個の変異で、const の変更を 4 個見落としていた。カバレッジが測らない、テストが届くブロックへの変更でも選ぶようにすると、見落としは 0 になり、選ぶテストは延べ 37% から 42% になった。fail-first の行の履歴は、変異ごとに壊すテストが違うこの fixture では、短い順より遅かった。
+- **flaky なテストの原因の行は、同じテストの落ちた試行と通った試行のカバレッジを比べれば出る**（35）。Ochiai の式で、全部の試行が走らせた行のスコアを床にした。正解の行がある 6 件は全部 1 位（スコア 1.00）で、行で言えない 4 件（タイミング、1 行の分岐）では何も出なかった。
+- 次にやるなら: 原因の行を行の中の範囲で数える（1 行の分岐。bisect と V8 は範囲を持つ）、テストを中に持つソース（rust の lib.rs）もブロックで見る、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、node:test でテスト 1 件ごとのカバレッジ、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること

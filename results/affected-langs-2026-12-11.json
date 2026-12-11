@@ -166,16 +166,15 @@
       "mutant": "moonbit: a take loses b",
       "suite": "flaky-moonbit",
       "tests": 3,
-      "selected": 2,
-      "selectedBefore": 2,
+      "selected": 1,
+      "selectedBefore": 1,
       "failing": [
         "src/stock_test.mbt > survives concurrent updates"
       ],
       "missed": [],
       "missedBefore": [],
       "reasons": [
-        "src/stock_test.mbt: survives concurrent updates: fixtures/flaky/moonbit/src/stock.mbt:24",
-        "src/stock_test.mbt: takes nothing: fixtures/flaky/moonbit/src/stock.mbt:24"
+        "src/stock_test.mbt: survives concurrent updates: fixtures/flaky/moonbit/src/stock.mbt:24"
       ]
     },
     {
@@ -271,16 +270,15 @@
       "mutant": "go: a take loses b",
       "suite": "flaky-go",
       "tests": 3,
-      "selected": 2,
-      "selectedBefore": 2,
+      "selected": 1,
+      "selectedBefore": 1,
       "failing": [
         "stock_test.go > TestSurvivesConcurrentUpdates"
       ],
       "missed": [],
       "missedBefore": [],
       "reasons": [
-        "stock_test.go: TestSurvivesConcurrentUpdates: fixtures/flaky/go/stock.go:25",
-        "stock_test.go: TestTakesNothing: fixtures/flaky/go/stock.go:25"
+        "stock_test.go: TestSurvivesConcurrentUpdates: fixtures/flaky/go/stock.go:25"
       ]
     },
     {
@@ -345,8 +343,8 @@
       "selected": 2,
       "selectedBefore": 2,
       "failing": [
-        "tests/cart.test.mjs",
-        "tests/price.test.mjs"
+        "tests/price.test.mjs",
+        "tests/cart.test.mjs"
       ],
       "missed": [],
       "missedBefore": [],
@@ -359,93 +357,79 @@
   "offline": [
     {
       "policy": "longest first",
-      "loo": 0.9291156462585034,
+      "loo": 0.7247891936144085,
       "perMutant": {
-        "py: a price": 0.5038095238095238,
+        "py: a price": 0.5239459680720425,
         "py: lookup of an unknown sku": 1,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 1,
-        "go: a take loses b": 1
+        "rust: RESTOCK (a const)": 0.75,
+        "rust: restock": 0.75,
+        "rust: a take loses b": 0.6
       }
     },
     {
       "policy": "shortest first",
-      "loo": 0.6778540486313228,
+      "loo": 0.40605442301023853,
       "perMutant": {
-        "py: a price": 0.7133333333333333,
-        "py: lookup of an unknown sku": 0.21338289962825277,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 0.49410112907314596,
-        "go: a take loses b": 0.3241609783845279
+        "py: a price": 0.6598444535407285,
+        "py: lookup of an unknown sku": 0.18471337579617833,
+        "rust: RESTOCK (a const)": 0.25,
+        "rust: restock": 0.25,
+        "rust: a take loses b": 0.6857142857142857
       }
     },
     {
       "policy": "kind",
-      "loo": 0.6778540486313228,
+      "loo": 0.3884353753911909,
       "perMutant": {
-        "py: a price": 0.7133333333333333,
-        "py: lookup of an unknown sku": 0.21338289962825277,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 0.49410112907314596,
-        "go: a take loses b": 0.3241609783845279
+        "py: a price": 0.6598444535407285,
+        "py: lookup of an unknown sku": 0.18471337579617833,
+        "rust: RESTOCK (a const)": 0.2916666666666667,
+        "rust: restock": 0.2916666666666667,
+        "rust: a take loses b": 0.5142857142857142
       }
     },
     {
       "policy": "test",
-      "loo": 0.7262873996669043,
+      "loo": 0.44563282762049033,
       "perMutant": {
-        "py: a price": 0.7133333333333333,
-        "py: lookup of an unknown sku": 0.5524163568773234,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 0.49410112907314596,
-        "go: a take loses b": 0.3241609783845279
+        "py: a price": 0.6598444535407286,
+        "py: lookup of an unknown sku": 0.4707006369426751,
+        "rust: RESTOCK (a const)": 0.2916666666666667,
+        "rust: restock": 0.2916666666666667,
+        "rust: a take loses b": 0.5142857142857142
       }
     },
     {
       "policy": "file",
-      "loo": 0.7262873996669043,
+      "loo": 0.44563282762049033,
       "perMutant": {
-        "py: a price": 0.7133333333333333,
-        "py: lookup of an unknown sku": 0.5524163568773234,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 0.49410112907314596,
-        "go: a take loses b": 0.3241609783845279
+        "py: a price": 0.6598444535407286,
+        "py: lookup of an unknown sku": 0.4707006369426751,
+        "rust: RESTOCK (a const)": 0.2916666666666667,
+        "rust: restock": 0.2916666666666667,
+        "rust: a take loses b": 0.5142857142857142
       }
     },
     {
       "policy": "line",
-      "loo": 0.7262873996669043,
+      "loo": 0.44563282762049033,
       "perMutant": {
-        "py: a price": 0.7133333333333333,
-        "py: lookup of an unknown sku": 0.5524163568773234,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 0.49410112907314596,
-        "go: a take loses b": 0.3241609783845279
+        "py: a price": 0.6598444535407286,
+        "py: lookup of an unknown sku": 0.4707006369426751,
+        "rust: RESTOCK (a const)": 0.2916666666666667,
+        "rust: restock": 0.2916666666666667,
+        "rust: a take loses b": 0.5142857142857142
       }
     },
     {
       "policy": "oracle",
-      "loo": 0.6069696948898262,
+      "loo": 0.23084361662464703,
       "perMutant": {
-        "py: a price": 0.21714285714285714,
-        "py: lookup of an unknown sku": 0.21338289962825277,
-        "rust: RESTOCK (a const)": 1,
-        "rust: restock": 1,
-        "rust: a take loses b": 1,
-        "moonbit: a take loses b": 0.49410112907314596,
-        "go: a take loses b": 0.3241609783845279
+        "py: a price": 0.18379042161277118,
+        "py: lookup of an unknown sku": 0.18471337579617833,
+        "rust: RESTOCK (a const)": 0.25,
+        "rust: restock": 0.25,
+        "rust: a take loses b": 0.2857142857142857
       }
     }
   ],
@@ -466,7 +450,7 @@
               "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
             }
           ],
-          "ms": 0.261
+          "ms": 0.246
         },
         {
           "key": [
@@ -481,7 +465,7 @@
               "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
             }
           ],
-          "ms": 0.254
+          "ms": 0.356
         },
         {
           "key": [
@@ -496,7 +480,7 @@
               "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
             }
           ],
-          "ms": 0.602
+          "ms": 0.831
         },
         {
           "key": [
@@ -511,7 +495,7 @@
               "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
             }
           ],
-          "ms": 0.456
+          "ms": 0.449
         },
         {
           "key": [
@@ -527,7 +511,7 @@
               "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
             }
           ],
-          "ms": 0.24
+          "ms": 0.271
         },
         {
           "key": [
@@ -543,7 +527,7 @@
               "text": "PRICES = {\"tea\": 1200, \"cup\": 2400, \"pot\": 4800}"
             }
           ],
-          "ms": 0.287
+          "ms": 0.29
         }
       ],
       "failing": [
@@ -570,7 +554,7 @@
               "text": "    return PRICES[sku]"
             }
           ],
-          "ms": 0.602
+          "ms": 0.831
         },
         {
           "key": [
@@ -585,7 +569,7 @@
               "text": "    return PRICES[sku]"
             }
           ],
-          "ms": 0.456
+          "ms": 0.449
         },
         {
           "key": [
@@ -601,7 +585,7 @@
               "text": "    return PRICES[sku]"
             }
           ],
-          "ms": 0.287
+          "ms": 0.29
         }
       ],
       "failing": [
@@ -629,7 +613,7 @@
               "text": "    return sorted(PRICES)"
             }
           ],
-          "ms": 0.261
+          "ms": 0.246
         }
       ],
       "failing": [
@@ -657,7 +641,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 11
         },
         {
           "key": [
@@ -668,7 +652,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 6
         },
         {
           "key": [
@@ -683,7 +667,7 @@
               "text": "pub const RESTOCK: u32 = 10;"
             }
           ],
-          "ms": 0
+          "ms": 7
         }
       ],
       "failing": [
@@ -712,7 +696,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 11
         },
         {
           "key": [
@@ -723,7 +707,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 6
         },
         {
           "key": [
@@ -738,7 +722,7 @@
               "text": "    stock + RESTOCK"
             }
           ],
-          "ms": 0
+          "ms": 7
         }
       ],
       "failing": [
@@ -767,7 +751,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 11
         },
         {
           "key": [
@@ -778,7 +762,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 6
         },
         {
           "key": [
@@ -793,7 +777,7 @@
               "text": "        stock - a - b"
             }
           ],
-          "ms": 0
+          "ms": 10
         },
         {
           "key": [
@@ -808,7 +792,7 @@
               "text": "        stock - a - b"
             }
           ],
-          "ms": 0
+          "ms": 8
         }
       ],
       "failing": [
@@ -831,7 +815,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 11
         },
         {
           "key": [
@@ -842,7 +826,7 @@
           ],
           "kind": "unit",
           "touched": [],
-          "ms": 0
+          "ms": 6
         }
       ],
       "failing": []
@@ -863,7 +847,7 @@
               "text": "pub const RESTOCK : Int = 10"
             }
           ],
-          "ms": 320.415
+          "ms": 293.767
         }
       ],
       "failing": [
@@ -890,7 +874,7 @@
               "text": "  stock + RESTOCK"
             }
           ],
-          "ms": 320.415
+          "ms": 293.767
         }
       ],
       "failing": [
@@ -917,22 +901,7 @@
               "text": "    stock - a - b"
             }
           ],
-          "ms": 25.338
-        },
-        {
-          "key": [
-            "flaky-moonbit",
-            "src/stock_test.mbt",
-            "takes nothing"
-          ],
-          "kind": "line",
-          "touched": [
-            {
-              "file": "fixtures/flaky/moonbit/src/stock.mbt",
-              "text": "    stock - a - b"
-            }
-          ],
-          "ms": 25.943
+          "ms": 32.49
         }
       ],
       "failing": [
@@ -959,7 +928,7 @@
               "text": "let restock_by = 10"
             }
           ],
-          "ms": 0.003
+          "ms": 0.002
         }
       ],
       "failing": [
@@ -986,7 +955,7 @@
               "text": "let restock stock = stock + restock_by"
             }
           ],
-          "ms": 0.003
+          "ms": 0.002
         }
       ],
       "failing": [
@@ -1013,7 +982,7 @@
               "text": "let concurrent_take stock a b = if race () < 2 then stock - a else stock - a - b"
             }
           ],
-          "ms": 0.04
+          "ms": 0.045
         },
         {
           "key": [
@@ -1028,7 +997,7 @@
               "text": "let concurrent_take stock a b = if race () < 2 then stock - a else stock - a - b"
             }
           ],
-          "ms": 0.043
+          "ms": 0.046
         }
       ],
       "failing": []
@@ -1054,7 +1023,7 @@
               "text": "const RestockBy = 10"
             }
           ],
-          "ms": 7.134
+          "ms": 15.967
         }
       ],
       "failing": [
@@ -1081,7 +1050,7 @@
               "text": "\treturn stock + RestockBy"
             }
           ],
-          "ms": 7.134
+          "ms": 15.967
         }
       ],
       "failing": [
@@ -1108,22 +1077,7 @@
               "text": "\treturn stock - a - b"
             }
           ],
-          "ms": 4.559
-        },
-        {
-          "key": [
-            "flaky-go",
-            "stock_test.go",
-            "TestTakesNothing"
-          ],
-          "kind": "line",
-          "touched": [
-            {
-              "file": "fixtures/flaky/go/stock.go",
-              "text": "\treturn stock - a - b"
-            }
-          ],
-          "ms": 9.505
+          "ms": 8.024
         }
       ],
       "failing": [
@@ -1155,7 +1109,7 @@
               "text": "  menu.hidden = false;"
             }
           ],
-          "ms": 690
+          "ms": 308
         }
       ],
       "failing": [
@@ -1182,7 +1136,7 @@
               "text": "  b.textContent = 'Menu';"
             }
           ],
-          "ms": 690
+          "ms": 308
         },
         {
           "key": [
@@ -1197,7 +1151,7 @@
               "text": "  b.textContent = 'Menu';"
             }
           ],
-          "ms": 560
+          "ms": 571
         }
       ],
       "failing": []
@@ -1217,7 +1171,7 @@
               "text": "  return stock - qty;"
             }
           ],
-          "ms": 2.715693
+          "ms": 2.4598639999999996
         }
       ],
       "failing": [
@@ -1242,7 +1196,7 @@
               "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
             }
           ],
-          "ms": 2.715693
+          "ms": 2.4598639999999996
         },
         {
           "key": [
@@ -1256,17 +1210,17 @@
               "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
             }
           ],
-          "ms": 12.214784
+          "ms": 2.150084
         }
       ],
       "failing": [
         [
           "flaky-node",
-          "tests/cart.test.mjs"
+          "tests/price.test.mjs"
         ],
         [
           "flaky-node",
-          "tests/price.test.mjs"
+          "tests/cart.test.mjs"
         ]
       ]
     }
