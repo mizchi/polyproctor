@@ -16,7 +16,9 @@
 //   quarantine           pts's default: a quarantined test's failure is excused, unless the watch
 //                        sees a break (new code or a new reason, and too many failures in a row)
 //   quarantine-suite     the same with --sources-by suite: "the same code" is the suite's files, not
-//                        the files the test touches (src/sources.ts)
+//                        the code the test touches (src/sources.ts)
+//   quarantine-files     the same with --sources-by files: the files the test touches whole, not the
+//                        blocks of them it ran (a comment is new code)
 //   quarantine-bonferroni
 //                        the watch with alpha per run (--watch-correction bonferroni --watch-attempts 6,
 //                        as in 19 and 20), not over the stream of watches (lond, 10 attempts)
@@ -126,7 +128,7 @@ function apply(r: number) {
   }
 }
 
-const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-bonferroni': ['--watch-correction', 'bonferroni', '--watch-attempts', '6'], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
+const ARMS = { quarantine: [] as string[], 'quarantine-suite': ['--sources-by', 'suite'], 'quarantine-files': ['--sources-by', 'files'], 'quarantine-bonferroni': ['--watch-correction', 'bonferroni', '--watch-attempts', '6'], 'quarantine-nowatch': ['--no-watch'], retries: ['--no-quarantine'] };
 type Arm = keyof typeof ARMS;
 const ARM_LIST = a.arms.split(',') as Arm[];
 for (const x of ARM_LIST) if (!(x in ARMS)) throw new Error(`--arms: no arm ${x} (${Object.keys(ARMS).join(', ')})`);
@@ -318,6 +320,7 @@ const quarantineOf = (R: Rows) =>
     .map((t) => ({ test: t.testId, truth: truth.flaky[t.testId] ? 'flaky' : truth.broken[t.testId] ? 'broken' : 'stable', log: t.quarantineLog.map((q) => [R.seqs.indexOf(q.since) + 1, q.released === undefined ? null : R.seqs.indexOf(q.released) + 1]) }));
 summary.quarantine = quarantineOf(QA);
 if (arms['quarantine-suite']) summary.quarantineSuite = quarantineOf(arms['quarantine-suite']);
+if (arms['quarantine-files']) summary.quarantineFiles = quarantineOf(arms['quarantine-files']);
 summary.changepoints = testsQ.flatMap((t) =>
   t.changepoints.map((c) => ({ test: t.testId, run: seqRunQ(c.seq), foundAtRun: seqRunQ(c.foundSeq), before: +c.before.toFixed(2), after: +c.after.toFixed(2), sourcesChanged: c.sourcesChanged })),
 );
@@ -335,19 +338,25 @@ summary.fixReleased = (() => {
 const R = arms.retries;
 const seqRunR = (s: number) => R.seqs.indexOf(s) + 1;
 const countsR = attemptCounts(R.db);
-// the retries arm's outcomes with its suite's digest in place of each test's: the quarantine-suite
-// arm's at the same run (the code at a run is the same in every arm)
-const S = arms['quarantine-suite'];
-const suiteSrc = new Map((S?.verdicts ?? []).map((v) => [`${v.test_id}\0${S!.runOf.get(v.invocation_id)}`, v.sources]));
-const toSuite = <T extends { invocation_id: string; test_id: string; sources: string | null }>(v: T): T => ({ ...v, sources: suiteSrc.get(`${v.test_id}\0${R.runOf.get(v.invocation_id)}`) ?? v.sources });
+// the retries arm's outcomes with another digest in place of each test's (by line): the
+// quarantine-suite arm's (the suite's) or the quarantine-files arm's (the files each test touches,
+// whole) at the same run (the code at a run is the same in every arm)
+const others = ([["the suite's", 'quarantine-suite'], ["each test's files'", 'quarantine-files']] as const)
+  .filter(([, arm]) => arms[arm])
+  .map(([label, arm]) => {
+    const S = arms[arm];
+    const src = new Map(S.verdicts.map((v) => [`${v.test_id}\0${S.runOf.get(v.invocation_id)}`, v.sources]));
+    const to = <T extends { invocation_id: string; test_id: string; sources: string | null }>(v: T): T => ({ ...v, sources: src.get(`${v.test_id}\0${R.runOf.get(v.invocation_id)}`) ?? v.sources });
+    return { label, to };
+  });
 const detections: Detection[] = [];
 for (const policy of [DEFAULT_POLICY, { ...DEFAULT_POLICY, activate: 3 }]) {
   detections.push(detect('retries only', R.verdicts.map((v) => ({ ...v, sources: null })), countsR, policy, seqRunR));
   detections.push(detect('first attempts across runs', R.firstAttempts, countsR, policy, seqRunR));
   detections.push(detect('both (pts)', R.verdicts, countsR, policy, seqRunR));
-  if (S) {
-    detections.push(detect("first attempts across runs, the suite's digest", R.firstAttempts.map(toSuite), countsR, policy, seqRunR));
-    detections.push(detect("both (pts), the suite's digest", R.verdicts.map(toSuite), countsR, policy, seqRunR));
+  for (const o of others) {
+    detections.push(detect(`first attempts across runs, ${o.label} digest`, R.firstAttempts.map(o.to), countsR, policy, seqRunR));
+    detections.push(detect(`both (pts), ${o.label} digest`, R.verdicts.map(o.to), countsR, policy, seqRunR));
   }
 }
 summary.detections = detections;
@@ -381,7 +390,7 @@ const paired = (digest: string, vs: VerdictRow[]) => {
   }
   return x;
 };
-if (S) summary.paired = [paired("each test's", R.verdicts), paired("the suite's", R.verdicts.map(toSuite))];
+if (others.length) summary.paired = [paired("each test's", R.verdicts), ...others.map((o) => paired(o.label.replace(/'$/, ''), R.verdicts.map(o.to)))];
 summary.runsLog = runs;
 
 const json = `${resultsBase}.json`;
@@ -417,12 +426,12 @@ const ids = Object.keys(truth.flaky);
 md.push(`| detector | activate | ${ids.map(short).join(' | ')} | recall | precision | false positives |`, `|---|---:|${ids.map(() => '---:').join('|')}|---:|---:|---|`);
 for (const d of detections) md.push(`| ${d.detector} | ${d.policy.activate} | ${ids.map((id) => d.delays[id] ?? '-').join(' | ')} | ${d.recall.toFixed(2)} | ${d.precision.toFixed(2)} | ${d.falsePositives.map(short).join(', ') || '-'} |`);
 if (summary.paired) {
-  md.push('', "## Each test's digest or the suite's (offline, retries arm)", '', "The retries arm's outcomes, with the sources as recorded (each test's) and with the quarantine-suite arm's at the same run. On new code: verdicts of quarantined tests on code they had not passed on; failed first: of those, the first attempt failed (the watch retries it).", '');
+  md.push('', "## Each test's digest or another (offline, retries arm)", '', "The retries arm's outcomes, with the sources as recorded (each test's, by line) and with the quarantine-suite arm's (the suite's) or the quarantine-files arm's (each test's files, whole) at the same run. On new code: verdicts of quarantined tests on code they had not passed on; failed first: of those, the first attempt failed (the watch retries it).", '');
   md.push('| digest | flake evidence | on new code | outside the breaks | failed first | outside the breaks |', '|---|---:|---:|---:|---:|---:|');
   for (const x of summary.paired as ReturnType<typeof paired>[]) md.push(`| ${x.digest} | ${x.flakyEvidence} | ${x.onNewCode} | ${x.onNewCodeOutsideBreaks} | ${x.failedFirst} | ${x.failedFirstOutsideBreaks} |`);
   for (const x of summary.paired as ReturnType<typeof paired>[]) md.push('', `${x.digest}: on new code outside the breaks: ${x.outside.map((o) => `run ${o.split(' ')[0]} ${short(o.slice(o.indexOf(' ') + 1))}`).join('; ') || 'none'}`);
 }
-for (const [arm, qs] of [['quarantine', summary.quarantine], ['quarantine-suite', summary.quarantineSuite]] as const) {
+for (const [arm, qs] of [['quarantine', summary.quarantine], ['quarantine-suite', summary.quarantineSuite], ['quarantine-files', summary.quarantineFiles]] as const) {
   if (!qs) continue;
   md.push('', `## Quarantine (${arm} arm)`, '', '| test | truth | in–out (runs) |', '|---|---|---|');
   for (const q of qs as { test: string; truth: string; log: [number, number | null][] }[]) md.push(`| ${short(q.test)} | ${q.truth} | ${q.log.map(([i, o]) => `${i}–${o ?? ''}`).join(', ')} |`);

@@ -171,6 +171,13 @@ test('by line, a change to a function a test does not call, or a comment, is no 
   // a new import in the module: to both (what it loads)
   a = after(`import './tax.mjs';\n${p.cart}`);
   assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [false, false]);
+  // a new function: to neither (calling it changes a block); a new statement it runs on load: to both
+  a = after(`${p.cart}\nexport function tax(n) {\n  return n;\n}\n`);
+  assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [true, true]);
+  a = after(`${p.cart}\nglobalThis.rate = 0.1;\n`);
+  assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [false, false]);
+  a = after(`${p.cart}\nexport const tax = (n) => n * rate;\n`);
+  assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [false, false]);
   // a comment in a test file the coverage does not name: no new code; a test in it: new code to its tests
   p.put('n/src/cart.mjs', p.cart);
   p.put('n/tests/price.test.mjs', "import { total } from '../src/cart.mjs';\n// the total\ntotal([]);\n");

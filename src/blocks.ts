@@ -13,6 +13,9 @@
 // A test ran a block when its coverage ran one of its lines (src/coverage.ts: a function's lines run
 // when it is called). A block with no code coverage can count (imports, re-exports, types, brackets
 // only) is in every test's digest of the file: what a module loads, or declares, nothing says who uses.
+// So is a block that was not in the file when its coverage ran (newBlocks): it may run when the
+// module loads, which no coverage has seen; but a function's declaration, which runs nothing until a
+// block that calls it changes.
 //
 // Blocks, not lines: a flaky test takes another branch from run to run, and its covered lines with
 // it; the blocks it enters stay the same unless it calls another function on some runs only.
@@ -93,8 +96,19 @@ function strip(src: string): { text: string; top: boolean }[] {
   return out;
 }
 
+const memo = new Map<string, Block[]>();
 /** the blocks of a JS/TS source (see the top of this file) */
 export function blocksOf(src: string): Block[] {
+  let bs = memo.get(src);
+  if (!bs) {
+    if (memo.size >= 256) memo.clear();
+    bs = readBlocks(src);
+    memo.set(src, bs);
+  }
+  return bs;
+}
+
+function readBlocks(src: string): Block[] {
   const lines = strip(src);
   const code = codeLines(src);
   const raw: { from: number; to: number }[] = [];
@@ -125,6 +139,20 @@ export function blocksOf(src: string): Block[] {
     for (let l = from; l <= to && !hasCode; l++) hasCode = code.has(l);
     return { id: n > 1 ? `${base}#${n}` : base, from, to, text: texts.join('\n'), code: hasCode };
   });
+}
+
+/** a function's declaration: it runs nothing until something calls it */
+const DECLARES_FUNCTION = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/;
+
+/**
+ * The ids of the blocks of code in now that were not in was (the file as its coverage ran), but
+ * function declarations: what may run that no coverage has seen.
+ */
+export function newBlocks(was: string, now: string): string[] {
+  const known = new Set(blocksOf(was).map((b) => b.id));
+  return blocksOf(now)
+    .filter((b) => b.code && !known.has(b.id) && !DECLARES_FUNCTION.test(b.text))
+    .map((b) => b.id);
 }
 
 /** the ids of the blocks a test ran, by the lines its coverage ran (from 1) */

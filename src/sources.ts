@@ -16,8 +16,9 @@
 // or a suite without coverage) keeps the suite's digest.
 //
 // By line (by: 'lines', the default): a JS/TS file it touches counts by its blocks (src/blocks.ts),
-// not whole: the blocks the test ran (the map's, over its runs on the same test file), and those no
-// coverage can say anything of (imports, types), without comments and blank lines. A comment, a
+// not whole: the blocks the test ran (the map's, over its runs on the same test file), those no
+// coverage can say anything of (imports), and those new since its coverage ran but functions'
+// declarations, without comments and blank lines. A comment, a
 // re-indent, or a change to a function it does not call keeps its digest; a change to one it calls,
 // or to an import, does not. Its test file counts by its blocks the same way, or whole (without
 // comments) when its coverage does not name it, as do the suite's shared JS/TS files; in its test
@@ -34,7 +35,7 @@ import { join, relative } from 'node:path';
 import type { CoverageMap, MapEntry, MapFile } from './affected.ts';
 import { inputFiles } from './affected.ts';
 import { unitOfCase } from './adapters.ts';
-import { BLOCK_FILES, blocksOf, codeDigest, otherTests, ranBlocks } from './blocks.ts';
+import { BLOCK_FILES, blocksOf, codeDigest, newBlocks, otherTests, ranBlocks } from './blocks.ts';
 import type { SuiteSpec } from './model.ts';
 
 export type SourcesOf = (c: { suite: string; file?: string; name: string[] }) => string | undefined;
@@ -79,7 +80,10 @@ export function testSourcesOf(o: {
     if (!byLines || !BLOCK_FILES.test(f)) return o.blob(f);
     const now = textOf(f);
     if (now === undefined) return o.blob(f);
-    let ran = mf ? (mf.blocks ?? (o.map.snapshots[mf.hash] !== undefined ? ranBlocks(o.map.snapshots[mf.hash], mf.lines) : undefined)) : undefined;
+    const was = mf ? o.map.snapshots[mf.hash] : undefined;
+    let ran = mf ? (mf.blocks ?? (was !== undefined ? ranBlocks(was, mf.lines) : undefined)) : undefined;
+    // and what no coverage has seen: blocks new since it ran
+    if (ran && was !== undefined) ran = [...ran, ...newBlocks(was, now)];
     const others = name ? otherTests(now, name) : undefined;
     if (others?.size) ran = (ran ?? blocksOf(now).map((b) => b.id)).filter((id) => !others.has(id));
     return `lines ${codeDigest(now, ran)}`;
