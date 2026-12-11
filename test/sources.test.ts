@@ -49,7 +49,7 @@ test("a test's digest changes with the files it touches, not with another test's
   assert.notEqual(d1(A), d0(A));
   assert.equal(d1(B), d0(B));
   // b's test file: b only
-  p.put('n/tests/b.test.mjs', "import '../src/b.mjs';\n// more\n");
+  p.put('n/tests/b.test.mjs', "import '../src/b.mjs';\nexport const more = 1;\n");
   const d2 = p.now();
   assert.equal(d2(A), d1(A));
   assert.notEqual(d2(B), d1(B));

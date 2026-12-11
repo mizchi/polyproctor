@@ -25,6 +25,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { BLOCK_FILES, blocksOf, ranBlocks } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
@@ -35,6 +36,12 @@ export interface MapFile {
   hash: string;
   lines: number[];
   spans?: Span[];
+  /**
+   * JS/TS: the ids of the file's blocks (src/blocks.ts) the test ran, in this run and in the earlier
+   * ones on the same test file while each block is still in the file: what the test's sources digest
+   * takes of the file (src/sources.ts)
+   */
+  blocks?: string[];
 }
 
 export interface MapEntry {
@@ -93,6 +100,7 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
   const at = o.at ?? new Date().toISOString();
   const key = (e: { suite: string; unit?: string; name: string[] }) => `${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
   const fresh = new Map<string, MapEntry>();
+  const before = new Map(map.entries.map((e) => [key(e), e]));
   const hashes = new Map<string, string | undefined>();
   const snap = (file: string) => {
     if (!hashes.has(file)) {
@@ -107,13 +115,26 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
     const s = o.suites.find((x) => x.name === c.suite);
     if (!s || c.unit === undefined) continue;
     const files: Record<string, MapFile> = {};
+    const unitHash = snap(relative(o.root, join(o.root, s.cwd, c.unit)));
+    // the blocks it ran before stay while its test file is the same (a branch it takes on some runs only)
+    const was = before.get(key(c));
+    const carry = was && was.unitHash === unitHash ? was : undefined;
     for (const f of new Set([...c.executable.keys(), ...c.lines.keys()])) {
       const hash = snap(f);
       if (!hash) continue;
       const sp = c.spans?.get(f);
-      files[f] = { hash, lines: [...(c.lines.get(f) ?? [])].sort((a, b) => a - b), ...(sp ? { spans: sp } : {}) };
+      const lines = [...(c.lines.get(f) ?? [])].sort((a, b) => a - b);
+      let blocks: string[] | undefined;
+      if (BLOCK_FILES.test(f)) {
+        const text = map.snapshots[hash];
+        const prev = carry?.files[f];
+        const old = prev ? (prev.blocks ?? (map.snapshots[prev.hash] !== undefined ? ranBlocks(map.snapshots[prev.hash], prev.lines) : [])) : [];
+        const ids = blocksOf(text).map((b) => b.id);
+        const ran = new Set([...ranBlocks(text, lines), ...old]);
+        blocks = ids.filter((id) => ran.has(id));
+      }
+      files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(blocks ? { blocks } : {}) };
     }
-    const unitHash = snap(relative(o.root, join(o.root, s.cwd, c.unit)));
     fresh.set(key(c), { suite: c.suite, unit: c.unit, name: c.name, ...(c.ms !== undefined ? { ms: c.ms } : {}), ok: c.ok ?? true, ...(unitHash ? { unitHash } : {}), files, at });
   }
   // the history of a changed line follows it to its text now (src/risk.ts)

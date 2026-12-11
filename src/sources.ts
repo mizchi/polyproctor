@@ -15,15 +15,25 @@
 // A change to a file the test does not touch keeps its digest. A test the map has no entry for (new,
 // or a suite without coverage) keeps the suite's digest.
 //
+// By line (by: 'lines', the default): a JS/TS file it touches counts by its blocks (src/blocks.ts),
+// not whole: the blocks the test ran (the map's, over its runs on the same test file), and those no
+// coverage can say anything of (imports, types), without comments and blank lines. A comment, a
+// re-indent, or a change to a function it does not call keeps its digest; a change to one it calls,
+// or to an import, does not. Its test file counts by its blocks the same way, or whole (without
+// comments) when its coverage does not name it. Other files, and the suite's shared files, count
+// whole (by: 'files': every file whole, as before).
+//
 // The files are those of the test's last run with coverage. A change that makes it load a new file
 // changes a file it loads (the import), so it is new code at once; when its next run's coverage names
 // the new file, its digest changes once more, without a change to the code.
 
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { CoverageMap, MapEntry } from './affected.ts';
 import { inputFiles } from './affected.ts';
 import { unitOfCase } from './adapters.ts';
+import { BLOCK_FILES, codeDigest, ranBlocks } from './blocks.ts';
 import type { SuiteSpec } from './model.ts';
 
 export type SourcesOf = (c: { suite: string; file?: string; name: string[] }) => string | undefined;
@@ -39,7 +49,9 @@ export interface TestFiles {
 /**
  * Per test, the digest of the files it touches (see the top of this file). blob: a file's hash, by
  * path relative to root (src/resultdb.ts, fileBlobs); suite: the suite's digest, for a test the map
- * has no entry for; units: each suite's test files, relative to its cwd.
+ * has no entry for; units: each suite's test files, relative to its cwd; by: a JS/TS file by the
+ * blocks the test ran ('lines', the default) or whole ('files'); text: a file's text as it is now
+ * (default: read from root; undefined: gone).
  */
 export function testSourcesOf(o: {
   root: string;
@@ -48,7 +60,26 @@ export function testSourcesOf(o: {
   map: CoverageMap;
   blob: (file: string) => string;
   suite: (suite: string) => string | undefined;
+  by?: 'lines' | 'files';
+  text?: (file: string) => string | undefined;
 }): SourcesOf & { files: (c: { suite: string; file?: string; name: string[] }) => TestFiles | undefined } {
+  const byLines = (o.by ?? 'lines') === 'lines';
+  const texts = new Map<string, string | undefined>();
+  const textOf =
+    o.text ??
+    ((f: string) => {
+      if (!texts.has(f)) texts.set(f, existsSync(join(o.root, f)) ? readFileSync(join(o.root, f), 'utf8') : undefined);
+      return texts.get(f);
+    });
+  // what the test can reach in a file: by its blocks (JS/TS, by line), else the file's hash
+  const fileDigest = (f: string, e: MapEntry) => {
+    if (!byLines || !BLOCK_FILES.test(f)) return o.blob(f);
+    const now = textOf(f);
+    if (now === undefined) return o.blob(f);
+    const mf = e.files[f];
+    const ran = mf ? (mf.blocks ?? (o.map.snapshots[mf.hash] !== undefined ? ranBlocks(o.map.snapshots[mf.hash], mf.lines) : undefined)) : undefined;
+    return `lines ${codeDigest(now, ran)}`;
+  };
   const bySuite = new Map<string, { spec: SuiteSpec; entries: MapEntry[]; shared: string[]; sharedDigest: string }>();
   for (const s of o.suites) {
     const entries = o.map.entries.filter((e) => e.suite === s.name);
@@ -70,7 +101,7 @@ export function testSourcesOf(o: {
       if (!s || !e) m = { digest: o.suite(c.suite) };
       else {
         const own = [...new Set([...Object.keys(e.files), relative(o.root, join(o.root, s.spec.cwd, e.unit))])].sort();
-        m = { files: { own, shared: s.shared }, digest: sha([...own.map((f) => `${f} ${o.blob(f)}`), `shared ${s.sharedDigest}`]) };
+        m = { files: { own, shared: s.shared }, digest: sha([...own.map((f) => `${f} ${fileDigest(f, e)}`), `shared ${s.sharedDigest}`]) };
       }
       memo.set(k, m);
     }

@@ -38,8 +38,10 @@
 // --no-watch: a quarantined test's failure is always exonerated (by default one on code it has not
 //          passed on, or with a new reason, is retried until it passes or is taken for a break, which
 //          fails the run: src/flaky.ts, triageOf)
-// --sources-by tests|suite: what "the same code" is for a test (src/sources.ts): by default the files it
-//          touches, when its suite has coverage and the coverage map has it; suite: its suite's directory
+// --sources-by lines|files|suite: what "the same code" is for a test (src/sources.ts): by default the
+//          code it can reach in the files it touches, when its suite has coverage and the coverage map
+//          has it: in a JS/TS file, the blocks it ran and the imports, without comments (lines); the
+//          files whole (files; tests is its old name); its suite's directory (suite)
 // --watch-alpha X: the chance that a run fails by a false alarm of the watch (default 0.01), split over
 //          the config's quarantined tests (--watch-correction bonferroni) or for each (none); or over
 //          all runs, the watches a stream in the results database: spend (the chance of any false
@@ -613,18 +615,19 @@ function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane, run: { at:
 
 /**
  * The code each test of this run runs on, as it is when the run starts (src/sources.ts): the digest
- * of the files it touches, by the coverage map before the run; its suite's directory's without an
- * entry in the map, without coverage, or with --sources-by suite.
+ * of the code it can reach in the files it touches (by line, or with --sources-by files the files
+ * whole), by the coverage map before the run; its suite's directory's without an entry in the map,
+ * without coverage, or with --sources-by suite.
  */
 function sourcesOfRun(st: Setup): SourcesOf {
-  const by = flags['sources-by'] ?? 'tests';
-  if (by !== 'tests' && by !== 'suite') throw new Error(`--sources-by must be tests or suite, not ${by}`);
+  const by = flags['sources-by'] === 'tests' ? 'files' : (flags['sources-by'] ?? 'lines');
+  if (by !== 'lines' && by !== 'files' && by !== 'suite') throw new Error(`--sources-by must be lines, files or suite, not ${by}`);
   const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
   const dirs = st.config.suites.map((s) => cwdOf(s.name));
   const bySuite = sourcesOf(root, dirs);
   const suite = (s: string) => bySuite.get(cwdOf(s));
   if (by === 'suite' || !st.config.suites.some((s) => s.coverage) || !existsSync(mapPath())) return (c) => suite(c.suite);
-  return testSourcesOf({ root, suites: st.config.suites, units: unitPaths(st), map: loadMap(mapPath()), blob: fileBlobs(root, dirs), suite });
+  return testSourcesOf({ root, suites: st.config.suites, units: unitPaths(st), map: loadMap(mapPath()), blob: fileBlobs(root, dirs), suite, by });
 }
 
 /** The run into the results database, and the quarantine worked out again from the whole history. */
