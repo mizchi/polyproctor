@@ -63,12 +63,13 @@ interface EditRow {
 }
 type Edit = { kind: string; file: string; block?: string; text: string };
 /** per language: a comment, a statement inside a block (at an indent) or after one on its line, a function nothing calls, an import */
-const EDITS: Record<string, { comment: string; inside: (indent: string) => string; after: string; fn: string; import?: string }> = {
+const EDITS: Record<string, { comment: string; inside: (indent: string) => string; after: string; fn: string; import?: string; importAfter?: RegExp }> = {
   js: { comment: '// a note on the code', inside: (i) => `${i}void 0;`, after: ' void 0;', fn: 'export function noneCallsIt() {\n  return 1;\n}', import: "import './more.mjs';" },
   python: { comment: '# a note on the code', inside: (i) => `${i}pass`, after: '; None', fn: 'def none_calls_it():\n    return 1', import: 'import os' },
   rust: { comment: '// a note on the code', inside: (i) => `${i}let _ = 0;`, after: ' ;', fn: 'pub fn none_calls_it() -> u32 {\n    1\n}', import: 'use std::fmt;' },
   moonbit: { comment: '// a note on the code', inside: (i) => `${i}let _ = 0`, after: ' ;', fn: 'pub fn none_calls_it() -> Int {\n  1\n}' },
   ocaml: { comment: '(* a note on the code *)', inside: (i) => `${i}ignore 0;`, after: ' ;;', fn: 'let none_calls_it () = 1', import: 'open Printf' },
+  go: { comment: '// a note on the code', inside: (i) => `${i}_ = 0`, after: ' ;', fn: 'func noneCallsIt() int {\n\treturn 1\n}', import: 'import _ "embed"', importAfter: /^package .*$/m },
 };
 /** the edits of one file (see the top of this file) */
 function editsOf(file: string, src: string): Edit[] {
@@ -89,7 +90,8 @@ function editsOf(file: string, src: string): Edit[] {
     }
   }
   out.push({ kind: 'function', file, text: `${src}\n${L.fn}\n` });
-  if (L.import) out.push({ kind: 'import', file, text: `${L.import}\n${src}` });
+  // an import at the top (Go: after the package clause)
+  if (L.import) out.push({ kind: 'import', file, text: L.importAfter?.test(src) ? src.replace(L.importAfter, (m) => `${m}\n\n${L.import}`) : `${L.import}\n${src}` });
   return out;
 }
 

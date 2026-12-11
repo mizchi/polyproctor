@@ -54,8 +54,8 @@ export interface Lang {
   fn?: (head: string, text: string) => boolean;
   /** the title of a test the block declares (a test call, a test function) */
   title?: (head: string, text: string) => string | undefined;
-  /** the name of something coverage cannot measure the block declares (a const, a type) */
-  declares?: RegExp;
+  /** the names of something coverage cannot measure the block declares (a const, a type): the regex's first group that matched, or the function's */
+  declares?: RegExp | ((b: { head: string; text: string }) => string[] | undefined);
   /** its id's base, when its first line up to ( = { : < ; is not (OCaml: let f, without the parameters) */
   id?: (head: string) => string | undefined;
   /** a block whose members are blocks of their own: a class, a describe, an impl, a mod, a module */
@@ -66,6 +66,32 @@ export interface Lang {
   method?: (head: string, container: string) => boolean;
   /** a block compiled only into its own crate's unit tests (Rust's #[cfg(test)]) */
   testOnly?: (text: string) => boolean;
+}
+
+const GO_LITERAL = /^(?:-?\d[\w.]*|"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'|true|false|nil)$/;
+/**
+ * Go: the names a type, a const, or a var that is a literal or a zero value declares, one or a group
+ * (const ( ... )); undefined for a var whose value is computed (it runs when the package loads)
+ */
+function goNames(text: string): string[] | undefined {
+  const ls = text.split('\n').map((l) => l.trim());
+  const g = /^(type|const|var)\s*\($/.exec(ls[0]);
+  const kind = g?.[1] ?? /^(type|const|var)\s/.exec(ls[0])?.[1];
+  if (!kind) return undefined;
+  const items = g ? ls.slice(1).filter((l) => l !== ')') : [ls.slice(0).join(' ').replace(/^(?:type|const|var)\s+/, '')];
+  const names: string[] = [];
+  for (const it of items) {
+    const m = /^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)(.*)$/.exec(it);
+    if (!m) continue;
+    if (kind === 'var') {
+      const v = /=\s*(.*)$/.exec(m[2]);
+      if (v && !v[1].split(',').every((x) => GO_LITERAL.test(x.trim()))) return undefined;
+    }
+    names.push(...m[1].split(',').map((x) => x.trim()));
+    // a type group's struct: its fields are no names of the group
+    if (kind === 'type' && g) break;
+  }
+  return names.length ? names : undefined;
 }
 
 const JS_CLASS = /^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\b/;
@@ -157,6 +183,24 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       id: (h) => /^(?:let|and)(?:\s+rec)?\s+(?:[a-z_][\w']*|\(\))/.exec(h)?.[0].replace(/\s+/g, ' '),
       container: (h) => /^module\s+(?:rec\s+)?[A-Z][\w']*[^=]*=\s*struct\b/.test(h),
       opens: /\bstruct$/,
+    },
+  },
+  {
+    ext: /\.go$/,
+    lang: {
+      name: 'go',
+      line: '//',
+      block: ['/*', '*/'],
+      goesOn: /^(?:[}\])]|\.)/,
+      // a function or a method, but init (it runs when the package loads)
+      fn: (h) => /^func\b/.test(h) && !/^func\s+init\s*\(/.test(h),
+      title: (h) => /^func\s+((?:Test|Benchmark|Example|Fuzz)\w*)\s*\(/.exec(h)?.[1],
+      declares: (b) => goNames(b.text),
+      // a method by its receiver's type: func (s *Stock) Take( -> func Stock.Take
+      id: (h) => {
+        const m = /^func\s*(?:\(\s*(?:\w+\s+)?\*?\s*([\w.]+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)/.exec(h);
+        return m ? `func ${m[1] ? `${m[1]}.` : ''}${m[2]}` : undefined;
+      },
     },
   },
 ];
@@ -429,9 +473,13 @@ export function newFunctions(was: string, now: string, file: string): string[] {
     .map((b) => b.id);
 }
 
-/** the name a block declares that no coverage measures (a const, a type), used by name only */
-export function declaredName(b: Block, file: string): string | undefined {
-  return langOf(file)?.declares?.exec(b.head)?.slice(1).find((x) => x !== undefined);
+/** the names a block declares that no coverage measures (a const, a type), used by name only */
+export function declaredNames(b: Block, file: string): string[] | undefined {
+  const d = langOf(file)?.declares;
+  if (!d) return undefined;
+  if (typeof d === 'function') return d(b);
+  const n = d.exec(b.head)?.slice(1).find((x) => x !== undefined);
+  return n === undefined ? undefined : [n];
 }
 
 /** the words of a text: the names it may use */

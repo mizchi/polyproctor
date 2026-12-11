@@ -85,6 +85,22 @@
         "perUnitOverheadPriorMs": 300
       },
       "coverage": { "format": "bisect", "path": "coverage", "role": "unit", "inputs": ["dune-project", "run.sh", "lib/**", "test/**"] }
+    },
+    {
+      "name": "flaky-go",
+      "adapter": "command",
+      "cwd": "fixtures/flaky/go",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "splittable": false,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{root}/src/go-tap.mjs", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "discover": { "glob": "*_test.go" },
+        "format": "tap",
+        "perUnitOverheadPriorMs": 300
+      },
+      "coverage": { "format": "go", "path": "coverage", "role": "unit", "inputs": ["go.mod", "*.go"] }
     }
   ]
 }

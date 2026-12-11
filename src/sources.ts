@@ -35,7 +35,7 @@ import { join, relative } from 'node:path';
 import type { CoverageMap, MapEntry, MapFile } from './affected.ts';
 import { inputFiles, unrunOf } from './affected.ts';
 import { unitOfCase } from './adapters.ts';
-import { blocksOf, codeDigest, declaredName, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, wordsOf } from './blocks.ts';
+import { blocksOf, codeDigest, declaredNames, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, wordsOf } from './blocks.ts';
 import type { SuiteSpec } from './model.ts';
 
 export type SourcesOf = (c: { suite: string; file?: string; name: string[] }) => string | undefined;
@@ -86,7 +86,7 @@ export function testSourcesOf(o: {
   // names another one); else a file's hash
   const ownDigests = (own: { f: string; mf?: MapFile; name?: string[]; apart?: boolean }[]) => {
     const out = new Map<string, string>();
-    const read: { f: string; now: string; skip: Set<string>; named: { name: string; ids: string[]; texts: string[] }[] }[] = [];
+    const read: { f: string; now: string; skip: Set<string>; named: { names: string[]; ids: string[]; texts: string[] }[] }[] = [];
     for (const { f, mf, name, apart } of own) {
       const now = byLines && isBlockFile(f) ? textOf(f) : undefined;
       if (now === undefined) {
@@ -101,13 +101,13 @@ export function testSourcesOf(o: {
       if (apart) for (const id of testOnlyBlocks(now, f)) skip.add(id);
       // a const, a type: in when a block the test reaches names it (none the test ran: its coverage says so)
       const ran = new Set(mf && was !== undefined ? ranBlocks(was, f, mf.lines) : []);
-      const named: { name: string; ids: string[]; texts: string[] }[] = [];
+      const named: { names: string[]; ids: string[]; texts: string[] }[] = [];
       const groupOf = new Map<string, (typeof named)[number]>();
       for (const b of blocksOf(now, f)) {
         if (skip.has(b.id) || ran.has(b.id)) continue;
         const up = b.parent === undefined ? undefined : groupOf.get(b.parent);
-        const n = up ? undefined : declaredName(b, f);
-        const g = up ?? (n === undefined ? undefined : { name: n, ids: [], texts: [] });
+        const ns = up ? undefined : declaredNames(b, f);
+        const g = up ?? (ns === undefined ? undefined : { names: ns, ids: [], texts: [] });
         if (!g) continue;
         if (!up) named.push(g);
         g.ids.push(b.id);
@@ -126,7 +126,7 @@ export function testSourcesOf(o: {
       grew = false;
       for (const r of read)
         r.named = r.named.filter((g) => {
-          if (!words.has(g.name)) return true;
+          if (!g.names.some((n) => words.has(n))) return true;
           for (const id of g.ids) r.skip.delete(id);
           for (const t of g.texts) take(t);
           grew = true;

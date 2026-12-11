@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { Coverage } from '../src/coverage.ts';
-import { atoms, codeLines, elfBuildId, globRe, keys, minimalCover, overlap, parseBisect, readBisect, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
+import { atoms, codeLines, elfBuildId, globRe, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const lineSet = (c: Coverage) => Object.fromEntries([...c.lines].map(([f, ls]) => [f, [...ls].sort((a, b) => a - b)]));
@@ -193,4 +193,22 @@ test('coveralls and bisect: a test per file or directory that names it; a line o
 test("llvm: a binary's build id, as llvm-profdata names a profile's binary", { skip: process.platform !== 'linux' }, () => {
   assert.match(elfBuildId(process.execPath) ?? '', /^[0-9a-f]{16,}$/);
   assert.equal(elfBuildId(join(import.meta.dirname, 'coverage.test.ts')), undefined);
+});
+
+test('go: a directory of profiles, a test per subdirectory that names it (src/go-tap.mjs)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-go-cov-'));
+  writeFileSync(join(dir, 'go.mod'), 'module pts/x\n');
+  for (const [n, name, count] of [['0001', 'TestA', 1], ['0002', 'TestB', 0]] as const) {
+    mkdirSync(join(dir, 'cov', n), { recursive: true });
+    writeFileSync(join(dir, 'cov', n, 'cover.out'), `mode: count\npts/x/a.go:3.20,5.2 1 ${count}\npts/x/a.go:7.14,9.2 1 1\n`);
+    writeFileSync(join(dir, 'cov', n, 'test.json'), JSON.stringify({ file: 'a_test.go', name: [name] }));
+  }
+  const covs = readCoverage('go', join(dir, 'cov'), { root: dir, suite: 'g', cwd: dir });
+  assert.deepEqual(
+    covs.map((c) => [c.unit, c.name, [...c.lines.get('a.go')!], [...c.executable.get('a.go')!].length]),
+    [
+      ['a_test.go', ['TestA'], [3, 4, 5, 7, 8, 9], 6],
+      ['a_test.go', ['TestB'], [7, 8, 9], 6],
+    ],
+  );
 });

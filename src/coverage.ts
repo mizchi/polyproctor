@@ -9,7 +9,8 @@
 //             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test,
 //             with its unit when it starts with one (TN:tests/test_shop.py::TestCart::test_adds, as
 //             src/pytest_pts.py writes it)
-//   go        go test -coverprofile: blocks of statements, one profile per package
+//   go        go test -coverprofile: blocks of statements, one profile per package, or a directory
+//             of them, one per test (src/go-tap.mjs)
 //   istanbul  coverage-final.json (vitest/jest with the istanbul or v8 provider): statements
 //   coveralls a directory of coveralls JSON (moon coverage report -f coveralls):
 //             source_files[].coverage, a count or null per line; `test: { file, name }` names the
@@ -333,6 +334,22 @@ export function readGoProfile(text: string, o: ReadOptions): Coverage[] {
   return [cov];
 }
 
+/** a directory of go profiles (*.out): those in it the unit's, and a Coverage per subdirectory with its test.json (src/go-tap.mjs) */
+export function readGoDir(dir: string, o: ReadOptions): Coverage[] {
+  const out: Coverage[] = [];
+  const groups = [dir, ...readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)).sort()];
+  for (const g of groups) {
+    const sidecar = join(g, 'test.json');
+    const profiles = readdirSync(g).filter((f) => f.endsWith('.out')).sort();
+    if (!profiles.length || (g !== dir && !existsSync(sidecar))) continue;
+    const test = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { file?: string; name?: string[] }) : undefined;
+    const unit = test?.file ?? o.unit;
+    const text = profiles.map((f) => readFileSync(join(g, f), 'utf8')).join('\n');
+    out.push(...readGoProfile(text, { ...o, ...(unit !== undefined ? { unit } : {}), ...(test?.name ? { name: test.name } : {}) }));
+  }
+  return out;
+}
+
 /** istanbul's coverage-final.json: statements by their first line. */
 export function readIstanbul(text: string, o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
@@ -554,6 +571,7 @@ export function readCoverage(format: CoverageFormat, path: string, o: ReadOption
   if (format === 'coveralls') return readCoveralls(path, o);
   if (format === 'bisect') return readBisect(path, o);
   if (format === 'llvm') return readLlvm(path, o);
+  if (format === 'go' && statSync(path).isDirectory()) return readGoDir(path, o);
   const text = readFileSync(path, 'utf8');
   if (format === 'lcov') return readLcov(text, o);
   if (format === 'go') return readGoProfile(text, o);

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
 import { emptyMap, recordRun, unrunOf } from '../src/affected.ts';
-import { blocksOf, codeDigest, newFunctions, otherTests, ranBlocks, testOnlyBlocks } from '../src/blocks.ts';
+import { blocksOf, codeDigest, declaredNames, newFunctions, otherTests, ranBlocks, testOnlyBlocks } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs } from '../src/resultdb.ts';
@@ -681,4 +681,69 @@ test('Rust: an integration test does not reach the unit tests of the crate it te
   const d1 = now();
   assert.deepEqual([d1(RESTOCKS) === before[0], d1(ADDS) === before[1]], [true, false]);
   rmSync(root, { recursive: true, force: true });
+});
+
+test('Go: methods by their receiver, Test functions by their name, consts and types by name, init runs on load', () => {
+  const go = `// Package stock keeps stock.
+package stock
+
+import (
+	"fmt"
+	"time"
+)
+
+// Restock is how many a restock adds.
+const Restock = 10
+
+const (
+	Low  = 1
+	High = 9
+)
+
+var zero int
+
+var started = time.Now()
+
+type Stock struct {
+	n int
+}
+
+func init() {
+	fmt.Println("loaded")
+}
+
+func (s *Stock) Take(n int) int {
+	/* a block comment */
+	return s.n - n
+}
+
+func Map[T any](xs []T) []T {
+	return xs
+}
+
+func TestTake(t *testing.T) {
+	_ = (&Stock{}).Take(1)
+}
+`;
+  assert.deepEqual(ids(go, 'stock_test.go'), [
+    ['package stock', 2, 2],
+    ['import', 4, 7],
+    ['const Restock', 10, 10],
+    ['const', 12, 15],
+    ['var zero int', 17, 17],
+    ['var started', 19, 19],
+    ['type Stock struct', 21, 23],
+    ['func init', 25, 27],
+    ['func Stock.Take', 29, 32],
+    ['func Map', 34, 36],
+    ['func TestTake', 38, 40],
+  ]);
+  const bs = blocksOf(go, 'stock_test.go');
+  assert.deepEqual(
+    bs.map((b) => declaredNames(b, 'stock.go')),
+    [undefined, undefined, ['Restock'], ['Low', 'High'], ['zero'], undefined, ['Stock'], undefined, undefined, undefined, undefined],
+  );
+  assert.deepEqual(newFunctions(go, `${go}\nfunc init() {\n}\n\nfunc (s Stock) Put() {\n}\n`, 'stock.go'), ['func Stock.Put']);
+  assert.deepEqual([...otherTests(`${go}\nfunc TestPut(t *testing.T) {\n}\n`, 'stock_test.go', ['TestTake'])], ['func TestPut']);
+  assert.deepEqual([...otherTests(`${go}\nfunc TestPut(t *testing.T) {\n}\n`, 'stock_test.go', ['TestPut', 'one'])], ['func TestTake']);
 });
