@@ -1,0 +1,269 @@
+{
+  "date": "2026-12-11",
+  "rows": [
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "comment",
+      "where": "covered",
+      "edits": 5,
+      "files": 0.333,
+      "lines": 0,
+      "linesNone": 5
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "code",
+      "where": "covered",
+      "edits": 10,
+      "files": 0.358,
+      "lines": 0.35,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "function",
+      "where": "covered",
+      "edits": 5,
+      "files": 0.333,
+      "lines": 0,
+      "linesNone": 5
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "import",
+      "where": "covered",
+      "edits": 5,
+      "files": 0.333,
+      "lines": 0.333,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "comment",
+      "where": "other",
+      "edits": 6,
+      "files": 0.167,
+      "lines": 0,
+      "linesNone": 6
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "code",
+      "where": "other",
+      "edits": 10,
+      "files": 0.183,
+      "lines": 0.1,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "function",
+      "where": "other",
+      "edits": 6,
+      "files": 0.167,
+      "lines": 0.167,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "node-test",
+      "tests": 12,
+      "kind": "import",
+      "where": "other",
+      "edits": 6,
+      "files": 0.167,
+      "lines": 0.167,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "comment",
+      "where": "covered",
+      "edits": 5,
+      "files": 1,
+      "lines": 0,
+      "linesNone": 5
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "code",
+      "where": "covered",
+      "edits": 14,
+      "files": 1,
+      "lines": 0.957,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "function",
+      "where": "covered",
+      "edits": 5,
+      "files": 1,
+      "lines": 0,
+      "linesNone": 5
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "import",
+      "where": "covered",
+      "edits": 5,
+      "files": 1,
+      "lines": 1,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "comment",
+      "where": "other",
+      "edits": 6,
+      "files": 0.667,
+      "lines": 0,
+      "linesNone": 6
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "code",
+      "where": "other",
+      "edits": 9,
+      "files": 0.644,
+      "lines": 0.556,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "function",
+      "where": "other",
+      "edits": 6,
+      "files": 0.667,
+      "lines": 0.667,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.generic.json",
+      "suite": "shop-e2e",
+      "tests": 5,
+      "kind": "import",
+      "where": "other",
+      "edits": 6,
+      "files": 0.667,
+      "lines": 0.667,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "comment",
+      "where": "covered",
+      "edits": 2,
+      "files": 0.5,
+      "lines": 0,
+      "linesNone": 2
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "code",
+      "where": "covered",
+      "edits": 5,
+      "files": 0.567,
+      "lines": 0.4,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "function",
+      "where": "covered",
+      "edits": 2,
+      "files": 0.5,
+      "lines": 0,
+      "linesNone": 2
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "import",
+      "where": "covered",
+      "edits": 2,
+      "files": 0.5,
+      "lines": 0.5,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "comment",
+      "where": "other",
+      "edits": 3,
+      "files": 0.333,
+      "lines": 0,
+      "linesNone": 3
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "code",
+      "where": "other",
+      "edits": 9,
+      "files": 0.333,
+      "lines": 0.13,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "function",
+      "where": "other",
+      "edits": 3,
+      "files": 0.333,
+      "lines": 0.333,
+      "linesNone": 0
+    },
+    {
+      "config": "pts.flaky.json",
+      "suite": "flaky-node",
+      "tests": 12,
+      "kind": "import",
+      "where": "other",
+      "edits": 3,
+      "files": 0.333,
+      "lines": 0.333,
+      "linesNone": 0
+    }
+  ]
+}

@@ -13,7 +13,7 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 | 実行 | 計画をオンラインに実行し、ブラウザなどのドライバを持って共有する | `src/executor.ts`、`src/services.ts` |
 | 結果 | どのランナーの出力も 1 つのモデルで読み、書き出す | `src/results.ts`、`src/reporters.ts`、`src/adapters.ts` |
 | 選択と順序 | 変わった行に触れるテストだけを、落ちそうな順に流す | `src/coverage.ts`、`src/affected.ts`、`src/risk.ts` |
-| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts` |
+| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts` |
 
 ## 2. スケジューリングのモデル（README「モデル」、§1）
 
@@ -92,13 +92,15 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 - 判定は ResultDB v2 にならって 5 つ: passed、failed、flaky（落ちてから通った）、skipped、exonerated（落ちたが免除）。
 - シャードは、学習した時間の LPT で機械に配る（件数の等分では余りが 1 台目に寄る）。どの機械も同じ履歴から同じ分け方を計算し、その digest を出すので、ずれれば分かる。
 
-## 9. 結果の DB と flaky の検知（§18、§21）
+## 9. 結果の DB と flaky の検知（§18、§21、§28）
 
 Chromium の ResultDB と LUCI Analysis にならった（`notes/flaky-tests.md`）。
 
 - **表**: invocations（実行）、tests（test_id と variant）、results（試行ごと）、verdicts（判定）、exonerations、quarantine、watches（見張りの列）。
 - **variant** はキーと値の組で、ResultDB と同じく、並べ替えた `k:v\n` の sha256 を `variant_hash` にする。
 - **sources digest** は「同じコード」の判定。テストが触るファイル（カバレッジ）、テストのファイル、どのカバレッジにも出ない suite のファイルの digest（§21）。カバレッジがなければ suite のファイル全部。
+  - JS/TS のファイルは、行の粒度で見る（§28）。ファイルの先頭の文を**ブロック**とし、テストが走らせたブロック、import、まだカバレッジを取っていない新しいブロック（関数の宣言を除く）の中身を、コメントと空白を除いて使う。テストのファイルでは、ほかのテストを宣言するブロック（タイトルで見分ける）を外す。
+  - 行ではなくブロックにしたのは、flaky なテストの走る行が実行ごとに変わるからだ。走らせたブロックは、同じテストのファイルのあいだ和を取って覚える。
 - **flaky の証拠**は、同じコードで通った結果と落ちた結果があること（Google の定義）。リトライの中でも、実行をまたいでもよい。
 - **隔離**はヒステリシスで決める（直近 30 判定に証拠が 2 つあれば入れ、10 回続けて通ったら出す。出たテストは新しい証拠でだけ入り直す）。隔離中のテストの失敗は免除する（exonerated）。
 - **変化点**は、ベータ二項の二分割で、壊した変更を探す。
