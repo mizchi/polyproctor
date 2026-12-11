@@ -1,0 +1,429 @@
+{
+  "date": "2026-12-11",
+  "m": 10,
+  "reps": 200,
+  "change": 0.1,
+  "alpha": 0.01,
+  "maxAttempts": 10,
+  "perDay": 5,
+  "days": 360,
+  "periodDays": 90,
+  "nominal": 450,
+  "upfront": 0.1,
+  "rows": [
+    {
+      "pattern": "steady",
+      "breakRate": 0.02,
+      "correction": "spend",
+      "runsPerQuarter": 450,
+      "usedPerQuarter": {
+        "mean": 0.07,
+        "max": 0.236,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 4,
+        "inFirstRun": 0.188
+      },
+      "quiet": null,
+      "busy": null,
+      "levelMedian": 0.0000016192735437707296
+    },
+    {
+      "pattern": "steady",
+      "breakRate": 0.02,
+      "correction": "spend / 450 runs",
+      "runsPerQuarter": 450,
+      "usedPerQuarter": {
+        "mean": 0.996,
+        "max": 1.238,
+        "over1": 0.409
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.434
+      },
+      "quiet": null,
+      "busy": null,
+      "levelMedian": 0.00006286745616750634
+    },
+    {
+      "pattern": "steady",
+      "breakRate": 0.02,
+      "correction": "spend / 90 days",
+      "runsPerQuarter": 450,
+      "usedPerQuarter": {
+        "mean": 0.985,
+        "max": 0.999,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.428
+      },
+      "quiet": null,
+      "busy": null,
+      "levelMedian": 0.00006119450694335158
+    },
+    {
+      "pattern": "steady",
+      "breakRate": 0.02,
+      "correction": "lond",
+      "runsPerQuarter": 450,
+      "usedPerQuarter": {
+        "mean": 0.07,
+        "max": 0.236,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.39
+      },
+      "quiet": null,
+      "busy": null,
+      "levelMedian": 0.00003157334363649728
+    },
+    {
+      "pattern": "steady",
+      "breakRate": 0.02,
+      "correction": "lond / 450 runs",
+      "runsPerQuarter": 450,
+      "usedPerQuarter": {
+        "mean": 0.996,
+        "max": 1.238,
+        "over1": 0.406
+      },
+      "falseAlarmsPerQuarter": 0.0013,
+      "anyFalseAlarmInAQuarter": 0.0013,
+      "fdr": 0.0001,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.568
+      },
+      "quiet": null,
+      "busy": null,
+      "levelMedian": 0.00028862624422181237
+    },
+    {
+      "pattern": "steady",
+      "breakRate": 0.02,
+      "correction": "lond / 90 days",
+      "runsPerQuarter": 450,
+      "usedPerQuarter": {
+        "mean": 0.985,
+        "max": 1,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0.0037,
+      "anyFalseAlarmInAQuarter": 0.0025,
+      "fdr": 0.0004,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.559
+      },
+      "quiet": null,
+      "busy": null,
+      "levelMedian": 0.00028091419214720917
+    },
+    {
+      "pattern": "growth",
+      "breakRate": 0.02,
+      "correction": "spend",
+      "runsPerQuarter": 562,
+      "usedPerQuarter": {
+        "mean": 0.072,
+        "max": 0.22,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 0.999,
+      "sameReason": {
+        "median": 2,
+        "p90": 4,
+        "inFirstRun": 0.172
+      },
+      "quiet": 0.282,
+      "busy": 0.155,
+      "levelMedian": 0.0000012868125425863707
+    },
+    {
+      "pattern": "growth",
+      "breakRate": 0.02,
+      "correction": "spend / 450 runs",
+      "runsPerQuarter": 562,
+      "usedPerQuarter": {
+        "mean": 1.24,
+        "max": 2.014,
+        "over1": 0.695
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.429
+      },
+      "quiet": 0.406,
+      "busy": 0.433,
+      "levelMedian": 0.00006277068614959719
+    },
+    {
+      "pattern": "growth",
+      "breakRate": 0.02,
+      "correction": "spend / 90 days",
+      "runsPerQuarter": 562,
+      "usedPerQuarter": {
+        "mean": 0.988,
+        "max": 0.999,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.402
+      },
+      "quiet": 0.432,
+      "busy": 0.397,
+      "levelMedian": 0.00004479648928458313
+    },
+    {
+      "pattern": "growth",
+      "breakRate": 0.02,
+      "correction": "lond",
+      "runsPerQuarter": 562,
+      "usedPerQuarter": {
+        "mean": 0.072,
+        "max": 0.22,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.385
+      },
+      "quiet": 0.385,
+      "busy": 0.385,
+      "levelMedian": 0.0000308809011650063
+    },
+    {
+      "pattern": "growth",
+      "breakRate": 0.02,
+      "correction": "lond / 450 runs",
+      "runsPerQuarter": 562,
+      "usedPerQuarter": {
+        "mean": 1.24,
+        "max": 2.014,
+        "over1": 0.695
+      },
+      "falseAlarmsPerQuarter": 0.0013,
+      "anyFalseAlarmInAQuarter": 0.0013,
+      "fdr": 0.0001,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.56
+      },
+      "quiet": 0.522,
+      "busy": 0.566,
+      "levelMedian": 0.000288880212818704
+    },
+    {
+      "pattern": "growth",
+      "breakRate": 0.02,
+      "correction": "lond / 90 days",
+      "runsPerQuarter": 562,
+      "usedPerQuarter": {
+        "mean": 0.988,
+        "max": 0.999,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0.0013,
+      "anyFalseAlarmInAQuarter": 0.0013,
+      "fdr": 0.0001,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.548
+      },
+      "quiet": 0.545,
+      "busy": 0.549,
+      "levelMedian": 0.00027267971188387087
+    },
+    {
+      "pattern": "lumpy",
+      "breakRate": 0.02,
+      "correction": "spend",
+      "runsPerQuarter": 451,
+      "usedPerQuarter": {
+        "mean": 0.07,
+        "max": 0.199,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 4,
+        "inFirstRun": 0.187
+      },
+      "quiet": 0.195,
+      "busy": 0.212,
+      "levelMedian": 0.0000016192735437707296
+    },
+    {
+      "pattern": "lumpy",
+      "breakRate": 0.02,
+      "correction": "spend / 450 runs",
+      "runsPerQuarter": 451,
+      "usedPerQuarter": {
+        "mean": 1,
+        "max": 2.157,
+        "over1": 0.34
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.432
+      },
+      "quiet": 0.425,
+      "busy": 0.436,
+      "levelMedian": 0.00006291960164410193
+    },
+    {
+      "pattern": "lumpy",
+      "breakRate": 0.02,
+      "correction": "spend / 90 days",
+      "runsPerQuarter": 451,
+      "usedPerQuarter": {
+        "mean": 0.979,
+        "max": 0.999,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.413
+      },
+      "quiet": 0.476,
+      "busy": 0.375,
+      "levelMedian": 0.000047903922572766214
+    },
+    {
+      "pattern": "lumpy",
+      "breakRate": 0.02,
+      "correction": "lond",
+      "runsPerQuarter": 451,
+      "usedPerQuarter": {
+        "mean": 0.07,
+        "max": 0.199,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0,
+      "anyFalseAlarmInAQuarter": 0,
+      "fdr": 0,
+      "caught": 1,
+      "sameReason": {
+        "median": 2,
+        "p90": 3,
+        "inFirstRun": 0.389
+      },
+      "quiet": 0.4,
+      "busy": 0.388,
+      "levelMedian": 0.000031550082124006036
+    },
+    {
+      "pattern": "lumpy",
+      "breakRate": 0.02,
+      "correction": "lond / 450 runs",
+      "runsPerQuarter": 451,
+      "usedPerQuarter": {
+        "mean": 1,
+        "max": 2.151,
+        "over1": 0.34
+      },
+      "falseAlarmsPerQuarter": 0.0013,
+      "anyFalseAlarmInAQuarter": 0.0013,
+      "fdr": 0.0001,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.566
+      },
+      "quiet": 0.559,
+      "busy": 0.567,
+      "levelMedian": 0.0002885960172842475
+    },
+    {
+      "pattern": "lumpy",
+      "breakRate": 0.02,
+      "correction": "lond / 90 days",
+      "runsPerQuarter": 451,
+      "usedPerQuarter": {
+        "mean": 0.979,
+        "max": 0.999,
+        "over1": 0
+      },
+      "falseAlarmsPerQuarter": 0.0013,
+      "anyFalseAlarmInAQuarter": 0.0013,
+      "fdr": 0.0001,
+      "caught": 1,
+      "sameReason": {
+        "median": 1,
+        "p90": 3,
+        "inFirstRun": 0.554
+      },
+      "quiet": 0.575,
+      "busy": 0.543,
+      "levelMedian": 0.0002853260799464036
+    }
+  ]
+}
