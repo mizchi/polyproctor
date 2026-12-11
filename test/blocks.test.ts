@@ -55,8 +55,8 @@ test('a block is a statement at the top of the file: comments, continuations and
       ['const url', 15, 15, true],
       ['fetch', 17, 18, true],
       ['class Cart extends Base', 20, 25, true],
-      ['test', 27, 29, true],
-      ['test#2', 30, 30, true],
+      ["test 'a'", 27, 29, true],
+      ["test 'b'", 30, 30, true],
     ],
   );
   // its text: without comments (a trailing one too, not the // in a string), blank lines and indent
@@ -64,7 +64,12 @@ test('a block is a statement at the top of the file: comments, continuations and
   assert.equal(bs[4].text, "const url = 'http://example.com';");
   assert.equal(bs[6].text.split('\n')[0], '@sealed');
   // the blocks a test ran: those that hold a line its coverage ran
-  assert.deepEqual(ranBlocks(SRC, [9, 28]), ['export function total', 'test']);
+  assert.deepEqual(ranBlocks(SRC, [9, 28]), ['export function total', "test 'a'"]);
+  // the same id again: #2
+  assert.deepEqual(
+    blocksOf('test(name, () => {});\ntest(name, () => {});\n').map((b) => b.id),
+    ['test', 'test#2'],
+  );
   assert.deepEqual(ranBlocks(SRC, [1, 4, 99]), []);
 });
 
@@ -173,6 +178,13 @@ test('by line, a change to a function a test does not call, or a comment, is no 
   p.put('n/tests/price.test.mjs', "import { total } from '../src/cart.mjs';\ntotal([1]);\n");
   assert.notEqual(p.now(m)(PRICE), before.price.lines);
   assert.equal(p.now(m)(CART), before.cart.lines);
+  // a JS file no coverage names (shared by the suite's tests): its code, without comments
+  p.put('n/setup.mjs', 'globalThis.x = 1;\n');
+  const d = p.now(m)(CART);
+  p.put('n/setup.mjs', '// set up\nglobalThis.x = 1;\n');
+  assert.equal(p.now(m)(CART), d);
+  p.put('n/setup.mjs', 'globalThis.x = 2;\n');
+  assert.notEqual(p.now(m)(CART), d);
   rmSync(p.root, { recursive: true, force: true });
 });
 
@@ -190,5 +202,37 @@ test("a map from before blocks: a file's blocks from its snapshot and lines", ()
   assert.equal(p.now(m)(PRICE), d1);
   p.put('n/src/cart.mjs', p.cart);
   assert.notEqual(p.now(m)(PRICE), d1);
+  rmSync(p.root, { recursive: true, force: true });
+});
+
+test("in a test's own test file, another test's body is no new code to it; a helper they share is", () => {
+  const p = project();
+  const m = p.record(emptyMap(), [p.cov('tests/cart.test.mjs', [1, 2, 5, 6, 9, 10])]);
+  const file = (more = '', reserves = 'reserve(2);', helper = 'const n = 1;') =>
+    `import { test } from 'node:test';\nimport { reserve } from '../src/cart.mjs';\n${helper}\n${more}test('reserves', () => {\n  ${reserves}\n});\ntest('reserves under load', () => {\n  reserve(n);\n});\n`;
+  const RESERVES = { ...CART, name: ['reserves'] };
+  const LOAD = { ...CART, name: ['reserves under load'] };
+  const read = () => {
+    const d = p.now(m);
+    return [d(RESERVES), d(LOAD)];
+  };
+  p.put('n/tests/cart.test.mjs', file());
+  const [r0, l0] = read();
+  assert.notEqual(r0, l0);
+  // the body of one test: new code to it only
+  p.put('n/tests/cart.test.mjs', file('', 'reserve(3);'));
+  assert.deepEqual(read().map((d, i) => d === [r0, l0][i]), [false, true]);
+  // a test added above them: to neither (titles, not places, name the blocks)
+  p.put('n/tests/cart.test.mjs', file("test('another', () => {});\n"));
+  assert.deepEqual(read(), [r0, l0]);
+  // what the file runs for all of them: to both
+  p.put('n/tests/cart.test.mjs', file('', 'reserve(2);', 'const n = 2;'));
+  assert.deepEqual(read().map((d, i) => d === [r0, l0][i]), [false, false]);
+  // titles computed in a loop: no block is known to be another test's, so the whole file
+  p.put('n/tests/cart.test.mjs', "import { test } from 'node:test';\nfor (const n of [1, 2]) test(`reserves ${n}`, () => {});\n");
+  const d = p.now(m);
+  const e = d({ ...CART, name: ['reserves 1'] });
+  p.put('n/tests/cart.test.mjs', "import { test } from 'node:test';\nfor (const n of [1, 2, 3]) test(`reserves ${n}`, () => {});\n");
+  assert.notEqual(p.now(m)({ ...CART, name: ['reserves 1'] }), e);
   rmSync(p.root, { recursive: true, force: true });
 });

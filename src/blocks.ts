@@ -4,9 +4,11 @@
 // A block is a statement at the top of the file: a line of code that starts at column 0 begins one
 // (not a comment, not a closing bracket or a continuation such as `.then(`), and it runs to the next.
 // Decorators (`@x` lines) go with the block after them. A block's id is its first line up to the
-// first of ( = { : < ; (`export function total`, `class Cart extends Base`, `test`), with #2, #3 for
-// the second and third block of the same id. Its text is its lines without comments, blank lines and
-// the space around them: a comment or a re-indent changes no block.
+// first of ( = { : < ; (`export function total`, `class Cart extends Base`), with the title of a call
+// whose first argument is a literal (`test 'reserves stock'`, `app.get '/cart'`), and #2, #3 for the
+// second and third block of the same id. Its text is its lines without comments, blank lines and the
+// space around them: a comment or a re-indent changes no block. A digest takes the texts of the
+// blocks; the ids only say which.
 //
 // A test ran a block when its coverage ran one of its lines (src/coverage.ts: a function's lines run
 // when it is called). A block with no code coverage can count (imports, re-exports, types, brackets
@@ -14,6 +16,10 @@
 //
 // Blocks, not lines: a flaky test takes another branch from run to run, and its covered lines with
 // it; the blocks it enters stay the same unless it calls another function on some runs only.
+//
+// In a test's own test file, the blocks that declare the other tests (a test or describe call at the
+// top with a literal title that is none of its names) are not its: a change to another test's body is
+// no new code to it. Coverage per process (node --test) runs them all and cannot say so.
 
 import { createHash } from 'node:crypto';
 import { codeLines } from './coverage.ts';
@@ -34,6 +40,8 @@ export interface Block {
 }
 
 const CLOSES = /^[}\])]/;
+/** a call whose first argument is a literal string: its callee and the literal */
+const CALL = /^([\w$.]+)\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/;
 const GOES_ON = /^(?:\.|\?\.|\?|:|,|\+|-|\*|\/(?![/*])|&&|\|\||\?\?|=>)/;
 
 /** each line without comments (block comments across lines too), trimmed; and whether it begins at column 0 */
@@ -109,7 +117,8 @@ export function blocksOf(src: string): Block[] {
   return raw.map(({ from, to }) => {
     const texts = lines.slice(from - 1, to).map((l) => l.text).filter(Boolean);
     const head = texts.find((t) => !t.startsWith('@')) ?? texts[0];
-    const base = head.split(/[(={:<;]/)[0].replace(/\s+/g, ' ').trim() || head.slice(0, 1);
+    const call = CALL.exec(head);
+    const base = call ? `${call[1]} ${call[2]}${call[3]}${call[2]}` : head.split(/[(={:<;]/)[0].replace(/\s+/g, ' ').trim() || head.slice(0, 1);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     let hasCode = false;
@@ -138,6 +147,24 @@ export function codeDigest(src: string, ran?: Iterable<string>): string {
   const has = ran ? new Set(ran) : undefined;
   const parts = blocksOf(src)
     .filter((b) => !has || !b.code || has.has(b.id))
-    .map((b) => `${b.id}\n${b.text}`);
+    .map((b) => b.text);
   return createHash('sha256').update(parts.join('\n\u0000\n')).digest('hex').slice(0, 16);
+}
+
+/** a call at the top that declares a test or a group of them, by a literal title: test('x', ...), it.only("x"), test.describe(`x`) */
+const TEST_CALL = /^(?:test|it|describe|suite|context)(?:\.\w+)*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/;
+
+/**
+ * In a test's own test file: the ids of the blocks that declare other tests (by a literal title none
+ * of name's). None when no block declares this test by its title (a title computed, as in a loop):
+ * then no block is known to be another test's.
+ */
+export function otherTests(src: string, name: string[]): Set<string> {
+  const titled = blocksOf(src).flatMap((b) => {
+    const m = TEST_CALL.exec(b.text.split('\n').find((t) => !t.startsWith('@')) ?? '');
+    return m && !(m[1] === '`' && m[2].includes('${')) ? [{ id: b.id, title: m[2].replace(/\\(.)/g, '$1') }] : [];
+  });
+  const names = new Set(name);
+  if (!titled.some((t) => names.has(t.title))) return new Set();
+  return new Set(titled.filter((t) => !names.has(t.title)).map((t) => t.id));
 }

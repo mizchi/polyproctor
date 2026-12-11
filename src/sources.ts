@@ -20,8 +20,9 @@
 // coverage can say anything of (imports, types), without comments and blank lines. A comment, a
 // re-indent, or a change to a function it does not call keeps its digest; a change to one it calls,
 // or to an import, does not. Its test file counts by its blocks the same way, or whole (without
-// comments) when its coverage does not name it. Other files, and the suite's shared files, count
-// whole (by: 'files': every file whole, as before).
+// comments) when its coverage does not name it, as do the suite's shared JS/TS files; in its test
+// file, the blocks that declare the other tests by their titles are not its. Other files count whole
+// (by: 'files': every file whole, as before).
 //
 // The files are those of the test's last run with coverage. A change that makes it load a new file
 // changes a file it loads (the import), so it is new code at once; when its next run's coverage names
@@ -30,10 +31,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { CoverageMap, MapEntry } from './affected.ts';
+import type { CoverageMap, MapEntry, MapFile } from './affected.ts';
 import { inputFiles } from './affected.ts';
 import { unitOfCase } from './adapters.ts';
-import { BLOCK_FILES, codeDigest, ranBlocks } from './blocks.ts';
+import { BLOCK_FILES, blocksOf, codeDigest, otherTests, ranBlocks } from './blocks.ts';
 import type { SuiteSpec } from './model.ts';
 
 export type SourcesOf = (c: { suite: string; file?: string; name: string[] }) => string | undefined;
@@ -71,13 +72,16 @@ export function testSourcesOf(o: {
       if (!texts.has(f)) texts.set(f, existsSync(join(o.root, f)) ? readFileSync(join(o.root, f), 'utf8') : undefined);
       return texts.get(f);
     });
-  // what the test can reach in a file: by its blocks (JS/TS, by line), else the file's hash
-  const fileDigest = (f: string, e: MapEntry) => {
+  // what a test can reach in a file: by its blocks (JS/TS, by line; mf: the test's coverage of the
+  // file, else all of its code; name: the test's, in its own test file, without the other tests'
+  // blocks), else the file's hash
+  const fileDigest = (f: string, mf?: MapFile, name?: string[]) => {
     if (!byLines || !BLOCK_FILES.test(f)) return o.blob(f);
     const now = textOf(f);
     if (now === undefined) return o.blob(f);
-    const mf = e.files[f];
-    const ran = mf ? (mf.blocks ?? (o.map.snapshots[mf.hash] !== undefined ? ranBlocks(o.map.snapshots[mf.hash], mf.lines) : undefined)) : undefined;
+    let ran = mf ? (mf.blocks ?? (o.map.snapshots[mf.hash] !== undefined ? ranBlocks(o.map.snapshots[mf.hash], mf.lines) : undefined)) : undefined;
+    const others = name ? otherTests(now, name) : undefined;
+    if (others?.size) ran = (ran ?? blocksOf(now).map((b) => b.id)).filter((id) => !others.has(id));
     return `lines ${codeDigest(now, ran)}`;
   };
   const bySuite = new Map<string, { spec: SuiteSpec; entries: MapEntry[]; shared: string[]; sharedDigest: string }>();
@@ -87,7 +91,7 @@ export function testSourcesOf(o: {
     const rel = (f: string) => relative(o.root, join(o.root, s.cwd, f));
     const named = new Set([...entries.flatMap((e) => Object.keys(e.files)), ...entries.map((e) => rel(e.unit)), ...(o.units.get(s.name) ?? []).map(rel)]);
     const shared = inputFiles(o.root, s).filter((f) => !named.has(f));
-    bySuite.set(s.name, { spec: s, entries, shared, sharedDigest: sha(shared.map((f) => `${f} ${o.blob(f)}`)) });
+    bySuite.set(s.name, { spec: s, entries, shared, sharedDigest: sha(shared.map((f) => `${f} ${fileDigest(f)}`)) });
   }
   const memo = new Map<string, { files?: TestFiles; digest: string | undefined }>();
   const look = (c: { suite: string; file?: string; name: string[] }) => {
@@ -100,8 +104,9 @@ export function testSourcesOf(o: {
       const e = s && unit !== undefined ? (s.entries.find((x) => x.unit === unit && x.name.length && x.name.join('\0') === c.name.join('\0')) ?? s.entries.find((x) => x.unit === unit && !x.name.length)) : undefined;
       if (!s || !e) m = { digest: o.suite(c.suite) };
       else {
-        const own = [...new Set([...Object.keys(e.files), relative(o.root, join(o.root, s.spec.cwd, e.unit))])].sort();
-        m = { files: { own, shared: s.shared }, digest: sha([...own.map((f) => `${f} ${fileDigest(f, e)}`), `shared ${s.sharedDigest}`]) };
+        const unitFile = relative(o.root, join(o.root, s.spec.cwd, e.unit));
+        const own = [...new Set([...Object.keys(e.files), unitFile])].sort();
+        m = { files: { own, shared: s.shared }, digest: sha([...own.map((f) => `${f} ${fileDigest(f, e.files[f], f === unitFile ? c.name : undefined)}`), `shared ${s.sharedDigest}`]) };
       }
       memo.set(k, m);
     }

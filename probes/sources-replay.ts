@@ -3,23 +3,29 @@
 // tests that load the file, or all of them for a file no coverage names.
 //
 // For each suite with coverage and a coverage map: every file under its cwd is changed in turn (on
-// paper: its blob hash, not the file), and the suite's tests (those of its recent runs) whose digest
-// changes are counted. Nothing runs; the map and recent runs of the config must be there. Files outside
+// paper: its blob hash, not the file; the files whole, --sources-by files), and the suite's tests
+// (those of its recent runs) whose digest changes are counted. Nothing runs; the map and recent runs of the config must be there. Files outside
 // the suite's coverage.inputs change no test's digest here, as in affected selection (14).
 //
 //   node probes/sources-replay.ts [--config pts.generic.json --config pts.flaky.json]
 //     writes results/sources-replay-<date>.{json,md}
+//
+// --edits: real edits to each JS/TS file instead (its text, on paper), by kind: a comment in its first
+// block of code, a change in each block of code, a new function at its end, a new import at its top;
+// the share of the suite's tests that see new code, by file (--sources-by files) and by line (lines).
+//     writes results/sources-replay-<date>-lines.{json,md}
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { inputFiles, loadMap } from '../src/affected.ts';
+import { BLOCK_FILES, blocksOf } from '../src/blocks.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs } from '../src/resultdb.ts';
 import { testSourcesOf } from '../src/sources.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const { values: a } = parseArgs({ options: { config: { type: 'string', multiple: true, default: ['pts.generic.json', 'pts.flaky.json'] } } });
+const { values: a } = parseArgs({ options: { config: { type: 'string', multiple: true, default: ['pts.generic.json', 'pts.flaky.json'] }, edits: { type: 'boolean', default: false } } });
 const date = new Date().toISOString().slice(0, 10);
 
 interface Row {
@@ -39,7 +45,46 @@ interface Row {
   everyTest: number;
   perFile: { file: string; tests: number }[];
 }
+/** --edits: per suite and kind of edit, the share of its tests that see new code, by file and by line */
+interface EditRow {
+  config: string;
+  suite: string;
+  tests: number;
+  kind: string;
+  /** in a file some test's coverage names (covered), or another (its test files, shared files: whole) */
+  where: 'covered' | 'other';
+  /** edits of this kind (files, or blocks for a change in a block) */
+  edits: number;
+  files: number;
+  lines: number;
+  /** edits by line that leave every test's digest */
+  linesNone: number;
+}
+type Edit = { kind: string; file: string; block?: string; text: string };
+/** the edits of one JS/TS file (see the top of this file) */
+function editsOf(file: string, src: string): Edit[] {
+  const ls = src.split('\n');
+  const bs = blocksOf(src);
+  const code = bs.filter((b) => b.code);
+  const out: Edit[] = [];
+  const at = (line: number, add: string) => [...ls.slice(0, line), add, ...ls.slice(line)].join('\n');
+  if (code.length) {
+    const b = code[0];
+    // inside a block of several lines, else above it
+    out.push({ kind: 'comment', file, text: b.to > b.from ? at(b.from, '  // a note on the code') : at(b.from - 1, '// a note on the code') });
+    for (const c of code) {
+      // a statement in it (after its first line), or more on its line when it has one
+      const t = c.to > c.from ? at(c.from, '  void 0;') : ls.map((l, i) => (i === c.from - 1 ? `${l} void 0;` : l)).join('\n');
+      out.push({ kind: 'code', file, block: c.id, text: t });
+    }
+  }
+  out.push({ kind: 'function', file, text: `${src}\nexport function noneCallsIt() {\n  return 1;\n}\n` });
+  out.push({ kind: 'import', file, text: `import './more.mjs';\n${src}` });
+  return out;
+}
+
 const rows: Row[] = [];
+const editRows: EditRow[] = [];
 for (const cfg of a.config!) {
   const config = JSON.parse(readFileSync(join(root, cfg), 'utf8')) as { suites: SuiteSpec[] };
   const state = join(root, '.pts', basename(cfg, '.json'));
@@ -66,10 +111,37 @@ for (const cfg of a.config!) {
     const tests = casesOf(s.name);
     if (!tests.length) continue;
     const of = (changed?: string) =>
-      testSourcesOf({ root, suites: config.suites, units, map, blob: (f) => (f === changed ? 'changed' : real(f)), suite: () => (changed ? 'suite, changed' : 'suite') });
-    const base = of();
+      testSourcesOf({ root, suites: config.suites, units, map, by: 'files', blob: (f) => (f === changed ? 'changed' : real(f)), suite: () => (changed ? 'suite, changed' : 'suite') });
     // every file under the suite's directory: each changes the suite's digest
     const files = inputFiles(root, { ...s, coverage: { ...s.coverage!, inputs: ['**'] } });
+    if (a.edits) {
+      const inputs = new Set(inputFiles(root, s));
+      const read = (f: string) => (existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : undefined);
+      const by = (by: 'files' | 'lines', e?: Edit) =>
+        testSourcesOf({ root, suites: config.suites, units, map, by, blob: (f) => (f === e?.file ? 'changed' : real(f)), text: (f) => (f === e?.file ? e.text : read(f)), suite: () => 'suite' });
+      const base = { files: by('files'), lines: by('lines') };
+      const covered = new Set(map.entries.filter((e) => e.suite === s.name).flatMap((e) => Object.keys(e.files)));
+      const count = { files: new Map<string, number[]>(), lines: new Map<string, number[]>() };
+      for (const f of files.filter((x) => BLOCK_FILES.test(x) && inputs.has(x)))
+        for (const e of editsOf(f, read(f)!)) {
+          const k = `${e.kind}\0${covered.has(f) ? 'covered' : 'other'}`;
+          for (const m of ['files', 'lines'] as const) {
+            const d = by(m, e);
+            const n = tests.filter((t) => d(t) !== base[m](t)).length;
+            count[m].set(k, [...(count[m].get(k) ?? []), n]);
+          }
+        }
+      for (const where of ['covered', 'other'] as const)
+        for (const kind of ['comment', 'code', 'function', 'import']) {
+          const fs = count.files.get(`${kind}\0${where}`) ?? [];
+          const ls = count.lines.get(`${kind}\0${where}`) ?? [];
+          if (!fs.length) continue;
+          const mean = (xs: number[]) => +(xs.reduce((x, y) => x + y, 0) / xs.length / tests.length).toFixed(3);
+          editRows.push({ config: cfg, suite: s.name, tests: tests.length, kind, where, edits: fs.length, files: mean(fs), lines: mean(ls), linesNone: ls.filter((x) => x === 0).length });
+        }
+      continue;
+    }
+    const base = of();
     const perFile = files.map((f) => {
       const d = of(f);
       return { file: f, tests: tests.filter((t) => d(t) !== base(t)).length };
@@ -93,6 +165,22 @@ for (const cfg of a.config!) {
   }
 }
 
+if (a.edits) {
+  const out = join(root, `results/sources-replay-${date}-lines`);
+  writeFileSync(`${out}.json`, JSON.stringify({ date, rows: editRows }, null, 2) + '\n');
+  const md = [
+    `# sources-replay --edits ${date}`,
+    '',
+    "Real edits to each JS/TS file in a suite's inputs, on paper: the mean share of the suite's tests whose digest changes (new code for them), by file and by line. comment: a comment in its first block of code; code: a statement in one block (each block of code in turn); function: a new function nothing calls; import: a new import at its top. covered: a file some test's coverage names (read by the blocks each test ran); other: its test files and shared files, which no coverage names (read whole, without comments).",
+    '',
+    '| config | suite | tests | file | edit | edits | by file | by line | edits by line that change no test |',
+    '|---|---|---:|---|---|---:|---:|---:|---:|',
+    ...editRows.map((r) => `| ${r.config} | ${r.suite} | ${r.tests} | ${r.where} | ${r.kind} | ${r.edits} | ${r.files} | ${r.lines} | ${r.linesNone} |`),
+  ];
+  writeFileSync(`${out}.md`, md.join('\n') + '\n');
+  console.log(md.join('\n'));
+  process.exit(0);
+}
 const out = join(root, `results/sources-replay-${date}`);
 writeFileSync(`${out}.json`, JSON.stringify({ date, rows }, null, 2) + '\n');
 const md = [
