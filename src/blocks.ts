@@ -58,7 +58,17 @@ export interface Lang {
   declares?: RegExp;
   /** its id's base, when its first line up to ( = { : < ; is not (OCaml: let f, without the parameters) */
   id?: (head: string) => string | undefined;
+  /** a block whose members are blocks of their own: a class, a describe, an impl, a mod, a module */
+  container?: (head: string, text: string) => boolean;
+  /** the end of a container's header, after which its members begin (default: a line that ends with {) */
+  opens?: RegExp;
+  /** a member that runs nothing until something calls it, by its head and its container's (JS: a method) */
+  method?: (head: string, container: string) => boolean;
+  /** a block compiled only into its own crate's unit tests (Rust's #[cfg(test)]) */
+  testOnly?: (text: string) => boolean;
 }
+
+const JS_CLASS = /^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\b/;
 
 export const LANGS: { ext: RegExp; lang: Lang }[] = [
   {
@@ -74,6 +84,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
         const m = /^(?:test|it|describe|suite|context)(?:\.\w+)*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/.exec(h);
         return m && !(m[1] === '`' && m[2].includes('${')) ? m[2].replace(/\\(.)/g, '$1') : undefined;
       },
+      container: (h) => JS_CLASS.test(h) || /^(?:test\.)?(?:describe|suite|context)(?:\.\w+)*\s*\(/.test(h),
+      method: (h, c) => JS_CLASS.test(c) && !/^static\s*\{/.test(h) && /^(?:(?:static|async|get|set|public|private|protected|readonly|override|abstract|declare|accessor)\s+)*\*?\s*(?:#?[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*\??\s*(?:<[^>]*>)?\s*\(/.test(h),
     },
   },
   {
@@ -87,6 +99,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       goesOn: /^(?:[}\])]|else\b|elif\b|except\b|finally\b)/,
       fn: (h, t) => /^(?:async\s+)?def\s/.test(h) && !t.startsWith('@'),
       title: (h) => /^(?:async\s+)?def\s+(test\w*)/.exec(h)?.[1] ?? /^class\s+(Test\w*)/.exec(h)?.[1],
+      container: (h) => /^class\s/.test(h),
+      opens: /:$/,
     },
   },
   {
@@ -106,6 +120,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
         return undefined;
       },
       declares: /^(?:pub(?:\([^)]*\))?\s+)?(?:const|static(?:\s+mut)?|struct|enum|union|type|trait|macro_rules!)\s+([A-Za-z_]\w*)/,
+      container: (h) => /^(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:mod|impl|trait)\b/.test(h),
+      testOnly: (t) => /^#\[cfg\(test\)\]/m.test(t),
     },
   },
   {
@@ -139,6 +155,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       // a type, an exception, an external, a value that is a literal (one with an effect would be measured)
       declares: /^(?:(?:type(?:\s+nonrec)?\s+(?:'\w+\s+|\([^)]*\)\s*)?|exception\s+|external\s+)([A-Za-z_][\w']*)|let\s+([a-z_][\w']*)\s*(?::[^=]+)?=\s*(?:-?\d[\w.]*|"(?:[^"\\]|\\.)*"|'.'|true|false)\s*(?:;;)?$)/,
       id: (h) => /^(?:let|and)(?:\s+rec)?\s+(?:[a-z_][\w']*|\(\))/.exec(h)?.[0].replace(/\s+/g, ' '),
+      container: (h) => /^module\s+(?:rec\s+)?[A-Z][\w']*[^=]*=\s*struct\b/.test(h),
+      opens: /\bstruct$/,
     },
   },
 ];
@@ -159,18 +177,32 @@ export interface Block {
   head: string;
   /** JS: whether src/coverage.ts (codeLines) counts any of its lines as code; elsewhere, true */
   code: boolean;
+  /** a member's: the id of its container (whose text is then its header and closer only) */
+  parent?: string;
 }
 
-/** each line without comments, trimmed (or with its indent), and whether it begins a statement at column 0 */
-function strip(src: string, L: Lang): { text: string; top: boolean }[] {
-  const out: { text: string; top: boolean }[] = [];
+/** The scheme of the ids, for a map's unrun (src/affected.ts): 2, members of containers are blocks. */
+export const BLOCKS_VERSION = 2;
+
+/** each line without comments, trimmed (or with its indent), and the column its code starts at, when the line starts in code (not in a comment) */
+function strip(src: string, L: Lang): { text: string; indent?: number }[] {
+  const out: { text: string; indent?: number }[] = [];
   let depth = 0; // inside block comments
   let doc: string | undefined; // inside a Python docstring: its quote
   let str: string | undefined; // inside a Python multi-line string that is code: its quote
   let last: string | undefined; // the last line of code (Python: a docstring follows a header, or opens the module)
   const [open, close] = L.block ?? ['', ''];
   for (const line of src.split('\n')) {
-    let top = depth === 0 && doc === undefined && str === undefined && /^\S/.test(line);
+    // whether the line starts in code: not in a comment, nor with one (a docstring's too)
+    const t0 = line.trimStart();
+    const lead =
+      depth === 0 &&
+      doc === undefined &&
+      str === undefined &&
+      t0.length > 0 &&
+      !(L.line && t0.startsWith(L.line)) &&
+      !(open && t0.startsWith(open)) &&
+      !(L.triple && /^[rRbBuUfF]{0,2}("""|''')/.test(t0) && (last === undefined || last.endsWith(':')));
     let rest = line;
     let code = '';
     while (rest.length) {
@@ -260,80 +292,118 @@ function strip(src: string, L: Lang): { text: string; top: boolean }[] {
       rest = rest.slice(o + open.length);
     }
     const text = L.indent ? code.trimEnd() : code.trim();
-    // a line that starts in a comment begins no block, even when its code after the comment does
-    if (top && !/^\S/.test(code)) top = false;
     if (text.trim()) last = text.trim();
-    out.push({ text: text.trim() ? text : '', top });
+    // a line that starts in a comment begins no block, even when its code after the comment does
+    out.push(text.trim() ? { text, ...(lead ? { indent: line.length - t0.length } : {}) } : { text: '' });
   }
   return out;
 }
 
-const memo = new Map<string, Block[]>();
-/** the blocks of a source (see the top of this file); file: its path, for its language (default JS) */
-export function blocksOf(src: string, file = 'x.js'): Block[] {
+const memo = new Map<string, { blocks: Block[]; owner: Int32Array }>();
+function read(src: string, file: string) {
   const L = langOf(file) ?? LANGS[0].lang;
   const k = `${L.name}\0${src}`;
-  let bs = memo.get(k);
-  if (!bs) {
+  let r = memo.get(k);
+  if (!r) {
     if (memo.size >= 256) memo.clear();
-    bs = readBlocks(src, L);
-    memo.set(k, bs);
+    r = readBlocks(src, L);
+    memo.set(k, r);
   }
-  return bs;
+  return r;
 }
+/** the blocks of a source (see the top of this file); file: its path, for its language (default JS) */
+export const blocksOf = (src: string, file = 'x.js'): Block[] => read(src, file).blocks;
 
-function readBlocks(src: string, L: Lang): Block[] {
+function readBlocks(src: string, L: Lang): { blocks: Block[]; owner: Int32Array } {
   const lines = strip(src, L);
   const code = L.name === 'js' ? codeLines(src) : undefined;
-  const raw: { from: number; to: number }[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const { text, top } = lines[i];
-    if (!text) continue;
-    const t = text.trimStart();
-    const starts = top && !L.goesOn.test(t);
-    if (starts || !raw.length) raw.push({ from: i + 1, to: i + 1 });
-    else raw[raw.length - 1].to = i + 1;
-  }
-  // a block of decorators or attributes only goes with the block after it
-  const texts = (r: { from: number; to: number }) => lines.slice(r.from - 1, r.to).map((l) => l.text.trim()).filter(Boolean);
-  if (L.attr)
-    for (let k = raw.length - 2; k >= 0; k--)
-      if (texts(raw[k]).every((t) => L.attr!.test(t))) {
-        raw[k + 1].from = raw[k].from;
-        raw.splice(k, 1);
-      }
-  const seen = new Map<string, number>();
-  return raw.map((r) => {
-    const all = lines.slice(r.from - 1, r.to).map((l) => l.text).filter((t) => t.trim());
-    const text = (L.indent ? all : all.map((t) => t.trim())).join('\n');
-    const trimmed = texts(r);
-    const head = trimmed.find((t) => !L.attr?.test(t)) ?? trimmed[0];
+  const blocks: Block[] = [];
+  // each line's block: the innermost (a member's line is the member's, not its container's)
+  const owner = new Int32Array(lines.length + 2).fill(-1);
+  const trimmed = (ls: number[]) => ls.map((l) => lines[l - 1].text.trim()).filter(Boolean);
+  // the statements among these lines of code (1-based, in order) that start at column at: each its
+  // lines, a line that does not start one going on with the one before; decorators and attributes
+  // go with the statement after them
+  const statements = (ls: number[], at: number): number[][] => {
+    const raw: number[][] = [];
+    for (const l of ls) {
+      const { text, indent } = lines[l - 1];
+      if (!raw.length || (indent === at && !L.goesOn.test(text.trimStart()))) raw.push([l]);
+      else raw[raw.length - 1].push(l);
+    }
+    if (L.attr)
+      for (let k = raw.length - 2; k >= 0; k--)
+        if (trimmed(raw[k]).every((t) => L.attr!.test(t))) {
+          raw[k + 1] = [...raw[k], ...raw[k + 1]];
+          raw.splice(k, 1);
+        }
+    return raw;
+  };
+  const add = (ls: number[], at: number, parent: Block | undefined, seen: Map<string, number>) => {
+    const all = trimmed(ls);
+    const headAt = ls.findIndex((l) => !L.attr?.test(lines[l - 1].text.trim()));
+    const head = headAt >= 0 ? lines[ls[headAt] - 1].text.trim() : all[0];
     // up to ( = { : < ;, but a path's :: and a generic's <T> (Rust's impl<T> Foo for Bar<T>, MoonBit's fn Stock::take)
     let ungeneric = head;
     for (let k = 0; k < 4 && /<[^<>()=;]*>/.test(ungeneric); k++) ungeneric = ungeneric.replace(/<[^<>()=;]*>/g, '');
     let base = L.id?.(head) ?? (/^(?:[^(={:<;]|::)*/.exec(ungeneric)![0].replace(/\s+/g, ' ').trim() || head.slice(0, 1));
     // JS: a call whose first argument is a literal string, its callee and the literal (a test's title)
     const call = L.name === 'js' ? /^([\w$.]+)\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/.exec(head) : null;
-    const title = call ? undefined : L.title?.(head, trimmed.join('\n'));
+    const title = call ? undefined : L.title?.(head, all.join('\n'));
     if (call) base = `${call[1]} ${call[2]}${call[3]}${call[2]}`;
     else if (title !== undefined && !base.includes(title)) base = `${base} '${title}'`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    let hasCode = !code;
-    for (let l = r.from; l <= r.to && !hasCode; l++) hasCode = code!.has(l);
-    return { id: n > 1 ? `${base}#${n}` : base, from: r.from, to: r.to, text, head, code: hasCode };
-  });
+    const local = n > 1 ? `${base}#${n}` : base;
+    // a container: the lines after its header deeper than it are its members, at the column of the shallowest
+    let members: number[][] = [];
+    let memberAt = 0;
+    if (headAt >= 0 && L.container?.(head, all.join('\n'))) {
+      const opens = L.opens ?? /\{$/;
+      const o = ls.findIndex((l, i) => i >= headAt && opens.test(lines[l - 1].text.trim()));
+      const inner = o < 0 ? [] : ls.slice(o + 1).filter((l) => (lines[l - 1].indent ?? at + 1) > at);
+      const cols = inner.flatMap((l) => (lines[l - 1].indent === undefined ? [] : [lines[l - 1].indent!]));
+      if (cols.length) {
+        memberAt = Math.min(...cols);
+        members = statements(inner, memberAt);
+      }
+    }
+    const inMember = new Set(members.flat());
+    const own = ls.filter((l) => !inMember.has(l));
+    const texts = own.map((l) => lines[l - 1].text).filter((t) => t.trim());
+    const b: Block = {
+      id: parent ? `${parent.id} > ${local}` : local,
+      from: ls[0],
+      to: ls[ls.length - 1],
+      text: (L.indent ? texts : texts.map((t) => t.trim())).join('\n'),
+      head,
+      code: !code || own.some((l) => code.has(l)),
+      ...(parent ? { parent: parent.id } : {}),
+    };
+    const k = blocks.push(b) - 1;
+    for (const l of own) owner[l] = k;
+    const mine = new Map<string, number>();
+    for (const m of members) add(m, memberAt, b, mine);
+  };
+  const withCode = lines.flatMap((l, i) => (l.text ? [i + 1] : []));
+  const seen = new Map<string, number>();
+  for (const st of statements(withCode, 0)) add(st, 0, undefined, seen);
+  return { blocks, owner };
 }
 
-/** the ids of the blocks that hold any of these lines (from 1): those a test ran, or its coverage measured */
+/** the ids of the blocks that hold any of these lines (from 1), the innermost: those a test ran, or its coverage measured */
 export function ranBlocks(src: string, file: string, ran: Iterable<number>): string[] {
-  const bs = blocksOf(src, file);
-  const out = new Set<string>();
-  for (const l of ran) {
-    const b = bs.find((x) => x.from <= l && l <= x.to);
-    if (b) out.add(b.id);
-  }
-  return bs.filter((b) => out.has(b.id)).map((b) => b.id);
+  const { blocks, owner } = read(src, file);
+  const out = new Set<number>();
+  for (const l of ran) if (l > 0 && l < owner.length && owner[l] >= 0) out.add(owner[l]);
+  return blocks.filter((_, i) => out.has(i)).map((b) => b.id);
+}
+
+/** each block's id to the id of the block at the top of the file it is in (itself, at the top) */
+export function topIds(bs: Block[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const b of bs) out.set(b.id, b.parent === undefined ? b.id : out.get(b.parent)!);
+  return out;
 }
 
 /** The digest of the blocks of a file but those in skip (what a test does not reach): their texts, in order. */
@@ -352,8 +422,10 @@ export function newFunctions(was: string, now: string, file: string): string[] {
   const L = langOf(file);
   if (!L?.fn) return [];
   const known = new Set(blocksOf(was, file).map((b) => b.id));
-  return blocksOf(now, file)
-    .filter((b) => !known.has(b.id) && L.fn!(b.head, b.text))
+  const bs = blocksOf(now, file);
+  const byId = new Map(bs.map((b) => [b.id, b]));
+  return bs
+    .filter((b) => !known.has(b.id) && (L.fn!(b.head, b.text) || (b.parent !== undefined && !!L.method?.(b.head, byId.get(b.parent)!.head))))
     .map((b) => b.id);
 }
 
@@ -366,19 +438,44 @@ export function declaredName(b: Block, file: string): string | undefined {
 export const wordsOf = (text: string) => new Set(text.match(/[A-Za-z_$][\w$']*/g) ?? []);
 
 /**
- * In a test's own test file: the ids of the blocks that declare other tests (by a title none of
- * name's). None when no block declares this test by its title (a title computed, as in a loop):
+ * In a test's own test file: the ids of the blocks that declare other tests (by their titles: those
+ * of a block and of the describes, classes or mods it is in, that are not a run of name's), and what
+ * is in them. None when no block declares this test by its title (a title computed, as in a loop):
  * then no block is known to be another test's.
  */
 export function otherTests(src: string, file: string, name: string[]): Set<string> {
   const L = langOf(file);
   if (!L?.title) return new Set();
-  const titled = blocksOf(src, file).flatMap((b) => {
-    const t = L.title!(b.head, b.text.split('\n').map((x) => x.trim()).join('\n'));
-    return t === undefined ? [] : [{ id: b.id, title: t }];
-  });
-  // a test's names, and their parts: a class or a module (TestCart, tests::adds), a case without its parameters (test_x[1])
-  const names = new Set(name.flatMap((n) => [n, n.replace(/\[.*\]$/, ''), ...n.split('::')]));
-  if (!titled.some((t) => names.has(t.title))) return new Set();
-  return new Set(titled.filter((t) => !names.has(t.title)).map((t) => t.id));
+  const bs = blocksOf(src, file);
+  const titles = new Map(bs.map((b) => [b.id, L.title!(b.head, b.text.split('\n').map((x) => x.trim()).join('\n'))]));
+  // a block's titles from the top: its describes', its class's, its mod's, then its own
+  const paths = new Map<string, string[]>();
+  for (const b of bs) {
+    const up = b.parent === undefined ? [] : paths.get(b.parent)!;
+    const t = titles.get(b.id);
+    paths.set(b.id, t === undefined ? up : [...up, t]);
+  }
+  // a test's names, as they are and split at :: (a module path: tests::adds), a case without its parameters (test_x[1])
+  const bare = name.map((n) => n.replace(/\[.*\]$/, ''));
+  const runs = [bare, bare.flatMap((n) => n.split('::'))];
+  // the test's own blocks, or those on the way to it: their titles are a run of its names
+  const mine = (p: string[]) => runs.some((r) => r.some((_, i) => i + p.length <= r.length && p.every((x, j) => r[i + j] === x)));
+  const titled = bs.filter((b) => titles.get(b.id) !== undefined);
+  if (!titled.some((b) => mine(paths.get(b.id)!))) return new Set();
+  // another test's, and what is in it (a describe, a class, a mod of other tests)
+  const out = new Set<string>();
+  for (const b of bs) if ((titles.get(b.id) !== undefined && !mine(paths.get(b.id)!)) || (b.parent !== undefined && out.has(b.parent))) out.add(b.id);
+  return out;
+}
+
+/**
+ * Rust: the ids of the blocks compiled only into their crate's unit tests (#[cfg(test)], and what is
+ * in them), which a test of another crate (an integration test, tests/*.rs) never compiles.
+ */
+export function testOnlyBlocks(src: string, file: string): Set<string> {
+  const L = langOf(file);
+  const out = new Set<string>();
+  if (!L?.testOnly) return out;
+  for (const b of blocksOf(src, file)) if (L.testOnly(b.text) || (b.parent !== undefined && out.has(b.parent))) out.add(b.id);
+  return out;
 }

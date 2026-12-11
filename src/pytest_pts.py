@@ -13,8 +13,8 @@ land in the stream.
 With PTS_COVERAGE=<file>: coverage.py per test, as LCOV with a record per test (TN: its node id) in
 that file (src/coverage.ts, lcov). Coverage starts when the plugin loads, before conftest.py, and each
 test's setup, call and teardown run in a context of its own; what runs on import (no test's) goes to
-every test, but the headers of the functions at the top of each file (their decorators and def line):
-those run for every test whether it calls the function or not. The statements coverage.py finds in a
+every test, but the headers of the functions at the top of each file and of the methods of its classes
+(their decorators and def line): those run for every test whether it calls the function or not. The statements coverage.py finds in a
 file are its DA lines. PTS_COVERAGE_SOURCE: the directory to measure (default the cwd).
 """
 
@@ -62,17 +62,23 @@ def pytest_runtest_protocol(item, nextitem):
 
 
 def _headers(path):
-    """the lines of the headers of the functions at the top of a file: decorators to the line before the body"""
+    """the lines of the headers of the functions at the top of a file and of the methods of its classes: decorators to the line before the body"""
     try:
         tree = ast.parse(open(path, encoding="utf-8").read())
     except (OSError, SyntaxError, ValueError):
         return set()
     out = set()
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            start = min([d.lineno for d in node.decorator_list] + [node.lineno])
-            end = node.body[0].lineno - 1 if node.body[0].lineno > node.lineno else node.lineno
-            out.update(range(start, end + 1))
+
+    def walk(body):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                start = min([d.lineno for d in node.decorator_list] + [node.lineno])
+                end = node.body[0].lineno - 1 if node.body[0].lineno > node.lineno else node.lineno
+                out.update(range(start, end + 1))
+            elif isinstance(node, ast.ClassDef):
+                walk(node.body)
+
+    walk(tree.body)
     return out
 
 

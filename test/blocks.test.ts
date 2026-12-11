@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
-import { emptyMap, recordRun } from '../src/affected.ts';
-import { blocksOf, codeDigest, newFunctions, otherTests, ranBlocks } from '../src/blocks.ts';
+import { emptyMap, recordRun, unrunOf } from '../src/affected.ts';
+import { blocksOf, codeDigest, newFunctions, otherTests, ranBlocks, testOnlyBlocks } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs } from '../src/resultdb.ts';
@@ -55,6 +55,7 @@ test('a block is a statement at the top of the file: comments, continuations and
       ['const url', 15, 15, true],
       ['fetch', 17, 18, true],
       ['class Cart extends Base', 20, 25, true],
+      ['class Cart extends Base > add', 22, 24, true],
       ["test 'a'", 27, 29, true],
       ["test 'b'", 30, 30, true],
     ],
@@ -304,6 +305,7 @@ def test_lookup():
     ['try', 19, 22],
     ['query', 24, 26],
     ['class TestCart', 29, 31],
+    ['class TestCart > def test_adds', 30, 31],
     ['def test_lookup', 34, 35],
   ]);
   const b = blocksOf(py, 'shop.py');
@@ -315,7 +317,7 @@ def test_lookup():
   assert.deepEqual(newFunctions(py, `${py}\n@cache\ndef a():\n    pass\n\ndef b():\n    pass\n`, 'shop.py'), ['def b']);
   // the other tests: by their function's or class's name
   assert.deepEqual([...otherTests(py, 'tests/test_shop.py', ['TestCart', 'test_adds'])], ['def test_lookup']);
-  assert.deepEqual([...otherTests(py, 'tests/test_shop.py', ['test_lookup[a]'])], ['class TestCart']);
+  assert.deepEqual([...otherTests(py, 'tests/test_shop.py', ['test_lookup[a]'])], ['class TestCart', 'class TestCart > def test_adds']);
   // a comment or a docstring keeps the digest; a re-indent does not
   const d = codeDigest(py, 'shop.py');
   assert.equal(codeDigest(py.replace('"""Find a sku."""', '"""Find a sku by its code."""').replace('# by its code', '# by code'), 'shop.py'), d);
@@ -362,11 +364,13 @@ mod tests {
     ['pub const RESTOCK', 5, 5],
     ['pub struct Stock', 7, 10],
     ['impl Stock', 12, 16],
+    ['impl Stock > pub fn get', 13, 15],
     ['pub fn restock', 18, 20],
     ['pub fn race', 22, 27],
     ['mod tests', 29, 33],
+    ['mod tests > fn adds', 31, 32],
   ]);
-  assert.equal(blocksOf(rs, 'src/lib.rs')[4].text, 'pub fn restock(n: u32) -> u32 {\nn + RESTOCK\n}');
+  assert.equal(blocksOf(rs, 'src/lib.rs')[5].text, 'pub fn restock(n: u32) -> u32 {\nn + RESTOCK\n}');
   const tests = '#[test]\nfn takes() {}\n\n#[test]\nfn survives() {\n    race(|| {});\n}\n';
   assert.deepEqual(ids(tests, 'tests/stock.rs'), [
     ['fn takes', 1, 2],
@@ -482,5 +486,199 @@ test('Rust: a const no block the test reaches names is not its; one that a const
     assert.deepEqual([d1(RESTOCKS) === before[0], d1(RACES) === before[1]], changes);
     put('r/src/lib.rs', lib);
   }
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the members of a class, a describe, an impl, a mod, a module are blocks of their own; a line is its innermost block's", () => {
+  const js = `import { describe, test } from 'node:test';
+class Cart {
+  static rate = 0.1;
+  constructor(items) {
+    this.items = items;
+  }
+  total() {
+    return this.items.length;
+  }
+  get size() {
+    return 1;
+  }
+}
+describe('cart', () => {
+  beforeEach(() => {});
+  test('adds', () => {
+    new Cart([]).total();
+  });
+  describe('empty', () => {
+    test('adds', () => {});
+  });
+});
+describe('other', () => {
+  test('adds', () => {});
+});
+`;
+  assert.deepEqual(ids(js, 'cart.test.mjs'), [
+    ['import', 1, 1],
+    ['class Cart', 2, 13],
+    ['class Cart > static rate', 3, 3],
+    ['class Cart > constructor', 4, 6],
+    ['class Cart > total', 7, 9],
+    ['class Cart > get size', 10, 12],
+    ["describe 'cart'", 14, 22],
+    ["describe 'cart' > beforeEach", 15, 15],
+    ["describe 'cart' > test 'adds'", 16, 18],
+    ["describe 'cart' > describe 'empty'", 19, 21],
+    ["describe 'cart' > describe 'empty' > test 'adds'", 20, 20],
+    ["describe 'other'", 23, 25],
+    ["describe 'other' > test 'adds'", 24, 24],
+  ]);
+  // a container's text is its header and closer
+  assert.equal(blocksOf(js, 'cart.test.mjs')[1].text, 'class Cart {\n}');
+  assert.deepEqual(ranBlocks(js, 'cart.test.mjs', [2, 8, 13, 17]), ['class Cart', 'class Cart > total', "describe 'cart' > test 'adds'"]);
+  // a new method runs nothing until called; a new field runs on construction, a new test on load
+  const more = js.replace('  get size() {', '  clear() {\n    this.items = [];\n  }\n  x = make();\n  get size() {').replace("  beforeEach(() => {});\n", "  beforeEach(() => {});\n  test('removes', () => {});\n");
+  assert.deepEqual(newFunctions(js, more, 'cart.test.mjs'), ['class Cart > clear']);
+  // another test's: by the titles from the top, so a test of the same title in another describe is too
+  assert.deepEqual(
+    [...otherTests(js, 'cart.test.mjs', ['cart', 'adds'])],
+    ["describe 'cart' > describe 'empty'", "describe 'cart' > describe 'empty' > test 'adds'", "describe 'other'", "describe 'other' > test 'adds'"],
+  );
+  assert.deepEqual([...otherTests(js, 'cart.test.mjs', ['cart', 'empty', 'adds'])], ["describe 'cart' > test 'adds'", "describe 'other'", "describe 'other' > test 'adds'"]);
+  // a change to one method is no change to another's digest
+  const skip = new Set(['class Cart > total']);
+  assert.equal(codeDigest(js.replace('return 1;', 'return 2;'), 'cart.mjs', new Set(['class Cart > get size'])), codeDigest(js, 'cart.mjs', new Set(['class Cart > get size'])));
+  assert.notEqual(codeDigest(js.replace('return 1;', 'return 2;'), 'cart.mjs', skip), codeDigest(js, 'cart.mjs', skip));
+
+  const py = `class TestCart:
+    rate = 0.1
+
+    @staticmethod
+    def make():
+        return 1
+
+    def test_adds(self):
+        assert self.make() == 1
+
+    class TestEmpty:
+        def test_adds(self):
+            pass
+`;
+  assert.deepEqual(ids(py, 'tests/test_cart.py'), [
+    ['class TestCart', 1, 13],
+    ['class TestCart > rate', 2, 2],
+    ['class TestCart > def make', 4, 6],
+    ['class TestCart > def test_adds', 8, 9],
+    ['class TestCart > class TestEmpty', 11, 13],
+    ['class TestCart > class TestEmpty > def test_adds', 12, 13],
+  ]);
+  assert.deepEqual([...otherTests(py, 'tests/test_cart.py', ['TestCart', 'test_adds'])], ['class TestCart > class TestEmpty', 'class TestCart > class TestEmpty > def test_adds']);
+
+  const rs = `pub struct Stock {
+    n: u32,
+}
+
+impl Stock {
+    pub const MAX: u32 = 9;
+
+    pub fn get(&self) -> u32 {
+        self.n
+    }
+}
+
+pub trait Restock {
+    fn restock(&mut self);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn helper() -> u32 {
+        1
+    }
+
+    #[test]
+    fn gets() {
+        assert_eq!(helper(), 1);
+    }
+}
+`;
+  assert.deepEqual(ids(rs, 'src/lib.rs'), [
+    ['pub struct Stock', 1, 3],
+    ['impl Stock', 5, 11],
+    ['impl Stock > pub const MAX', 6, 6],
+    ['impl Stock > pub fn get', 8, 10],
+    ['pub trait Restock', 13, 15],
+    ['pub trait Restock > fn restock', 14, 14],
+    ['mod tests', 17, 29],
+    ['mod tests > use super::*', 19, 19],
+    ['mod tests > fn helper', 21, 23],
+    ['mod tests > fn gets', 25, 28],
+  ]);
+  assert.deepEqual([...testOnlyBlocks(rs, 'src/lib.rs')], ['mod tests', 'mod tests > use super::*', 'mod tests > fn helper', 'mod tests > fn gets']);
+  assert.deepEqual([...otherTests(rs, 'src/lib.rs', ['tests', 'gets'])], []);
+
+  const ml = `module Stock = struct
+  let size = 3
+
+  let take s = s - 1
+end
+
+let () = test "takes" (fun () -> assert (Stock.take 1 = 0))
+`;
+  assert.deepEqual(ids(ml, 'test/test_stock.ml'), [
+    ['module Stock', 1, 5],
+    ['module Stock > let size', 2, 2],
+    ['module Stock > let take', 4, 4],
+    ["let () 'takes'", 7, 7],
+  ]);
+});
+
+test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-bv-'));
+  mkdirSync(join(root, 'n/src'), { recursive: true });
+  mkdirSync(join(root, 'n/tests'), { recursive: true });
+  const src = 'export class Cart {\n  total() {\n    return 1;\n  }\n  clear() {\n    return 0;\n  }\n}\n\nexport class Other {\n  run() {\n    return 2;\n  }\n}\n';
+  writeFileSync(join(root, 'n/src/cart.mjs'), src);
+  writeFileSync(join(root, 'n/tests/cart.test.mjs'), 'x();\n');
+  const suite: SuiteSpec = { name: 'n', adapter: 'command', cwd: 'n', coverage: { format: 'v8', path: 'coverage' } };
+  const cov = (lines: number[]): Coverage => ({ suite: 'n', unit: 'tests/cart.test.mjs', name: [], lines: new Map([['n/src/cart.mjs', new Set(lines)]]), executable: new Map([['n/src/cart.mjs', new Set([1, 2, 3, 5, 6, 10, 11, 12])]]), ok: true });
+  const m = recordRun(emptyMap(), [cov([1, 3, 10])], { root, suites: [suite], wholeUnits: new Set(), wholeSuites: new Set() });
+  const mf = m.entries[0].files['n/src/cart.mjs'];
+  assert.deepEqual([mf.unrun, mf.bv], [['export class Cart > clear', 'export class Other > run'], 2]);
+  // as an older map had it: the blocks at the top, Other unrun
+  const old = { ...mf, unrun: ['export class Other'], bv: undefined };
+  assert.deepEqual([...unrunOf(m, 'n/src/cart.mjs', old)!], ['export class Other', 'export class Other > run']);
+  // its next run carries nothing of it: clear is unrun now that this run did not run it
+  m.entries[0].files['n/src/cart.mjs'] = old;
+  recordRun(m, [cov([1, 3, 10])], { root, suites: [suite], wholeUnits: new Set(), wholeSuites: new Set() });
+  assert.deepEqual(m.entries[0].files['n/src/cart.mjs'].unrun, ['export class Cart > clear', 'export class Other > run']);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('Rust: an integration test does not reach the unit tests of the crate it tests', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-cfg-'));
+  const put = (f: string, s: string) => {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), s);
+  };
+  const lib = 'pub fn restock(n: u32) -> u32 {\n    n + 1\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn adds() {\n        assert_eq!(restock(1), 2);\n    }\n}\n';
+  put('r/src/lib.rs', lib);
+  put('r/tests/stock.rs', 'use r::*;\n\n#[test]\nfn restocks() {\n    restock(1);\n}\n');
+  const suite: SuiteSpec = { name: 'r', adapter: 'cargo', cwd: 'r', coverage: { format: 'llvm', path: 'coverage' } };
+  // the integration binary measures restock only; the lib's measures its tests too
+  const covs: Coverage[] = [
+    { suite: 'r', unit: 'tests/stock.rs', name: ['restocks'], lines: new Map([['r/src/lib.rs', new Set([1, 2])], ['r/tests/stock.rs', new Set([4, 5])]]), executable: new Map([['r/src/lib.rs', new Set([1, 2])], ['r/tests/stock.rs', new Set([4, 5])]]), ok: true },
+    { suite: 'r', unit: 'src/lib.rs', name: ['tests', 'adds'], lines: new Map([['r/src/lib.rs', new Set([1, 2, 10, 11])]]), executable: new Map([['r/src/lib.rs', new Set([1, 2, 10, 11])]]), ok: true },
+  ];
+  const m = recordRun(emptyMap(), covs, { root, suites: [suite], wholeUnits: new Set(), wholeSuites: new Set() });
+  const units = new Map([['r', ['tests/stock.rs', 'src/lib.rs']]]);
+  const now = () => testSourcesOf({ root, suites: [suite], units, map: m, blob: fileBlobs(root, [join(root, 'r')]), suite: () => 'SUITE' });
+  const RESTOCKS = { suite: 'r', file: 'tests/stock.rs', name: ['restocks'] };
+  const ADDS = { suite: 'r', file: 'src/lib.rs', name: ['tests', 'adds'] };
+  const d = now();
+  const before = [d(RESTOCKS), d(ADDS)];
+  put('r/src/lib.rs', lib.replace('    use super::*;\n', '    use super::*;\n    use std::fmt;\n'));
+  const d1 = now();
+  assert.deepEqual([d1(RESTOCKS) === before[0], d1(ADDS) === before[1]], [true, false]);
   rmSync(root, { recursive: true, force: true });
 });

@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { blocksOf, isBlockFile, ranBlocks } from './blocks.ts';
+import { BLOCKS_VERSION, blocksOf, isBlockFile, ranBlocks, topIds } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
@@ -44,15 +44,30 @@ export interface MapFile {
   unrun?: string[];
   /** before unrun (JS/TS): the ids of the blocks the test ran; the blocks of code but these are unrun */
   blocks?: string[];
+  /** the scheme of unrun's ids (src/blocks.ts, BLOCKS_VERSION); none: 1, before members were blocks */
+  bv?: number;
 }
 
-/** the blocks a map's file says the test did not run: unrun, or (older maps, JS/TS) the blocks of code it did not run; undefined: not known */
+/**
+ * The blocks a map's file says the test did not run: unrun, or (older maps, JS/TS) the blocks of code
+ * it did not run; undefined: not known. A map from before members were blocks (bv 1) named the
+ * blocks at the top only: what is in one of those it did not run is unrun, what is in one it ran is
+ * not (its coverage then may have run any of it).
+ */
 export function unrunOf(map: CoverageMap, file: string, mf: MapFile): Set<string> | undefined {
-  if (mf.unrun) return new Set(mf.unrun);
+  if (mf.unrun && (mf.bv ?? 1) === BLOCKS_VERSION) return new Set(mf.unrun);
   const was = map.snapshots[mf.hash];
-  if (was === undefined || !/\.(?:[cm]?[jt]sx?)$/.test(file)) return undefined;
-  const ran = new Set([...(mf.blocks ?? []), ...ranBlocks(was, file, mf.lines)]);
-  return new Set(blocksOf(was, file).filter((b) => b.code && !ran.has(b.id)).map((b) => b.id));
+  if (was === undefined) return mf.unrun ? new Set(mf.unrun) : undefined;
+  const bs = blocksOf(was, file);
+  const top = topIds(bs);
+  let tops: Set<string>;
+  if (mf.unrun) tops = new Set(mf.unrun);
+  else if (/\.(?:[cm]?[jt]sx?)$/.test(file)) {
+    const ran = new Set([...(mf.blocks ?? []), ...ranBlocks(was, file, mf.lines).map((id) => top.get(id)!)]);
+    const code = new Set(bs.filter((b) => b.code).map((b) => top.get(b.id)!));
+    tops = new Set([...code].filter((id) => !ran.has(id)));
+  } else return undefined;
+  return new Set(bs.filter((b) => tops.has(top.get(b.id)!)).map((b) => b.id));
 }
 
 export interface MapEntry {
@@ -140,8 +155,9 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
         const text = map.snapshots[hash];
         const ran = new Set(ranBlocks(text, f, lines));
         unrun = ranBlocks(text, f, [...(c.executable.get(f) ?? []), ...lines]).filter((id) => !ran.has(id));
-        // a block stays unrun only while it was unrun in each run before it (one it ran once is the test's)
-        const prev = carry?.files[f];
+        // a block stays unrun only while it was unrun in each run before it (one it ran once is the test's);
+        // a run recorded with other ids (bv) carries nothing
+        const prev = carry?.files[f] && (carry.files[f].bv ?? 1) === BLOCKS_VERSION ? carry.files[f] : undefined;
         const prevText = prev ? map.snapshots[prev.hash] : undefined;
         const prevUnrun = prev && prevText !== undefined ? unrunOf(map, f, prev) : undefined;
         if (prevUnrun && prevText !== undefined) {
@@ -149,7 +165,7 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
           unrun = unrun.filter((id) => !known.has(id) || prevUnrun.has(id));
         }
       }
-      files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(unrun ? { unrun } : {}) };
+      files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(unrun ? { unrun, bv: BLOCKS_VERSION } : {}) };
     }
     fresh.set(key(c), { suite: c.suite, unit: c.unit, name: c.name, ...(c.ms !== undefined ? { ms: c.ms } : {}), ok: c.ok ?? true, ...(unitHash ? { unitHash } : {}), files, at });
   }

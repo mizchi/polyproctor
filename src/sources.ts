@@ -35,8 +35,7 @@ import { join, relative } from 'node:path';
 import type { CoverageMap, MapEntry, MapFile } from './affected.ts';
 import { inputFiles, unrunOf } from './affected.ts';
 import { unitOfCase } from './adapters.ts';
-import type { Block } from './blocks.ts';
-import { blocksOf, codeDigest, declaredName, isBlockFile, newFunctions, otherTests, ranBlocks, wordsOf } from './blocks.ts';
+import { blocksOf, codeDigest, declaredName, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, wordsOf } from './blocks.ts';
 import type { SuiteSpec } from './model.ts';
 
 export type SourcesOf = (c: { suite: string; file?: string; name: string[] }) => string | undefined;
@@ -80,13 +79,15 @@ export function testSourcesOf(o: {
     return now === undefined ? o.blob(f) : `lines ${codeDigest(now, f)}`;
   };
   // what a test can reach in its own files (mf: its coverage of the file; name: the test's, in its
-  // test file): by their blocks, without those its coverage measured and it did not run, the other
-  // tests', the functions new since it ran, and the consts and types no block of those it reaches
-  // names (over all of its files: a const that names another one); else a file's hash
-  const ownDigests = (own: { f: string; mf?: MapFile; name?: string[] }[]) => {
+  // test file; apart: the test is a crate of its own, Rust's tests/): by their blocks, without those
+  // its coverage measured and it did not run, the other tests', the functions new since it ran, the
+  // blocks only its crate's unit tests compile (apart), and the consts and types (with what is in
+  // them: a trait's items) no block of those it reaches names (over all of its files: a const that
+  // names another one); else a file's hash
+  const ownDigests = (own: { f: string; mf?: MapFile; name?: string[]; apart?: boolean }[]) => {
     const out = new Map<string, string>();
-    const read: { f: string; now: string; skip: Set<string>; named: Block[] }[] = [];
-    for (const { f, mf, name } of own) {
+    const read: { f: string; now: string; skip: Set<string>; named: { name: string; ids: string[]; texts: string[] }[] }[] = [];
+    for (const { f, mf, name, apart } of own) {
       const now = byLines && isBlockFile(f) ? textOf(f) : undefined;
       if (now === undefined) {
         out.set(f, o.blob(f));
@@ -97,24 +98,37 @@ export function testSourcesOf(o: {
       if (mf) for (const id of unrunOf(o.map, f, mf) ?? []) skip.add(id);
       if (was !== undefined) for (const id of newFunctions(was, now, f)) skip.add(id);
       if (name) for (const id of otherTests(now, f, name)) skip.add(id);
+      if (apart) for (const id of testOnlyBlocks(now, f)) skip.add(id);
       // a const, a type: in when a block the test reaches names it (none the test ran: its coverage says so)
       const ran = new Set(mf && was !== undefined ? ranBlocks(was, f, mf.lines) : []);
-      const named = blocksOf(now, f).filter((b) => !skip.has(b.id) && !ran.has(b.id) && declaredName(b, f) !== undefined);
-      for (const b of named) skip.add(b.id);
+      const named: { name: string; ids: string[]; texts: string[] }[] = [];
+      const groupOf = new Map<string, (typeof named)[number]>();
+      for (const b of blocksOf(now, f)) {
+        if (skip.has(b.id) || ran.has(b.id)) continue;
+        const up = b.parent === undefined ? undefined : groupOf.get(b.parent);
+        const n = up ? undefined : declaredName(b, f);
+        const g = up ?? (n === undefined ? undefined : { name: n, ids: [], texts: [] });
+        if (!g) continue;
+        if (!up) named.push(g);
+        g.ids.push(b.id);
+        g.texts.push(b.text);
+        groupOf.set(b.id, g);
+        skip.add(b.id);
+      }
       read.push({ f, now, skip, named });
     }
     const words = new Set<string>();
-    const take = (b: Block) => {
-      for (const w of wordsOf(b.text)) words.add(w);
+    const take = (text: string) => {
+      for (const w of wordsOf(text)) words.add(w);
     };
-    for (const r of read) for (const b of blocksOf(r.now, r.f)) if (!r.skip.has(b.id)) take(b);
+    for (const r of read) for (const b of blocksOf(r.now, r.f)) if (!r.skip.has(b.id)) take(b.text);
     for (let grew = true; grew; ) {
       grew = false;
       for (const r of read)
-        r.named = r.named.filter((b) => {
-          if (!words.has(declaredName(b, r.f)!)) return true;
-          r.skip.delete(b.id);
-          take(b);
+        r.named = r.named.filter((g) => {
+          if (!words.has(g.name)) return true;
+          for (const id of g.ids) r.skip.delete(id);
+          for (const t of g.texts) take(t);
           grew = true;
           return false;
         });
@@ -144,7 +158,9 @@ export function testSourcesOf(o: {
       else {
         const unitFile = relative(o.root, join(o.root, s.spec.cwd, e.unit));
         const own = [...new Set([...Object.keys(e.files), unitFile])].sort();
-        const ds = ownDigests(own.map((f) => ({ f, mf: e.files[f], ...(f === unitFile ? { name: c.name } : {}) })));
+        // Rust: a test of tests/, benches/, examples/ is a crate of its own, which compiles no other's unit tests
+        const apart = /(?:^|\/)(?:tests|benches|examples)\//.test(e.unit);
+        const ds = ownDigests(own.map((f) => ({ f, mf: e.files[f], ...(f === unitFile ? { name: c.name } : { apart }) })));
         m = { files: { own, shared: s.shared }, digest: sha([...own.map((f) => `${f} ${ds.get(f)}`), `shared ${s.sharedDigest}`]) };
       }
       memo.set(k, m);
