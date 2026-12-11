@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import type { WatchPolicy, WatchRecord, WatchStream } from '../src/flaky.ts';
 import {
   accruedAt,
+  accruedOf,
   analyze,
   attemptCounts,
   ciLaneOf,
@@ -17,6 +18,7 @@ import {
   laneSlot,
   levelOf,
   mergeWatches,
+  periodAt,
   segment,
   segmentOnline,
   storeQuarantine,
@@ -572,6 +574,48 @@ test('lanes keep runs at once apart: lane i of L takes the slots i mod L, 1 / L 
   const over = streamOf([row(1, 'r1', { share: 0.7, period: 0, lane: 1, lanes: 2 })], { runs: 100, period: 100, lane: { index: 1, count: 2 } });
   assert.ok(Math.abs(over.period!.spent - 0.2) < 1e-12);
   assert.equal(over.period!.index, 1);
+  db.close();
+});
+
+test('a period of time: the time of the run says which period it is in, its alpha accrues by the time gone by, and a wrong clock cannot spend past 1', () => {
+  const day = 86_400_000;
+  const at = Date.UTC(2026, 11, 11);
+  // calendar quarters (3 months from January 1970), 90 days from 2026-01-01, years from April (any day of it)
+  assert.deepEqual(periodAt({ months: 3 }, at), { index: 227, start: Date.UTC(2026, 9, 1), end: Date.UTC(2027, 0, 1) });
+  assert.deepEqual(periodAt({ ms: 90 * day, origin: Date.UTC(2026, 0, 1) }, at), { index: 3, start: Date.UTC(2026, 0, 1) + 270 * day, end: Date.UTC(2026, 0, 1) + 360 * day });
+  assert.deepEqual(periodAt({ months: 12, origin: Date.UTC(2026, 3, 15) }, Date.UTC(2026, 2, 31)), { index: -1, start: Date.UTC(2025, 3, 1), end: Date.UTC(2026, 3, 1) });
+  assert.throws(() => periodAt({}, at), /ms or months/);
+  // the stream: the period the run's time is in, the share of it gone by (71 of 92 days), what the lane spent of it
+  const q = { months: 3 };
+  const rows = [row(1, 'r1', { share: 0.2, period: 227 }), row(2, 'r2', { share: 0.1, period: 226 }), row(3, 'r3', { share: 0.05, period: 227, outcome: 'alarm' })];
+  const s = streamOf(rows, { runs: 5000, span: q, at });
+  assert.deepEqual(bare(s.period), { index: 227, elapsed: 71 / 92, start: Date.UTC(2026, 9, 1), end: Date.UTC(2027, 0, 1), spent: 0.25, alarms: 1 });
+  // a watch takes half of what accrued by the run's time and is not spent; the note names the period by its first day
+  const db = new ResultDb(':memory:');
+  twoFlakes(db);
+  const ps = watchProfiles(db);
+  const policy: WatchPolicy = { ...DEFAULT_WATCH, correction: 'lond', maxAttempts: 50, span: q };
+  const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy, stream: s });
+  const { d } = untilOf(t, 'x');
+  const w = t.watches()[0];
+  assert.ok(Math.abs(w.share - (accruedOf(policy, 71 / 92) - 0.25) / 2) < 1e-15);
+  assert.deepEqual([w.period, w.alarms], [227, 1]);
+  assert.match(noteOf(d), /of the period from 2026-10-01 × 2, 1 break alarmed before it in its period/);
+  // 10% at its start, all of it at its end; a clock ahead spent 0.9 of it: a run with the right clock takes nothing until the time catches up
+  assert.deepEqual([accruedOf(policy, 0), accruedOf(policy, 1)], [0.1, 1]);
+  const ahead = streamOf([row(1, 'r1', { share: 0.9, period: 227 })], { runs: 1, span: q, at });
+  const t2 = triageOf(ps, { key: KEY, sources: () => 'S2', policy, stream: ahead });
+  untilOf(t2, 'x');
+  assert.equal(t2.watches()[0].share, 0);
+  // what it overspent is spent out of the periods after, a period with none spent paying back 1 (as for runs)
+  const over = [row(1, 'r1', { share: 2.5, period: 225 })];
+  assert.ok(Math.abs(streamOf(over, { runs: 1, span: q, at }).period!.spent - 0.5) < 1e-12);
+  assert.ok(Math.abs(streamOf([row(1, 'r1', { share: 2.5, period: 0 })], { runs: 200, period: 100 }).period!.spent - 0.5) < 1e-12);
+  // a lane has 1 / L of it, as for runs
+  const lane = streamOf([row(1, 'r1', { share: 0.2, period: 227 }), row(2, 'r2', { share: 0.1, period: 227, lane: 1, lanes: 2 })], { runs: 1, span: q, at, lane: { index: 1, count: 2 } });
+  const t3 = triageOf(ps, { key: KEY, sources: () => 'S2', policy, stream: lane });
+  untilOf(t3, 'x');
+  assert.ok(Math.abs(t3.watches()[0].share - (accruedOf(policy, 71 / 92) / 2 - 0.2) / 2) < 1e-15);
   db.close();
 });
 

@@ -35,7 +35,7 @@ import { dirname, join, relative } from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import type { TestCase } from './results.ts';
 import type { TestVerdict } from './verdict.ts';
-import { mergeWatches, streamOf, type CiRunRecord, type Twice, type WatchRecord, type WatchStream } from './flaky.ts';
+import { mergeWatches, streamOf, type CiRunRecord, type TimeSpan, type Twice, type WatchRecord, type WatchStream } from './flaky.ts';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS invocations (
@@ -372,10 +372,10 @@ export class ResultDb {
   /**
    * The watches' stream for the next run (src/flaky.ts, streamOf): the lane's last slot, the alarms,
    * the lane's undecided watches on code their test has not passed on, those that raised an alarm
-   * there; with a period of that many runs, the one the next run is in, that run in it, what the lane
-   * spent of it and its alarms.
+   * there; with a period of that many runs (or of time, span, by the run's time at), the one the next
+   * run is in, that run in it (or the share of it gone by), what the lane spent of it and its alarms.
    */
-  watchStream(opts: { period?: number; lane?: { index: number; count: number }; shard?: { index: number; count: number } } = {}): WatchStream {
+  watchStream(opts: { period?: number; span?: TimeSpan; at?: number; lane?: { index: number; count: number }; shard?: { index: number; count: number } } = {}): WatchStream {
     return streamOf(this.watchRecords(), { runs: this.runCount(), ...opts });
   }
 

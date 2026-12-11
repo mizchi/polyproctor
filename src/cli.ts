@@ -47,7 +47,11 @@
 //          D counts a break once: a test on its code, whatever lanes or runs at once alarmed on it)
 // --watch-attempts N: attempts of a watched test in one run, its suite's retries in (default 10, at most 11)
 // --watch-period N: with spend or lond, spend alpha over each period of N runs (the results database's
-//          runs, a sharded run once), not over all the watches to come: alpha holds for each period
+//          runs, a sharded run once), not over all the watches to come: alpha holds for each period.
+//          A time instead: 24h, 90d, 12w (that long), 3mo, 1y (calendar months, UTC): alpha accrues by
+//          the time gone by, and the run's time says which period it is in (PTS_NOW, ISO or ms, for
+//          a replay; else when it starts). --watch-period-from DATE: where the periods count from
+//          (default 1970-01-01: 3mo are the calendar quarters, 1y the years)
 // --watch-lane i/L: runs that may run at once (CI runs of pull requests on copies of the results
 //          database) each take another lane: lane i takes the slots i mod L, 1 / L of a period, and goes
 //          on only with its own watches; `db merge` pays back what runs at once spent twice anyway.
@@ -94,7 +98,7 @@ import { verdictCounts, verdictsOf } from './verdict.ts';
 import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
 import type { SourcesOf } from './sources.ts';
 import { testSourcesOf } from './sources.ts';
-import type { CiLane, CiRun, Correction, WatchStream } from './flaky.ts';
+import type { CiLane, CiRun, Correction, WatchPolicy, WatchStream } from './flaky.ts';
 import {
   analyze as analyzeFlaky,
   attemptCounts,
@@ -102,10 +106,12 @@ import {
   ciRunOf,
   CORRECTIONS,
   clusters as flakyClusters,
+  accruedOf,
   DEFAULT_WATCH,
   flakyReport,
   laneCountOf,
   online,
+  periodName,
   RUN_NUMBERS,
   storeQuarantine,
   triageOf,
@@ -184,6 +190,7 @@ const { values: flags, positionals } = parseArgs({
     'watch-correction': { type: 'string' },
     'watch-attempts': { type: 'string' },
     'watch-period': { type: 'string' },
+    'watch-period-from': { type: 'string' },
     'watch-lane': { type: 'string' },
     'sources-by': { type: 'string' },
     json: { type: 'boolean', default: false },
@@ -345,7 +352,7 @@ async function runOnce(
   const sources = flags['no-record'] && (flags['no-quarantine'] || !existsSync(dbPath())) ? () => undefined : sourcesOfRun(st);
   const ciLane = ciLaneOfRun();
   if (!opts.quiet && laneSpec()?.auto) console.error(laneNote(ciLane));
-  const q = quarantineOf(st, sources, ciLane);
+  const q = quarantineOf(st, sources, ciLane, { at: epoch, ...(opts.quiet ? { quiet: true } : {}) });
   const result = await execute({
     root,
     runId,
@@ -431,6 +438,53 @@ const variantOfSuite = (st: Setup) => (suite: string) => ({ runner: st.config.su
  * excused, or watched for a break (src/flaky.ts, triageOf; not with --no-watch). None without a
  * quarantine.
  */
+/** --watch-period: N runs, or a time (24h, 90d, 12w; 3mo, 1y calendar months), from --watch-period-from */
+function watchPeriodOf(): Pick<WatchPolicy, 'period' | 'span'> {
+  const spec = flags['watch-period'];
+  const from = flags['watch-period-from'];
+  if (spec === undefined) {
+    if (from !== undefined) throw new Error('--watch-period-from needs --watch-period with a time (90d, 3mo, ...)');
+    return {};
+  }
+  if (/^\d+$/.test(spec)) {
+    if (from !== undefined) throw new Error(`--watch-period-from needs a period of time (90d, 3mo, ...), not of runs (${spec})`);
+    if (!(Number(spec) >= 1)) throw new Error(`--watch-period must be at least 1 run, not ${spec}`);
+    return { period: Number(spec) };
+  }
+  const m = /^(\d+(?:\.\d+)?)(h|d|w|mo|y)$/.exec(spec);
+  if (!m) throw new Error(`--watch-period must be a number of runs or a time (24h, 90d, 12w, 3mo, 1y), not ${spec}`);
+  const origin = from === undefined ? 0 : Date.parse(from);
+  if (!Number.isFinite(origin)) throw new Error(`--watch-period-from must be a date (2026-01-01, or an ISO time), not ${from}`);
+  const n = Number(m[1]);
+  if (m[2] === 'mo' || m[2] === 'y') {
+    const months = n * (m[2] === 'y' ? 12 : 1);
+    if (!(Number.isInteger(months) && months >= 1)) throw new Error(`--watch-period: whole months only, not ${spec}`);
+    return { span: { months, origin } };
+  }
+  const ms = n * { h: 3_600_000, d: 86_400_000, w: 604_800_000 }[m[2] as 'h' | 'd' | 'w'];
+  if (!(ms >= 3_600_000)) throw new Error(`--watch-period must be at least 1h, not ${spec}`);
+  return { span: { ms, origin } };
+}
+
+/** the run's time for its period of time: PTS_NOW (ISO, or ms), else when it started */
+function runTimeOf(started: number): number {
+  const now = process.env.PTS_NOW;
+  if (now === undefined || now === '') return started;
+  const t = /^\d+$/.test(now) ? Number(now) : Date.parse(now);
+  if (!Number.isFinite(t)) throw new Error(`PTS_NOW must be an ISO time or ms since 1970, not ${now}`);
+  return t;
+}
+
+/** the line a run with a period of time starts with: the period, how much of it has gone by, and what the lane has of its alpha */
+function periodNote(policy: WatchPolicy, stream: WatchStream): string | undefined {
+  const pd = stream.period;
+  if (!policy.span || !pd || pd.elapsed === undefined) return undefined;
+  const L = stream.lane?.count ?? 1;
+  const day = (t: number) => new Date(t).toISOString().replace(/T00:00:00\.000Z$/, '').replace(/:\d\d\.\d{3}Z$/, 'Z');
+  const accrued = accruedOf(policy, pd.elapsed) / L;
+  return `watch ${periodName(policy, pd.index)} to ${day(pd.end!)}: ${(pd.elapsed * 100).toFixed(0)}% gone by, ${accrued.toFixed(3)} of its α accrued${L > 1 ? ` for lane ${stream.lane!.index}/${L}` : ''}, ${pd.spent.toFixed(3)} spent`;
+}
+
 /** --watch-lane i/L, auto (W learned) or auto/W */
 function parseLane(spec: string): { index: number; count: number; auto?: undefined } | { auto: true; count?: number } {
   const a = /^auto(?:\/(\d+))?$/.exec(spec);
@@ -515,7 +569,7 @@ function lanesReport(): string {
   return out.join('\n');
 }
 
-function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane): (ReturnType<typeof triageOf> & { correction: Correction }) | undefined {
+function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane, run: { at: number; quiet?: boolean } = { at: Date.now() }): (ReturnType<typeof triageOf> & { correction: Correction }) | undefined {
   if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
   const alpha = flags['watch-alpha'] === undefined ? DEFAULT_WATCH.alpha : Number(flags['watch-alpha']);
   if (!(alpha > 0 && alpha < 1)) throw new Error(`--watch-alpha must be between 0 and 1, not ${flags['watch-alpha']}`);
@@ -524,9 +578,8 @@ function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane): (ReturnTy
   // the executor runs a watched test at least 11 times (its suite's retries, then 10 more)
   const maxAttempts = flags['watch-attempts'] === undefined ? DEFAULT_WATCH.maxAttempts : Number(flags['watch-attempts']);
   if (!(Number.isInteger(maxAttempts) && maxAttempts >= 1 && maxAttempts <= 11)) throw new Error(`--watch-attempts must be an integer from 1 to 11, not ${flags['watch-attempts']}`);
-  const period = flags['watch-period'] === undefined ? undefined : Number(flags['watch-period']);
-  if (period !== undefined && !(Number.isInteger(period) && period >= 1)) throw new Error(`--watch-period must be a whole number of runs, not ${flags['watch-period']}`);
-  if (period !== undefined && !online(correction)) throw new Error(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
+  const { period, span } = watchPeriodOf();
+  if ((period || span) && !online(correction)) throw new Error(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
   if (laneSpec() && !online(correction)) throw new Error(`--watch-lane needs --watch-correction spend or lond, not ${correction}`);
   const lane = laneOfRun(ciLane);
   const db = new ResultDb(dbPath());
@@ -535,10 +588,13 @@ function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane): (ReturnTy
   let stream: WatchStream | undefined;
   if (online(correction)) {
     const shard = flags.shard ? parseShard(flags.shard) : undefined;
-    stream = db.watchStream({ ...(period ? { period } : {}), ...(lane ? { lane } : {}), ...(shard ? { shard: { index: shard.i, count: shard.n } } : {}) });
+    stream = db.watchStream({ ...(period ? { period } : {}), ...(span ? { span, at: runTimeOf(run.at) } : {}), ...(lane ? { lane } : {}), ...(shard ? { shard: { index: shard.i, count: shard.n } } : {}) });
   }
   db.close();
   if (!profiles.size) return undefined;
+  const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha, correction, maxAttempts, ...(period ? { period } : {}), ...(span ? { span } : {}) };
+  const note = stream && periodNote(policy, stream);
+  if (note && !run.quiet) console.error(note);
   const v = variantOfSuite(st);
   // the family the run's alpha is split over: the quarantined tests of this config's suites, in this
   // run's variants (all of them, not only a shard's: the shards make up one run)
@@ -548,7 +604,7 @@ function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane): (ReturnTy
     key: (c) => `${testIdOf(c)}\u0000${variantHash(v(c.suite))}`,
     sources,
     watch: !flags['no-watch'],
-    policy: { ...DEFAULT_WATCH, alpha, correction, maxAttempts, ...(period ? { period } : {}) },
+    policy,
     family,
     ...(stream ? { stream } : {}),
   });

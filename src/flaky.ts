@@ -44,6 +44,13 @@
 //   their rate, and the period's alpha is all but spent at its end. The share depends on the past
 //   only and the shares of a period sum to 1 at most, so spending and LOND hold for each period (D:
 //   the period's alarms); a new period starts with alpha again.
+// - A period of time (policy.span: 90 days, 3 calendar months, ...) instead of runs: its alpha accrues
+//   by the time gone by, 10% at its start and the rest evenly to its end, and the run's time (when it
+//   starts) says which period it is in. However many runs a quarter has, it spends one alpha: a
+//   period of runs guessed from the usual traffic spends two in a quarter with twice the runs, and
+//   leaves a quiet quarter part of one. The share still depends on the past only (and the run's
+//   clock, which a wrong clock cannot push past the period's 1: a run takes half of what accrued by
+//   its time and is not spent), so the bounds hold for each period of time as they do for runs.
 // - Runs at once (CI runs of pull requests, each with a copy of the results database): each would
 //   take the same slots and the same share of a period, and spend them twice. Lanes (lane i of L)
 //   keep them apart: lane i takes the slots t = i mod L only and 1 / L of a period's alpha, and goes
@@ -420,7 +427,9 @@ export interface WatchPolicy {
   maxAttempts: number;
   /** spend and lond: spread alpha over each period of this many runs, not over all the watches to come (see the top of this file) */
   period?: number;
-  /** with a period: the share of its alpha there at its first run (the rest accrues by run) */
+  /** spend and lond: spread alpha over each period of this much time, by the run's time (instead of period) */
+  span?: TimeSpan;
+  /** with a period: the share of its alpha there at its start (the rest accrues by run, or by time) */
   upfront?: number;
   /** z of the one-sided upper bound on the test's failure rate per attempt */
   z: number;
@@ -449,10 +458,50 @@ export const gammaAt = (t: number) => (0.0790819667 * Math.log(Math.max(t, 2))) 
 /** the level of the watch in slot t, D alarms raised before it opened (LOND), for an online correction */
 export const watchAlpha = (policy: WatchPolicy, t: number, alarms: number) => levelOf(policy, gammaAt(t), alarms);
 
-/** with a period: the share of its alpha accrued by its run-th run (from 1) */
-export const accruedAt = (policy: WatchPolicy, run: number) => {
+/** with a period: the share of its alpha accrued when this share of it has gone by (its runs, or its time) */
+export const accruedOf = (policy: WatchPolicy, elapsed: number) => {
   const up = policy.upfront ?? 0.1;
-  return Math.min(1, up + ((1 - up) * run) / policy.period!);
+  return Math.min(1, up + (1 - up) * Math.max(0, elapsed));
+};
+
+/** with a period of runs: the share of its alpha accrued by its run-th run (from 1) */
+export const accruedAt = (policy: WatchPolicy, run: number) => accruedOf(policy, run / policy.period!);
+
+/** whether the policy spreads alpha over periods (of runs, or of time) */
+export const periodic = (policy: WatchPolicy) => !!(policy.period || policy.span);
+
+/**
+ * An operating period of time: ms long, or months calendar months (UTC), counted from origin (ms;
+ * default 0, 1970-01-01: 3 months are the calendar quarters, 12 the years). Months count from the
+ * first of the origin's month.
+ */
+export interface TimeSpan {
+  ms?: number;
+  months?: number;
+  origin?: number;
+}
+
+const monthStart = (m: number) => Date.UTC(Math.floor(m / 12), ((m % 12) + 12) % 12, 1);
+const monthOf = (t: number) => {
+  const d = new Date(t);
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
+};
+/** the start of the index-th period of time (ms) */
+export const periodStart = (span: TimeSpan, index: number) =>
+  span.months ? monthStart(monthOf(span.origin ?? 0) + index * span.months) : (span.origin ?? 0) + index * span.ms!;
+
+/** the period of time a run at this time (ms) is in: its index from the origin's, its start and end (ms) */
+export function periodAt(span: TimeSpan, at: number): { index: number; start: number; end: number } {
+  if (!(span.months ? span.months >= 1 : (span.ms ?? 0) > 0)) throw new Error('a period of time needs ms or months');
+  const index = span.months ? Math.floor((monthOf(at) - monthOf(span.origin ?? 0)) / span.months) : Math.floor((at - (span.origin ?? 0)) / span.ms!);
+  return { index, start: periodStart(span, index), end: periodStart(span, index + 1) };
+}
+
+/** a period's name in notes: its number (of runs), or the day it starts (of time; its minute, if not a day's start) */
+export const periodName = (policy: WatchPolicy, index: number) => {
+  if (!policy.span) return `period ${index + 1}`;
+  const iso = new Date(periodStart(policy.span, index)).toISOString();
+  return `the period from ${iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : `${iso.slice(0, 16)}Z`}`;
 };
 
 /** the level of a watch that took this share of the stream's alpha (gamma_t, or a period's), D alarms before it (LOND) */
@@ -472,8 +521,12 @@ export interface WatchStream {
   alarmed?: Map<string, number>;
   /** a shard of a run (index from 1, of count): the shards take every count-th slot, from the same stream (and 1 / count of what a period has left) */
   shard?: { index: number; count: number };
-  /** with policy.period: the period this run is in (from 0), the run in it (from 1), the shares its watches took in earlier runs, and its alarms (breaks, as alarms is) */
-  period?: { index: number; run: number; spent: number; alarms: number; units?: Set<string> };
+  /**
+   * with a period: the one this run is in (from 0; of time, from the origin's), the run in it (from 1,
+   * of runs) or the share of it gone by at the run's time (of time: elapsed, and its start and end in
+   * ms), the shares its watches took in earlier runs, and its alarms (breaks, as alarms is)
+   */
+  period?: { index: number; run?: number; elapsed?: number; start?: number; end?: number; spent: number; alarms: number; units?: Set<string> };
   /** the lane of runs that may run at once (index from 1, of count): its slots are index mod count, its part of a period 1 / count; last is the lane's */
   lane?: { index: number; count: number };
 }
@@ -653,13 +706,23 @@ const lastOf = (rows: Iterable<WatchRecord>, i: number, L: number) => {
  * The watches' stream for the next run, from the results database's watches and runs (a run in n
  * shards once): the lane's last slot, D (all lanes': the breaks alarmed on, by test, variant and
  * sources; count 'watches': the alarm rows), the lane's undecided watches on code their test has not
- * passed on, the alarms on such code (all lanes'), and with a period the one the run is in, the run
- * in it, what the lane spent of it (its own shares, 1 / L of those of no lane of its kind, and what
- * it overspent before) and its D.
+ * passed on, the alarms on such code (all lanes'), and with a period the one the run is in (by its
+ * place among the runs, or with a span by its time), the run in it or the share of it gone by, what
+ * the lane spent of it (its own shares, 1 / L of those of no lane of its kind, and what it overspent
+ * before) and its D.
  */
 export function streamOf(
   rows: WatchRecord[],
-  opts: { runs: number; period?: number; lane?: { index: number; count: number }; shard?: { index: number; count: number }; count?: 'breaks' | 'watches' },
+  opts: {
+    runs: number;
+    period?: number;
+    /** a period of time instead of runs, and the run's time (ms; default now) */
+    span?: TimeSpan;
+    at?: number;
+    lane?: { index: number; count: number };
+    shard?: { index: number; count: number };
+    count?: 'breaks' | 'watches';
+  },
 ): WatchStream {
   const i = opts.lane?.index ?? 1;
   const L = opts.lane?.count ?? 1;
@@ -684,15 +747,38 @@ export function streamOf(
     ...(opts.shard ? { shard: opts.shard } : {}),
     ...(L > 1 ? { lane: { index: i, count: L } } : {}),
   };
-  if (opts.period) {
-    const N = opts.period;
-    const run = Math.floor(opts.runs + 1e-6) + 1;
-    const index = Math.floor((run - 1) / N);
-    // what the lane spent of a period: its own, its part of those of no lane of its kind; over 1 / L, it is spent out of the next
-    const spentIn = (p: number) => rows.reduce((s, r) => (r.period !== p || r.share === null ? s : ownLane(r, i, L) ? s + r.share : (r.lanes ?? 1) !== L ? s + r.share / L : s), 0);
+  if (opts.period || opts.span) {
+    // the period the run is in: by its place among the runs, or by its time
+    let index: number;
+    let where: { run: number } | { elapsed: number; start: number; end: number };
+    if (opts.span) {
+      const at = opts.at ?? Date.now();
+      const { index: x, start, end } = periodAt(opts.span, at);
+      index = x;
+      where = { elapsed: Math.min(1, Math.max(0, (at - start) / (end - start))), start, end };
+    } else {
+      const N = opts.period!;
+      const run = Math.floor(opts.runs + 1e-6) + 1;
+      index = Math.floor((run - 1) / N);
+      where = { run: run - index * N };
+    }
+    // what the lane spent of each period: its own, its part of those of no lane of its kind
+    const spent = new Map<number, number>();
+    for (const r of rows) {
+      if (r.period === null || r.share === null) continue;
+      const x = ownLane(r, i, L) ? r.share : (r.lanes ?? 1) !== L ? r.share / L : 0;
+      spent.set(r.period, (spent.get(r.period) ?? 0) + x);
+    }
+    // over 1 / L, it is spent out of the next (a period with none spent pays back 1 / L)
     let over = 0;
-    for (let p = 0; p < index; p++) over = Math.max(0, over + spentIn(p) - 1 / L);
-    stream.period = { index, run: run - index * N, spent: spentIn(index) + over, ...dOf(alarmRows.filter((r) => r.period === index)) };
+    let prev: number | undefined;
+    for (const p of [...spent.keys()].filter((p) => p < index).sort((x, y) => x - y)) {
+      if (prev !== undefined) over = Math.max(0, over - (p - prev - 1) / L);
+      over = Math.max(0, over + spent.get(p)! - 1 / L);
+      prev = p;
+    }
+    if (prev !== undefined) over = Math.max(0, over - (index - prev - 1) / L);
+    stream.period = { index, ...where, spent: (spent.get(index) ?? 0) + over, ...dOf(alarmRows.filter((r) => r.period === index)) };
   }
   return stream;
 }
@@ -879,9 +965,10 @@ export function triageOf(
   const alarmed = new Set<string>();
   let taken = 0;
   // with a period: what of it is there for this run's watches (a shard: its part), and what they took
-  const pd = policy.period && stream.period ? stream.period : undefined;
+  const pd = periodic(policy) && stream.period ? stream.period : undefined;
   const lane = stream.lane ?? { index: 1, count: 1 };
-  let bank = pd ? Math.max(0, accruedAt(policy, pd.run) / lane.count - pd.spent) / (stream.shard?.count ?? 1) : 0;
+  const accrued = pd ? (pd.elapsed !== undefined ? accruedOf(policy, pd.elapsed) : accruedAt(policy, pd.run ?? 1)) : 0;
+  let bank = pd ? Math.max(0, accrued / lane.count - pd.spent) / (stream.shard?.count ?? 1) : 0;
   const watchOf = (k: string, p: WatchProfile, src: string | undefined, newCode: boolean, before: number, now: { id: string }[]): RunWatch => {
     const had = watches.get(k);
     if (had) return had;
@@ -940,7 +1027,7 @@ export function triageOf(
       const nov = rest.filter((id) => !p.clusters.has(id)).length;
       pf = p.pFlake ** (rest.length - nov) * pn ** nov;
       level = w.alpha;
-      const of = w.period !== null && Number.isFinite(w.share) ? `${w.share.toExponential(1)} of period ${w.period + 1}` : w.period === null ? `γ(${w.slot})` : `its share of period ${w.period + 1}`;
+      const of = w.period !== null && Number.isFinite(w.share) ? `${w.share.toExponential(1)} of ${periodName(policy, w.period)}` : w.period === null ? `γ(${w.slot})` : `its share of ${periodName(policy, w.period)}`;
       const inPeriod = w.period !== null ? ' in its period' : '';
       lvl = `under ${level.toExponential(1)} (watch #${w.slot}, ${policy.correction === 'lond' ? `LOND: ${policy.alpha} × ${of} × ${w.alarms + 1}, ${w.alarms} break${w.alarms === 1 ? '' : 's'} alarmed before it${inPeriod}` : `α-spending: ${policy.alpha} × ${of}`})`;
       counted = ` the ${rest.length} after the one that opened the watch`;

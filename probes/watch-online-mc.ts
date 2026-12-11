@@ -32,15 +32,23 @@
 // false ones among the breaks alarmed on (a test on a version of its code), not among the alarms.
 // --merges and --corrections keep only those (repair,lanes; lond).
 //
+// With --calendar steady,growth,lumpy: runs at a time, a Poisson number each day (--per-day 5 on
+// average; growth: from half that to twice it; lumpy: quarters of 0.4, 2, 1 and 0.6 times it) over
+// --days 360, one after another. Spend and lond over periods of --period-days 90 of time
+// (policy.span: alpha accrues by the time gone by) against periods of the runs such a period has on
+// average (per-day x period-days: the number one would set from the usual traffic), and none. By each
+// calendar quarter (period-days from the start): what the watches used of alpha, their false alarms.
+//
 //   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 10] [--seed 1]
 //     [--periods 1000,250] [--upfront 0.1] [--concurrent 1,2,4] [--bursts 4] [--d-by watches,breaks] [--merges repair,lanes] [--corrections lond]
+//     [--calendar steady,growth,lumpy] [--per-day 5] [--days 360] [--period-days 90]
 //     [--alpha 0.01] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { CiRunRecord, Correction, RunWatch, WatchPolicy, WatchProfile, WatchRecord, WatchStream } from '../src/flaky.ts';
-import { ciLaneOf, DEFAULT_WATCH, gammaAt, mergeWatches, streamOf, triageOf, wilsonUpper } from '../src/flaky.ts';
+import type { CiRunRecord, Correction, RunWatch, TimeSpan, WatchPolicy, WatchProfile, WatchRecord, WatchStream } from '../src/flaky.ts';
+import { ciLaneOf, DEFAULT_WATCH, gammaAt, mergeWatches, periodAt, streamOf, triageOf, wilsonUpper } from '../src/flaky.ts';
 import { failureCluster } from '../src/resultdb.ts';
 import type { TestCase } from '../src/results.ts';
 
@@ -67,6 +75,11 @@ const { values: a } = parseArgs({
     // only these ways to merge, and only these corrections (runs at once)
     merges: { type: 'string', default: '' },
     corrections: { type: 'string', default: '' },
+    // runs at a time: the traffic patterns, its mean per day, the days, the period of time (days)
+    calendar: { type: 'string', default: '' },
+    'per-day': { type: 'string', default: '5' },
+    days: { type: 'string', default: '360' },
+    'period-days': { type: 'string', default: '90' },
     alpha: { type: 'string', default: String(DEFAULT_WATCH.alpha) },
     // results/watch-online-mc-<date>[-<tag>].{json,md}
     tag: { type: 'string', default: '' },
@@ -93,6 +106,7 @@ interface Method {
   name: string;
   correction: Correction;
   period?: number;
+  span?: TimeSpan;
 }
 const METHODS: Method[] = [
   ...(['none', 'bonferroni', 'spend', 'lond'] as Correction[]).map((c) => ({ name: c, correction: c })),
@@ -123,7 +137,8 @@ interface World {
   brk: Int32Array;
   brkNew: Uint8Array;
 }
-function world(seed: number, b: number): World {
+function world(seed: number, b: number, N0 = N): World {
+  const N = N0;
   const random = rng(seed);
   const rates = Array.from({ length: M }, (_, i) => RATES[i % RATES.length]);
   const profiles = rates.map((p, i) => {
@@ -154,7 +169,7 @@ interface Outcome {
   trueAlarms: number;
   breaks: number;
   /** per break: runs until the watch failed it (1: its first run), or null (fixed after 20 runs without); and whether it came with a new reason */
-  delays: { runs: number | null; novel: boolean; early: boolean }[];
+  delays: { runs: number | null; novel: boolean; early: boolean; quarter?: number }[];
   /** attempts past the first of watched tests (on new code or broken) */
   extraAttempts: number;
   /** slots the stream took */
@@ -165,13 +180,20 @@ interface Outcome {
   levels: number[];
   /** with a period: the shares its watches took, per period */
   spent: number[];
+  /** with the runs' times: by calendar quarter, the shares its watches took (gamma without a period), the false and true alarms, the runs */
+  quarters?: { used: number[]; falseAlarms: number[]; trueAlarms: number[]; runs: number[] };
 }
-function simulate(w: World, method: Method): Outcome {
+/** times: each run's (ms), in order; quarter: the calendar quarter of a time */
+function simulate(w: World, method: Method, times?: number[], quarterOf?: (t: number) => number): Outcome {
   const P = method.period;
-  const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha: ALPHA, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}) };
+  const S = method.span;
+  const n = times?.length ?? N;
+  const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha: ALPHA, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}), ...(S ? { span: S, upfront: UPFRONT } : {}) };
   const periodAlarms: number[] = [];
-  // a break in the first 5% of its period (of the whole run without one)
-  const earlyAt = (r: number) => r % (P ?? N) < (P ?? N) / 20;
+  // a break in the first 5% of its period (of the whole run without one; of time, by the time)
+  const earlyAt = (r: number) => (S && times ? ((p) => (times[r] - p.start) / (p.end - p.start) < 0.05)(periodAt(S, times[r])) : r % (P ?? n) < (P ?? n) / 20);
+  const qs = times && quarterOf ? { used: [] as number[], falseAlarms: [] as number[], trueAlarms: [] as number[], runs: [] as number[] } : undefined;
+  const add = (xs: number[], q: number, x: number) => (xs[q] = (xs[q] ?? 0) + x);
   const version = Array.from({ length: M }, () => 0);
   const onNew = Array.from({ length: M }, () => false);
   const before: string[][] = Array.from({ length: M }, () => []);
@@ -179,13 +201,13 @@ function simulate(w: World, method: Method): Outcome {
   const brokenNew = Array.from({ length: M }, () => false);
   const fixNext = Array.from({ length: M }, () => false);
   const stream: WatchStream = { last: 0, alarms: 0, open: new Map(), alarmed: new Map() };
-  const o: Outcome = { falseAlarms: 0, falseBy: [], trueAlarms: 0, breaks: 0, delays: [], extraAttempts: 0, slots: 0, lastLevel: null, levels: [], spent: [] };
+  const o: Outcome = { falseAlarms: 0, falseBy: [], trueAlarms: 0, breaks: 0, delays: [], extraAttempts: 0, slots: 0, lastLevel: null, levels: [], spent: [], ...(qs ? { quarters: qs } : {}) };
   const newCode = (i: number) => {
     version[i]++;
     onNew[i] = true;
     before[i] = [];
   };
-  for (let r = 0; r < N; r++) {
+  for (let r = 0; r < n; r++) {
     for (let i = 0; i < M; i++) {
       if (fixNext[i]) {
         fixNext[i] = false;
@@ -209,6 +231,13 @@ function simulate(w: World, method: Method): Outcome {
       const index = Math.floor(r / P);
       stream.period = { index, run: r - index * P + 1, spent: o.spent[index] ?? 0, alarms: periodAlarms[index] ?? 0 };
     }
+    if (S && times) {
+      const { index, start, end } = periodAt(S, times[r]);
+      stream.period = { index, elapsed: (times[r] - start) / (end - start), start, end, spent: o.spent[index] ?? 0, alarms: periodAlarms[index] ?? 0 };
+    }
+    const q = qs ? quarterOf!(times![r]) : 0;
+    if (qs) add(qs.runs, q, 1);
+    const quarter = (r0: number) => (qs ? { quarter: quarterOf!(times![r0]) } : {});
     const t = triageOf(profiles, { key: (c) => c.name[0], sources: (c) => src(Number(c.name[0].slice(1))), policy, family: M, stream });
     const ended = new Map<string, 'alarm' | 'passed' | 'undecided'>();
     for (let i = 0; i < M; i++) {
@@ -233,9 +262,13 @@ function simulate(w: World, method: Method): Outcome {
           end = 'alarm';
           if (isBroken) {
             o.trueAlarms++;
-            o.delays.push({ runs: r - broken[i]! + 1, novel: brokenNew[i], early: earlyAt(broken[i]!) });
+            if (qs) add(qs.trueAlarms, q, 1);
+            o.delays.push({ runs: r - broken[i]! + 1, novel: brokenNew[i], early: earlyAt(broken[i]!), ...quarter(broken[i]!) });
             fixNext[i] = true;
-          } else o.falseAlarms++;
+          } else {
+            o.falseAlarms++;
+            if (qs) add(qs.falseAlarms, q, 1);
+          }
         }
         break;
       }
@@ -246,7 +279,7 @@ function simulate(w: World, method: Method): Outcome {
       ended.set(`t${i}`, end);
       // a break nobody caught in 20 runs is fixed anyway
       if (isBroken && end !== 'alarm' && r - broken[i]! + 1 >= 20) {
-        o.delays.push({ runs: null, novel: brokenNew[i], early: earlyAt(broken[i]!) });
+        o.delays.push({ runs: null, novel: brokenNew[i], early: earlyAt(broken[i]!), ...quarter(broken[i]!) });
         fixNext[i] = true;
       }
     }
@@ -264,6 +297,7 @@ function simulate(w: World, method: Method): Outcome {
       o.lastLevel = x.alpha;
       o.levels.push(x.alpha);
       if (x.period !== null) o.spent[x.period] = (o.spent[x.period] ?? 0) + x.share;
+      if (qs) add(qs.used, q, x.share);
     }
     if (CHECKS.includes(r + 1)) o.falseBy.push(o.falseAlarms);
   }
@@ -499,6 +533,120 @@ function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLik
   o.dRows = alarmRows.length;
   o.dBreaks = new Set(alarmRows.map((y) => `${y.testId}\u0000${y.sources}`)).size;
   return o;
+}
+
+const CALENDAR = a.calendar ? a.calendar.split(',') : [];
+if (CALENDAR.length) {
+  const DAY = 86_400_000;
+  const PER_DAY = Number(a['per-day']);
+  const DAYS = Number(a.days);
+  const PD = Number(a['period-days']);
+  const T0 = Date.UTC(2026, 0, 1);
+  // a period of runs as one would set it from the usual traffic: the runs a period of time has on average
+  const nominal = Math.round(PER_DAY * PD);
+  const span: TimeSpan = { ms: PD * DAY, origin: T0 };
+  const quarterOf = (t: number) => Math.floor((t - T0) / (PD * DAY));
+  const Q = Math.floor(DAYS / PD);
+  // the traffic by day, times PER_DAY
+  const factor: Record<string, (d: number) => number> = {
+    steady: () => 1,
+    growth: (d) => 0.5 + (1.5 * d) / DAYS,
+    lumpy: (d) => [0.4, 2, 1, 0.6][Math.floor(d / PD) % 4],
+  };
+  for (const p of CALENDAR) if (!factor[p]) throw new Error(`--calendar: steady, growth or lumpy, not ${p}`);
+  const busyness = (pattern: string, q: number) => {
+    let f = 0;
+    for (let d = q * PD; d < (q + 1) * PD; d++) f += factor[pattern](d);
+    return f / PD;
+  };
+  const cs = (CORRECTIONS_ONLY ?? ['spend', 'lond']) as Correction[];
+  const methods: Method[] = cs.flatMap((c) => [
+    { name: c, correction: c },
+    { name: `${c} / ${nominal} runs`, correction: c, period: nominal },
+    { name: `${c} / ${PD} days`, correction: c, span },
+  ]);
+  const poisson = (random: () => number, lambda: number) => {
+    const L = Math.exp(-lambda);
+    let k = 0;
+    let p = 1;
+    do {
+      k++;
+      p *= random();
+    } while (p > L);
+    return k - 1;
+  };
+  const timesOf = (seed: number, pattern: string) => {
+    const random = rng(seed);
+    const ts: number[] = [];
+    for (let d = 0; d < DAYS; d++) {
+      const day = Array.from({ length: poisson(random, PER_DAY * factor[pattern](d)) }, () => T0 + (d + random()) * DAY).sort((x, y) => x - y);
+      ts.push(...day);
+    }
+    return ts;
+  };
+  const rows: Record<string, unknown>[] = [];
+  for (const pattern of CALENDAR)
+    for (const b of BREAKS) {
+      const outs = new Map<string, Outcome[]>(methods.map((m) => [m.name, []]));
+      for (let rep = 0; rep < REPS; rep++) {
+        const seed = (Number(a.seed) * 1_000_003 + rep * 7919 + Math.round(b * 1e6)) >>> 0;
+        const times = timesOf((seed ^ 0x5bd1e995) >>> 0, pattern);
+        const w = world(seed, b, times.length);
+        for (const m of methods) outs.get(m.name)!.push(simulate(w, m, times, quarterOf));
+      }
+      const kinds = Array.from({ length: Q }, (_, q) => busyness(pattern, q));
+      for (const m of methods) {
+        const os = outs.get(m.name)!;
+        // by whole quarter, over the replicates
+        const per = (f: (qs: NonNullable<Outcome['quarters']>, q: number) => number) => os.flatMap((o) => Array.from({ length: Q }, (_, q) => f(o.quarters!, q)));
+        const used = per((qs, q) => qs.used[q] ?? 0);
+        const fa = per((qs, q) => qs.falseAlarms[q] ?? 0);
+        const runs = per((qs, q) => qs.runs[q] ?? 0);
+        const avg = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length);
+        const delays = (f: (d: Outcome['delays'][number]) => boolean) =>
+          os
+            .flatMap((o) => o.delays.filter((d) => !d.novel && (d.quarter ?? Q) < Q && f(d)).map((d) => d.runs ?? Infinity))
+            .sort((x, y) => x - y);
+        const same = delays(() => true);
+        const first = (xs: number[]) => (xs.length ? +(xs.filter((d) => d === 1).length / xs.length).toFixed(3) : null);
+        rows.push({
+          pattern,
+          breakRate: b,
+          correction: m.name,
+          runsPerQuarter: +avg(runs).toFixed(0),
+          usedPerQuarter: { mean: +avg(used).toFixed(3), max: +Math.max(...used).toFixed(3), over1: +(used.filter((x) => x > 1 + 1e-9).length / used.length).toFixed(3) },
+          falseAlarmsPerQuarter: +avg(fa).toFixed(4),
+          anyFalseAlarmInAQuarter: +(fa.filter((x) => x > 0).length / fa.length).toFixed(4),
+          fdr: +avg(os.map((o) => o.falseAlarms / Math.max(1, o.falseAlarms + o.trueAlarms))).toFixed(4),
+          caught: same.length ? +(same.filter((d) => d !== Infinity).length / same.length).toFixed(3) : null,
+          sameReason: same.length ? { median: quantile(same, 0.5), p90: quantile(same, 0.9), inFirstRun: first(same) } : null,
+          // breaks in the quarters quieter than the mean traffic, and in the busier ones: in their first run
+          quiet: first(delays((d) => kinds[d.quarter!] < 0.99)),
+          busy: first(delays((d) => kinds[d.quarter!] > 1.01)),
+          levelMedian: quantile(os.flatMap((o) => o.levels).sort((x, y) => x - y), 0.5),
+        });
+      }
+    }
+  const out = join(root, `results/watch-online-mc-${date}${a.tag ? `-${a.tag}` : ''}`);
+  writeFileSync(`${out}.json`, JSON.stringify({ date, m: M, reps: REPS, change: CHANGE, alpha: ALPHA, maxAttempts: MAX, perDay: PER_DAY, days: DAYS, periodDays: PD, nominal, upfront: UPFRONT, rows }, null, 2) + '\n');
+  const fmt = (x: number | null | undefined) => (x === null || x === undefined ? '-' : x === Infinity ? 'not in 20' : String(x));
+  const pct = (x: number | null) => (x === null ? '-' : `${(x * 100).toFixed(0)}%`);
+  type Row = { pattern: string; breakRate: number; correction: string; runsPerQuarter: number; usedPerQuarter: { mean: number; max: number; over1: number }; falseAlarmsPerQuarter: number; anyFalseAlarmInAQuarter: number; fdr: number; caught: number | null; sameReason: { median: number; p90: number; inFirstRun: number } | null; quiet: number | null; busy: number | null; levelMedian: number };
+  const md = [
+    `# watch-online-mc ${date} (runs at a time)`,
+    '',
+    `${M} quarantined flakes, runs over ${DAYS} days one after another, a Poisson number each day: ${PER_DAY} a day on average (steady), from half that to twice it (growth), or quarters of 0.4, 2, 1 and 0.6 times it (lumpy). ${REPS} replicates, alpha ${ALPHA}, up to ${MAX} attempts a run. Periods: none, ${nominal} runs (the runs ${PD} days have on average), or ${PD} days of time; ${UPFRONT} of a period's alpha at its start. Quarters: the ${Q} whole ${PD}-day stretches from the start. Used: the shares of alpha the watches opened in a quarter took (gamma without a period). Breaks with the flake's reason: delays in runs, and in their first run in the quarters quieter and busier than ${PER_DAY} a day.`,
+    '',
+    '| traffic | breaks per run | correction | runs per quarter | used per quarter: mean, max | quarters over 1 | false alarms per quarter | any false alarm in a quarter | FDR | caught | same reason: median, p90, in its first run | in its first run: quiet quarters, busy quarters | median level |',
+    '|---|---:|---|---:|---|---:|---:|---:|---:|---:|---|---|---:|',
+    ...(rows as Row[]).map(
+      (r) =>
+        `| ${r.pattern} | ${r.breakRate} | ${r.correction} | ${r.runsPerQuarter} | ${r.usedPerQuarter.mean}, ${r.usedPerQuarter.max} | ${pct(r.usedPerQuarter.over1)} | ${r.falseAlarmsPerQuarter} | ${r.anyFalseAlarmInAQuarter} | ${r.fdr} | ${fmt(r.caught)} | ${r.sameReason ? `${fmt(r.sameReason.median)}, ${fmt(r.sameReason.p90)}, ${pct(r.sameReason.inFirstRun)}` : '-'} | ${pct(r.quiet)}, ${pct(r.busy)} | ${r.levelMedian.toExponential(1)} |`,
+    ),
+  ];
+  writeFileSync(`${out}.md`, md.join('\n') + '\n');
+  console.log(md.join('\n'));
+  process.exit(0);
 }
 
 if (BURSTS) {
