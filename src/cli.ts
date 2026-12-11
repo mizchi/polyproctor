@@ -42,6 +42,8 @@
 //          code it can reach in the files it touches, when its suite has coverage and the coverage map
 //          has it: in a JS/TS file, the blocks it ran and the imports, without comments (lines); the
 //          files whole (files; tests is its old name); its suite's directory (suite)
+// --no-relabel: a test's label is its digest now, even when a past label's code gives the same digest
+//          under what the coverage map knows now (by default that label: src/sources.ts, relabeled)
 // --watch-alpha X: the chance that a run fails by a false alarm of the watch (default 0.01), split over
 //          the config's quarantined tests (--watch-correction bonferroni) or for each (none); or over
 //          all runs, the watches a stream in the results database: spend (the chance of any false
@@ -98,8 +100,8 @@ import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import { verdictCounts, verdictsOf } from './verdict.ts';
 import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
-import type { SourcesOf } from './sources.ts';
-import { testSourcesOf } from './sources.ts';
+import type { CodeView, SourcesOf } from './sources.ts';
+import { capturedSourcesOf, relabeled, viewSourcesOf } from './sources.ts';
 import type { CiLane, CiRun, Correction, WatchPolicy, WatchStream } from './flaky.ts';
 import {
   analyze as analyzeFlaky,
@@ -139,7 +141,7 @@ import type { Coverage, CoverageFormat } from './coverage.ts';
 import { COVERAGE_FORMATS, coverageText, overlap, readCoverage, sourceCode, toLcov, unitVsE2e } from './coverage.ts';
 import { unitOfCase } from './adapters.ts';
 import type { SuiteChoice } from './affected.ts';
-import { loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
+import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -195,6 +197,7 @@ const { values: flags, positionals } = parseArgs({
     'watch-period-from': { type: 'string' },
     'watch-lane': { type: 'string' },
     'sources-by': { type: 'string' },
+    'no-relabel': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
@@ -352,7 +355,7 @@ async function runOnce(
   writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', opts.config) }, null, 2));
   mark('plan.json');
   const epoch = Date.now();
-  const sources = flags['no-record'] && (flags['no-quarantine'] || !existsSync(dbPath())) ? () => undefined : sourcesOfRun(st);
+  const sources: RunSources = flags['no-record'] && (flags['no-quarantine'] || !existsSync(dbPath())) ? () => undefined : sourcesOfRun(st);
   const ciLane = ciLaneOfRun();
   if (!opts.quiet && laneSpec()?.auto) console.error(laneNote(ciLane));
   const q = quarantineOf(st, sources, ciLane, { at: epoch, ...(opts.quiet ? { quiet: true } : {}) });
@@ -387,6 +390,7 @@ async function runOnce(
   const verdicts = verdictsOf(allCases, q);
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
   if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q, ciLane);
+  sources.close?.();
   writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
@@ -620,16 +624,34 @@ function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane, run: { at:
  * whole), by the coverage map before the run; its suite's directory's without an entry in the map,
  * without coverage, or with --sources-by suite.
  */
-function sourcesOfRun(st: Setup): SourcesOf {
+function sourcesOfRun(st: Setup): RunSources {
   const by = flags['sources-by'] === 'tests' ? 'files' : (flags['sources-by'] ?? 'lines');
   if (by !== 'lines' && by !== 'files' && by !== 'suite') throw new Error(`--sources-by must be lines, files or suite, not ${by}`);
   const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
   const dirs = st.config.suites.map((s) => cwdOf(s.name));
   const bySuite = sourcesOf(root, dirs);
   const suite = (s: string) => bySuite.get(cwdOf(s));
-  if (by === 'suite' || !st.config.suites.some((s) => s.coverage) || !existsSync(mapPath())) return (c) => suite(c.suite);
-  return testSourcesOf({ root, suites: st.config.suites, units: unitPaths(st), map: loadMap(mapPath()), blob: fileBlobs(root, dirs), suite, by });
+  if (by === 'suite' || !st.config.suites.some((s) => s.coverage)) return (c) => suite(c.suite);
+  const map = existsSync(mapPath()) ? loadMap(mapPath()) : emptyMap();
+  const o = { root, suites: st.config.suites, units: unitPaths(st), map, by: by as 'lines' | 'files' };
+  const fresh = capturedSourcesOf({ ...o, blob: fileBlobs(root, dirs), suite });
+  // past labels whose code is the same under what the map knows now (src/sources.ts), unless --no-relabel
+  if (flags['no-relabel'] || !existsSync(dbPath())) return Object.assign(fresh.sources, { view: fresh.view });
+  const db = new ResultDb(dbPath());
+  const views = new Map<string, SourcesOf | undefined>();
+  const again = (inv: string) => {
+    if (!views.has(inv)) {
+      const v = db.viewOf(inv);
+      views.set(inv, v ? viewSourcesOf(v, (b) => db.textOf(b), o) : undefined);
+    }
+    return views.get(inv);
+  };
+  const sources = relabeled(fresh.sources, { idOf: testIdOf, past: (id) => db.labelsOf(id).map((l) => ({ sources: l.sources, again: () => again(l.invocation_id) })) });
+  return Object.assign(sources, { view: fresh.view, close: () => db.close() });
 }
+
+/** a run's sources (sourcesOfRun): with the code its tests ran on, to record, and the database it read past labels from */
+type RunSources = SourcesOf & { view?: () => { view: CodeView; texts: Map<string, string> }; close?: () => void };
 
 /** The run into the results database, and the quarantine worked out again from the whole history. */
 function recordResults(
@@ -639,7 +661,7 @@ function recordResults(
   result: RunResult,
   cases: (TestCase & { batch?: string })[],
   verdicts: ReturnType<typeof verdictsOf>,
-  sources: SourcesOf,
+  sources: RunSources,
   q?: ReturnType<typeof quarantineOf>,
   ciLane?: CiLane,
 ) {
@@ -668,6 +690,11 @@ function recordResults(
       verdicts,
       { variant: variantOfSuite(st), sources },
     );
+    // the code the run's tests ran on, for later runs' labels
+    if (sources.view) {
+      const { view, texts } = sources.view();
+      db.recordView(runId, view, texts, (f) => (existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : undefined));
+    }
     // the watches' stream: how each watch of this run ended, from its test's verdict
     const ws = q && online(q.correction) ? q.watches() : [];
     if (ws.length) {

@@ -64,6 +64,8 @@ export function testSourcesOf(o: {
   suite: (suite: string) => string | undefined;
   by?: 'lines' | 'files';
   text?: (file: string) => string | undefined;
+  /** a suite's input files (default inputFiles: those under its cwd now) */
+  inputs?: (s: SuiteSpec) => string[];
 }): SourcesOf & { files: (c: { suite: string; file?: string; name: string[] }) => TestFiles | undefined } {
   const byLines = (o.by ?? 'lines') === 'lines';
   const texts = new Map<string, string | undefined>();
@@ -142,7 +144,7 @@ export function testSourcesOf(o: {
     if (!s.coverage || !entries.length) continue;
     const rel = (f: string) => relative(o.root, join(o.root, s.cwd, f));
     const named = new Set([...entries.flatMap((e) => Object.keys(e.files)), ...entries.map((e) => rel(e.unit)), ...(o.units.get(s.name) ?? []).map(rel)]);
-    const shared = inputFiles(o.root, s).filter((f) => !named.has(f));
+    const shared = (o.inputs ? o.inputs(s) : inputFiles(o.root, s)).filter((f) => !named.has(f));
     bySuite.set(s.name, { spec: s, entries, shared, sharedDigest: sha(shared.map((f) => `${f} ${fileDigest(f)}`)) });
   }
   const memo = new Map<string, { files?: TestFiles; digest: string | undefined }>();
@@ -168,4 +170,92 @@ export function testSourcesOf(o: {
     return m;
   };
   return Object.assign((c: { suite: string; file?: string; name: string[] }) => look(c).digest, { files: (c: { suite: string; file?: string; name: string[] }) => look(c).files });
+}
+
+// ---- the same code under what coverage knows now ----------------------------------------------
+//
+// A digest depends on the code and on what the map knows of the test (the blocks it ran, the files
+// it loads): when a run's coverage teaches the map more (a block it runs on some runs only, a file it
+// now loads, its first entry at all), its digest changes with no change to the code, and its results
+// before no longer count as "the same code". So a run keeps, per invocation, the code its tests ran
+// on (a CodeView: each suite's input files and their blobs, the texts of those read by their blocks,
+// src/resultdb.ts), and a test's label is that of its latest past label whose code gives the same
+// digest as the code now, both under what the map knows now: a label is a name for the code a test
+// reaches, which what coverage learns renames no more.
+
+/** the code a run's tests ran on, as testSourcesOf read it: each suite's digest and input files, each file's blob */
+export interface CodeView {
+  suites: Record<string, string | null>;
+  inputs: Record<string, string[]>;
+  blobs: Record<string, string>;
+}
+
+type SourcesOptions = Parameters<typeof testSourcesOf>[0];
+
+/** testSourcesOf, and the CodeView it read (each input file's blob, and the texts it read, by blob) */
+export function capturedSourcesOf(o: SourcesOptions): { sources: ReturnType<typeof testSourcesOf>; view: () => { view: CodeView; texts: Map<string, string> } } {
+  const view: CodeView = { suites: {}, inputs: {}, blobs: {} };
+  const texts = new Map<string, string>();
+  const read = o.text ?? ((f: string) => (existsSync(join(o.root, f)) ? readFileSync(join(o.root, f), 'utf8') : undefined));
+  const blob = (f: string) => (view.blobs[f] = o.blob(f));
+  const inputs = (s: SuiteSpec) => {
+    const fs = (view.inputs[s.name] = o.inputs ? o.inputs(s) : inputFiles(o.root, s));
+    for (const f of fs) blob(f);
+    return fs;
+  };
+  const sources = testSourcesOf({
+    ...o,
+    blob,
+    inputs,
+    suite: (s) => {
+      const d = o.suite(s);
+      view.suites[s] = d ?? null;
+      return d;
+    },
+    text: (f) => {
+      const t = read(f);
+      if (t !== undefined) texts.set(blob(f), t);
+      return t;
+    },
+  });
+  // every suite's digest and inputs, for a test that has no entry now and has one in a later map
+  for (const s of o.suites) {
+    if (!(s.name in view.suites)) view.suites[s.name] = o.suite(s.name) ?? null;
+    if (s.coverage && !(s.name in view.inputs)) inputs(s);
+  }
+  return { sources, view: () => ({ view, texts }) };
+}
+
+/** testSourcesOf over a run's code (a CodeView, with the texts of its blobs) under what the map knows now */
+export function viewSourcesOf(v: CodeView, text: (blob: string) => string | undefined, o: Omit<SourcesOptions, 'blob' | 'suite' | 'text' | 'inputs'>): SourcesOf {
+  return testSourcesOf({
+    ...o,
+    blob: (f) => v.blobs[f] ?? 'deleted',
+    suite: (s) => v.suites[s] ?? undefined,
+    text: (f) => (v.blobs[f] === undefined ? undefined : text(v.blobs[f])),
+    inputs: (s) => v.inputs[s.name] ?? [],
+  });
+}
+
+/**
+ * The label of each test (see above): fresh's digest, or the latest of its past labels (past:
+ * newest first, each with its code's digest under what the map knows now) whose code gives it.
+ */
+export function relabeled(fresh: SourcesOf, o: { idOf: (c: { suite: string; file?: string; name: string[] }) => string; past: (testId: string) => { sources: string; again: () => SourcesOf | undefined }[] }): SourcesOf {
+  const memo = new Map<string, string | undefined>();
+  return (c) => {
+    const k = `${c.suite}\0${c.file ?? ''}\0${c.name.join('\0')}`;
+    if (!memo.has(k)) {
+      const d = fresh(c);
+      let out = d;
+      if (d !== undefined)
+        for (const p of o.past(o.idOf(c)))
+          if (p.sources === d || p.again()?.(c) === d) {
+            out = p.sources;
+            break;
+          }
+      memo.set(k, out);
+    }
+    return memo.get(k);
+  };
 }

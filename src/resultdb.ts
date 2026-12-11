@@ -12,6 +12,10 @@
 //   verdicts      per invocation and test, the attempts added up (src/verdict.ts), with a note when a
 //                 quarantined test failed anyway (the watch took its failures for a break)
 //   exonerations  a failure that does not fail the run, and why (QUARANTINED)
+//   code_views    per invocation, the code its tests ran on (src/sources.ts, CodeView): each suite's
+//                 input files and their blobs (code_trees, one per distinct tree), and the texts of
+//                 the files read by their blocks (code_texts, by blob), so that a later run can say
+//                 whether a past label's code is the same as its own under what coverage knows then
 //   quarantine    tests off the critical path: since when, why, and when released (src/flaky.ts)
 //   watches       the watch's stream over all runs (corrections spend and lond, src/flaky.ts): per slot,
 //                 the test, the code, its level, D (the breaks alarmed before it), and how it ended (alarm, passed,
@@ -33,7 +37,9 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
+import { isBlockFile } from './blocks.ts';
 import type { TestCase } from './results.ts';
+import type { CodeView } from './sources.ts';
 import type { TestVerdict } from './verdict.ts';
 import { mergeWatches, streamOf, type CiRunRecord, type TimeSpan, type Twice, type WatchRecord, type WatchStream } from './flaky.ts';
 
@@ -71,6 +77,9 @@ CREATE TABLE IF NOT EXISTS watches (
   opened_invocation TEXT NOT NULL, last_invocation TEXT NOT NULL, outcome TEXT NOT NULL, share REAL, period INTEGER,
   lane INTEGER, lanes INTEGER, moved_from INTEGER
 );
+CREATE TABLE IF NOT EXISTS code_views (invocation_id TEXT PRIMARY KEY, tree TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS code_trees (hash TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS code_texts (blob TEXT PRIMARY KEY, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS verdicts_by_test ON verdicts (test_id, variant_hash, seq);
 CREATE INDEX IF NOT EXISTS results_by_test ON results (test_id, variant_hash);
 `;
@@ -303,6 +312,53 @@ export class ResultDb {
       db.exec('ROLLBACK');
       throw e;
     }
+  }
+
+  /**
+   * The code an invocation's tests ran on (src/sources.ts, CodeView), and the texts of its files that
+   * are read by their blocks (texts: those read; text: a file's text now, stored when its blob says
+   * it is the one the run read).
+   */
+  recordView(invocationId: string, view: CodeView, texts: Map<string, string>, text: (file: string) => string | undefined): void {
+    const db = this.db;
+    const tree = JSON.stringify(view);
+    const hash = createHash('sha256').update(tree).digest('hex').slice(0, 32);
+    const has = db.prepare('SELECT 1 AS x FROM code_texts WHERE blob = ?');
+    const put = db.prepare('INSERT OR IGNORE INTO code_texts (blob, text) VALUES (?, ?)');
+    db.exec('BEGIN');
+    try {
+      db.prepare('INSERT OR IGNORE INTO code_trees (hash, json) VALUES (?, ?)').run(hash, tree);
+      db.prepare('INSERT OR REPLACE INTO code_views (invocation_id, tree) VALUES (?, ?)').run(invocationId, hash);
+      for (const [f, b] of Object.entries(view.blobs)) {
+        if (b === 'deleted' || !isBlockFile(f) || has.get(b)) continue;
+        const t = texts.get(b) ?? text(f);
+        if (t !== undefined && blobHash(Buffer.from(t, 'utf8')) === b) put.run(b, t);
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** an invocation's code view (recordView), if it has one */
+  viewOf(invocationId: string): CodeView | undefined {
+    const r = this.db.prepare('SELECT t.json FROM code_views v JOIN code_trees t ON t.hash = v.tree WHERE v.invocation_id = ?').get(invocationId) as { json: string } | undefined;
+    return r ? (JSON.parse(r.json) as CodeView) : undefined;
+  }
+
+  /** a file's text by its blob, as an invocation's view stored it */
+  textOf(blob: string): string | undefined {
+    return (this.db.prepare('SELECT text FROM code_texts WHERE blob = ?').get(blob) as { text: string } | undefined)?.text;
+  }
+
+  /** a test's past labels (sources) newest first, each with the latest invocation that has a code view, at most n */
+  labelsOf(testId: string, n = 8): { sources: string; invocation_id: string }[] {
+    return this.db
+      .prepare(
+        'SELECT v.sources, v.invocation_id, MAX(v.seq) AS seq FROM verdicts v JOIN code_views c ON c.invocation_id = v.invocation_id WHERE v.test_id = ? AND v.sources IS NOT NULL GROUP BY v.sources ORDER BY seq DESC LIMIT ?',
+      )
+      .all(testId, n) as never;
   }
 
   /** every verdict, oldest first, with its invocation's time */

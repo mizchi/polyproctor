@@ -8,8 +8,8 @@ import { emptyMap, recordRun, unrunOf } from '../src/affected.ts';
 import { blocksOf, codeDigest, declaredNames, newFunctions, otherTests, ranBlocks, testOnlyBlocks } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
-import { fileBlobs } from '../src/resultdb.ts';
-import { testSourcesOf } from '../src/sources.ts';
+import { fileBlobs, ResultDb, testIdOf } from '../src/resultdb.ts';
+import { capturedSourcesOf, relabeled, testSourcesOf, viewSourcesOf } from '../src/sources.ts';
 
 const SRC = `// a header comment
 import { x } from './x.mjs';
@@ -746,4 +746,41 @@ func TestTake(t *testing.T) {
   assert.deepEqual(newFunctions(go, `${go}\nfunc init() {\n}\n\nfunc (s Stock) Put() {\n}\n`, 'stock.go'), ['func Stock.Put']);
   assert.deepEqual([...otherTests(`${go}\nfunc TestPut(t *testing.T) {\n}\n`, 'stock_test.go', ['TestTake'])], ['func TestPut']);
   assert.deepEqual([...otherTests(`${go}\nfunc TestPut(t *testing.T) {\n}\n`, 'stock_test.go', ['TestPut', 'one'])], ['func TestTake']);
+});
+
+test('a label stays while the code is the same under what the map knows now, though the digest moves as coverage learns', () => {
+  const p = project();
+  // a run that ran total only; then one that also ran reserve (a branch it takes on some runs)
+  const m = p.record(emptyMap(), [p.cov('tests/cart.test.mjs', [1, 2])]);
+  const units = new Map([['n', ['tests/price.test.mjs', 'tests/cart.test.mjs']]]);
+  const suite: SuiteSpec = { name: 'n', adapter: 'command', cwd: 'n', coverage: { format: 'v8', path: 'coverage', include: ['src/**'] } };
+  const o = { root: p.root, suites: [suite], units, map: m };
+  const run = () => capturedSourcesOf({ ...o, blob: fileBlobs(p.root, [join(p.root, 'n')]), suite: () => 'SUITE' });
+  const first = run();
+  const d1 = first.sources(CART)!;
+  const db = new ResultDb(':memory:');
+  db.record({ id: 'r1', startedAt: 0, wallMs: 1, config: 'c', ok: true, retries: 0 }, [], [{ ...CART, verdict: 'passed', attempts: ['passed'] }] as never, { variant: () => ({}), sources: () => d1 });
+  const { view, texts } = first.view();
+  db.recordView('r1', view, texts, () => undefined);
+  assert.equal(db.textOf(view.blobs['n/src/cart.mjs']), p.cart);
+  p.record(m, [p.cov('tests/cart.test.mjs', [5, 6])]);
+  const label = () => {
+    const fresh = run().sources;
+    const again = viewSourcesOf(db.viewOf('r1')!, (b) => db.textOf(b), o);
+    return { digest: fresh(CART), label: relabeled(fresh, { idOf: testIdOf, past: (id) => db.labelsOf(id).map((l) => ({ sources: l.sources, again: () => again })) })(CART) };
+  };
+  // the map knows more (reserve is the test's): a new digest, the code the same, the label stays
+  let l = label();
+  assert.notEqual(l.digest, d1);
+  assert.equal(l.label, d1);
+  // a change to reserve, which the test now reaches: new code, a new label
+  p.put('n/src/cart.mjs', p.cart.replace('return n - 1;', 'return n - 2;'));
+  l = label();
+  assert.equal(l.label, l.digest);
+  assert.notEqual(l.label, d1);
+  // a change to reserveUnderLoad, which it still does not: the label stays
+  p.put('n/src/cart.mjs', p.cart.replace('return reserve(n);', 'return reserve(n + 0);'));
+  assert.equal(label().label, d1);
+  db.close();
+  rmSync(p.root, { recursive: true, force: true });
 });
