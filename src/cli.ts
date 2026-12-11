@@ -43,7 +43,8 @@
 // --watch-alpha X: the chance that a run fails by a false alarm of the watch (default 0.01), split over
 //          the config's quarantined tests (--watch-correction bonferroni) or for each (none); or over
 //          all runs, the watches a stream in the results database: spend (the chance of any false
-//          alarm ever), lond (the share of false alarms among the alarms; the default)
+//          alarm ever), lond (the share of false alarms among the breaks alarmed on; the default.
+//          D counts a break once: a test on its code, whatever lanes or runs at once alarmed on it)
 // --watch-attempts N: attempts of a watched test in one run, its suite's retries in (default 10, at most 11)
 // --watch-period N: with spend or lond, spend alpha over each period of N runs (the results database's
 //          runs, a sharded run once), not over all the watches to come: alpha holds for each period

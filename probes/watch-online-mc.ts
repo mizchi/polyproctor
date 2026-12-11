@@ -27,8 +27,14 @@
 // auto (W learned from which earlier runs each run's copy did not have: ciLaneOf; auto0: no run may
 // share a lane with one at once). Watches per break: the watches opened on a broken test's code.
 //
+// With --d-by watches,breaks: LOND's D counted each way (streamOf's count: every alarm row, as before,
+// or each break once: a test on its code, whatever lanes alarmed on it). FDR by breaks: the share of
+// false ones among the breaks alarmed on (a test on a version of its code), not among the alarms.
+// --merges and --corrections keep only those (repair,lanes; lond).
+//
 //   node probes/watch-online-mc.ts [--m 10] [--runs 1000] [--reps 200] [--change 0.1] [--breaks 0,0.02] [--max-attempts 10] [--seed 1]
-//     [--periods 1000,250] [--upfront 0.1] [--concurrent 1,2,4] [--bursts 4] [--alpha 0.01] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
+//     [--periods 1000,250] [--upfront 0.1] [--concurrent 1,2,4] [--bursts 4] [--d-by watches,breaks] [--merges repair,lanes] [--corrections lond]
+//     [--alpha 0.01] [--tag T]: writes results/watch-online-mc-<date>[-<tag>].{json,md}
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,6 +62,11 @@ const { values: a } = parseArgs({
     concurrent: { type: 'string', default: '' },
     // at most C runs at once, as many as a round has (steady, bursty, phases): the ways to take a lane
     bursts: { type: 'string', default: '' },
+    // LOND's D: each alarm row (watches) or each break once (breaks); runs at once only
+    'd-by': { type: 'string', default: 'breaks' },
+    // only these ways to merge, and only these corrections (runs at once)
+    merges: { type: 'string', default: '' },
+    corrections: { type: 'string', default: '' },
     alpha: { type: 'string', default: String(DEFAULT_WATCH.alpha) },
     // results/watch-online-mc-<date>[-<tag>].{json,md}
     tag: { type: 'string', default: '' },
@@ -72,6 +83,10 @@ const PERIODS = a.periods ? a.periods.split(',').map(Number) : [];
 const UPFRONT = Number(a.upfront);
 const CONCURRENT = a.concurrent ? a.concurrent.split(',').map(Number) : [];
 const BURSTS = a.bursts ? Number(a.bursts) : 0;
+type DBy = 'watches' | 'breaks';
+const D_BY = a['d-by']!.split(',') as DBy[];
+const MERGES = a.merges ? a.merges.split(',') : undefined;
+const CORRECTIONS_ONLY = a.corrections ? a.corrections.split(',') : undefined;
 const ALPHA = Number(a.alpha);
 /** the corrections, and spend and lond over each period */
 interface Method {
@@ -265,6 +280,12 @@ interface ConcurrentOutcome {
   laneSum: number;
   /** watches opened on a broken test's code */
   brokenWatches: number;
+  /** the breaks alarmed on (a test on a version of its code): false ones (the flake), true ones */
+  falseBreaks: number;
+  trueBreaks: number;
+  /** D at the end: the alarm rows, and the breaks they are */
+  dRows: number;
+  dBreaks: number;
   falseAlarms: number;
   trueAlarms: number;
   breaks: number;
@@ -286,7 +307,7 @@ const drawsOf = (w: World, seed: number, r: number, k: number) => {
   return (i: number, j: number) => u[i * MAX + j];
 };
 /** cs: the runs at once of each round; C: the most there are (the lanes of pr and lanes) */
-function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLike<number>, merge: Merge, C: number): ConcurrentOutcome {
+function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLike<number>, merge: Merge, C: number, dBy: DBy = 'breaks'): ConcurrentOutcome {
   const P = method.period;
   const policy: WatchPolicy = { ...DEFAULT_WATCH, alpha: ALPHA, correction: method.correction, maxAttempts: MAX, ...(P ? { period: P, upfront: UPFRONT } : {}) };
   const version = Array.from({ length: M }, () => 0);
@@ -304,7 +325,9 @@ function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLik
   const present = new Set<number>();
   let numbered = 0;
   const pr = rng((seed ^ 0x51ed27) >>> 0);
-  const o: ConcurrentOutcome = { runs: 0, laneSum: 0, brokenWatches: 0, falseAlarms: 0, trueAlarms: 0, breaks: 0, delays: [], levels: [], used: [], ledger: [], twice: 0 };
+  const o: ConcurrentOutcome = { runs: 0, laneSum: 0, brokenWatches: 0, falseBreaks: 0, trueBreaks: 0, dRows: 0, dBreaks: 0, falseAlarms: 0, trueAlarms: 0, breaks: 0, delays: [], levels: [], used: [], ledger: [], twice: 0 };
+  const falseUnits = new Set<string>();
+  const trueUnits = new Set<string>();
   const use = (x: RunWatch, k = 1) => {
     const b = x.period ?? 0;
     o.used[b] = (o.used[b] ?? 0) + k * x.share;
@@ -357,7 +380,7 @@ function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLik
         round.push({ run: n, unseen: got.unseen });
         if (k === 1) o.laneSum += got.count;
       }
-      const stream = streamOf(snapshot, { runs, ...(P ? { period: P } : {}), ...(lane ? { lane } : {}) });
+      const stream = streamOf(snapshot, { runs, ...(P ? { period: P } : {}), ...(lane ? { lane } : {}), count: dBy });
       const t = triageOf(profiles, { key: (x) => `${x.name[0]}\u0000v`, sources: (x) => src(Number(x.name[0].slice(1))), policy, family: M, stream });
       const u = drawsOf(w, seed, r, k);
       const ended = new Map<string, 'alarm' | 'passed' | 'undecided'>();
@@ -381,6 +404,7 @@ function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLik
               o.trueAlarms++;
               caught[i] = true;
             } else o.falseAlarms++;
+            (isBroken ? trueUnits : falseUnits).add(`${i}.${version[i]}`);
           }
           break;
         }
@@ -469,6 +493,11 @@ function simulateConcurrent(w: World, seed: number, method: Method, cs: ArrayLik
     const b = y.period ?? 0;
     o.ledger[b] = (o.ledger[b] ?? 0) + (y.period === null ? gammaAt(y.slot) : (y.share ?? 0));
   }
+  o.falseBreaks = falseUnits.size;
+  o.trueBreaks = trueUnits.size;
+  const alarmRows = [...rows.values()].filter((y) => y.kind !== 'debt' && y.outcome === 'alarm');
+  o.dRows = alarmRows.length;
+  o.dBreaks = new Set(alarmRows.map((y) => `${y.testId}\u0000${y.sources}`)).size;
   return o;
 }
 
@@ -546,8 +575,8 @@ if (BURSTS) {
 }
 
 if (CONCURRENT.length) {
-  const merges: Merge[] = ['none', 'repair', 'lanes'];
-  const ms = METHODS.filter((m) => online(m.correction));
+  const merges = (['none', 'repair', 'lanes'] as Merge[]).filter((g) => !MERGES || MERGES.includes(g));
+  const ms = METHODS.filter((m) => online(m.correction) && (!CORRECTIONS_ONLY || CORRECTIONS_ONLY.includes(m.correction)));
   const rows = BREAKS.flatMap((b) =>
     CONCURRENT.flatMap((c) => {
       const outs = new Map<string, ConcurrentOutcome[]>();
@@ -555,10 +584,15 @@ if (CONCURRENT.length) {
         const seed = (Number(a.seed) * 1_000_003 + rep * 7919 + Math.round(b * 1e6)) >>> 0;
         const w = world(seed, b);
         const cs = new Int32Array(N).fill(c);
-        for (const m of ms) for (const g of c === 1 ? (['none'] as Merge[]) : merges) (outs.get(`${m.name}\u0000${g}`) ?? outs.set(`${m.name}\u0000${g}`, []).get(`${m.name}\u0000${g}`)!).push(simulateConcurrent(w, seed, m, cs, g, c));
+        for (const m of ms)
+          for (const g of c === 1 ? (['none'] as Merge[]) : merges)
+            for (const d of m.correction === 'lond' ? D_BY : D_BY.slice(0, 1)) {
+              const k = `${m.name}\u0000${g}\u0000${d}`;
+              (outs.get(k) ?? outs.set(k, []).get(k)!).push(simulateConcurrent(w, seed, m, cs, g, c, d));
+            }
       }
       return [...outs].map(([key, os]) => {
-        const [name, g] = key.split('\u0000');
+        const [name, g, dBy] = key.split('\u0000');
         const m = ms.find((x) => x.name === name)!;
         const mean = (f: (o: ConcurrentOutcome) => number) => os.reduce((s, o) => s + f(o), 0) / os.length;
         const delays = os.flatMap((o) => o.delays.map((d) => d.runs ?? Infinity)).sort((x, y) => x - y);
@@ -573,9 +607,15 @@ if (CONCURRENT.length) {
           concurrent: c,
           correction: name,
           merge: c === 1 ? '-' : g,
+          dBy: m.correction === 'lond' ? dBy : '-',
           falseAlarmsPer1000Runs: +((mean((o) => o.falseAlarms) / (N * c)) * 1000).toFixed(3),
           anyFalseAlarm: +mean((o) => (o.falseAlarms ? 1 : 0)).toFixed(3),
           fdr: +mean((o) => o.falseAlarms / Math.max(1, o.falseAlarms + o.trueAlarms)).toFixed(4),
+          // among the breaks alarmed on, not the alarms; the false ones per replicate; D at the end
+          fdrBreaks: +mean((o) => o.falseBreaks / Math.max(1, o.falseBreaks + o.trueBreaks)).toFixed(4),
+          falseBreaks: +mean((o) => o.falseBreaks).toFixed(3),
+          dRows: +mean((o) => o.dRows).toFixed(1),
+          dBreaks: +mean((o) => o.dBreaks).toFixed(1),
           caught: delays.length ? +(delays.filter((d) => d !== Infinity).length / delays.length).toFixed(3) : null,
           sameReason: same.length ? { median: quantile(same, 0.5), p90: quantile(same, 0.9), inFirstRun: +(same.filter((d) => d === 1).length / same.length).toFixed(3) } : null,
           levelMedian: quantile(os.flatMap((o) => o.levels).sort((x, y) => x - y), 0.5),
@@ -594,13 +634,13 @@ if (CONCURRENT.length) {
   const md = [
     `# watch-online-mc ${date} (runs at once)`,
     '',
-    `${M} quarantined flakes, ${N} rounds of c runs at once on the same code (each on a copy of the results database as the round began, merged after it), ${REPS} replicates. alpha ${ALPHA}, up to ${MAX} attempts a run. Used: the shares of alpha the watches used (a watch c runs went on with, c times), of the stream's 1 (no period) or of each period's 1; over the ledger: used minus what the rows account for (gamma of their slots, or the period's shares), the largest over periods and replicates (> 0: spent and not accounted for). Delays in rounds.`,
+    `${M} quarantined flakes, ${N} rounds of c runs at once on the same code (each on a copy of the results database as the round began, merged after it), ${REPS} replicates. alpha ${ALPHA}, up to ${MAX} attempts a run. Used: the shares of alpha the watches used (a watch c runs went on with, c times), of the stream's 1 (no period) or of each period's 1; over the ledger: used minus what the rows account for (gamma of their slots, or the period's shares), the largest over periods and replicates (> 0: spent and not accounted for). Delays in rounds. D by: how LOND counts its discoveries (watches: each alarm row; breaks: a test on its code once). FDR: false alarms among the alarms, per replicate; by breaks: false breaks (a test on a version of its code) among the breaks alarmed on.`,
     '',
-    '| breaks per round | c | correction | merge | false alarms per 1000 runs | any false alarm | FDR | caught | same reason: median, p90, in its first round | median level | used (mean) | used (max) | over the ledger (max) | found spent twice per round |',
-    '|---:|---:|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|',
+    '| breaks per round | c | correction | merge | D by | false alarms per 1000 runs | any false alarm | FDR | FDR by breaks | false breaks | D at the end: alarm rows, breaks | caught | same reason: median, p90, in its first round | median level | used (mean) | used (max) | over the ledger (max) | found spent twice per round |',
+    '|---:|---:|---|---|---|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|',
     ...rows.map(
       (r) =>
-        `| ${r.breakRate} | ${r.concurrent} | ${r.correction} | ${r.merge} | ${r.falseAlarmsPer1000Runs} | ${r.anyFalseAlarm} | ${r.fdr} | ${fmt(r.caught)} | ${r.sameReason ? `${fmt(r.sameReason.median)}, ${fmt(r.sameReason.p90)}, ${(r.sameReason.inFirstRun * 100).toFixed(0)}%` : '-'} | ${r.levelMedian.toExponential(1)} | ${r.usedMean} | ${r.usedMax} | ${r.overLedgerMax} | ${r.twicePerRound} |`,
+        `| ${r.breakRate} | ${r.concurrent} | ${r.correction} | ${r.merge} | ${r.dBy} | ${r.falseAlarmsPer1000Runs} | ${r.anyFalseAlarm} | ${r.fdr} | ${r.fdrBreaks} | ${r.falseBreaks} | ${r.dRows}, ${r.dBreaks} | ${fmt(r.caught)} | ${r.sameReason ? `${fmt(r.sameReason.median)}, ${fmt(r.sameReason.p90)}, ${(r.sameReason.inFirstRun * 100).toFixed(0)}%` : '-'} | ${r.levelMedian.toExponential(1)} | ${r.usedMean} | ${r.usedMax} | ${r.overLedgerMax} | ${r.twicePerRound} |`,
     ),
   ];
   writeFileSync(`${out}.md`, md.join('\n') + '\n');

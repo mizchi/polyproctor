@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { WatchPolicy, WatchRecord } from '../src/flaky.ts';
+import type { WatchPolicy, WatchRecord, WatchStream } from '../src/flaky.ts';
 import {
   accruedAt,
   analyze,
@@ -43,6 +43,8 @@ const byName = (db: ResultDb, policy = { window: 30, activate: 2, deactivate: 10
   Object.fromEntries(analyze(db.verdicts(), attemptCounts(db), policy).map((t) => [t.testId.split('#')[1], t]));
 
 const runs = (k: number, x: number) => Array.from({ length: k }, () => ({ x, n: 1 }));
+/** a stream's period without the breaks it counts */
+const bare = (p?: object) => Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => k !== 'units'));
 
 test('segmentation finds a break after a few runs, keeps a steady history whole, and sees a short break online', () => {
   assert.deepEqual(segment(Array.from({ length: 40 }, (_, i) => ({ x: i % 5 === 0 ? 1 : 0, n: 1 }))), [0]);
@@ -335,7 +337,7 @@ test('over all runs, each watch takes a slot of one stream: the attempt that ope
   const lond: WatchPolicy = { ...spend, correction: 'lond' };
   const tl = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream: { last: 4, alarms: 2, open: new Map() } });
   assert.equal(untilOf(tl, 'x').n, needOf(watchAlpha(lond, 5, 2)));
-  assert.match(noteOf(untilOf(tl, 'x').d), /watch #5, LOND: 0\.01 × γ\(5\) × 3, 2 alarms before it/);
+  assert.match(noteOf(untilOf(tl, 'x').d), /watch #5, LOND: 0\.01 × γ\(5\) × 3, 2 breaks alarmed before it/);
   untilOf(tl, 'y');
   assert.deepEqual(
     tl.watches().map((w) => [w.slot, w.alarms, w.alpha]),
@@ -460,7 +462,7 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
   const lond: WatchPolicy = { ...DEFAULT_WATCH, correction: 'lond', maxAttempts: 50, period: 100 };
   // after 30 runs: run 31 of period 1 (index 0), 0.1 + 0.9 × 31 / 100 of it accrued, nothing spent
   const ws = db.watchStream({ period: 100 });
-  assert.deepEqual(ws.period, { index: 0, run: 31, spent: 0, alarms: 0 });
+  assert.deepEqual(bare(ws.period), { index: 0, run: 31, spent: 0, alarms: 0 });
   const acc = accruedAt(lond, 31);
   assert.ok(Math.abs(acc - 0.379) < 1e-12);
   assert.equal(accruedAt(lond, 100), 1);
@@ -468,7 +470,7 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
   const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream });
   const x = untilOf(t, 'x');
   assert.equal(x.n, 1 + Math.ceil(Math.log(levelOf(lond, acc / 2, 0)) / Math.log(p.pFlake)));
-  assert.match(noteOf(x.d), /under 1\.9e-3 \(watch #1, LOND: 0\.01 × 1\.9e-1 of period 1 × 1, 0 alarms before it in its period\)/);
+  assert.match(noteOf(x.d), /under 1\.9e-3 \(watch #1, LOND: 0\.01 × 1\.9e-1 of period 1 × 1, 0 breaks alarmed before it in its period\)/);
   untilOf(t, 'y');
   // y takes half of what x left, and x's alarm counts for it
   assert.deepEqual(
@@ -485,7 +487,7 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
   // the next run: what they took is spent, the alarms are the period's; a run in 2 shards counts once
   record(db, 'c1', { x: Array(x.n).fill('failed') }, 'S2');
   db.recordWatches('c1', 'lond', t.watches().map((w) => ({ ...w, outcome: 'alarm' as const })));
-  assert.deepEqual(db.watchStream({ period: 100 }).period, { index: 0, run: 32, spent: acc / 2 + acc / 4, alarms: 2 });
+  assert.deepEqual(bare(db.watchStream({ period: 100 }).period), { index: 0, run: 32, spent: acc / 2 + acc / 4, alarms: 2 });
   for (const shard of ['1/2', '2/2']) db.record({ id: `d${shard}`, startedAt: 0, wallMs: 1, config: 'c', shard, ok: true, retries: 2 }, [], [], { variant: () => ({ runner: 'node' }), sources: () => 'S2' });
   assert.equal(db.runCount(), 32);
   assert.deepEqual(
@@ -496,7 +498,7 @@ test('over a period of N runs, alpha accrues (10% at once, the rest by run) and 
     ],
   );
   // with periods of 32 runs, the next run starts the second: alpha again, no alarms yet
-  assert.deepEqual(db.watchStream({ period: 32 }).period, { index: 1, run: 1, spent: 0, alarms: 0 });
+  assert.deepEqual(bare(db.watchStream({ period: 32 }).period), { index: 1, run: 1, spent: 0, alarms: 0 });
   db.close();
 });
 
@@ -561,7 +563,7 @@ test('lanes keep runs at once apart: lane i of L takes the slots i mod L, 1 / L 
   // a period: lane 1 of 2 has half of what accrued; it spent its own and half of what no lane spent
   const pr = [row(1, 'r1', { share: 0.2, period: 0 }), row(3, 'r2', { share: 0.1, period: 0, lane: 1, lanes: 2 }), row(4, 'r2', { share: 0.3, period: 0, lane: 2, lanes: 2 })];
   const sp = streamOf(pr, { runs: 60, period: 100, lane: { index: 1, count: 2 } });
-  assert.deepEqual(sp.period, { index: 0, run: 61, spent: 0.1 + 0.2 / 2, alarms: 0 });
+  assert.deepEqual(bare(sp.period), { index: 0, run: 61, spent: 0.1 + 0.2 / 2, alarms: 0 });
   const period: WatchPolicy = { ...lond, period: 100 };
   const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: period, stream: sp });
   untilOf(t, 'x');
@@ -773,4 +775,37 @@ test("the database keeps a CI run's number, lane and what its copy did not have,
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('D counts breaks: the alarms on one test and code are one, however many lanes or runs at once raised them', () => {
+  // lanes 1 and 2 both alarmed on t on S, lane 1 on u, and on t's new code: three breaks, four alarms
+  const rows = [
+    row(1, 'r1', { testId: 't', outcome: 'alarm', lane: 1, lanes: 2, period: 0, share: 0.01 }),
+    row(2, 'r2', { testId: 't', outcome: 'alarm', lane: 2, lanes: 2, period: 0, share: 0.01 }),
+    row(3, 'r1', { testId: 'u', outcome: 'alarm', lane: 1, lanes: 2, period: 0, share: 0.01 }),
+    row(5, 'r3', { testId: 't', sources: 'S2', outcome: 'alarm', lane: 1, lanes: 2, period: 1, share: 0.01 }),
+  ];
+  const s = streamOf(rows, { runs: 3, lane: { index: 1, count: 2 } });
+  assert.deepEqual([s.alarms, [...s.units!].map((u) => u.split('\u0000').join(' '))], [3, ['t v S', 'u v S', 't v S2']]);
+  // as before: each alarm row
+  const w = streamOf(rows, { runs: 3, count: 'watches' });
+  assert.deepEqual([w.alarms, w.units], [4, undefined]);
+  // a period counts its own breaks
+  assert.deepEqual([streamOf(rows, { runs: 3, period: 100 }).period!.alarms, streamOf(rows, { runs: 3, period: 100, count: 'watches' }).period!.alarms], [2, 3]);
+  // in a run: an alarm on a break the stream has counted adds nothing to the next watch's D; one it has not, one
+  const db = new ResultDb(':memory:');
+  twoFlakes(db);
+  const ps = watchProfiles(db);
+  const lond: WatchPolicy = { ...DEFAULT_WATCH, correction: 'lond', maxAttempts: 50 };
+  const ux = `${KEY({ suite: 's', file: 'a.test', name: ['x'], status: 'failed' })}\u0000S2`;
+  const dOfY = (stream: WatchStream) => {
+    const t = triageOf(ps, { key: KEY, sources: () => 'S2', policy: lond, stream });
+    assert.match(noteOf(untilOf(t, 'x').d), /watch #11/);
+    untilOf(t, 'y');
+    return t.watches().map((x) => x.alarms);
+  };
+  assert.deepEqual(dOfY({ last: 10, alarms: 1, units: new Set([ux]), open: new Map() }), [1, 1]);
+  assert.deepEqual(dOfY({ last: 10, alarms: 1, units: new Set(['another']), open: new Map() }), [1, 2]);
+  assert.deepEqual(dOfY({ last: 10, alarms: 1, open: new Map() }), [1, 2]);
+  db.close();
 });

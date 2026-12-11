@@ -14,7 +14,7 @@
 //   exonerations  a failure that does not fail the run, and why (QUARANTINED)
 //   quarantine    tests off the critical path: since when, why, and when released (src/flaky.ts)
 //   watches       the watch's stream over all runs (corrections spend and lond, src/flaky.ts): per slot,
-//                 the test, the code, its level, the alarms before it, and how it ended (alarm, passed,
+//                 the test, the code, its level, D (the breaks alarmed before it), and how it ended (alarm, passed,
 //                 or undecided: it goes on in the next run on that code); with an operating period, the
 //                 period it opened in and its share of the period's alpha; the lane it took its slot
 //                 in (runs at once), and the slot it moved from when a merge found another watch on

@@ -29,7 +29,7 @@
 //   up to N alpha in N runs. Instead each watch (a quarantined test failing on code it has not passed
 //   on, or with a new reason) takes the next slot t of one stream over all runs, and its level is fixed
 //   when it opens: alpha gamma_t (alpha-spending: the chance of any false alarm ever is alpha at most)
-//   or alpha gamma_t (D + 1), D the alarms raised before it (LOND, Javanmard and Montanari; e-LOND,
+//   or alpha gamma_t (D + 1), D the breaks alarmed before it (LOND, Javanmard and Montanari; e-LOND,
 //   Xu and Ramdas: the expected share of false alarms among all alarms is alpha at most, whatever the
 //   tests' dependence). gamma sums to 1 (Javanmard and Montanari's sequence). The failed attempt that
 //   opens a watch does not count: it picked the watch (1 / p of the attempts after it is the
@@ -52,6 +52,12 @@
 //   another watch on a slot (it moves to a free slot) or a watch two runs went on with at once (each
 //   went on after an invocation the other has not seen), and pays it back with the slots after
 //   (debts, gamma of them at least the share spent twice) or out of the period.
+// - D counts breaks, not watches: alarms on the same test, variant and code (sources digest) are one
+//   break, however many lanes or runs at once each raised one. Counting every alarm row would add L
+//   to D for one break that L lanes found, and with it every later watch's level: the share of false
+//   alarms among the watches stays within alpha, but among the breaks it need not. A D that is no
+//   larger keeps e-LOND's bound (a watch that alarms is among R >= D + 1 alarms), and with D the
+//   breaks it holds for breaks too (the first alarm of a break is among R >= D + 1 breaks).
 // - Lanes from the CI's run sequence (ciLaneOf): run n takes lane (n - 1) mod W + 1 of W, so runs
 //   close in the sequence, the ones that run at once, take different lanes. Each run records the
 //   runs before it its copy did not have (unseen); one of them that is in the database now ran at
@@ -456,16 +462,18 @@ export const levelOf = (policy: WatchPolicy, share: number, alarms: number) => p
 export interface WatchStream {
   /** the last slot taken (0: none yet) */
   last: number;
-  /** the alarms the stream has raised (LOND's discoveries) */
+  /** LOND's discoveries, D: the breaks the stream has alarmed on (by test, variant and sources digest), or with count 'watches' its alarms */
   alarms: number;
+  /** the breaks counted in alarms (absent: alarms counts alarms, and each test alarmed in this run adds one) */
+  units?: Set<string>;
   /** undecided watches on code their test has not passed on, by test, variant and sources digest: they go on in the next run on that code */
   open: Map<string, { slot: number; alpha: number; skip: number; alarms?: number; share?: number; period?: number | null }>;
   /** watches that raised an alarm on code their test has not passed on, the same way: their slots. A failure on that code fails the run at once (a known break: no new watch, no new slot) */
   alarmed?: Map<string, number>;
   /** a shard of a run (index from 1, of count): the shards take every count-th slot, from the same stream (and 1 / count of what a period has left) */
   shard?: { index: number; count: number };
-  /** with policy.period: the period this run is in (from 0), the run in it (from 1), the shares its watches took in earlier runs, and its alarms */
-  period?: { index: number; run: number; spent: number; alarms: number };
+  /** with policy.period: the period this run is in (from 0), the run in it (from 1), the shares its watches took in earlier runs, and its alarms (breaks, as alarms is) */
+  period?: { index: number; run: number; spent: number; alarms: number; units?: Set<string> };
   /** the lane of runs that may run at once (index from 1, of count): its slots are index mod count, its part of a period 1 / count; last is the lane's */
   lane?: { index: number; count: number };
 }
@@ -483,7 +491,7 @@ export interface RunWatch {
   share: number;
   /** the period it opened in (null: no period) */
   period: number | null;
-  /** alarms before it opened (in its period, with one) */
+  /** D: the breaks alarmed before it opened (in its period, with one) */
   alarms: number;
   /** the failed attempts on its code up to the one that opened it, which its p does not count */
   skip: number;
@@ -643,19 +651,30 @@ const lastOf = (rows: Iterable<WatchRecord>, i: number, L: number) => {
 
 /**
  * The watches' stream for the next run, from the results database's watches and runs (a run in n
- * shards once): the lane's last slot, the alarms (all lanes'), the lane's undecided watches on code
- * their test has not passed on, the alarms on such code (all lanes'), and with a period the one the
- * run is in, the run in it, what the lane spent of it (its own shares, 1 / L of those of no lane of
- * its kind, and what it overspent before) and its alarms.
+ * shards once): the lane's last slot, D (all lanes': the breaks alarmed on, by test, variant and
+ * sources; count 'watches': the alarm rows), the lane's undecided watches on code their test has not
+ * passed on, the alarms on such code (all lanes'), and with a period the one the run is in, the run
+ * in it, what the lane spent of it (its own shares, 1 / L of those of no lane of its kind, and what
+ * it overspent before) and its D.
  */
-export function streamOf(rows: WatchRecord[], opts: { runs: number; period?: number; lane?: { index: number; count: number }; shard?: { index: number; count: number } }): WatchStream {
+export function streamOf(
+  rows: WatchRecord[],
+  opts: { runs: number; period?: number; lane?: { index: number; count: number }; shard?: { index: number; count: number }; count?: 'breaks' | 'watches' },
+): WatchStream {
   const i = opts.lane?.index ?? 1;
   const L = opts.lane?.count ?? 1;
   const key = (r: WatchRecord) => `${r.testId}\u0000${r.variantHash}\u0000${r.sources}`;
   const watch = rows.filter((r) => r.kind !== 'debt');
+  // D: the breaks alarmed on (a test on its code: the lanes' alarms on it are one), or the alarms
+  const byBreaks = (opts.count ?? 'breaks') === 'breaks';
+  const dOf = (alarms: WatchRecord[]) => {
+    const units = new Set(alarms.map(key));
+    return byBreaks ? { alarms: units.size, units } : { alarms: alarms.length };
+  };
+  const alarmRows = watch.filter((r) => r.outcome === 'alarm');
   const stream: WatchStream = {
     last: lastOf(rows, i, L),
-    alarms: watch.filter((r) => r.outcome === 'alarm').length,
+    ...dOf(alarmRows),
     open: new Map(
       watch
         .filter((r) => ownLane(r, i, L) && r.outcome === 'undecided' && r.kind === 'code' && r.sources !== null)
@@ -673,7 +692,7 @@ export function streamOf(rows: WatchRecord[], opts: { runs: number; period?: num
     const spentIn = (p: number) => rows.reduce((s, r) => (r.period !== p || r.share === null ? s : ownLane(r, i, L) ? s + r.share : (r.lanes ?? 1) !== L ? s + r.share / L : s), 0);
     let over = 0;
     for (let p = 0; p < index; p++) over = Math.max(0, over + spentIn(p) - 1 / L);
-    stream.period = { index, run: run - index * N, spent: spentIn(index) + over, alarms: watch.filter((r) => r.period === index && r.outcome === 'alarm').length };
+    stream.period = { index, run: run - index * N, spent: spentIn(index) + over, ...dOf(alarmRows.filter((r) => r.period === index)) };
   }
   return stream;
 }
@@ -856,6 +875,7 @@ export function triageOf(
   // over all runs: each watch's slot and level, the same for every call on its test in this run
   const stream: WatchStream = opts.stream ?? { last: 0, alarms: 0, open: new Map() };
   const watches = new Map<string, RunWatch>();
+  // the breaks this run alarmed on: test, variant and sources, as the stream's units
   const alarmed = new Set<string>();
   let taken = 0;
   // with a period: what of it is there for this run's watches (a shard: its part), and what they took
@@ -868,7 +888,9 @@ export function triageOf(
     let w: RunWatch;
     const carried = newCode ? stream.open.get(`${k}\u0000${src}`) : undefined;
     const base = { testId: p.testId, variantHash: p.variantHash, sources: src ?? null, kind: newCode ? ('code' as const) : ('reason' as const), lane: lane.index, lanes: lane.count };
-    const alarms = (pd ? pd.alarms : stream.alarms) + alarmed.size;
+    // D: the stream's (or period's), and the breaks this run alarmed on that it has not counted
+    const counted = pd ? pd.units : stream.units;
+    const alarms = (pd ? pd.alarms : stream.alarms) + (counted ? [...alarmed].filter((u) => !counted.has(u)).length : alarmed.size);
     // one that goes on keeps what it opened with
     if (carried) w = { ...base, slot: carried.slot, alpha: carried.alpha, skip: carried.skip, share: carried.share ?? NaN, period: carried.period ?? null, alarms: carried.alarms ?? alarms, carried: true };
     else {
@@ -920,9 +942,9 @@ export function triageOf(
       level = w.alpha;
       const of = w.period !== null && Number.isFinite(w.share) ? `${w.share.toExponential(1)} of period ${w.period + 1}` : w.period === null ? `γ(${w.slot})` : `its share of period ${w.period + 1}`;
       const inPeriod = w.period !== null ? ' in its period' : '';
-      lvl = `under ${level.toExponential(1)} (watch #${w.slot}, ${policy.correction === 'lond' ? `LOND: ${policy.alpha} × ${of} × ${w.alarms + 1}, ${w.alarms} alarm${w.alarms === 1 ? '' : 's'} before it${inPeriod}` : `α-spending: ${policy.alpha} × ${of}`})`;
+      lvl = `under ${level.toExponential(1)} (watch #${w.slot}, ${policy.correction === 'lond' ? `LOND: ${policy.alpha} × ${of} × ${w.alarms + 1}, ${w.alarms} break${w.alarms === 1 ? '' : 's'} alarmed before it${inPeriod}` : `α-spending: ${policy.alpha} × ${of}`})`;
       counted = ` the ${rest.length} after the one that opened the watch`;
-      if (pf < level) alarmed.add(k);
+      if (pf < level) alarmed.add(`${k}\u0000${src ?? null}`);
     } else {
       pf = p.pFlake ** (n - novel) * pn ** novel;
       level = alpha;
