@@ -91,7 +91,7 @@ import { mark, profileReport } from './profile.ts';
 mark('cli: modules loaded');
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
 import { adapterFor } from './adapters.ts';
@@ -713,10 +713,11 @@ function recordResults(
 
 /**
  * Each attempt's coverage of a test, retries included, with its case: coverage per test only (a
- * unit's as a whole has other tests' lines in it), of an attempt that passed or failed.
+ * unit's as a whole has other tests' lines in it), of an attempt that passed or failed; others: the
+ * other units of its batch (relative to the root), which ran in its process.
  */
-function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: TestCase & { batch: string } }[] {
-  const out: { c: Coverage; k: TestCase & { batch: string } }[] = [];
+function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: TestCase & { batch: string }; others: string[] }[] {
+  const out: { c: Coverage; k: TestCase & { batch: string }; others: string[] }[] = [];
   const result = JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8')) as RunResult;
   const cases = existsSync(join(runDir, 'cases.json')) ? (JSON.parse(readFileSync(join(runDir, 'cases.json'), 'utf8')) as (TestCase & { batch: string })[]) : [];
   for (const s of config.suites) {
@@ -731,7 +732,7 @@ function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: Test
       for (const c of readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units, ...(spec.objects ? { objects: spec.objects } : {}) })) {
         if (!c.name.length) continue;
         const k = mine.find((x) => unitOfCase(x.file, units) === c.unit && x.name.join('\0') === c.name.join('\0'));
-        if (k) out.push({ c, k });
+        if (k) out.push({ c, k, others: units.filter((u) => u !== c.unit).map((u) => relative(root, join(cwd, u))) });
       }
     }
   }
@@ -740,7 +741,9 @@ function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: Test
 
 /**
  * The lines each attempt of a flaky test ran (src/causes.ts), into the results DB: the tests the
- * detection has seen flake, or quarantined, this run included.
+ * detection has seen flake, or quarantined, this run included. Not the lines of the other test files
+ * its process loaded: they run at import, when a first attempt shares its process with them and a
+ * retry does not, and would pass for causes.
  */
 function recordSpectra(st: Setup, runId: string, runDir: string) {
   if (!st.config.suites.some((s) => s.coverage)) return;
@@ -759,10 +762,10 @@ function recordSpectra(st: Setup, runId: string, runDir: string) {
       return texts.get(f);
     };
     const rows: Parameters<ResultDb['recordSpectra']>[1] = [];
-    for (const { c, k } of attemptCoverage(st.config, runDir)) {
+    for (const { c, k, others } of attemptCoverage(st.config, runDir)) {
       const testId = testIdOf(k);
       const vh = variantHash(v(k.suite));
-      if (flaky.has(`${testId}\0${vh}`)) rows.push({ testId, variantHash: vh, attempt: k.attempt ?? 0, ok: k.status === 'passed', keys: lineKeysOf(c.lines, text) });
+      if (flaky.has(`${testId}\0${vh}`)) rows.push({ testId, variantHash: vh, attempt: k.attempt ?? 0, ok: k.status === 'passed', keys: lineKeysOf(c.lines, text, c.pieces, others) });
     }
     if (rows.length) db.recordSpectra(runId, rows);
   } finally {

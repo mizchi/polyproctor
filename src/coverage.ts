@@ -71,10 +71,31 @@ export interface Coverage {
    * `if (!c) return x` runs its return only when the test takes it
    */
   spans?: Map<string, Span[]>;
+  /**
+   * bisect only: where the pieces of code on a line begin, as character offsets by file, sorted, and
+   * whether each ran: finer than lines, so that the branches of `if c then a else b` tell apart. A
+   * piece runs from its start to the next one's on its line, or the line's end (src/causes.ts).
+   */
+  pieces?: Map<string, Piece[]>;
 }
 
 /** [start, end) character offsets, sorted and disjoint */
 export type Span = [number, number];
+/** [start, ran]: a piece of code, as Coverage.pieces has it */
+export type Piece = [number, boolean];
+
+/** a file's byte offsets as character (UTF-16) offsets */
+function charOffsets(b: Buffer): (byte: number) => number {
+  if (b.every((x) => x < 128)) return (x) => x;
+  const m = new Int32Array(b.length + 1);
+  let c = 0;
+  for (let i = 0; i < b.length; i++) {
+    m[i] = c;
+    if ((b[i] & 0xc0) !== 0x80) c += b[i] >= 0xf0 ? 2 : 1;
+  }
+  m[b.length] = c;
+  return (x) => m[Math.min(Math.max(x, 0), b.length)];
+}
 
 export const coverageId = (c: Coverage) => `${c.suite}:${c.unit ?? ''}${c.name.length ? ` > ${c.name.join(' > ')}` : ''}`;
 
@@ -422,15 +443,15 @@ export function parseBisect(text: string): { file: string; points: number[]; cou
 export function readBisect(dir: string, o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
   const keep = includer(o);
-  const starts = new Map<string, number[] | undefined>();
-  // a file's line starts, as byte offsets
+  const starts = new Map<string, { lines: number[]; chars: (byte: number) => number } | undefined>();
+  // a file's line starts, as byte offsets, and its byte offsets as characters
   const lineStarts = (f: string) => {
     if (!starts.has(f)) {
       const p = join(cwd, f);
       const b = existsSync(p) ? readFileSync(p) : undefined;
       const s = b ? [0] : undefined;
       if (b) for (let i = 0; i < b.length; i++) if (b[i] === 10) s!.push(i + 1);
-      starts.set(f, s);
+      starts.set(f, b ? { lines: s!, chars: charOffsets(b) } : undefined);
     }
     return starts.get(f);
   };
@@ -453,18 +474,26 @@ export function readBisect(dir: string, o: ReadOptions): Coverage[] {
     const test = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { file?: string; name?: string[] }) : undefined;
     const unit = test?.file ?? o.unit;
     const cov: Coverage = { suite: o.suite, ...(unit !== undefined ? { unit } : {}), name: test?.name ?? o.name ?? [], lines: new Map(), executable: new Map() };
+    // each file's points, by character offset: whether one of the group's processes ran it
+    const points = new Map<string, Map<number, boolean>>();
     for (const f of files)
       for (const x of parseBisect(readFileSync(join(g, f), 'utf8'))) {
         const fromCwd = isAbsolute(x.file) ? relative(cwd, x.file) : x.file;
         const s = keep(fromCwd) ? lineStarts(fromCwd) : undefined;
         if (!s) continue;
         const file = relative(o.root, join(cwd, fromCwd));
+        const ps = points.get(file) ?? new Map<number, boolean>();
+        points.set(file, ps);
         x.points.forEach((off, i) => {
-          const l = lineOf(s, off);
+          const l = lineOf(s.lines, off);
+          const ran = (x.counts[i] ?? 0) > 0;
           addAll(cov.executable, file, [l]);
-          if ((x.counts[i] ?? 0) > 0) addAll(cov.lines, file, [l]);
+          if (ran) addAll(cov.lines, file, [l]);
+          const at = s.chars(off);
+          ps.set(at, ran || (ps.get(at) ?? false));
         });
       }
+    if (points.size) cov.pieces = new Map([...points].map(([f, ps]) => [f, [...ps].sort((a, b) => a[0] - b[0])]));
     out.push(cov);
   }
   return out;

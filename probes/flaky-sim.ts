@@ -43,7 +43,7 @@ import type { FlakyPolicy } from '../src/flaky.ts';
 import { analyze, attemptCounts, DEFAULT_POLICY } from '../src/flaky.ts';
 import type { VerdictRow } from '../src/resultdb.ts';
 import { ResultDb } from '../src/resultdb.ts';
-import { causesOf } from '../src/causes.ts';
+import { causesOf, keyText } from '../src/causes.ts';
 
 const { values: a } = parseArgs({
   options: {
@@ -168,7 +168,7 @@ else try {
 // ---- evaluation
 
 const truth = JSON.parse(readFileSync(join(root, 'fixtures/flaky/truth.json'), 'utf8')) as {
-  flaky: Record<string, { p: number; from: number | string; until?: string; cause?: { file: string; text: string } | null; causeWhy?: string }>;
+  flaky: Record<string, { p: number; from: number | string; until?: string; cause?: { file: string; text: string; from?: string } | null; causeWhy?: string }>;
   broken: Record<string, { from: string; until: string; why: string }>;
 };
 const SYM: Record<string, number> = { K, F, Q, M, H, W, B };
@@ -402,7 +402,7 @@ if (others.length) summary.paired = [paired("each test's", R.verdicts), ...other
 summary.runsLog = runs;
 
 // cause lines (src/causes.ts), as the run that ends has them: where truth.json's cause ranks; a test
-// with none (timing, both ways on one line) should get none
+// with none (timing, both ways on a line its coverage cannot split) should get none
 const causeArm: Arm = arms.retries ? 'retries' : ARM_LIST[0];
 summary.causes = {
   arm: causeArm,
@@ -410,14 +410,17 @@ summary.causes = {
     const R = arms[causeArm];
     const vh = R.db.spectraTests().find((t) => t.test_id === id)?.variant_hash;
     const c = vh ? ((x) => causesOf(x.spectra, x.keys, 10))(R.db.spectraOf(id, vh)) : undefined;
-    const rank = c && f.cause ? c.lines.findIndex((l) => l.file === f.cause!.file && l.text === f.cause!.text) + 1 : 0;
+    // the cause's line, or the piece of it from \`from\` on where truth.json names one
+    const isCause = (l: { file: string; text: string; at?: number }) =>
+      l.file === f.cause!.file && l.text === f.cause!.text && (f.cause!.from === undefined || (l.at !== undefined && l.text.slice(l.at) === f.cause!.from));
+    const rank = c && f.cause ? c.lines.findIndex(isCause) + 1 : 0;
     return {
       test: id,
       failing: c?.failing ?? 0,
       passing: c?.passing ?? 0,
       expected: f.cause ?? null,
       rank: rank || null,
-      top: (c?.lines ?? []).slice(0, 3).map((l) => ({ file: l.file, text: l.text, ef: l.ef, ep: l.ep, score: Number(l.score.toFixed(3)) })),
+      top: (c?.lines ?? []).slice(0, 3).map((l) => ({ file: l.file, text: keyText(l), ef: l.ef, ep: l.ep, score: Number(l.score.toFixed(3)) })),
     };
   }),
 };
@@ -473,12 +476,12 @@ for (const c of summary.changepoints as { test: string; run: number; foundAtRun:
 md.push('', '## The broken tests (quarantine arm)', '', '| test | quarantined | evidence | segments |', '|---|---|---:|---|');
 for (const b of summary.broken as { test: string; quarantined: boolean; evidence: number; segments?: string[] }[]) md.push(`| ${short(b.test)} | ${b.quarantined ? 'yes' : 'no'} | ${b.evidence} | ${(b.segments ?? []).join('; ')} |`);
 {
-  const cz = summary.causes as { arm: string; tests: { test: string; failing: number; passing: number; expected: { file: string; text: string } | null; rank: number | null; top: { file: string; text: string; ef: number; ep: number; score: number }[] }[] };
+  const cz = summary.causes as { arm: string; tests: { test: string; failing: number; passing: number; expected: { file: string; text: string; from?: string } | null; rank: number | null; top: { file: string; text: string; ef: number; ep: number; score: number }[] }[] };
   md.push('', `## Cause lines (${cz.arm} arm)`, '', "The lines the flaky test's failing attempts ran more than its passing ones (Ochiai, src/causes.ts), over its attempts with coverage per test in the arm's DB as the runs end; truth.json's cause line and its rank (1 = first).", '');
   md.push('| test | attempts failing / passing | cause (truth) | rank | first lines (score, failing, passing) |', '|---|---:|---|---:|---|');
   for (const t of cz.tests)
     md.push(
-      `| ${short(t.test)} | ${t.failing} / ${t.passing} | ${t.expected ? `\`${t.expected.text}\`` : `none (${truth.flaky[t.test].causeWhy ?? ''})`} | ${t.expected ? (t.rank ?? '-') : ''} | ${t.top.map((l) => `\`${l.text.replace(/\|/g, '\\|')}\` ${l.score.toFixed(2)} ${l.ef}/${l.ep}`).join('<br>') || '-'} |`,
+      `| ${short(t.test)} | ${t.failing} / ${t.passing} | ${t.expected ? `\`${t.expected.from !== undefined ? `${t.expected.text.slice(0, t.expected.text.length - t.expected.from.length)}▸${t.expected.from}` : t.expected.text}\`` : `none (${truth.flaky[t.test].causeWhy ?? ''})`} | ${t.expected ? (t.rank ?? '-') : ''} | ${t.top.map((l) => `\`${l.text.replace(/\|/g, '\\|')}\` ${l.score.toFixed(2)} ${l.ef}/${l.ep}`).join('<br>') || '-'} |`,
     );
 }
 writeFileSync(json.replace(/\.json$/, '.md'), md.join('\n') + '\n');

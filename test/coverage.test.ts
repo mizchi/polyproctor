@@ -188,6 +188,21 @@ test('coveralls and bisect: a test per file or directory that names it; a line o
     bs.map((x) => [x.unit, x.name, [...x.lines.get('lib/stock.ml')!], [...x.executable.get('lib/stock.ml')!]]),
     [['test/test_stock.ml', ['takes'], [3], [3]]],
   );
+  // its pieces: where each point begins, as characters, and whether it ran
+  assert.deepEqual(bs[0].pieces?.get('lib/stock.ml'), [
+    [at('s - a'), true],
+    [at('s - b'), false],
+  ]);
+  // bytes are not characters: a comment with an é before them moves the bytes by one more
+  writeFileSync(join(dir, 'lib/stock.ml'), `(* é *)\n${src}`);
+  const b = (s: string) => Buffer.byteLength(`(* é *)\n${src.slice(0, at(s))}`);
+  writeFileSync(join(dir, 'b/0001/bisect1.coverage'), `BISECT-COVERAGE-4 1 12 lib/stock.ml 2 ${b('s - a')} ${b('s - b')} 2 1 0`);
+  const [u] = readBisect(join(dir, 'b'), { suite: 'o', root: dir, cwd: dir });
+  assert.deepEqual(u.pieces?.get('lib/stock.ml'), [
+    [at('s - a') + 8, true],
+    [at('s - b') + 8, false],
+  ]);
+  assert.deepEqual([...u.lines.get('lib/stock.ml')!], [4]);
 });
 
 test("llvm: a binary's build id, as llvm-profdata names a profile's binary", { skip: process.platform !== 'linux' }, () => {

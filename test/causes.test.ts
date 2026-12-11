@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { causesOf, causesText, keyId, lineKeysOf, lineNow, type LineKey } from '../src/causes.ts';
+import { causesOf, causesText, keyId, keyText, lineKeysOf, lineNow, type LineKey } from '../src/causes.ts';
 import { ResultDb } from '../src/resultdb.ts';
 
 const RS = `pub fn race() -> u64 {
@@ -33,6 +33,20 @@ test('causes: keys by block and text, closers left out', () => {
   );
   // a file it cannot read: nothing
   assert.deepEqual(lineKeysOf(new Map([['gone.rs', new Set([1])]]), () => undefined), []);
+  // another test file the process loaded: left out
+  const two = new Map([
+    [file, new Set([7])],
+    ['tests/other.rs', new Set([1])],
+  ]);
+  const read = (f: string) => (f === file ? RS : 'use stock::take;\n');
+  assert.deepEqual(
+    lineKeysOf(two, read).map((k) => k.file),
+    [file, 'tests/other.rs'],
+  );
+  assert.deepEqual(
+    lineKeysOf(two, read, undefined, ['tests/other.rs']).map((k) => k.file),
+    [file],
+  );
 });
 
 test('causes: Ochiai over the attempts; a branch only the failing ones take is the cause, the lines all take are not', () => {
@@ -60,6 +74,59 @@ test('causes: Ochiai over the attempts; a branch only the failing ones take is t
   assert.match(causesText('t', causesOf([sp(true, passing)], keys), () => ''), /needs both/);
 });
 
+test('causes: the pieces of a line (bisect points): a branch on the line the failing attempts take is the cause', () => {
+  const ML = 'let restock s = s + 10\n\nlet take s a b =\n  if a > 0 then s - a else s - b\n';
+  const f = 'lib/stock.ml';
+  const at = (x: string) => ML.indexOf(x);
+  // the points: restock's body (one on its line), take's body, its then and its else
+  const ran = (ok: boolean, ...on: string[]) => {
+    const pieces = new Map([[f, ['s + 10', 'if a', 's - a', 's - b'].map((x) => [at(x), on.includes(x)] as [number, boolean])]]);
+    const lines = new Set(on.map((x) => ML.slice(0, at(x)).split('\n').length));
+    return { ok, keys: lineKeysOf(new Map([[f, lines]]), () => ML, pieces) };
+  };
+  const failing = ran(false, 's + 10', 'if a', 's - a');
+  // the line, and its pieces that ran; restock's line has one piece: no key for it
+  assert.deepEqual(
+    failing.keys.map((k) => [k.text, k.at]),
+    [
+      ['let restock s = s + 10', undefined],
+      ['if a > 0 then s - a else s - b', undefined],
+      ['if a > 0 then s - a else s - b', 0],
+      ['if a > 0 then s - a else s - b', 14],
+    ],
+  );
+  const passing = ran(true, 's + 10', 'if a', 's - b');
+  const all = [failing, failing, passing, passing, passing];
+  const keys = new Map(all.flatMap((x) => x.keys).map((k) => [keyId(k), k]));
+  const c = causesOf(
+    all.map((x) => ({ ok: x.ok, keys: x.keys.map(keyId) })),
+    keys,
+  );
+  assert.deepEqual(
+    c.lines.map((l) => [keyText(l), l.ef, l.ep, l.score]),
+    [['if a > 0 then ▸s - a else s - b', 2, 0, 1]],
+  );
+  // a line only the failing attempts ran, all its pieces with it: the line, not its pieces again
+  const both = ran(false, 'if a', 's - a', 's - b');
+  const c2 = causesOf(
+    [both, both, ran(true, 's + 10')].map((x) => ({ ok: x.ok, keys: x.keys.map(keyId) })),
+    new Map(both.keys.map((k) => [keyId(k), k])),
+  );
+  assert.deepEqual(
+    c2.lines.map((l) => [keyText(l), l.ef, l.ep]),
+    [['if a > 0 then s - a else s - b', 2, 0]],
+  );
+  // the failing attempts ran both branches, the passing ones one: the other
+  const c3 = causesOf(
+    [both, both, passing].map((x) => ({ ok: x.ok, keys: x.keys.map(keyId) })),
+    new Map([...both.keys, ...passing.keys].map((k) => [keyId(k), k])),
+  );
+  assert.deepEqual(
+    c3.lines.map((l) => [keyText(l), l.ef, l.ep]),
+    [['if a > 0 then ▸s - a else s - b', 2, 0]],
+  );
+});
+
 test('causes: a key finds its line after an edit moves it, not a line of the same text in another block', () => {
   const k = ran(7)[0];
   assert.equal(lineNow(k, RS), 7);
@@ -73,7 +140,7 @@ test('causes: the results DB keeps the spectra, and a merge carries them', () =>
   const dir = mkdtempSync(join(tmpdir(), 'pts-causes-'));
   try {
     const db = new ResultDb(join(dir, 'shard.sqlite'));
-    const failing = ran(5, 6, 7);
+    const failing = [...ran(5, 6, 7), { file, block: 'pub fn concurrent_take', text: 'stock - a', at: 0 }];
     const passing = ran(5, 6, 9);
     db.recordSpectra('inv1', [
       { testId: 'r://tests/stock.rs#survives', variantHash: 'v', attempt: 0, ok: false, keys: failing },
@@ -93,6 +160,11 @@ test('causes: the results DB keeps the spectra, and a merge carries them', () =>
     assert.deepEqual(
       causesOf(spectra, keys).lines.map((l) => [l.text, l.ef, l.ep]),
       [['stock - a', 1, 0]],
+    );
+    // a piece's offset comes back with its key
+    assert.deepEqual(
+      [...keys.values()].filter((k) => k.at !== undefined),
+      [{ file, block: 'pub fn concurrent_take', text: 'stock - a', at: 0 }],
     );
     main.close();
   } finally {

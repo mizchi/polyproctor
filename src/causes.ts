@@ -11,10 +11,19 @@
 // Lines are keyed by their file, block (src/blocks.ts) and text, not their numbers: a key outlives
 // an edit that moves its line, and the attempts of many runs on changing code add up. Coverage per
 // test only (a test's own attempts): a unit's coverage as a whole mixes other tests' lines in, and a
-// retry runs fewer of them than the first attempt did.
+// retry runs fewer of them than the first attempt did. Nor the lines of the other test files the
+// attempt's process loaded: they run at import, so a first attempt that shares its process with
+// them runs them and a retry, alone, does not.
+//
+// Where the coverage tells the pieces of a line apart and says of each whether it ran (bisect's
+// points: each branch of an `if c then a else b`), a line of two pieces or more is keyed by its
+// pieces as well, each that ran: a piece the failing attempts ran and the passing ones did not is
+// a cause the line as a whole cannot be. Pieces that ran, not those that did not: a failing attempt
+// that stops short skips pieces, and would make them look like causes.
 
 import { createHash } from 'node:crypto';
 import { isBlockFile, ownerOf } from './blocks.ts';
+import type { Piece } from './coverage.ts';
 
 /** a line of a file, as cause lines key it */
 export interface LineKey {
@@ -23,27 +32,65 @@ export interface LineKey {
   block: string;
   /** its text, trimmed */
   text: string;
+  /** a piece of the line, from this offset in text to the next piece's: the attempt ran it (Coverage.pieces) */
+  at?: number;
 }
 
-export const keyId = (k: LineKey) => createHash('sha256').update(`${k.file}\0${k.block}\0${k.text}`).digest('hex').slice(0, 16);
+export const keyId = (k: LineKey) =>
+  createHash('sha256')
+    .update(`${k.file}\0${k.block}\0${k.text}${k.at !== undefined ? `\0${k.at}` : ''}`)
+    .digest('hex')
+    .slice(0, 16);
 
-/** an attempt's lines run, by file (relative to the root), as line keys; text: a file's text as the attempt ran it */
-export function lineKeysOf(lines: Map<string, Set<number>>, text: (file: string) => string | undefined): LineKey[] {
+/** a line key's text, a piece marked where it begins */
+export const keyText = (k: LineKey) => (k.at === undefined ? k.text : `${k.text.slice(0, k.at)}▸${k.text.slice(k.at)}`);
+
+/**
+ * an attempt's lines run, by file (relative to the root), as line keys; text: a file's text as the
+ * attempt ran it; pieces: where the pieces of its lines begin and whether they ran (Coverage.pieces);
+ * others: files to leave out (the other test files its process loaded, whose lines ran at import)
+ */
+export function lineKeysOf(lines: Map<string, Set<number>>, text: (file: string) => string | undefined, pieces?: Map<string, Piece[]>, others: string[] = []): LineKey[] {
   const out = new Map<string, LineKey>();
   for (const [file, ls] of lines) {
+    if (others.includes(file)) continue;
     const t = text(file);
     if (t === undefined) continue;
     const rows = t.split('\n');
     const owner = isBlockFile(file) ? ownerOf(t, file) : () => undefined;
+    const onLine = piecesByLine(rows, pieces?.get(file));
     for (const l of ls) {
       const s = rows[l - 1]?.trim();
       // a closing bracket says nothing a line before it did not
       if (!s || /^[)\]}]+[;,]?$/.test(s)) continue;
       const k = { file, block: owner(l) ?? '', text: s };
       out.set(keyId(k), k);
+      const row = rows[l - 1];
+      const lead = row.length - row.trimStart().length;
+      // a piece's text: to the next one's start on the line, or its end; one with no word in it is no piece
+      const on = (onLine.get(l) ?? []).map(([at, ran], i, xs) => ({ at, ran, text: row.slice(at, xs[i + 1]?.[0] ?? row.length) })).filter((p) => /[\w'"`]/.test(p.text));
+      if (on.length < 2) continue;
+      for (const p of on)
+        if (p.ran) {
+          const pk = { ...k, at: Math.min(Math.max(p.at - lead, 0), s.length) };
+          out.set(keyId(pk), pk);
+        }
     }
   }
   return [...out.values()];
+}
+
+/** pieces by line (from 1), their starts as offsets in the line */
+function piecesByLine(rows: string[], ps: Piece[] | undefined): Map<number, Piece[]> {
+  const out = new Map<number, Piece[]>();
+  if (!ps?.length) return out;
+  let l = 0;
+  let start = 0;
+  for (const [at, ran] of ps) {
+    while (l < rows.length - 1 && at >= start + rows[l].length + 1) start += rows[l++].length + 1;
+    out.set(l + 1, [...(out.get(l + 1) ?? []), [at - start, ran]]);
+  }
+  return out;
 }
 
 export interface Spectrum {
@@ -81,7 +128,13 @@ export function causesOf(spectra: Spectrum[], keys: Map<string, LineKey>, n = 5)
       const p = ep.get(k) ?? 0;
       const score = f / Math.sqrt(F * (f + p));
       const key = keys.get(k);
-      if (key && score > floor + 1e-9) lines.push({ ...key, ef: f, ep: p, score });
+      if (!key || score <= floor + 1e-9) continue;
+      // a piece that ran whenever its line did says nothing its line does not
+      if (key.at !== undefined) {
+        const line = keyId({ file: key.file, block: key.block, text: key.text });
+        if ((ef.get(line) ?? 0) === f && (ep.get(line) ?? 0) === p) continue;
+      }
+      lines.push({ ...key, ef: f, ep: p, score });
     }
   lines.sort((a, b) => b.score - a.score || b.ef - a.ef || a.file.localeCompare(b.file));
   return { failing: F, passing: P, floor, lines: lines.slice(0, n) };
@@ -100,5 +153,5 @@ export function causesText(testId: string, c: Causes, where: (k: LineKey) => str
   const head = `${testId}: ${c.failing} failing, ${c.passing} passing attempts with coverage`;
   if (!c.failing || !c.passing) return `${head}: needs both`;
   if (!c.lines.length) return `${head}: no line the failing ones ran more (a matter of timing, or of state the coverage does not see)`;
-  return [head, ...c.lines.map((l) => `  ${l.score.toFixed(2)} ${where(l)}  ${l.text}  (failing ${l.ef}/${c.failing}, passing ${l.ep}/${c.passing})`)].join('\n');
+  return [head, ...c.lines.map((l) => `  ${l.score.toFixed(2)} ${where(l)}  ${keyText(l)}  (failing ${l.ef}/${c.failing}, passing ${l.ep}/${c.passing})`)].join('\n');
 }
