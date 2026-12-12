@@ -12,10 +12,9 @@
       "defaultWorkers": 2,
       "retries": 2,
       "command": {
-        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "--test-name-pattern={grep}", "{units}"],
+        "run": ["node", "{root}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
         "discover": { "glob": "tests/*.test.mjs" },
-        "format": "tap",
-        "env": { "NODE_V8_COVERAGE": "{out}/coverage" }
+        "format": "tap"
       },
       "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit" }
     },

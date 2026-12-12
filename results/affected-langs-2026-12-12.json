@@ -1,0 +1,213 @@
+{
+  "reps": 2,
+  "rows": [
+    {
+      "mutant": "node: reserve takes one more",
+      "suite": "flaky-node",
+      "tests": 8,
+      "selected": 3,
+      "selectedBefore": 3,
+      "failing": [
+        "tests/cart.test.mjs > reserves stock",
+        "tests/cart.test.mjs > reserves the last items under load"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/cart.test.mjs: reserves stock: fixtures/flaky/node/src/cart.mjs:7",
+        "tests/cart.test.mjs: reserves the last items under load: fixtures/flaky/node/src/cart.mjs:7",
+        "tests/debounce.test.mjs: debounces the search input: failed last time"
+      ]
+    },
+    {
+      "mutant": "node: total ignores qty",
+      "suite": "flaky-node",
+      "tests": 8,
+      "selected": 3,
+      "selectedBefore": 3,
+      "failing": [
+        "tests/cart.test.mjs > totals the cart",
+        "tests/price.test.mjs"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/cart.test.mjs: totals the cart: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/debounce.test.mjs: debounces the search input: failed last time",
+        "tests/price.test.mjs: fixtures/flaky/node/src/cart.mjs:2"
+      ]
+    }
+  ],
+  "offline": [
+    {
+      "policy": "longest first",
+      "loo": 0.9498071402536352,
+      "perMutant": {
+        "node: reserve takes one more": 0.9475832838988479,
+        "node: total ignores qty": 0.9520309966084225
+      }
+    },
+    {
+      "policy": "shortest first",
+      "loo": 0.050192859746364796,
+      "perMutant": {
+        "node: reserve takes one more": 0.05241671610115203,
+        "node: total ignores qty": 0.047969003391577565
+      }
+    },
+    {
+      "policy": "kind",
+      "loo": 0.050192859746364796,
+      "perMutant": {
+        "node: reserve takes one more": 0.05241671610115203,
+        "node: total ignores qty": 0.047969003391577565
+      }
+    },
+    {
+      "policy": "test",
+      "loo": 0.050192859746364796,
+      "perMutant": {
+        "node: reserve takes one more": 0.05241671610115203,
+        "node: total ignores qty": 0.047969003391577565
+      }
+    },
+    {
+      "policy": "file",
+      "loo": 0.050192859746364796,
+      "perMutant": {
+        "node: reserve takes one more": 0.05241671610115203,
+        "node: total ignores qty": 0.047969003391577565
+      }
+    },
+    {
+      "policy": "line",
+      "loo": 0.050192859746364796,
+      "perMutant": {
+        "node: reserve takes one more": 0.05241671610115203,
+        "node: total ignores qty": 0.047969003391577565
+      }
+    },
+    {
+      "policy": "oracle",
+      "loo": 0.050192859746364796,
+      "perMutant": {
+        "node: reserve takes one more": 0.05241671610115203,
+        "node: total ignores qty": 0.047969003391577565
+      }
+    }
+  ],
+  "picks": [
+    {
+      "mutant": "node: reserve takes one more",
+      "picks": [
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs",
+            "reserves stock"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return stock - qty;"
+            }
+          ],
+          "ms": 0.815534
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs",
+            "reserves the last items under load"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return stock - qty;"
+            }
+          ],
+          "ms": 0.758929
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/debounce.test.mjs",
+            "debounces the search input"
+          ],
+          "kind": "again",
+          "touched": [],
+          "ms": 12.904296
+        }
+      ],
+      "failing": [
+        [
+          "flaky-node",
+          "tests/cart.test.mjs",
+          "reserves stock"
+        ],
+        [
+          "flaky-node",
+          "tests/cart.test.mjs",
+          "reserves the last items under load"
+        ]
+      ]
+    },
+    {
+      "mutant": "node: total ignores qty",
+      "picks": [
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs",
+            "totals the cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 0.697688
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/debounce.test.mjs",
+            "debounces the search input"
+          ],
+          "kind": "again",
+          "touched": [],
+          "ms": 12.904296
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 0.942575
+        }
+      ],
+      "failing": [
+        [
+          "flaky-node",
+          "tests/cart.test.mjs",
+          "totals the cart"
+        ],
+        [
+          "flaky-node",
+          "tests/price.test.mjs"
+        ]
+      ]
+    }
+  ]
+}

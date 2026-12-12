@@ -729,7 +729,7 @@ function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: Test
       const path = join(runDir, 'batches', b.batch.id, spec.path);
       if (!existsSync(path)) continue;
       const mine = cases.filter((c) => c.batch === b.batch.id && (c.status === 'passed' || c.status === 'failed'));
-      for (const c of readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units, ...(spec.objects ? { objects: spec.objects } : {}) })) {
+      for (const c of readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units, pieces: true, ...(spec.objects ? { objects: spec.objects } : {}) })) {
         if (!c.name.length) continue;
         const k = mine.find((x) => unitOfCase(x.file, units) === c.unit && x.name.join('\0') === c.name.join('\0'));
         if (k) out.push({ c, k, others: units.filter((u) => u !== c.unit).map((u) => relative(root, join(cwd, u))) });

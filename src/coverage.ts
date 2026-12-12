@@ -40,6 +40,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,9 +73,10 @@ export interface Coverage {
    */
   spans?: Map<string, Span[]>;
   /**
-   * bisect only: where the pieces of code on a line begin, as character offsets by file, sorted, and
-   * whether each ran: finer than lines, so that the branches of `if c then a else b` tell apart. A
-   * piece runs from its start to the next one's on its line, or the line's end (src/causes.ts).
+   * bisect, and V8 when asked (ReadOptions.pieces): where the pieces of code on a line begin, as
+   * character offsets by file, sorted, and whether each ran: finer than lines, so that the branches of
+   * `if c then a else b` tell apart. A piece runs from its start to the next one's on its line, or
+   * the line's end (src/causes.ts).
    */
   pieces?: Map<string, Piece[]>;
 }
@@ -118,6 +120,8 @@ export interface ReadOptions {
   goModule?: string;
   /** llvm: the binaries the profiles may belong to, globs relative to cwd (default LLVM_OBJECTS) */
   objects?: string[];
+  /** v8: the pieces of each line too (Coverage.pieces), from the JS/TS source's syntax (jsPieceStarts) */
+  pieces?: boolean;
 }
 
 // ---- globs -----------------------------------------------------------------------------------
@@ -245,6 +249,106 @@ export function v8Lines(src: string, fns: V8Script['functions']): { run: Set<num
   return { run, code, spans };
 }
 
+// ---- pieces of JS/TS lines ------------------------------------------------------------------------
+
+type Node = { type?: string; start?: number; [k: string]: unknown };
+let parseJs: ((file: string, src: string) => { program: Node; errors: unknown[] }) | undefined;
+
+/** statements after which V8 counts what follows apart (its continuation counters) */
+const JUMPS = /^(If|For|ForIn|ForOf|While|DoWhile|Try|Switch|Labeled)Statement$/;
+
+/**
+ * Where V8 can count code apart on a line of a JS/TS source, by its syntax (oxc-parser, loaded when
+ * first asked): the branches and bodies it gives a range of their own (the then and else of `?:` and
+ * `if`, the right of `&&` `||` `??` and their assignments, a case's statements, a function's body, a
+ * catch, a finally, a loop's body, a default value, what follows an `if` or a loop), and the first
+ * code character of each line that holds one of those, so that what leads up to it is a piece too.
+ * Character offsets, sorted; undefined when the source does not parse. With each range's count exact
+ * at its innermost character (V8 drops only the nested ranges whose count equals their parent's), a
+ * piece ran when its first character did (v8Lines' spans).
+ */
+export function jsPieceStarts(src: string, file: string): number[] | undefined {
+  parseJs ??= (createRequire(import.meta.url)('oxc-parser') as { parseSync: typeof parseJs }).parseSync;
+  const r = parseJs!(file, src);
+  if (r.errors.length) return undefined;
+  const starts = new Set<number>();
+  const add = (n: unknown) => {
+    if (n && typeof (n as Node).start === 'number') starts.add((n as Node).start!);
+  };
+  const list = (xs: unknown) => {
+    if (Array.isArray(xs)) xs.forEach((x, i) => i > 0 && JUMPS.test((xs[i - 1] as Node)?.type ?? '') && add(x));
+  };
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!n || typeof n !== 'object') return;
+    const o = n as Node;
+    switch (o.type) {
+      case 'ConditionalExpression':
+      case 'IfStatement':
+        add(o.consequent);
+        add(o.alternate);
+        break;
+      case 'LogicalExpression':
+        add(o.right);
+        break;
+      case 'AssignmentExpression':
+        if (/^(&&|\|\||\?\?)=$/.test(String(o.operator))) add(o.right);
+        break;
+      case 'SwitchCase':
+        add((o.consequent as unknown[])[0]);
+        list(o.consequent);
+        break;
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+      case 'CatchClause':
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement':
+      case 'WhileStatement':
+      case 'DoWhileStatement':
+        add(o.body);
+        break;
+      case 'TryStatement':
+        add(o.finalizer);
+        break;
+      case 'AssignmentPattern':
+        add(o.right);
+        break;
+      case 'Program':
+      case 'BlockStatement':
+      case 'StaticBlock':
+        list(o.body);
+        break;
+    }
+    for (const k in o) if (k !== 'type' && k !== 'start' && k !== 'end' && o[k] && typeof o[k] === 'object') walk(o[k]);
+  };
+  walk(r.program);
+  // the lead of each line that holds one (a lead added is its own lead)
+  for (const at of starts) {
+    let i = src.lastIndexOf('\n', at - 1) + 1;
+    while (i < at && /\s/.test(src[i])) i++;
+    starts.add(i);
+  }
+  return [...starts].sort((a, b) => a - b);
+}
+
+/** the pieces of a JS/TS file, and whether each ran: its first code character in the spans */
+function v8Pieces(src: string, starts: number[], spans: Span[]): Piece[] {
+  return starts.map((at) => {
+    let i = at;
+    while (i < src.length && /\s/.test(src[i])) i++;
+    let lo = 0;
+    let hi = spans.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid][1] <= i) lo = mid + 1;
+      else hi = mid;
+    }
+    return [at, lo < spans.length && spans[lo][0] <= i];
+  });
+}
+
 // ---- readers ---------------------------------------------------------------------------------
 
 const addAll = (m: Map<string, Set<number>>, f: string, ls: Iterable<number>) => {
@@ -275,6 +379,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     return sources.get(f);
   };
   const byTest = new Map<string, Coverage>();
+  const texts = new Map<string, string>();
   const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
   for (const f of files) {
     const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; test?: { file?: string; name?: string[]; ms?: number } };
@@ -292,11 +397,25 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
       if (src === undefined) return;
       const { run, code, spans } = v8Lines(src, s.functions);
       const file = relative(o.root, join(cwd, p));
+      texts.set(file, src);
       addAll(cov.lines, file, run);
       addAll(cov.executable, file, code);
       cov.spans ??= new Map();
       cov.spans.set(file, spanUnion(cov.spans.get(file) ?? [], spans));
     });
+  }
+  if (o.pieces) {
+    const starts = new Map<string, number[] | undefined>();
+    for (const cov of byTest.values())
+      for (const [file, spans] of cov.spans ?? []) {
+        const src = texts.get(file);
+        if (src === undefined || !/\.[cm]?[jt]sx?$/.test(file)) continue;
+        if (!starts.has(file)) starts.set(file, jsPieceStarts(src, file));
+        const at = starts.get(file);
+        if (!at?.length) continue;
+        cov.pieces ??= new Map();
+        cov.pieces.set(file, v8Pieces(src, at, spans));
+      }
   }
   return [...byTest.values()];
 }

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { Coverage } from '../src/coverage.ts';
-import { atoms, codeLines, elfBuildId, globRe, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
+import { atoms, codeLines, elfBuildId, globRe, jsPieceStarts, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const lineSet = (c: Coverage) => Object.fromEntries([...c.lines].map(([f, ls]) => [f, [...ls].sort((a, b) => a - b)]));
@@ -56,6 +56,30 @@ test('v8: lines and code from a real V8, the innermost range that holds the line
   const ran = (i: number) => spans.some(([a, b]) => a <= i && i < b);
   assert.ok(ran(l13 + src.split('\n')[12].indexOf('1')));
   assert.ok(!ran(l13 + src.split('\n')[12].indexOf('2')));
+});
+
+test('jsPieceStarts: branches and bodies, and the lead of the lines that hold them', () => {
+  const src = ['const a = c ? x : y;', 'if (q) throw e;', 'f(a ?? b, (d = 1) => d);', 'g();'].join('\n');
+  const at = jsPieceStarts(src, 'p.ts')!;
+  const rows = src.split('\n');
+  const off = (l: number, s: string) => rows.slice(0, l - 1).join('\n').length + (l > 1 ? 1 : 0) + rows[l - 1].indexOf(s);
+  assert.deepEqual(at, [off(1, 'const'), off(1, 'x'), off(1, 'y'), off(2, 'if'), off(2, 'throw'), off(3, 'f('), off(3, 'b,'), off(3, '1)'), off(3, 'd);')]);
+  assert.equal(jsPieceStarts('const = ;', 'bad.js'), undefined);
+});
+
+test('v8 pieces: the branch a test took on a line, from a real V8', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-v8-pieces-'));
+  const src = ['export function pick(c) {', '  const v = c ? "one" : "two";', '  if (!c) throw new Error(v);', '  return v;', '}', ''].join('\n');
+  writeFileSync(join(dir, 'lib.mjs'), src);
+  for (const c of ['true', 'false']) {
+    writeFileSync(join(dir, `run-${c}.mjs`), `import { pick } from './lib.mjs';\ntry { pick(${c}); } catch {}\n`);
+    spawnSync(process.execPath, [join(dir, `run-${c}.mjs`)], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, `cov-${c}`) } });
+  }
+  const pieces = (c: string, pieces?: boolean) => readV8(join(dir, `cov-${c}`), { suite: 's', root: dir, include: ['lib.mjs'], ...(pieces ? { pieces } : {}) })[0].pieces?.get('lib.mjs');
+  const text = (ps: [number, boolean][]) => ps.map(([at, ran]) => `${src.slice(at).match(/^[^\s;:]+/)![0]}${ran ? '' : '-'}`);
+  assert.equal(pieces('true'), undefined, 'only when asked');
+  assert.deepEqual(text(pieces('true', true)!), ['export', '{', 'const', '"one"', '"two"-', 'if', 'throw-', 'return']);
+  assert.deepEqual(text(pieces('false', true)!), ['export', '{', 'const', '"one"-', '"two"', 'if', 'throw', 'return-']);
 });
 
 test('lcov: a record per file, a test per TN, paths from the cwd, include', () => {

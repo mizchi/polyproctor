@@ -495,12 +495,6 @@ export function declaredNames(b: Block, file: string): string[] | undefined {
 /** the words of a text: the names it may use */
 export const wordsOf = (text: string) => new Set(text.match(/[A-Za-z_$][\w$']*/g) ?? []);
 
-/**
- * In a test's own test file: the ids of the blocks that declare other tests (by their titles: those
- * of a block and of the describes, classes or mods it is in, that are not a run of name's), and what
- * is in them. None when no block declares this test by its title (a title computed, as in a loop):
- * then no block is known to be another test's.
- */
 /** a source's blocks, each one's title (a test's, a describe's, a class's, a mod's) and its titles from the top */
 function titlePaths(src: string, file: string) {
   const L = langOf(file);
@@ -524,6 +518,12 @@ function mineOf(name: string[]) {
   return (p: string[]) => runs.some((r) => r.some((_, i) => i + p.length <= r.length && p.every((x, j) => r[i + j] === x)));
 }
 
+/**
+ * In a test's own test file: the ids of the blocks that declare other tests (by their titles: those
+ * of a block and of the describes, classes or mods it is in, that are not a run of name's), and what
+ * is in them. None when no block declares this test by its title (a title computed, as in a loop):
+ * then no block is known to be another test's.
+ */
 export function otherTests(src: string, file: string, name: string[]): Set<string> {
   const t = titlePaths(src, file);
   if (!t) return new Set();
