@@ -35,7 +35,7 @@ src/
   costmodel.ts  見積もりのモデルの変種（log 空間、USL、ワーカー数による干渉、因子分解）、記録からの学び直し、Monte Carlo（12）
   results.ts    テストケースのモデルと、TAP / go test2json（ストリーム）、JUnit / xUnit、CTRF、vitest・Playwright・e2e の JSON の読み込み（13）
   reporters.ts  ケースを TAP 14、JUnit XML、CTRF、dot、list で書き出す（13）
-  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）
+  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）。行の中の部分: bisect の点（37）、V8 は構文（oxc-parser）から（39）
   affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）
   risk.ts       テストがどれくらい落ちそうかを、変わった行、ファイル、テスト、理由ごとの履歴から見積もる（15）
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
@@ -54,7 +54,8 @@ src/
   moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）
   go-tap.mjs    go test のバイナリを 1 回組み、テストを 1 件ずつ流して、TAP 14 とテストごとの coverprofile を書く（31）
   cargo-each.mjs  cargo test のテストを 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）
-  causes.ts     flaky なテストの原因の行: 落ちた試行と通った試行のカバレッジを Ochiai で比べる（35）
+  node-each.mjs   node --test のテストを 1 件ずつのプロセスで流し、TAP 14 とテストごとの V8 カバレッジを書く（39）
+  causes.ts     flaky なテストの原因の行: 落ちた試行と通った試行のカバレッジを Ochiai で比べる（35）。行の中の部分（37）。同じコードで通りも落ちもした試行だけを比べる（39）
   resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）。テストが走ったコードの記録（33）と、試行ごとの走った行（35）
   flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）
   sources.ts    テストごとの sources: そのテストが触るファイル（coverage-map）、テストのファイル、どのテストのカバレッジにも出ない入力の digest（21）。JS/TS は、走らせたブロックと import だけを、コメントを除いて使う（28）。py、rust、MoonBit、OCaml も同じ。const や型は、名前が出てくるときだけ使う（29）。過去のラベルを、そのコードが今の map で同じ digest になる限り引き継ぐ（33）
@@ -245,6 +246,7 @@ node probes/flaky-sim.ts --tag watch                     # fixtures/flaky を変
 node probes/sources-replay.ts                            # ファイルを 1 つずつ変えたことにして、テストごとの sources が変わるテストの割合を数える（21。--edits で実際の編集、28〜30）
 node probes/affected-langs.ts --reps 2                   # fixtures/flaky の 7 つの suite に変異を入れ、選択の見落としと fail-first の順序を数える（34、テストのファイルの変異は 36）
 node probes/fail-first-priors.ts                         # 2 つの probe が保存した picks で、fail-first の段の重みを比べる（オフライン、38）
+node probes/affected-langs.ts --suites flaky-node         # flaky-node だけの変異（node-each のテストごとのカバレッジ、39）
 node probes/watch-mc.ts                                  # 見張りの誤報と費用を、flaky-sim の履歴と m 件の flaky の族でオフラインに繰り返す（19、20。20 までの既定の bonferroni、6 試行で）
 node probes/watch-online-mc.ts                           # 1000 回の実行を続け、見張りの誤報と、故障を落とすまでの実行を方式ごとに比べる（22。--m 50、--max-attempts 6、--breaks 0,0.02,0.1。--periods 1000,250 で期間ごとに配る方式も、23。--concurrent 1,2,4 で並んで走る実行も、24。--bursts 4 で同時に走る数が変わる CI と、レーンの割り当て方も、25。--d-by watches,breaks で LOND の D の数え方も、26。--calendar steady,growth,lumpy で、時刻のある実行と時間の期間も、27）
 npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
@@ -3103,7 +3105,7 @@ flaky-ocaml://test/test_stock.ml#survives concurrent updates: 4 failing, 3 passi
 
 **ほかの形式**
 
-- V8 は使わなかった。V8 のブロックの範囲は、親と同じ回数だけ走った分岐の範囲を落とす。見えるのは走らなかった分岐だけで、走った分岐を数えられない。走らなかった部分を数えると、上の途中で止まる試行の問題が出る。node の `?:` は、そもそも node --test のカバレッジがファイルごとなので数えない。
+- V8 は使わなかった。V8 のブロックの範囲は、親と同じ回数だけ走った分岐の範囲を落とす。見えるのは走らなかった分岐だけで、走った分岐を数えられない。走らなかった部分を数えると、上の途中で止まる試行の問題が出る。node の `?:` は、そもそも node --test のカバレッジがファイルごとなので数えない。（39 で、これは誤りだと分かった。落とされた範囲の文字は親の回数を持つので、走った分岐も分かる。足りなかったのは境目だ）
 - Go の `go test -cover` のブロックは、列まで持つ。ただ、gofmt は `if` の本体を必ず次の行に置くので、分岐はもともと別の行になる。
 - cargo test は、`llvm-cov export` の lcov（行）で読んでいる。rustfmt は短い `if c { a } else { b }` を 1 行に残すので、領域（segments）で読めば同じことができる。まだしていない。
 
@@ -3175,6 +3177,109 @@ truth.json の OCaml の原因を、行と部分（`from`: 部分の始まりか
 - どちらの fixture も、変異は人が書いた。実際の変更の列で、同じ行やファイルがどれだけ繰り返し同じテストを壊すかは分からない。それによって、どの段が効くかが変わる。
 - 結果は `results/fail-first-priors-2026-12-11.{json,md}` にある。
 
+### 39. node:test でテストごとにカバレッジを取り、V8 の行を構文で部分に分ける（2026-12-12）
+
+次の一歩に残っていた「node:test でテスト 1 件ごとのカバレッジ」と、37 の限界（行の中の分岐を分けられるのは OCaml だけ）。flaky-node の cart のテストは、`const seen = Math.random() < 0.15 ? stock - 1 : stock;` の 1 行で 2 つの分岐を選ぶ。35 と 37 では、原因の行を出せなかった。
+
+**テストごとのプロセス**（`src/node-each.mjs`）
+
+- node --test のカバレッジ（`NODE_V8_COVERAGE`）はプロセスごとで、テストのファイルは 1 つのプロセスで流れる。そのため、同じファイルのテストは、どれも同じ行を走らせたことになる。
+- テストを 1 件ずつ、それだけのプロセスで流す。
+  - テストはソースのタイトルから見つける（`src/blocks.ts` の `titledBlocks`）。ほかのタイトルの道が先に続かない道を、テストとする（describe の中のテストなど）。
+  - `--test-name-pattern` に、道をスペースでつないだ完全一致の正規表現を渡す。
+  - `--experimental-test-isolation=none`（node 23 からは `--test-isolation=none`）で、子プロセスをもう 1 つ作らないようにする。
+- そのあと、ファイルをもう 1 回流す。見つけたテストは全部 `--test-skip-pattern` で飛ばす。ループで作るタイトルのように、ソースが名前を言わないテストを流すためだ。
+- 各プロセスの V8 の JSON に `test: { file, name, ms }` を付ける。`readV8` は、Playwright のテストごとのカバレッジと同じ形として読む。名前は次のように決める。
+  - プロセスが報告したケースが 1 つなら、そのケースの名前にする。1 行に書いた describe（ソースからは中のテストが見えない）や、サブテストが 1 つのテストがこれに当たる。
+  - サブテストが 2 つ以上あるテストは、1 つのプロセスにまとまる。node は、サブテストを親と一緒にしか流さないからだ。名前はどのケースとも合わないので、カバレッジは使わない。
+  - 最後のプロセスも、ケースが 1 つならその名前にする。2 つ以上ならファイルのもの（名前なし）にする。テストが 1 つも走らなければ捨てる。
+- TAP は、プロセスごとの出力から、ヘッダーと計画と数えの行を除いてつなぐ。番号は振り直す。
+- `NODE_TEST_CONTEXT` は子に渡さない。node --test の中で動かすと、子の出力が親の reporter に取られるからだ。
+
+**V8 の行を、構文で部分に分ける**（`src/coverage.ts` の `jsPieceStarts`、`ReadOptions.pieces`）
+
+- 37 で「V8 は走った分岐の範囲を落とすので、走った分岐を数えられない」と書いたのは誤りだった。
+  - V8 が落とすのは、親と同じ回数だけ走った、入れ子の範囲だけだ。落とされた範囲の文字は、親の範囲の回数を持つ。
+  - そのため、文字ごとの回数は、その文字を含むいちばん内側の範囲の回数で正しく分かる。`v8Lines` の spans（走った文字）は、もともとこの回数で作っていた。
+  - 足りなかったのは、部分の境目だ。範囲の端は、範囲が落とされると消えるので、境目には使えない。
+- そこで、境目を構文から取る。oxc-parser で、V8 が別の範囲で数える場所の始まりを集める。
+  - `?:` と `if` の then と else。
+  - `&&`、`||`、`??` とその代入の右側。
+  - case の文、関数の本体、catch、finally、ループの本体、既定値。
+  - `if` やループのあとの文（V8 の continuation）。
+- 始まりを含む行の、先頭のコードの文字も、部分の始まりにする（そこまでの前置きの部分）。
+- 部分が走ったかどうかは、その部分の最初のコードの文字が spans にあるかで決める。
+- 部分を数えるのは、spectra を残すとき（`attemptCoverage`）だけだ。oxc-parser も、そのときにだけ読み込む。e2e の依存としてすでに入っていた版（0.161）を、devDependencies に足した。
+
+cart.mjs の 30 回のテストごとのカバレッジ（「under load」のテスト）では、次のようになった。
+
+| 試行 | `if (qty > stock) ▸throw …` | `… ? ▸stock - 1 : …` | `… : ▸stock;` |
+|---|---|---|---|
+| 落ちた 5 回 | 走った | 走った | 走らなかった |
+| 通った 25 回 | 走らなかった | 走らなかった | 走った |
+
+**選択**（`probes/affected-langs.ts --suites flaky-node`）
+
+| 変異 | 選んだテスト（ファイルごと、34） | 選んだテスト（テストごと） | 壊したテスト | 見落とし |
+|---|---:|---:|---|---|
+| node: reserve takes one more | ファイル 1/3 | 3/8 | cart > reserves stock、reserves the last items under load | 0 |
+| node: total ignores qty | ファイル 2/3 | 3/8 | cart > totals the cart、price.test.mjs | 0 |
+
+- cart.test.mjs の 5 件のうち、変えた行に触れるテストだけを選ぶようになった。
+- price.test.mjs は、タイトルをループで作るので、ファイルのまま（名前なしの 1 件）で残る。
+- 3 件目は、記録の実行で落ちた flaky なテスト（debounce）だ。
+- 結果は `results/affected-langs-2026-12-12.{json,md}` にある。
+- 下のシミュレーション（2 回目）の quarantine の腕では、node の 12 件のうち、digest が 2 つになったのは 3 件だけだった（cart の under load、debounce の 2 件）。ファイルごとのカバレッジでは、cart の 5 件がどれも reserveUnderLoad のブロックを走らせたことになるので、その故障で 5 件とも digest が変わる（28）。全体のテストあたりの digest は、37 の 1.53 から 1.42 になった。
+
+**シミュレーション**（`probes/flaky-sim.ts --arms quarantine,retries --tag node-each`、`--tag same-code`、55 回ずつ）
+
+1 回目（`--tag node-each`、2f90db9）では、2 つの問題が出た。
+
+| テスト | 試行（落ちた / 通った） | 原因（truth） | 順位 | 出た行（Ochiai、落ちた / 通った） |
+|---|---:|---|---:|---|
+| node: reserves the last items under load | 27 / 47 | `… ? ▸stock - 1 : stock;` | 3 | `if (qty > stock) ▸throw …` 1.00 27/0<br>`const seen = stock - 1;` 0.74 15/0<br>`… ? ▸stock - 1 : stock;` 0.67 12/0 |
+| node: debounces the search input | 2 / 44 | なし（タイミング） | | `export const DEADLINE_MS = 12;` 0.36 2/13 |
+| rust: stock_survives_concurrent_updates | 9 / 53 | `stock - a` | - | なし |
+
+- node の cart: 落ちた試行の 27 のうち 15 は、probe が reserveUnderLoad を本当に壊した 5 回（30〜34 回目、`const seen = stock - 1;`）のものだった。壊れたコードの行が、flake の原因の部分より上に出た。
+- node の debounce: 修正（25 回目に締め切りを 12ms から 30ms に）のあとは通るだけだ。通った試行の多くは、`DEADLINE_MS = 30` の行を走らせ、`= 12` の行を走らせない。そのため、`= 12` の行が床（0.21）より上に出た。
+- rust: 37 で入れた「ほかのテストのファイルの行を除く」が、原因の行を消した。rust の unit は `src/lib.rs`（ライブラリの中のテスト）と `tests/stock.rs` だ。`src/lib.rs` は、tests/stock.rs のテストが走らせるコードのファイルでもある。37 では、この規則を py の DB の上でだけ確かめていた。
+
+**直したこと**（`src/causes.ts`）
+
+- **同じコードで比べる**。原因の行は、試行の sources digest（`results.sources`）が同じで、通った試行と落ちた試行の両方があるものだけで数える。flaky の定義（18）と同じだ。落ちるだけのコードは故障で、通るだけのコードは修正だ。どちらも、そのコードにしかない行が、原因に見えてしまう。外した試行の数は `apart` として出す。
+- **ほかのテストのファイルは、テストとして読み込んだときだけ除く**。試行が、そのファイルのテストの宣言（タイトルのあるブロック: テスト、describe、テストのクラス）の行を走らせたときだけ、そのファイルの行を除く。pytest で同じプロセスに入った test_shop.py は、`class TestEmpty:` の行が import のときに走るので除く。tests/stock.rs のバイナリは、`src/lib.rs` の `mod tests` をコンパイルしないので、`src/lib.rs` は残る。宣言を見分けられないファイル（ブロックやタイトルがない）は、これまでどおり除く。
+- flaky-sim の順位は、同じスコアの行で順位を分け合うようにした（+n は、同じ順位の行の数）。
+
+2 回目（`--tag same-code`）:
+
+| テスト | 試行（落ちた / 通った、外した） | 原因（truth） | 順位 | 出た行（Ochiai、落ちた / 通った） |
+|---|---:|---|---:|---|
+| node: reserves the last items under load | 10 / 41（15） | `… ? ▸stock - 1 : stock;` | 1（+1） | `if (qty > stock) ▸throw …` 1.00 10/0<br>`… ? ▸stock - 1 : stock;` 1.00 10/0 |
+| node: debounces the search input | 2 / 23（31） | なし（タイミング） | | なし |
+| py: test_fetches_the_catalog | 6 / 55 | `raise TimeoutError(...)` | 1 | `raise TimeoutError(...)` 1.00 6/0 |
+| py: test_looks_up_a_price | 7 / 34 | `return PRICES[sku] - 100` | 1 | `return PRICES[sku] - 100` 1.00 7/0 |
+| py: test_totals_items | 25 / 37 | `return PRICES[sku] - 100` | 1 | `return PRICES[sku] - 100` 1.00 25/0 |
+| rust: stock_survives_concurrent_updates | 9 / 49 | `stock - a` | 1 | `stock - a` 1.00 9/0 |
+| MoonBit: survives concurrent updates | 11 / 48 | `stock - a` | 1 | `stock - a` 1.00 11/0 |
+| OCaml: survives concurrent updates | 17 / 55 | `… then ▸stock - a else …` | 1 | `… then ▸stock - a else …` 1.00 17/0 |
+| Go: TestSurvivesConcurrentUpdates | 9 / 36 | `return stock - a` | 1 | `return stock - a` 1.00 9/0 |
+| web: opens the menu | 23 / 41（15） | なし（タイミング） | | なし |
+
+- 原因がある 8 件は、どれも 1 位で、スコアは 1.00 だった。node の cart は、throw の部分と同点の 1 位だ。37 まで出せなかった node の 1 行の分岐が、初めて出た。
+- 原因がない 2 件（タイミング）では、何も出なかった。debounce は修正のあとの 31 試行を、web は 46〜50 回目の本当の故障の 15 試行を外した。
+- 37 の py の 2〜3 位の行（ほかのテストのファイルの import と class）は、どちらの回でも出なかった。「ほかのテストのファイルの行を除く」を、シミュレーションの中で確かめられた。
+- 時間は、1 回目が 207.5s と 238.5s、2 回目が 186.1s と 227.4s（quarantine、retries）で、37 の 199.9s と 232s と同じくらいだった。flaky-node だけを直接流すと、node --test は 1 回 約 150ms、node-each は 約 410ms だった（2 ワーカー、3 ファイル 12 件、10 プロセス）。
+- 1 回目の quarantine の腕では、cart の flaky なテストが 29 回続けて通り（最初の試行で 2/50、retries の腕は 8/50。率 0.15 で 2 回以下は 1.4%）、故障の始まりに隔離されていなかった。それでも故障は 5 回とも落とした。2 回目では 9 回目に隔離した。
+- 結果は `results/flaky-sim-2026-12-12-node-each.{json,md}` と `results/flaky-sim-2026-12-12-same-code.{json,md}` にある。
+
+限界:
+
+- 落ちた試行は、どれも reserve() の throw を通る。そのため、throw の部分と原因の部分は、同じスコアになる。Ochiai は、原因と、落ちたところ（症状）を区別しない。py の test_fetches_the_catalog の正解は raise の行で、そちらでは落ちたところが原因でもある。
+- 同じコードで比べると、使える試行が減る。コードが変わるたびに、通りも落ちもするまで数えられない。test_looks_up_a_price は、1 回目の 19 から 7 に減った（実行ごとのばらつきも混ざる）。
+- サブテストが 2 つ以上あるテストと、タイトルを計算するテストは、テストごとにならない。
+- テスト 1 件ごとに node を起動する。ソースが名前を言わないテストのための最後の 1 回も、ファイルごとにかかる（cart と debounce では何も流さない）。
+
 ## 結論と次の一歩
 
 - **1 台の機械で CPU が律速なら、OS に任せるのが強いベースラインになる**。スケジューラの価値は、(1) 分割できないランナーを分ける、(2) クリティカルパス上の rigid なジョブを過剰投入から守る（`test/planner.test.ts` の例）、(3) 下界とのギャップで「スケジューリングの問題なのか、総作業量の問題なのか」を判定する、の 3 点だった
@@ -3213,6 +3318,7 @@ truth.json の OCaml の原因を、行と部分（`from`: 部分の始まりか
 - **選択と digest は、同じ「届くブロック」で決めないと食い違う**（34）。JS 以外の 23 個の変異で、const の変更を 4 個見落としていた。カバレッジが測らない、テストが届くブロックへの変更でも選ぶようにすると、見落としは 0 になり、選ぶテストは延べ 37% から 42% になった。fail-first の行の履歴は、変異ごとに壊すテストが違うこの fixture では、短い順より遅かった。
 - **flaky なテストの原因の行は、同じテストの落ちた試行と通った試行のカバレッジを比べれば出る**（35）。Ochiai の式で、全部の試行が走らせた行のスコアを床にした。正解の行がある 6 件は全部 1 位（スコア 1.00）で、行で言えない 4 件（タイミング、1 行の分岐）では何も出なかった。
 - **テストのファイルも、届くブロックで見れば、変わったテストだけを選べる**（36）。テストごとのカバレッジがあり、宣言からテストを見つけられるファイルでは、テストが届くブロックが変わったテストだけを選ぶ。テストのファイルの 9 個の変異で、選ぶテストは延べ 71% から 24% になり、見落としは 0 だった。rust の lib.rs のコメントの変更は、2 件から 0 件になった。
-- **1 行の分岐は、走った部分で数えれば分けられる**（37）。bisect の点を、行の中の部分の始まりとして残し、走った部分ごとに数える。OCaml の flaky なテストの原因（`then ▸stock - a`）が 1 位（1.00）で出た。走らなかった部分は数えない。途中で止まった試行が原因に見えるからだ。V8 は走った分岐の範囲を落とすので、同じことはできない。
+- **1 行の分岐は、走った部分で数えれば分けられる**（37）。bisect の点を、行の中の部分の始まりとして残し、走った部分ごとに数える。OCaml の flaky なテストの原因（`then ▸stock - a`）が 1 位（1.00）で出た。走らなかった部分は数えない。途中で止まった試行が原因に見えるからだ。V8 でも同じことができた（39）。
 - **fail-first の段の重みは、fixture によって効き目が逆になる**（38）。言語の fixture で短い順に並ぶには、テストとファイルの段をやめる必要がある。その設定は shop の e2e を遅くした（0.282 → 0.355）。経験ベイズで重みを選んでも良くならず、重みは今のままにした。
-- 次にやるなら: cargo test の原因の行を LLVM の領域（segments）で行の中まで数える、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、node:test でテスト 1 件ごとのカバレッジ、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること
+- **node:test もテストごとのプロセスにすれば、1 行の分岐まで原因を出せる。ただし、比べるのは同じコードの試行だけにする**（39）。V8 は文字ごとの回数を正しく持つので、構文（oxc-parser）で行を部分に分ければ、走った分岐が分かる（37 の「V8 ではできない」は誤りだった）。node の cart の原因（`? ▸stock - 1`）は、throw の部分と同点の 1 位になった。最初のシミュレーションでは、本当の故障の試行が原因より上に出た。37 のほかのテストのファイルを除く規則は、コードでもある unit（rust の src/lib.rs）の原因を消していた。同じコードで通りも落ちもした試行だけを比べ、ほかのテストのファイルはテストとして読み込んだときだけ除くと、原因のある 8 件は全部 1 位になった。選択は、flaky-node の cart の変異で、ファイルの 1/3 からテストの 3/8 になり、見落としは 0 のままだった。
+- 次にやるなら: 原因と落ちたところ（症状）が同点のときに分ける（失敗のスタックが名前を出す行を後ろに）、node-each で、全部のテストのタイトルが分かるファイルは最後の 1 回を省く、cargo test の原因の行を LLVM の領域（segments）で行の中まで数える、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、落ちるテストの時間（待ちが切れるまで）を通るときとは別に学ぶ、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジ（サービスのプロセスに `NODE_V8_COVERAGE`）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること

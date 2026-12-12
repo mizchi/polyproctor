@@ -1,6 +1,6 @@
 // Test selection by coverage (src/affected.ts) and fail-first (src/risk.ts) beyond JS: on
 // fixtures/flaky (pytest, cargo test, moon test, the OCaml harness, go test, Playwright, node:test,
-// each with coverage per test but node's per file), does the selection miss a test a change breaks,
+// each with coverage per test; node's through src/node-each.mjs), does the selection miss a test a change breaks,
 // and does fail-first find the failure sooner?
 //
 // 1. a full run of pts.flaky.json records the coverage map (a database of its own, nothing learned);
