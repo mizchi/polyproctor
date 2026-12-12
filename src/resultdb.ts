@@ -376,8 +376,12 @@ export class ResultDb {
 
   /** a test's attempts' spectra (recordSpectra), the latest n, with their lines' keys */
   spectraOf(testId: string, vh: string, n = 400): { spectra: Spectrum[]; keys: Map<string, LineKey> } {
-    const rows = this.db.prepare('SELECT ok, keys FROM spectra WHERE test_id = ? AND variant_hash = ? ORDER BY rowid DESC LIMIT ?').all(testId, vh, n) as { ok: number; keys: string }[];
-    const spectra = rows.map((r) => ({ ok: r.ok === 1, keys: JSON.parse(r.keys) as string[] }));
+    const rows = this.db
+      .prepare(
+        'SELECT s.ok, s.keys, r.sources FROM spectra s LEFT JOIN results r ON r.invocation_id = s.invocation_id AND r.test_id = s.test_id AND r.variant_hash = s.variant_hash AND r.attempt = s.attempt WHERE s.test_id = ? AND s.variant_hash = ? ORDER BY s.rowid DESC LIMIT ?',
+      )
+      .all(testId, vh, n) as { ok: number; keys: string; sources: string | null }[];
+    const spectra = rows.map((r) => ({ ok: r.ok === 1, keys: JSON.parse(r.keys) as string[], code: r.sources }));
     const keys = new Map<string, LineKey>();
     const get = this.db.prepare('SELECT file, block, text, at FROM line_keys WHERE key = ?');
     for (const k of new Set(spectra.flatMap((s) => s.keys))) {

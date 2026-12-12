@@ -12,8 +12,14 @@
 // an edit that moves its line, and the attempts of many runs on changing code add up. Coverage per
 // test only (a test's own attempts): a unit's coverage as a whole mixes other tests' lines in, and a
 // retry runs fewer of them than the first attempt did. Nor the lines of the other test files the
-// attempt's process loaded: they run at import, so a first attempt that shares its process with
-// them runs them and a retry, alone, does not.
+// attempt's process loaded as test files (it ran one of their test declarations): they run at
+// import, so a first attempt that shares its process with them runs them and a retry, alone, does
+// not. A unit that is code as well (Rust's src/lib.rs, which a test of another crate runs) stays.
+//
+// The attempts compared are those on code that both passed and failed (the attempt's sources
+// digest, src/resultdb.ts), as flakiness is: code a test only failed on is a break (its failures
+// would make the break's lines causes), code it only passed on a fix (whose new lines its passing
+// attempts ran, and the failing ones could not).
 //
 // Where the coverage tells the pieces of a line apart and says of each whether it ran (bisect's
 // points: each branch of an `if c then a else b`), a line of two pieces or more is keyed by its
@@ -22,7 +28,7 @@
 // that stops short skips pieces, and would make them look like causes.
 
 import { createHash } from 'node:crypto';
-import { isBlockFile, ownerOf } from './blocks.ts';
+import { isBlockFile, ownerOf, titledBlocks } from './blocks.ts';
 import type { Piece } from './coverage.ts';
 
 /** a line of a file, as cause lines key it */
@@ -48,14 +54,14 @@ export const keyText = (k: LineKey) => (k.at === undefined ? k.text : `${k.text.
 /**
  * an attempt's lines run, by file (relative to the root), as line keys; text: a file's text as the
  * attempt ran it; pieces: where the pieces of its lines begin and whether they ran (Coverage.pieces);
- * others: files to leave out (the other test files its process loaded, whose lines ran at import)
+ * others: the other test files of its batch, left out when it ran one of their test declarations
+ * (its process loaded them as test files, and their lines ran at import)
  */
 export function lineKeysOf(lines: Map<string, Set<number>>, text: (file: string) => string | undefined, pieces?: Map<string, Piece[]>, others: string[] = []): LineKey[] {
   const out = new Map<string, LineKey>();
   for (const [file, ls] of lines) {
-    if (others.includes(file)) continue;
     const t = text(file);
-    if (t === undefined) continue;
+    if (t === undefined || (others.includes(file) && loadedAsTests(t, file, ls))) continue;
     const rows = t.split('\n');
     const owner = isBlockFile(file) ? ownerOf(t, file) : () => undefined;
     const onLine = piecesByLine(rows, pieces?.get(file));
@@ -80,6 +86,21 @@ export function lineKeysOf(lines: Map<string, Set<number>>, text: (file: string)
   return [...out.values()];
 }
 
+/**
+ * whether the lines run in a test file hold one of its test declarations (a test, a describe, a test
+ * class: a titled block, src/blocks.ts), so the process loaded it as a test file; not when it ran
+ * only code in it (a test of another crate runs src/lib.rs, not its tests). A file whose
+ * declarations cannot be told (no blocks, no titles) counts as loaded.
+ */
+function loadedAsTests(text: string, file: string, ls: Set<number>): boolean {
+  if (!isBlockFile(file)) return true;
+  const titled = titledBlocks(text, file);
+  if (!titled.size) return true;
+  const owner = ownerOf(text, file);
+  for (const l of ls) if (titled.has(owner(l) ?? '')) return true;
+  return false;
+}
+
 /** pieces by line (from 1), their starts as offsets in the line */
 function piecesByLine(rows: string[], ps: Piece[] | undefined): Map<number, Piece[]> {
   const out = new Map<number, Piece[]>();
@@ -97,6 +118,8 @@ export interface Spectrum {
   ok: boolean;
   /** keyIds of the lines it ran */
   keys: string[];
+  /** the code it ran on (its sources digest), when known: attempts are compared on code that both passed and failed */
+  code?: string | null;
 }
 
 export interface CauseLine extends LineKey {
@@ -106,8 +129,11 @@ export interface CauseLine extends LineKey {
 }
 
 export interface Causes {
+  /** the attempts compared: on code that both passed and failed */
   failing: number;
   passing: number;
+  /** the attempts left out: on code that only passed, or only failed */
+  apart: number;
   /** what a line every attempt ran scores */
   floor: number;
   /** above the floor, highest first */
@@ -115,7 +141,11 @@ export interface Causes {
 }
 
 /** a test's cause lines from its attempts' spectra (keys: a keyId's line), at most n */
-export function causesOf(spectra: Spectrum[], keys: Map<string, LineKey>, n = 5): Causes {
+export function causesOf(all: Spectrum[], keys: Map<string, LineKey>, n = 5): Causes {
+  // on code that both passed and failed
+  const outcomes = new Map<string, Set<boolean>>();
+  for (const s of all) outcomes.set(s.code ?? '', (outcomes.get(s.code ?? '') ?? new Set()).add(s.ok));
+  const spectra = all.filter((s) => outcomes.get(s.code ?? '')!.size === 2);
   const F = spectra.filter((s) => !s.ok).length;
   const P = spectra.length - F;
   const floor = F + P ? Math.sqrt(F / (F + P)) : 0;
@@ -137,7 +167,7 @@ export function causesOf(spectra: Spectrum[], keys: Map<string, LineKey>, n = 5)
       lines.push({ ...key, ef: f, ep: p, score });
     }
   lines.sort((a, b) => b.score - a.score || b.ef - a.ef || a.file.localeCompare(b.file));
-  return { failing: F, passing: P, floor, lines: lines.slice(0, n) };
+  return { failing: F, passing: P, apart: all.length - spectra.length, floor, lines: lines.slice(0, n) };
 }
 
 /** where a cause line is in a file's text now (from 1): the first line of its block with its text */
@@ -150,7 +180,7 @@ export function lineNow(k: LineKey, text: string | undefined): number | undefine
 }
 
 export function causesText(testId: string, c: Causes, where: (k: LineKey) => string): string {
-  const head = `${testId}: ${c.failing} failing, ${c.passing} passing attempts with coverage`;
+  const head = `${testId}: ${c.failing} failing, ${c.passing} passing attempts with coverage${c.apart ? ` (and ${c.apart} on code it did not both pass and fail on)` : ''}`;
   if (!c.failing || !c.passing) return `${head}: needs both`;
   if (!c.lines.length) return `${head}: no line the failing ones ran more (a matter of timing, or of state the coverage does not see)`;
   return [head, ...c.lines.map((l) => `  ${l.score.toFixed(2)} ${where(l)}  ${keyText(l)}  (failing ${l.ef}/${c.failing}, passing ${l.ep}/${c.passing})`)].join('\n');

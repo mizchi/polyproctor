@@ -47,6 +47,15 @@ test('causes: keys by block and text, closers left out', () => {
     lineKeysOf(two, read, undefined, ['tests/other.rs']).map((k) => k.file),
     [file],
   );
+  // another unit that is code too (src/lib.rs, which an integration test runs): kept, unless the
+  // process ran one of its test declarations (loaded it as a test file)
+  const lib = `${RS}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn takes() {\n        assert_eq!(1, 1);\n    }\n}\n`;
+  const py = 'from shop import lookup\n\nclass TestEmpty:\n    def test_nothing(self):\n        assert lookup("x") == 0\n';
+  const read2 = (f: string) => (f === file ? lib : f === 'tests/test_shop.py' ? py : undefined);
+  const with2 = (ls: Map<string, Set<number>>) => lineKeysOf(ls, read2, undefined, [file, 'tests/test_shop.py']).map((k) => `${k.file}:${k.text}`);
+  assert.deepEqual(with2(new Map([[file, new Set([7])]])), [`${file}:stock - a`]);
+  assert.deepEqual(with2(new Map([[file, new Set([7, 16])]])), []);
+  assert.deepEqual(with2(new Map([['tests/test_shop.py', new Set([1, 3, 4])]])), []);
 });
 
 test('causes: Ochiai over the attempts; a branch only the failing ones take is the cause, the lines all take are not', () => {
@@ -72,6 +81,25 @@ test('causes: Ochiai over the attempts; a branch only the failing ones take is t
   assert.match(causesText('t', same, () => ''), /no line the failing ones ran more/);
   // passing attempts only: none, and it says so
   assert.match(causesText('t', causesOf([sp(true, passing)], keys), () => ''), /needs both/);
+  // on code that both passed and failed: a break's attempts (code it only failed on) and a fix's
+  // (code it only passed on) are left out; else the break's lines would rank first
+  const broken = ran(1, 2, 5, 6, 9);
+  const on = (code: string) => (x: { ok: boolean; keys: string[] }) => ({ ...x, code });
+  const keys2 = new Map([...keys, ...broken.map((k) => [keyId(k), k] as const)]);
+  const c3 = causesOf(
+    [
+      ...[sp(false, failing), sp(true, passing), sp(true, passing)].map(on('a')),
+      ...[sp(false, broken), sp(false, broken), sp(false, broken)].map(on('b')),
+      ...[sp(true, passing), sp(true, passing)].map(on('c')),
+    ],
+    keys2,
+  );
+  assert.deepEqual([c3.failing, c3.passing, c3.apart], [1, 2, 5]);
+  assert.deepEqual(
+    c3.lines.map((l) => [l.text, l.ef, l.ep]),
+    [['stock - a', 1, 0]],
+  );
+  assert.match(causesText('t', c3, () => ''), /and 5 on code it did not both pass and fail on/);
 });
 
 test('causes: the pieces of a line (bisect points): a branch on the line the failing attempts take is the cause', () => {
