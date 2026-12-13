@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS code_views (invocation_id TEXT PRIMARY KEY, tree TEXT
 CREATE TABLE IF NOT EXISTS code_trees (hash TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS code_texts (blob TEXT PRIMARY KEY, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spectra (
-  invocation_id TEXT NOT NULL, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, attempt INTEGER NOT NULL, ok INTEGER NOT NULL, keys TEXT NOT NULL,
+  invocation_id TEXT NOT NULL, test_id TEXT NOT NULL, variant_hash TEXT NOT NULL, attempt INTEGER NOT NULL, ok INTEGER NOT NULL, keys TEXT NOT NULL, stack TEXT,
   PRIMARY KEY (invocation_id, test_id, variant_hash, attempt)
 );
 CREATE TABLE IF NOT EXISTS line_keys (key TEXT PRIMARY KEY, file TEXT NOT NULL, block TEXT NOT NULL, text TEXT NOT NULL, at INTEGER);
@@ -252,6 +252,8 @@ export class ResultDb {
     if (!ic.includes('unseen')) this.db.exec('ALTER TABLE invocations ADD COLUMN unseen TEXT');
     // and before the pieces of lines
     if (!this.columns('main', 'line_keys').includes('at')) this.db.exec('ALTER TABLE line_keys ADD COLUMN at INTEGER');
+    // and before the failures' stacks
+    if (!this.columns('main', 'spectra').includes('stack')) this.db.exec('ALTER TABLE spectra ADD COLUMN stack TEXT');
   }
 
   private columns(schema: string, table: string): string[] {
@@ -353,10 +355,10 @@ export class ResultDb {
    * The lines each attempt of a test ran (src/causes.ts), for its cause lines: the attempts of the
    * tests that are flaky, or were.
    */
-  recordSpectra(invocationId: string, rows: { testId: string; variantHash: string; attempt: number; ok: boolean; keys: LineKey[] }[]): void {
+  recordSpectra(invocationId: string, rows: { testId: string; variantHash: string; attempt: number; ok: boolean; keys: LineKey[]; stack?: string[] }[]): void {
     const db = this.db;
     const key = db.prepare('INSERT OR IGNORE INTO line_keys (key, file, block, text, at) VALUES (?, ?, ?, ?, ?)');
-    const row = db.prepare('INSERT OR REPLACE INTO spectra (invocation_id, test_id, variant_hash, attempt, ok, keys) VALUES (?, ?, ?, ?, ?, ?)');
+    const row = db.prepare('INSERT OR REPLACE INTO spectra (invocation_id, test_id, variant_hash, attempt, ok, keys, stack) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     try {
       for (const r of rows) {
@@ -365,7 +367,7 @@ export class ResultDb {
           key.run(id, k.file, k.block, k.text, k.at ?? null);
           return id;
         });
-        row.run(invocationId, r.testId, r.variantHash, r.attempt, r.ok ? 1 : 0, JSON.stringify(ids));
+        row.run(invocationId, r.testId, r.variantHash, r.attempt, r.ok ? 1 : 0, JSON.stringify(ids), r.stack?.length ? JSON.stringify(r.stack) : null);
       }
       db.exec('COMMIT');
     } catch (e) {
@@ -378,10 +380,10 @@ export class ResultDb {
   spectraOf(testId: string, vh: string, n = 400): { spectra: Spectrum[]; keys: Map<string, LineKey> } {
     const rows = this.db
       .prepare(
-        'SELECT s.ok, s.keys, r.sources FROM spectra s LEFT JOIN results r ON r.invocation_id = s.invocation_id AND r.test_id = s.test_id AND r.variant_hash = s.variant_hash AND r.attempt = s.attempt WHERE s.test_id = ? AND s.variant_hash = ? ORDER BY s.rowid DESC LIMIT ?',
+        'SELECT s.ok, s.keys, s.stack, r.sources FROM spectra s LEFT JOIN results r ON r.invocation_id = s.invocation_id AND r.test_id = s.test_id AND r.variant_hash = s.variant_hash AND r.attempt = s.attempt WHERE s.test_id = ? AND s.variant_hash = ? ORDER BY s.rowid DESC LIMIT ?',
       )
-      .all(testId, vh, n) as { ok: number; keys: string; sources: string | null }[];
-    const spectra = rows.map((r) => ({ ok: r.ok === 1, keys: JSON.parse(r.keys) as string[], code: r.sources }));
+      .all(testId, vh, n) as { ok: number; keys: string; stack: string | null; sources: string | null }[];
+    const spectra = rows.map((r) => ({ ok: r.ok === 1, keys: JSON.parse(r.keys) as string[], stack: r.stack ? (JSON.parse(r.stack) as string[]) : null, code: r.sources }));
     const keys = new Map<string, LineKey>();
     const get = this.db.prepare('SELECT file, block, text, at FROM line_keys WHERE key = ?');
     for (const k of new Set(spectra.flatMap((s) => s.keys))) {
@@ -583,7 +585,11 @@ export class ResultDb {
         this.db.exec('INSERT OR IGNORE INTO exonerations SELECT * FROM other.exonerations');
         // the code views (relabels) and the attempts' spectra (cause lines), where the other has them
         const tables = new Set((this.db.prepare("SELECT name FROM other.sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name));
-        for (const t of ['code_views', 'code_trees', 'code_texts', 'spectra']) if (tables.has(t)) this.db.exec(`INSERT OR IGNORE INTO ${t} SELECT * FROM other.${t}`);
+        for (const t of ['code_views', 'code_trees', 'code_texts']) if (tables.has(t)) this.db.exec(`INSERT OR IGNORE INTO ${t} SELECT * FROM other.${t}`);
+        if (tables.has('spectra'))
+          this.db.exec(
+            `INSERT OR IGNORE INTO spectra (invocation_id, test_id, variant_hash, attempt, ok, keys, stack) SELECT invocation_id, test_id, variant_hash, attempt, ok, keys, ${this.columns('other', 'spectra').includes('stack') ? 'stack' : 'NULL'} FROM other.spectra`,
+          );
         if (tables.has('line_keys')) this.db.exec(`INSERT OR IGNORE INTO line_keys (key, file, block, text, at) SELECT key, file, block, text, ${this.columns('other', 'line_keys').includes('at') ? 'at' : 'NULL'} FROM other.line_keys`);
         // the shards take different slots, a watch that went on in one ends as it says; runs at once may not
         if ((this.db.prepare("SELECT COUNT(*) AS n FROM other.sqlite_master WHERE name = 'watches'").get() as { n: number }).n) {

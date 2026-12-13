@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { causesOf, causesText, keyId, keyText, lineKeysOf, lineNow, type LineKey } from '../src/causes.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { byRank, causesOf, causesText, keyId, keyText, lineKeysOf, lineNow, stackFrames, stackKeys, type LineKey } from '../src/causes.ts';
 import { ResultDb } from '../src/resultdb.ts';
 
 const RS = `pub fn race() -> u64 {
@@ -155,6 +156,116 @@ test('causes: the pieces of a line (bisect points): a branch on the line the fai
   );
 });
 
+test('causes: the places a failure names: V8, Python, OCaml, pytest, Go and Rust frames; not the runtime, not the test location', () => {
+  const known = new Set(['src/cart.mjs', 'tests/cart.test.mjs', 'src/shop.py', 'tests/test_shop.py', 'test/test_stock.ml', 'stock_test.go', 'src/lib.rs']);
+  const resolve = (p: string) => {
+    const r = p.replace(/^file:\/\/\/R\//, '').replace(/^\/R\//, '');
+    return known.has(r) ? r : undefined;
+  };
+  const node = [
+    'duration_ms: 0.7',
+    'location: /R/tests/cart.test.mjs:9:1',
+    'error: only 2 left',
+    'stack: |-',
+    '  Error: only 2 left',
+    '      at reserve (file:///R/src/cart.mjs:6:26)',
+    '      at reserveUnderLoad (file:///R/src/cart.mjs:13:10)',
+    '      at TestContext.<anonymous> (file:///R/tests/cart.test.mjs:9:63)',
+    '      at Test.runInAsyncScope (node:async_hooks:214:14)',
+    '      at Test.run (node:internal/test_runner/test:1047:25)',
+  ].join('\n');
+  assert.deepEqual(stackFrames(node, resolve), [
+    { file: 'src/cart.mjs', line: 6, column: 26 },
+    { file: 'src/cart.mjs', line: 13, column: 10 },
+    { file: 'tests/cart.test.mjs', line: 9, column: 63 },
+  ]);
+  const py = 'Traceback (most recent call last):\n  File "/R/src/shop.py", line 12, in lookup\n    raise KeyError(name)\ntests/test_shop.py:5: AssertionError';
+  assert.deepEqual(stackFrames(py, resolve), [
+    { file: 'src/shop.py', line: 12 },
+    { file: 'tests/test_shop.py', line: 5 },
+  ]);
+  assert.deepEqual(stackFrames('File "test/test_stock.ml", line 5, characters 59-65:', resolve), [{ file: 'test/test_stock.ml', line: 5 }]);
+  assert.deepEqual(stackFrames('    stock_test.go:13: got 1, want 0', resolve), [{ file: 'stock_test.go', line: 13 }]);
+  assert.deepEqual(stackFrames("thread 'takes' panicked at src/lib.rs:7:9:\nassertion failed", resolve), [{ file: 'src/lib.rs', line: 7, column: 9 }]);
+  // a file not of the project: none
+  assert.deepEqual(stackFrames('at f (file:///usr/lib/node_modules/x/index.js:1:1)', resolve), []);
+});
+
+// fixtures/flaky/node/src/cart.mjs: the stale read (`stock - 1`) is the cause, the throw in reserve
+// the symptom; the failing attempts run both and the passing ones neither
+const CART = `export function total(items) {
+  return items.reduce((a, i) => a + i.price * i.qty, 0);
+}
+
+export function reserve(stock, qty) {
+  if (qty > stock) throw new Error(\`only \${stock} left\`);
+  return stock - qty;
+}
+
+// Another request may take the last items between the check and the update: 15% of the time here.
+export function reserveUnderLoad(stock, qty) {
+  const seen = Math.random() < 0.15 ? stock - 1 : stock;
+  return reserve(seen, qty);
+}
+`;
+const cart = 'src/cart.mjs';
+const NODE_STACK = 'error: only 2 left\nstack: |-\n  Error: only 2 left\n      at reserve (file:///R/src/cart.mjs:6:26)\n      at reserveUnderLoad (file:///R/src/cart.mjs:13:10)\n      at Test.run (node:internal/test_runner/test:1047:25)';
+
+test('causes: of one score, the lines the failing attempts\' stacks name (the symptom) come after the rest (the cause)', () => {
+  const off = (x: string) => CART.indexOf(x);
+  // V8's pieces: reserve's check and its throw, reserveUnderLoad's read and its two arms
+  const attempt = (ok: boolean, lines: number[], on: string[]) => {
+    const pieces = new Map([[cart, ['if (qty', 'throw', 'const seen', 'stock - 1', 'stock;'].map((x) => [off(x), on.includes(x)] as [number, boolean])]]);
+    return { ok, keys: lineKeysOf(new Map([[cart, new Set(lines)]]), (f) => (f === cart ? CART : undefined), pieces) };
+  };
+  const failing = attempt(false, [5, 6, 11, 12, 13], ['if (qty', 'throw', 'const seen', 'stock - 1']);
+  const passing = attempt(true, [5, 6, 7, 11, 12, 13], ['if (qty', 'const seen', 'stock;']);
+  const text = (f: string) => (f === cart ? CART : undefined);
+  const frames = stackFrames(NODE_STACK, (p) => (p === `file:///R/${cart}` ? cart : undefined));
+  // the frame's line, and of its pieces the one its column is in: the throw, not the check
+  const st = stackKeys(failing.keys, frames, text);
+  const byId = new Map(failing.keys.map((k) => [keyId(k), k]));
+  assert.deepEqual(
+    st.map((id) => keyText(byId.get(id)!)),
+    ['if (qty > stock) throw new Error(`only ${stock} left`);', 'if (qty > stock) ▸throw new Error(`only ${stock} left`);', 'return reserve(seen, qty);'],
+  );
+  // no column: all the line's pieces
+  assert.equal(stackKeys(failing.keys, [{ file: cart, line: 6 }], text).length, 3);
+  const keys = new Map([...failing.keys, ...passing.keys].map((k) => [keyId(k), k]));
+  const sp = (x: { ok: boolean; keys: LineKey[] }, stack?: string[]) => ({ ok: x.ok, keys: x.keys.map(keyId), ...(stack ? { stack } : {}) });
+  const passes = Array.from({ length: 6 }, () => sp(passing));
+  // without the stacks the two tie at 1, and the throw comes first (it ran first)
+  const plain = causesOf([sp(failing), sp(failing), ...passes], keys);
+  assert.deepEqual(
+    plain.lines.map((l) => [keyText(l), l.score, l.stack]),
+    [
+      ['if (qty > stock) ▸throw new Error(`only ${stock} left`);', 1, 0],
+      ['const seen = Math.random() < 0.15 ? ▸stock - 1 : stock;', 1, 0],
+    ],
+  );
+  assert.equal(byRank(plain.lines[0], plain.lines[1]), 0);
+  // with them, the read the stack does not name first; the scores stay
+  const c = causesOf([sp(failing, st), sp(failing, st), ...passes], keys);
+  assert.deepEqual(
+    c.lines.map((l) => [keyText(l), l.score, l.stack]),
+    [
+      ['const seen = Math.random() < 0.15 ? ▸stock - 1 : stock;', 1, 0],
+      ['if (qty > stock) ▸throw new Error(`only ${stock} left`);', 1, 2],
+    ],
+  );
+  assert.ok(byRank(c.lines[0], c.lines[1]) < 0);
+  assert.match(causesText('t', c, () => ''), /failing 2\/2, passing 0\/6; where 2 of the failing failed, by their stack\)$/);
+  // a higher score stays first, stack or not
+  const once = causesOf([sp(failing, st), sp(attempt(false, [5, 6, 11, 12, 13], ['if (qty', 'throw', 'const seen', 'stock;']), st), ...passes], keys);
+  assert.deepEqual(
+    once.lines.map((l) => [keyText(l), l.ef]),
+    [
+      ['if (qty > stock) ▸throw new Error(`only ${stock} left`);', 2],
+      ['const seen = Math.random() < 0.15 ? ▸stock - 1 : stock;', 1],
+    ],
+  );
+});
+
 test('causes: a key finds its line after an edit moves it, not a line of the same text in another block', () => {
   const k = ran(7)[0];
   assert.equal(lineNow(k, RS), 7);
@@ -171,24 +282,46 @@ test('causes: the results DB keeps the spectra, and a merge carries them', () =>
     const failing = [...ran(5, 6, 7), { file, block: 'pub fn concurrent_take', text: 'stock - a', at: 0 }];
     const passing = ran(5, 6, 9);
     db.recordSpectra('inv1', [
-      { testId: 'r://tests/stock.rs#survives', variantHash: 'v', attempt: 0, ok: false, keys: failing },
+      { testId: 'r://tests/stock.rs#survives', variantHash: 'v', attempt: 0, ok: false, keys: failing, stack: [keyId(failing[2])] },
       { testId: 'r://tests/stock.rs#survives', variantHash: 'v', attempt: 1, ok: true, keys: passing },
     ]);
     db.recordSpectra('inv2', [{ testId: 'r://tests/stock.rs#survives', variantHash: 'v', attempt: 0, ok: true, keys: passing }]);
     db.close();
+    // a shard of before the stacks: its spectra come without one
+    const old = new ResultDb(join(dir, 'old.sqlite'));
+    old.recordSpectra('inv0', [{ testId: 'r://tests/stock.rs#survives', variantHash: 'v', attempt: 0, ok: false, keys: failing }]);
+    old.close();
+    const raw = new DatabaseSync(join(dir, 'old.sqlite'));
+    raw.exec('ALTER TABLE spectra DROP COLUMN stack');
+    raw.close();
     const main = new ResultDb(join(dir, 'main.sqlite'));
     assert.deepEqual(main.spectraTests(), []);
-    main.merge([join(dir, 'shard.sqlite')]);
+    main.merge([join(dir, 'shard.sqlite'), join(dir, 'old.sqlite')]);
     assert.deepEqual(
       main.spectraTests().map((r) => ({ ...r })),
       [{ test_id: 'r://tests/stock.rs#survives', variant_hash: 'v' }],
     );
     const { spectra, keys } = main.spectraOf('r://tests/stock.rs#survives', 'v');
-    assert.equal(spectra.length, 3);
+    assert.equal(spectra.length, 4);
+    // the failing attempt's stack comes back with it
     assert.deepEqual(
-      causesOf(spectra, keys).lines.map((l) => [l.text, l.ef, l.ep]),
-      [['stock - a', 1, 0]],
+      spectra.map((s) => [s.ok, s.stack]),
+      [
+        [false, null],
+        [true, null],
+        [true, null],
+        [false, [keyId(failing[2])]],
+      ],
     );
+    assert.deepEqual(
+      causesOf(spectra, keys).lines.map((l) => [l.text, l.ef, l.ep, l.stack]),
+      [['stock - a', 2, 0, 1]],
+    );
+    // and an old DB opened again gets the column
+    new ResultDb(join(dir, 'old.sqlite')).close();
+    const again = new DatabaseSync(join(dir, 'old.sqlite'));
+    assert.ok((again.prepare('PRAGMA table_info(spectra)').all() as { name: string }[]).some((c) => c.name === 'stack'));
+    again.close();
     // a piece's offset comes back with its key
     assert.deepEqual(
       [...keys.values()].filter((k) => k.at !== undefined),

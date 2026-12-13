@@ -26,6 +26,12 @@
 // pieces as well, each that ran: a piece the failing attempts ran and the passing ones did not is
 // a cause the line as a whole cannot be. Pieces that ran, not those that did not: a failing attempt
 // that stops short skips pieces, and would make them look like causes.
+//
+// Every failing attempt runs where it fails (a throw, a raise, a panic), so the line it fails at
+// scores as high as the branch that led there: Ochiai cannot tell the cause from the symptom. The
+// failure's stack can: it names where the attempt failed and the calls on the way there, not the
+// code that ran to its end before (the branch that took the wrong value). Of the lines of one score,
+// those the stack names come last; the score itself stays as it is.
 
 import { createHash } from 'node:crypto';
 import { isBlockFile, ownerOf, titledBlocks } from './blocks.ts';
@@ -101,6 +107,60 @@ function loadedAsTests(text: string, file: string, ls: Set<number>): boolean {
   return false;
 }
 
+/** a place a failure's text names: a file (relative to the root), a line (from 1), a column (from 1) when it says one */
+export interface Frame {
+  file: string;
+  line: number;
+  column?: number;
+}
+
+/**
+ * The places a failure's text (its message and stack) names in the project's files: `File "x", line
+ * N` (Python, OCaml), `x:N` and `x:N:C` (V8, pytest, Go, Rust, MoonBit), as paths or file:// URLs.
+ * resolve makes a path relative to the root (undefined: not a file of the project). Not the test's
+ * own location, which a reporter adds to every case (`location:`).
+ */
+export function stackFrames(text: string, resolve: (path: string) => string | undefined): Frame[] {
+  const out = new Map<string, Frame>();
+  const add = (path: string, line: string, column?: string) => {
+    const file = resolve(path);
+    if (file === undefined) return;
+    const f: Frame = { file, line: Number(line), ...(column !== undefined ? { column: Number(column) } : {}) };
+    out.set(`${f.file}:${f.line}:${f.column ?? ''}`, f);
+  };
+  for (const row of text.split('\n')) {
+    if (/^\s*location:/.test(row)) continue;
+    for (const m of row.matchAll(/File "([^"]+)", line (\d+)/g)) add(m[1], m[2]);
+    for (const m of row.matchAll(/((?:file:\/\/)?[\w./@+-]*\.[A-Za-z]\w{0,5}):(\d+)(?::(\d+))?/g)) add(m[1], m[2], m[3]);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Of an attempt's line keys (lineKeysOf's), those its failure's stack names: a frame's line, and of
+ * that line's pieces the one its column is in (all of them when it gives no column).
+ */
+export function stackKeys(keys: LineKey[], frames: Frame[], text: (file: string) => string | undefined): string[] {
+  const out = new Set<string>();
+  const owners = new Map<string, (line: number) => string | undefined>();
+  for (const fr of frames) {
+    const t = text(fr.file);
+    if (t === undefined) continue;
+    const row = t.split('\n')[fr.line - 1];
+    if (row === undefined) continue;
+    if (!owners.has(fr.file)) owners.set(fr.file, isBlockFile(fr.file) ? ownerOf(t, fr.file) : () => undefined);
+    const block = owners.get(fr.file)!(fr.line) ?? '';
+    const s = row.trim();
+    const mine = keys.filter((k) => k.file === fr.file && k.block === block && k.text === s);
+    const pieces = mine.filter((k) => k.at !== undefined);
+    // the column in the trimmed text: the last piece that starts at or before it
+    const at = fr.column === undefined ? undefined : fr.column - 1 - (row.length - row.trimStart().length);
+    const inIt = at === undefined ? pieces : pieces.filter((k) => k.at! <= at).sort((a, b) => b.at! - a.at!).slice(0, 1);
+    for (const k of [...mine.filter((k) => k.at === undefined), ...inIt]) out.add(keyId(k));
+  }
+  return [...out];
+}
+
 /** pieces by line (from 1), their starts as offsets in the line */
 function piecesByLine(rows: string[], ps: Piece[] | undefined): Map<number, Piece[]> {
   const out = new Map<number, Piece[]>();
@@ -118,6 +178,8 @@ export interface Spectrum {
   ok: boolean;
   /** keyIds of the lines it ran */
   keys: string[];
+  /** a failing attempt's: the keyIds of those its failure's stack names (stackKeys) */
+  stack?: string[] | null;
   /** the code it ran on (its sources digest), when known: attempts are compared on code that both passed and failed */
   code?: string | null;
 }
@@ -126,6 +188,8 @@ export interface CauseLine extends LineKey {
   ef: number;
   ep: number;
   score: number;
+  /** the failing attempts whose failure's stack names it (where they failed, or a call on the way) */
+  stack: number;
 }
 
 export interface Causes {
@@ -151,7 +215,9 @@ export function causesOf(all: Spectrum[], keys: Map<string, LineKey>, n = 5): Ca
   const floor = F + P ? Math.sqrt(F / (F + P)) : 0;
   const ef = new Map<string, number>();
   const ep = new Map<string, number>();
+  const st = new Map<string, number>();
   for (const s of spectra) for (const k of new Set(s.keys)) (s.ok ? ep : ef).set(k, ((s.ok ? ep : ef).get(k) ?? 0) + 1);
+  for (const s of spectra) if (!s.ok) for (const k of new Set(s.stack ?? [])) st.set(k, (st.get(k) ?? 0) + 1);
   const lines: CauseLine[] = [];
   if (F && P)
     for (const [k, f] of ef) {
@@ -164,10 +230,20 @@ export function causesOf(all: Spectrum[], keys: Map<string, LineKey>, n = 5): Ca
         const line = keyId({ file: key.file, block: key.block, text: key.text });
         if ((ef.get(line) ?? 0) === f && (ep.get(line) ?? 0) === p) continue;
       }
-      lines.push({ ...key, ef: f, ep: p, score });
+      lines.push({ ...key, ef: f, ep: p, score, stack: Math.min(st.get(k) ?? 0, f) });
     }
-  lines.sort((a, b) => b.score - a.score || b.ef - a.ef || a.file.localeCompare(b.file));
+  lines.sort((a, b) => byRank(a, b) || b.ef - a.ef || a.file.localeCompare(b.file));
   return { failing: F, passing: P, apart: all.length - spectra.length, floor, lines: lines.slice(0, n) };
+}
+
+/**
+ * The order of cause lines: by score, and of one score the symptom (the lines where the failing
+ * attempts' stacks say they failed, by the share of them) after what led there. 0: they share a rank.
+ */
+export function byRank(a: CauseLine, b: CauseLine): number {
+  if (Math.abs(b.score - a.score) > 1e-9) return b.score - a.score;
+  const d = a.stack / a.ef - b.stack / b.ef;
+  return Math.abs(d) > 1e-9 ? d : 0;
 }
 
 /** where a cause line is in a file's text now (from 1): the first line of its block with its text */
@@ -183,5 +259,5 @@ export function causesText(testId: string, c: Causes, where: (k: LineKey) => str
   const head = `${testId}: ${c.failing} failing, ${c.passing} passing attempts with coverage${c.apart ? ` (and ${c.apart} on code it did not both pass and fail on)` : ''}`;
   if (!c.failing || !c.passing) return `${head}: needs both`;
   if (!c.lines.length) return `${head}: no line the failing ones ran more (a matter of timing, or of state the coverage does not see)`;
-  return [head, ...c.lines.map((l) => `  ${l.score.toFixed(2)} ${where(l)}  ${keyText(l)}  (failing ${l.ef}/${c.failing}, passing ${l.ep}/${c.passing})`)].join('\n');
+  return [head, ...c.lines.map((l) => `  ${l.score.toFixed(2)} ${where(l)}  ${keyText(l)}  (failing ${l.ef}/${c.failing}, passing ${l.ep}/${c.passing}${l.stack ? `; where ${l.stack} of the failing failed, by their stack` : ''})`)].join('\n');
 }

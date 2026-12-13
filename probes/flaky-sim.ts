@@ -43,7 +43,7 @@ import type { FlakyPolicy } from '../src/flaky.ts';
 import { analyze, attemptCounts, DEFAULT_POLICY } from '../src/flaky.ts';
 import type { VerdictRow } from '../src/resultdb.ts';
 import { ResultDb } from '../src/resultdb.ts';
-import { causesOf, keyText } from '../src/causes.ts';
+import { byRank, causesOf, keyText } from '../src/causes.ts';
 
 const { values: a } = parseArgs({
   options: {
@@ -413,10 +413,13 @@ summary.causes = {
     // the cause's line, or the piece of it from \`from\` on where truth.json names one
     const isCause = (l: { file: string; text: string; at?: number }) =>
       l.file === f.cause!.file && l.text === f.cause!.text && (f.cause!.from === undefined || (l.at !== undefined && l.text.slice(l.at) === f.cause!.from));
-    // its rank among the lines shown, ties sharing it (1 + the lines that score more), and the lines tied with it
+    // its rank among the lines shown, ties sharing it (1 + the lines byRank puts before it: a higher
+    // score, or the same score and less of the stack), and the lines tied with it
     const at = c && f.cause ? c.lines.findIndex(isCause) : -1;
-    const rank = at >= 0 ? 1 + c!.lines.filter((l) => l.score > c!.lines[at].score + 1e-9).length : 0;
-    const tied = at >= 0 ? c!.lines.filter((l, i) => i !== at && Math.abs(l.score - c!.lines[at].score) <= 1e-9).length : 0;
+    const rank = at >= 0 ? 1 + c!.lines.filter((l) => byRank(l, c!.lines[at]) < 0).length : 0;
+    const tied = at >= 0 ? c!.lines.filter((l, i) => i !== at && byRank(l, c!.lines[at]) === 0).length : 0;
+    // ties the stack broke: lines of the cause's score it put after the cause
+    const parted = at >= 0 ? c!.lines.filter((l) => Math.abs(l.score - c!.lines[at].score) <= 1e-9 && byRank(l, c!.lines[at]) > 0).length : 0;
     return {
       test: id,
       failing: c?.failing ?? 0,
@@ -425,7 +428,8 @@ summary.causes = {
       expected: f.cause ?? null,
       rank: rank || null,
       tied,
-      top: (c?.lines ?? []).slice(0, 3).map((l) => ({ file: l.file, text: keyText(l), ef: l.ef, ep: l.ep, score: Number(l.score.toFixed(3)) })),
+      parted,
+      top: (c?.lines ?? []).slice(0, 3).map((l) => ({ file: l.file, text: keyText(l), ef: l.ef, ep: l.ep, stack: l.stack, score: Number(l.score.toFixed(3)) })),
     };
   }),
 };
@@ -481,12 +485,12 @@ for (const c of summary.changepoints as { test: string; run: number; foundAtRun:
 md.push('', '## The broken tests (quarantine arm)', '', '| test | quarantined | evidence | segments |', '|---|---|---:|---|');
 for (const b of summary.broken as { test: string; quarantined: boolean; evidence: number; segments?: string[] }[]) md.push(`| ${short(b.test)} | ${b.quarantined ? 'yes' : 'no'} | ${b.evidence} | ${(b.segments ?? []).join('; ')} |`);
 {
-  const cz = summary.causes as { arm: string; tests: { test: string; failing: number; passing: number; apart?: number; tied?: number; expected: { file: string; text: string; from?: string } | null; rank: number | null; top: { file: string; text: string; ef: number; ep: number; score: number }[] }[] };
-  md.push('', `## Cause lines (${cz.arm} arm)`, '', "The lines the flaky test's failing attempts ran more than its passing ones (Ochiai, src/causes.ts), over its attempts with coverage per test in the arm's DB as the runs end, on code that both passed and failed (apart: those on code that only passed or only failed, left out); truth.json's cause line and its rank (1 = first; lines of the same score share a rank, and + n says how many share it).", '');
+  const cz = summary.causes as { arm: string; tests: { test: string; failing: number; passing: number; apart?: number; tied?: number; parted?: number; expected: { file: string; text: string; from?: string } | null; rank: number | null; top: { file: string; text: string; ef: number; ep: number; stack?: number; score: number }[] }[] };
+  md.push('', `## Cause lines (${cz.arm} arm)`, '', "The lines the flaky test's failing attempts ran more than its passing ones (Ochiai, src/causes.ts), over its attempts with coverage per test in the arm's DB as the runs end, on code that both passed and failed (apart: those on code that only passed or only failed, left out); truth.json's cause line and its rank (1 = first; of one score, the lines the failing attempts' stacks name where they failed come after the rest, and lines of the same score and stack share a rank: + n says how many share it, and − n how many of the cause's score the stack put after it; stack k: k failing attempts' stacks name the line).", '');
   md.push('| test | attempts failing / passing (apart) | cause (truth) | rank | first lines (score, failing, passing) |', '|---|---:|---|---:|---|');
   for (const t of cz.tests)
     md.push(
-      `| ${short(t.test)} | ${t.failing} / ${t.passing}${t.apart ? ` (${t.apart})` : ''} | ${t.expected ? `\`${t.expected.from !== undefined ? `${t.expected.text.slice(0, t.expected.text.length - t.expected.from.length)}▸${t.expected.from}` : t.expected.text}\`` : `none (${truth.flaky[t.test].causeWhy ?? ''})`} | ${t.expected ? (t.rank ? `${t.rank}${t.tied ? ` (+${t.tied})` : ''}` : '-') : ''} | ${t.top.map((l) => `\`${l.text.replace(/\|/g, '\\|')}\` ${l.score.toFixed(2)} ${l.ef}/${l.ep}`).join('<br>') || '-'} |`,
+      `| ${short(t.test)} | ${t.failing} / ${t.passing}${t.apart ? ` (${t.apart})` : ''} | ${t.expected ? `\`${t.expected.from !== undefined ? `${t.expected.text.slice(0, t.expected.text.length - t.expected.from.length)}▸${t.expected.from}` : t.expected.text}\`` : `none (${truth.flaky[t.test].causeWhy ?? ''})`} | ${t.expected ? (t.rank ? `${t.rank}${t.tied ? ` (+${t.tied})` : ''}${t.parted ? ` (−${t.parted})` : ''}` : '-') : ''} | ${t.top.map((l) => `\`${l.text.replace(/\|/g, '\\|')}\` ${l.score.toFixed(2)} ${l.ef}/${l.ep}${l.stack ? ` (stack ${l.stack})` : ''}`).join('<br>') || '-'} |`,
     );
 }
 writeFileSync(json.replace(/\.json$/, '.md'), md.join('\n') + '\n');
