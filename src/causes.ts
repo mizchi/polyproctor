@@ -94,18 +94,26 @@ export function lineKeysOf(lines: Map<string, Set<number>>, text: (file: string)
 
 /**
  * whether the lines run in a test file hold one of its test declarations (a test, a describe, a test
- * class: a titled block, src/blocks.ts), so the process loaded it as a test file; not when it ran
- * only code in it (a test of another crate runs src/lib.rs, not its tests). A file whose
- * declarations cannot be told (no blocks, no titles) counts as loaded.
+ * class: a titled block, src/blocks.ts) or one of its top-level imports (IMPORT), so the process
+ * loaded it as a test file; not when it ran only code in it (a test of another crate runs src/lib.rs,
+ * not its tests). A file whose declarations cannot be told (no blocks, no titles) counts as loaded.
  */
 function loadedAsTests(text: string, file: string, ls: Set<number>): boolean {
   if (!isBlockFile(file)) return true;
   const titled = titledBlocks(text, file);
   if (!titled.size) return true;
   const owner = ownerOf(text, file);
-  for (const l of ls) if (titled.has(owner(l) ?? '')) return true;
+  const rows = text.split('\n');
+  for (const l of ls) if (titled.has(owner(l) ?? '') || IMPORT.test(rows[l - 1] ?? '')) return true;
   return false;
 }
+
+/**
+ * a line that runs only when its file is loaded: a top-level import (Python, JS). pytest_pts gives
+ * every test the lines that ran on import but the def lines, so of a file of test functions only its
+ * imports are left
+ */
+const IMPORT = /^(?:import\s|from\s+[\w.]+\s+import\s)/;
 
 /** a place a failure's text names: a file (relative to the root), a line (from 1), a column (from 1) when it says one */
 export interface Frame {
