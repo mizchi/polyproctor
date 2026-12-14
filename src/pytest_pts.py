@@ -10,12 +10,16 @@ report (xunit1). Setup, call and teardown add up to one point: it fails if one o
 is skipped if setup or call skipped. The terminal reporter is off (-p no:terminal): its dots would
 land in the stream.
 
-With PTS_COVERAGE=<file>: coverage.py per test, as LCOV with a record per test (TN: its node id) in
-that file (src/coverage.ts, lcov). Coverage starts when the plugin loads, before conftest.py, and each
-test's setup, call and teardown run in a context of its own; what runs on import (no test's) goes to
-every test, but the headers of the functions at the top of each file and of the methods of its classes
-(their decorators and def line): those run for every test whether it calls the function or not. The statements coverage.py finds in a
-file are its DA lines. PTS_COVERAGE_SOURCE: the directory to measure (default the cwd).
+With PTS_COVERAGE=<file>: the lines each test runs, as LCOV with a record per test (TN: its node id)
+in that file (src/coverage.ts, lcov). On Python 3.12+ they come from sys.monitoring: a LINE event
+per line and context, disabled once seen until the context changes (about half the cost of
+coverage.py's tracer); before 3.12, or with PTS_COVERAGE_TRACER=coverage.py, from coverage.py's
+dynamic contexts. Both give the same records. Coverage starts when the plugin loads, before
+conftest.py, and each test's setup, call and teardown run in a context of its own; what runs on
+import (no test's) goes to every test, but the headers of the functions at the top of each file and
+of the methods of its classes (their decorators and def line): those run for every test whether it
+calls the function or not. The statements coverage.py finds in a file are its DA lines.
+PTS_COVERAGE_SOURCE: the directory to measure (default the cwd).
 """
 
 import ast
@@ -39,26 +43,88 @@ def _emit(lines):
     _out.flush()
 
 
+class _Monitor:
+    """Lines per test with sys.monitoring (Python 3.12+), in place of coverage.py's tracer: a line
+    reports once and is disabled until the next context restarts the events, so a test costs a
+    callback per line it runs, not per execution (coverage.py's sysmon core does not keep contexts
+    apart, its C tracer is a call per line run: twice the time of a test here, enough for a test with
+    a time budget to miss it under load)."""
+
+    def __init__(self, source):
+        m = sys.monitoring
+        self.prefix = os.path.join(os.path.abspath(source), "")
+        self.contexts = {}
+        self.current = self.contexts.setdefault("", {})
+        self.tool = next(t for t in (m.COVERAGE_ID, 3, 4, 5) if m.get_tool(t) is None)
+        m.use_tool_id(self.tool, "pts")
+        self._disable = m.DISABLE
+        self._on = True
+        m.register_callback(self.tool, m.events.LINE, self._line)
+        m.set_events(self.tool, m.events.LINE)
+        # a session that ends early (a usage error) never writes: the events stop at exit all the same
+        import atexit
+
+        atexit.register(self.stop)
+
+    def _line(self, code, line):
+        f = code.co_filename
+        if f.startswith(self.prefix):
+            s = self.current.get(f)
+            if s is None:
+                s = self.current[f] = set()
+            s.add(line)
+        return self._disable
+
+    def switch_context(self, context):
+        self.current = self.contexts.setdefault(context, {})
+        sys.monitoring.restart_events()
+
+    def stop(self):
+        if not self._on:
+            return
+        self._on = False
+        m = sys.monitoring
+        m.set_events(self.tool, 0)
+        m.register_callback(self.tool, m.events.LINE, None)
+        m.free_tool_id(self.tool)
+
+    def lines(self):
+        """{file: {line: contexts}}, as coverage.py's contexts_by_lineno"""
+        out = {}
+        for c, files in self.contexts.items():
+            for f, ls in files.items():
+                by = out.setdefault(f, {})
+                for l in ls:
+                    by.setdefault(l, set()).add(c)
+        return out
+
+
 _cov = None
+_mon = None
 _tests = []
 if os.environ.get("PTS_COVERAGE"):
-    import coverage
+    _source = os.environ.get("PTS_COVERAGE_SOURCE") or os.getcwd()
+    if hasattr(sys, "monitoring") and not os.environ.get("PTS_COVERAGE_TRACER") == "coverage.py":
+        _mon = _Monitor(_source)
+    else:
+        import coverage
 
-    _cov = coverage.Coverage(data_file=None, source=[os.environ.get("PTS_COVERAGE_SOURCE") or os.getcwd()], config_file=False)
-    _cov.start()
+        _cov = coverage.Coverage(data_file=None, source=[_source], config_file=False)
+        _cov.start()
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
-    if _cov is None:
+    tracer = _mon or _cov
+    if tracer is None:
         yield
         return
     _tests.append(item.nodeid)
-    _cov.switch_context(item.nodeid)
+    tracer.switch_context(item.nodeid)
     try:
         yield
     finally:
-        _cov.switch_context("")
+        tracer.switch_context("")
 
 
 def _headers(path):
@@ -83,16 +149,26 @@ def _headers(path):
 
 
 def _write_coverage(path):
-    _cov.stop()
-    data = _cov.get_data()
+    if _mon is not None:
+        _mon.stop()
+        measured = _mon.lines()
+        import coverage
+
+        # coverage.py for the statements of a file only (its parser), measuring nothing
+        analysis = coverage.Coverage(data_file=None, config_file=False)
+    else:
+        _cov.stop()
+        data = _cov.get_data()
+        measured = {f: data.contexts_by_lineno(f) for f in data.measured_files()}
+        analysis = _cov
     per_test = {t: {} for t in _tests}
     statements = {}
-    for f in sorted(data.measured_files()):
+    for f in sorted(measured):
         try:
-            statements[f] = sorted(_cov.analysis2(f)[1])
+            statements[f] = sorted(analysis.analysis2(f)[1])
         except Exception:
             continue
-        by_line = data.contexts_by_lineno(f)
+        by_line = measured[f]
         on_import = {l for l, cs in by_line.items() if "" in cs} - _headers(f)
         for t in per_test:
             per_test[t][f] = set(on_import)
@@ -104,7 +180,7 @@ def _write_coverage(path):
     for t, files in per_test.items():
         out.append(f"TN:{t}")
         for f, lines in files.items():
-            if not lines:
+            if lines.isdisjoint(statements[f]):
                 continue
             out.append(f"SF:{f}")
             out.extend(f"DA:{l},{1 if l in lines else 0}" for l in statements[f])
@@ -175,5 +251,5 @@ def pytest_runtest_logreport(report):
 
 def pytest_sessionfinish(session, exitstatus):
     _emit([f"1..{_count}"])
-    if _cov is not None:
+    if _cov is not None or _mon is not None:
         _write_coverage(os.environ["PTS_COVERAGE"])

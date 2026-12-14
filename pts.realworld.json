@@ -24,12 +24,12 @@
       "name": "rw-shipping",
       "adapter": "command",
       "cwd": "fixtures/realworld/shipping",
-      "maxWorkers": 1,
-      "defaultWorkers": 1,
+      "maxWorkers": 4,
+      "defaultWorkers": 2,
       "splittable": false,
       "retries": 2,
       "command": {
-        "run": ["node", "{root}/src/go-tap.mjs", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "run": ["node", "{root}/src/go-tap.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
         "discover": { "glob": "**/*_test.go" },
         "format": "tap",
         "perUnitOverheadPriorMs": 300
