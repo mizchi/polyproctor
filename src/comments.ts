@@ -224,30 +224,6 @@ const jsKept = (t: string) => /^(?:\/\/[/#]|#!)/.test(t) || /@(?:jest|vitest)-en
 type Parse = (file: string, src: string) => { program: unknown; comments: { start: number; end: number }[]; errors: unknown[] };
 let parseJs: Parse | undefined;
 
-/**
- * JS/TS: the strings that can run over a line: a template literal whole, with what is inside its
- * ${} (a line that starts in one goes on with the statement), and a string with a line continuation
- */
-function jsStrings(program: unknown, text: string): CommentSpan[] {
-  const out: CommentSpan[] = [];
-  if (!/`|\\\r?\n/.test(text)) return out;
-  const walk = (n: unknown): void => {
-    if (Array.isArray(n)) {
-      for (const x of n) walk(x);
-      return;
-    }
-    if (!n || typeof n !== 'object') return;
-    const o = n as { type?: string; start?: number; end?: number; value?: unknown };
-    if ((o.type === 'TemplateLiteral' || (o.type === 'Literal' && typeof o.value === 'string')) && typeof o.start === 'number') out.push([o.start, o.end!]);
-    for (const k in o) {
-      const v = (o as Record<string, unknown>)[k];
-      if (k !== 'parent' && v && typeof v === 'object') walk(v);
-    }
-  };
-  walk(program);
-  return out.sort((a, b) => a[0] - b[0]);
-}
-
 type TsNode = { type?: string; start?: number; end?: number; declare?: boolean; exportKind?: string; importKind?: string; [k: string]: unknown };
 /** TS nodes that are types and nothing else, whole: no code runs from them */
 const TS_TYPE = /^TS(?:TypeAnnotation|TypeParameterDeclaration|TypeParameterInstantiation|InterfaceDeclaration|TypeAliasDeclaration|DeclareFunction|IndexSignature|Abstract\w+|ClassImplements)$/;
@@ -265,15 +241,28 @@ const MODIFIER = /\b(?:public|private|protected|readonly|override)\b/g;
 const decorated = (n: TsNode) => !!(n.decorators as unknown[] | undefined)?.length;
 
 /**
- * TS: what type stripping erases (node --experimental-strip-types, a bundler), as spans: interfaces,
- * type aliases, annotations (with the `?` or `!` before one), type arguments and parameters,
- * declare, overloads, abstract members and classes, a member's accessibility, readonly and
- * override, `implements` and its list, `as` and `satisfies` with their type, `<T>x`, `!`,
- * type-only imports and exports, a namespace of types only. An enum, a parameter property, a
- * namespace with values: code.
+ * A JS/TS tree's spans, in one walk of it:
+ * - strings: those that can run over a line: a template literal whole, with what is inside its ${}
+ *   (a line that starts in one goes on with the statement), and a string with a line continuation;
+ * - types (TS): what type stripping erases (node --experimental-strip-types, a bundler): interfaces,
+ *   type aliases, annotations (with the `?` or `!` before one), type arguments and parameters,
+ *   declare, overloads, abstract members and classes, a member's accessibility, readonly and
+ *   override, `implements` and its list, `as` and `satisfies` with their type, `<T>x`, `!`,
+ *   type-only imports and exports, a namespace of types only. An enum, a parameter property, a
+ *   namespace with values: code;
+ * - constEnums (TS): the const enums (an export of one whole), but declare's (a type): tsc erases one,
+ *   its values inlined where they are used, so V8 counts no code there; node's
+ *   --experimental-transform-types, esbuild and swc emit it as an enum, which runs on load. Either way
+ *   a change to one changes what runs where it is used: code to a change (src/affected.ts:
+ *   moduleLines), not a type.
+ * Each sorted by start (types the longest first: one may hold another).
  */
-function tsTypes(program: unknown, text: string): TypeSpan[] {
-  const out: TypeSpan[] = [];
+function walkJs(program: unknown, text: string, ts: boolean): { strings: CommentSpan[]; types: TypeSpan[]; constEnums: CommentSpan[] } {
+  const strings: CommentSpan[] = [];
+  const types: TypeSpan[] = [];
+  const constEnums: CommentSpan[] = [];
+  const multi = /`|\\\r?\n/.test(text);
+  if (!multi && !ts) return { strings, types, constEnums };
   const typeOnly = (n: TsNode | undefined | null): boolean => {
     if (!n || typeof n.type !== 'string') return false;
     if (TS_TYPE.test(n.type) || n.declare === true) return true;
@@ -289,77 +278,60 @@ function tsTypes(program: unknown, text: string): TypeSpan[] {
   };
   // the words between from and to that match re
   const words = (from: number, to: number, re: RegExp, flags: number) => {
-    for (const m of text.slice(from, to).matchAll(re)) out.push([from + m.index, from + m.index + m[0].length, flags]);
+    for (const m of text.slice(from, to).matchAll(re)) types.push([from + m.index, from + m.index + m[0].length, flags]);
   };
   // after its decorators: where a class or a member starts
   const after = (n: TsNode) => Math.max(n.start!, ...((n.decorators as TsNode[] | undefined) ?? []).map((d) => d.end!));
-  const walk = (n: unknown, meta: number): void => {
+  const constEnum = (n: TsNode | undefined) => n?.type === 'TSEnumDeclaration' && n.const === true && n.declare !== true;
+  // typed: in a span of types (none in it is one of its own); inEnum: in a const enum
+  const walk = (n: unknown, meta: number, typed: boolean, inEnum: boolean): void => {
     if (Array.isArray(n)) {
-      for (const x of n) walk(x, meta);
+      for (const x of n) walk(x, meta, typed, inEnum);
       return;
     }
     if (!n || typeof n !== 'object') return;
     const o = n as TsNode;
-    if (typeof o.start !== 'number') {
-      for (const k in o) if (k !== 'parent') walk(o[k], meta);
-      return;
+    if (multi && (o.type === 'TemplateLiteral' || (o.type === 'Literal' && typeof o.value === 'string')) && typeof o.start === 'number') strings.push([o.start, o.end!]);
+    if (ts && !inEnum && (constEnum(o) || (o.type === 'ExportNamedDeclaration' && constEnum(o.declaration as TsNode)))) {
+      constEnums.push([o.start!, o.end!]);
+      inEnum = true;
     }
-    if (typeOnly(o)) {
-      // a type annotation with its `?` or `!` (x?: T, y!: T), which go with it
-      let s = o.start;
-      if (o.type === 'TSTypeAnnotation') for (let j = s - 1; j >= 0 && /[\s?!]/.test(text[j]); j--) if (text[j] === '?' || text[j] === '!') s = j;
-      out.push([s, o.end!, o.type === 'TSTypeAnnotation' ? meta : 0]);
-      return;
-    }
-    const e = o.expression as TsNode | undefined;
-    if ((o.type === 'TSAsExpression' || o.type === 'TSSatisfiesExpression' || o.type === 'TSNonNullExpression') && e) out.push([e.end!, o.end!, 0]);
-    else if (o.type === 'TSTypeAssertion' && e) out.push([o.start, e.start!, TYPE_PRE]);
-    else if (o.type === 'ClassDeclaration' || o.type === 'ClassExpression') {
-      const body = o.body as { body: TsNode[]; start: number };
-      // decorators on the class, a member or a parameter: its types may be emitted (TYPE_META)
-      const params = (m: TsNode) => ((m.value as TsNode | undefined)?.params as TsNode[] | undefined) ?? [];
-      if (decorated(o) || body.body.some((m) => decorated(m) || params(m).some(decorated))) meta = TYPE_META;
-      if (o.abstract === true) words(after(o), (o.id as TsNode | undefined)?.start ?? body.start!, /\babstract\b/g, TYPE_PRE);
-      // implements and its list
-      const imp = (o.implements as TsNode[] | undefined) ?? [];
-      if (imp.length) {
-        const k = text.lastIndexOf('implements', imp[0].start!);
-        out.push([k >= o.start ? k : imp[0].start!, imp[imp.length - 1].end!, 0]);
+    if (ts && !typed && typeof o.start === 'number') {
+      if (typeOnly(o)) {
+        // a type annotation with its `?` or `!` (x?: T, y!: T), which go with it
+        let s = o.start;
+        if (o.type === 'TSTypeAnnotation') for (let j = s - 1; j >= 0 && /[\s?!]/.test(text[j]); j--) if (text[j] === '?' || text[j] === '!') s = j;
+        types.push([s, o.end!, o.type === 'TSTypeAnnotation' ? meta : 0]);
+        typed = true;
+      } else {
+        const e = o.expression as TsNode | undefined;
+        if ((o.type === 'TSAsExpression' || o.type === 'TSSatisfiesExpression' || o.type === 'TSNonNullExpression') && e) types.push([e.end!, o.end!, 0]);
+        else if (o.type === 'TSTypeAssertion' && e) types.push([o.start, e.start!, TYPE_PRE]);
+        else if (o.type === 'ClassDeclaration' || o.type === 'ClassExpression') {
+          const body = o.body as { body: TsNode[]; start: number };
+          // decorators on the class, a member or a parameter: its types may be emitted (TYPE_META)
+          const params = (m: TsNode) => ((m.value as TsNode | undefined)?.params as TsNode[] | undefined) ?? [];
+          if (decorated(o) || body.body.some((m) => decorated(m) || params(m).some(decorated))) meta = TYPE_META;
+          if (o.abstract === true) words(after(o), (o.id as TsNode | undefined)?.start ?? body.start!, /\babstract\b/g, TYPE_PRE);
+          // implements and its list
+          const imp = (o.implements as TsNode[] | undefined) ?? [];
+          if (imp.length) {
+            const k = text.lastIndexOf('implements', imp[0].start!);
+            types.push([k >= o.start ? k : imp[0].start!, imp[imp.length - 1].end!, 0]);
+          }
+        } else if ((o.type === 'PropertyDefinition' || o.type === 'MethodDefinition' || o.type === 'AccessorProperty') && (o.accessibility || o.readonly || o.override))
+          words(after(o), (o.key as TsNode).start!, MODIFIER, TYPE_PRE);
+        // a function's body: what it declares is no member of the class around it
+        else if (o.type === 'BlockStatement') meta = 0;
       }
-    } else if ((o.type === 'PropertyDefinition' || o.type === 'MethodDefinition' || o.type === 'AccessorProperty') && (o.accessibility || o.readonly || o.override))
-      words(after(o), (o.key as TsNode).start!, MODIFIER, TYPE_PRE);
-    // a function's body: what it declares is no member of the class around it
-    else if (o.type === 'BlockStatement') meta = 0;
-    for (const k in o) if (k !== 'parent') walk(o[k], meta);
-  };
-  walk(program, 0);
-  return out.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-}
-
-/**
- * TS: the const enums (an export of one whole), but declare's (a type): tsc erases one, its values
- * inlined where they are used, so V8 counts no code there; node's --experimental-transform-types,
- * esbuild and swc emit it as an enum, which runs on load. Either way a change to one changes what
- * runs where it is used: code to a change (src/affected.ts: moduleLines), not a type.
- */
-function constEnumSpans(program: unknown): CommentSpan[] {
-  const out: CommentSpan[] = [];
-  const isOne = (n: TsNode | undefined) => n?.type === 'TSEnumDeclaration' && n.const === true && n.declare !== true;
-  const walk = (n: unknown): void => {
-    if (Array.isArray(n)) {
-      for (const x of n) walk(x);
-      return;
     }
-    if (!n || typeof n !== 'object') return;
-    const o = n as TsNode;
-    if (isOne(o) || (o.type === 'ExportNamedDeclaration' && isOne(o.declaration as TsNode))) {
-      out.push([o.start!, o.end!]);
-      return;
+    for (const k in o) {
+      const v = o[k];
+      if (k !== 'parent' && v && typeof v === 'object') walk(v, meta, typed, inEnum);
     }
-    for (const k in o) if (k !== 'parent') walk(o[k]);
   };
-  walk(program);
-  return out.sort((a, b) => a[0] - b[0]);
+  walk(program, 0, false, false);
+  return { strings: strings.sort((a, b) => a[0] - b[0]), types: types.sort((a, b) => a[0] - b[0] || b[1] - a[1]), constEnums: constEnums.sort((a, b) => a[0] - b[0]) };
 }
 
 /** JS/TS: the import and re-export statements (`export … from`), which V8 counts no code in */
@@ -451,11 +423,11 @@ export interface Lexed {
   comments: CommentSpan[];
   kept: boolean[];
   strings: CommentSpan[];
-  /** TS: what type stripping erases (tsTypes), sorted by start, the longest first: one may hold another */
+  /** TS: what type stripping erases (walkJs), sorted by start, the longest first: one may hold another */
   types?: TypeSpan[];
   /** JS/TS: the import and re-export statements (moduleSpans) */
   modules?: CommentSpan[];
-  /** TS: the const enums (constEnumSpans) */
+  /** TS: the const enums (walkJs) */
   constEnums?: CommentSpan[];
   /** JS/TS: the top-level functions and classes (routineSpans) */
   routines?: CommentSpan[];
@@ -497,7 +469,9 @@ export function lexOf(file: string, text: string): Lexed | undefined {
     const p = parseJs(file, text);
     if (!p.errors.length) {
       const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
-      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text), modules: moduleSpans(p.program), routines: routineSpans(p.program), statements: (p.program as unknown as { body: TsNode[] }).body.map((n): CommentSpan => [n.start!, n.end!]), ...(/\.[cm]?tsx?$/.test(file) ? { types: tsTypes(p.program, text), constEnums: constEnumSpans(p.program) } : {}) };
+      const ts = /\.[cm]?tsx?$/.test(file);
+      const w = walkJs(p.program, text, ts);
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: w.strings, modules: moduleSpans(p.program), routines: routineSpans(p.program), statements: (p.program as unknown as { body: TsNode[] }).body.map((n): CommentSpan => [n.start!, n.end!]), ...(ts ? { types: w.types, constEnums: w.constEnums } : {}) };
     }
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];

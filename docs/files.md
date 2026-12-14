@@ -15,10 +15,10 @@ src/
   costmodel.ts  見積もりのモデルの変種（log 空間、USL、ワーカー数による干渉、因子分解）、記録からの学び直し、Monte Carlo（12）
   results.ts    テストケースのモデルと、TAP / go test2json（ストリーム）、JUnit / xUnit、CTRF、vitest・Playwright・e2e の JSON の読み込み（13）
   reporters.ts  ケースを TAP 14、JUnit XML、CTRF、dot、list で書き出す（13）
-  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）。行の中の部分: bisect の点（37）、V8 は構文（oxc-parser）から（39）。JS/TS のコードの行（`codeLines`）は comments.ts の字句で決める（47）。TS の型と import の文は外す（48）。const enum も外す（50）。変換したコードは source map で元のソースに戻す（51）。map がなく、テキストがファイルと違うスクリプトは、ファイル全体（52）。合うかを関数の名前の位置でも見て、BOM のずれを直す。変換と mapper をプロセスの中で覚える（53）
+  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）。行の中の部分: bisect の点（37）、V8 は構文（oxc-parser）から（39）。JS/TS のコードの行（`codeLines`）は comments.ts の字句で決める（47）。TS の型と import の文は外す（48）。const enum も外す（50）。変換したコードは source map で元のソースに戻す（51）。map がなく、テキストがファイルと違うスクリプトは、ファイル全体（52）。合うかを関数の名前の位置でも見て、BOM のずれを直す。変換と mapper をプロセスの中で覚える（53）。V8 の行は、テキストごとの空白でない文字の数の累積で、文字ごとに正規表現を試さない（54）
   affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）。コメントだけを変えた差分の塊は外す。行末のコメントも（45）。ランナーが読んだだけのファイル（テストのファイル自身）は、走らなかったブロックを持たない（46）。TS の型だけの変更の塊も外す。テストが読んだファイルは型を含めて比べる（49）。const enum の変更は、import と同じく、そのファイルを読み込んだテストすべてに触れる（50）
-  sourcemap.ts  v3 の source map を読み（VLQ、インライン、横のファイル）、V8 の範囲を元のソースの位置に移す。map は粗いので、走った側に寄せる（51）。index map、トークンまでの区切り（差分）、バンドルが消した関数とクラス（52）。変換が作ったコード（53）
-  comments.ts   ソースのコメントの正確な位置。文字列の中の // や # はコメントにしない。JS/TS は oxc-parser、Python、Go、Rust、MoonBit、OCaml は文字列とコメントの走査。指示や pragma のように、道具が読むコメントはコードとみる（45）。複数行の文字列の位置も返し、blocks.ts が使う（46）。TS の型の除去が消す範囲と、import と re-export の文の範囲も AST から返し、coverage.ts が使う（48）。型を外したテキストの空白をそろえる（`cutOut`）。デコレーターのついたクラスの型には印をつける（49）。const enum の範囲も返す（50）。トップレベルの文と、関数とクラスの宣言の範囲も返す（52）。その範囲は、呼んだときに走るもの（関数、メソッド、インスタンスのフィールド）に限る（53）
+  sourcemap.ts  v3 の source map を読み（VLQ、インライン、横のファイル）、V8 の範囲を元のソースの位置に移す。map は粗いので、走った側に寄せる（51）。index map、トークンまでの区切り（差分）、バンドルが消した関数とクラス（52）。変換が作ったコード（53）。区切りを平らな配列で持ち、コメントは隠さずにトークンから捨てる（54）
+  comments.ts   ソースのコメントの正確な位置。文字列の中の // や # はコメントにしない。JS/TS は oxc-parser、Python、Go、Rust、MoonBit、OCaml は文字列とコメントの走査。指示や pragma のように、道具が読むコメントはコードとみる（45）。複数行の文字列の位置も返し、blocks.ts が使う（46）。TS の型の除去が消す範囲と、import と re-export の文の範囲も AST から返し、coverage.ts が使う（48）。型を外したテキストの空白をそろえる（`cutOut`）。デコレーターのついたクラスの型には印をつける（49）。const enum の範囲も返す（50）。トップレベルの文と、関数とクラスの宣言の範囲も返す（52）。その範囲は、呼んだときに走るもの（関数、メソッド、インスタンスのフィールド）に限る（53）。AST は 1 回だけたどる（54）
   risk.ts       テストがどれくらい落ちそうかを、変わった行、ファイル、テスト、理由ごとの履歴から見積もる（15）
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
   playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）
@@ -38,8 +38,8 @@ src/
   moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）
   go-tap.mjs    go test のバイナリを 1 回組み、TAP 14 を書く。カバレッジを取るときはテストを 1 件ずつ並べて流し、テストごとの coverprofile を書く（31）。取らないときはパッケージごとに 1 プロセス（42）
   cargo-each.mjs  cargo test のテストを 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）
-  node-each.mjs   node --test をテストのファイルごとのプロセスで流し、TAP 14 とテストごとの V8 カバレッジを書く（39、41）。ケースのスクリプトの source map も入れる（51）
-  node-each-hook.mjs  node-each が先に読み込むフック: テストの間に V8 のカバレッジを取る（41）。テストが読んだファイルも記録する（42）。終わるときに、走ったスクリプトの source map を node の source-map-cache の形で書く（51）
+  node-each.mjs   node --test をテストのファイルごとのプロセスで流し、TAP 14 とテストごとの V8 カバレッジを書く（39、41）。ケースのスクリプトの source map も入れる（51）。node が変換した TS の生成したテキストを、それが入る最初のファイルにだけ入れる（54）
+  node-each-hook.mjs  node-each が先に読み込むフック: テストの間に V8 のカバレッジを取る（41）。テストが読んだファイルも記録する（42）。終わるときに、走ったスクリプトの source map を node の source-map-cache の形で書く（51）。node が変換した TS の生成したテキストも書く（54）
   causes.ts     flaky なテストの原因の行: 落ちた試行と通った試行のカバレッジを Ochiai で比べる（35）。行の中の部分（37）。同じコードで通りも落ちもした試行だけを比べる（39）。同点なら、失敗のスタックが指す行を後ろに（40）
   resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）。テストが走ったコードの記録（33）と、試行ごとの走った行（35）
   flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）

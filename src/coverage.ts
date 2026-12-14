@@ -293,8 +293,29 @@ interface V8Script {
 
 const DECLARES = /^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*=\s*)?(?:async\s+)?(?:static\s+)?$/;
 
+// each text's count of its characters that are not blank (/\s/) before each offset, across reads
+// (v8Lines reads it for each test that ran the file)
+const NON_BLANK = new Map<string, Int32Array>();
+function nonBlank(src: string): Int32Array {
+  let nb = NON_BLANK.get(src);
+  if (nb) return nb;
+  const blank = new Uint8Array(src.length);
+  for (const m of src.matchAll(/\s+/g)) blank.fill(1, m.index, m.index + m[0].length);
+  nb = new Int32Array(src.length + 1);
+  for (let i = 0; i < src.length; i++) nb[i + 1] = nb[i] + 1 - blank[i];
+  if (NON_BLANK.size >= 256) NON_BLANK.clear();
+  NON_BLANK.set(src, nb);
+  return nb;
+}
+
 /** Lines run in one script, by the innermost range that holds each line's code. */
 export function v8Lines(src: string, fns: V8Script['functions'], file = 'x.js', lines = codeLines(src, file)): { run: Set<number>; code: Set<number>; spans: Span[] } {
+  const { run, spans } = v8Run(src, fns, lines);
+  return { run, code: new Set(lines.keys()), spans };
+}
+
+/** v8Lines but the code lines (the lines' keys) */
+function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run: Set<number>; spans: Span[] } {
   const rs = fns.flatMap((f) => f.ranges.map((r, i) => ({ ...r, fn: i === 0 })));
   // parents before children: by start, the wider first; V8's ranges nest
   const order = rs.map((_, i) => i).sort((a, b) => rs[a].startOffset - rs[b].startOffset || rs[b].endOffset - rs[a].endOffset);
@@ -310,7 +331,12 @@ export function v8Lines(src: string, fns: V8Script['functions'], file = 'x.js', 
     stack.push(i);
   }
   const at = new Int32Array(src.length + 1).fill(-1);
-  for (const i of order) at.fill(i, Math.max(0, rs[i].startOffset), Math.min(src.length, rs[i].endOffset));
+  // and whether it ran, by the innermost range
+  const ran = new Uint8Array(src.length + 1);
+  for (const i of order) {
+    at.fill(i, Math.max(0, rs[i].startOffset), Math.min(src.length, rs[i].endOffset));
+    ran.fill(rs[i].count <= 0 ? 0 : 1, Math.max(0, rs[i].startOffset), Math.min(src.length, rs[i].endOffset));
+  }
   const common = (a: number, b: number) => {
     while (a !== b && a >= 0 && b >= 0) {
       if (depth[a] >= depth[b]) a = parent[a];
@@ -319,25 +345,48 @@ export function v8Lines(src: string, fns: V8Script['functions'], file = 'x.js', 
     return a === b ? a : -1;
   };
   const run = new Set<number>();
-  const code = new Set<number>();
   const spans: Span[] = [];
+  // a character runs with its innermost range; blanks join their neighbours: what runs of a line in a
+  // row, from its first character not blank to its last, and on to the next such if only blanks are between
+  const nb = nonBlank(src);
+  // ran's first v at or after from (-1: none), from where the last search for it looked on (the lines
+  // come in order: a stretch of the same is searched once)
+  const seen = [
+    [Infinity, -1],
+    [Infinity, -1],
+  ];
+  const next = (v: 0 | 1, from: number) => {
+    const k = seen[v];
+    if (!(from >= k[0] && (k[1] < 0 || from <= k[1]))) {
+      k[0] = from;
+      k[1] = ran.indexOf(v, from);
+    }
+    return k[1];
+  };
   for (const { first, last } of lines.values())
-    for (let i = first; i <= last; i++) {
-      // a character runs with its innermost range; blanks join their neighbours
-      if (/\s/.test(src[i]) || at[i] < 0 || rs[at[i]].count <= 0) continue;
+    for (let p = first; p <= last; ) {
+      const a = next(1, p);
+      if (a < 0 || a > last) break;
+      let b = next(0, a);
+      if (b < 0 || b > last + 1) b = last + 1;
+      p = b;
+      if (nb[b] === nb[a]) continue;
+      let f = a;
+      while (nb[f + 1] === nb[f]) f++;
+      let l = b - 1;
+      while (nb[l + 1] === nb[l]) l--;
       const top = spans[spans.length - 1];
-      if (top && /^\s*$/.test(src.slice(top[1], i))) top[1] = i + 1;
-      else spans.push([i, i + 1]);
+      if (top && (top[1] >= f || nb[f] === nb[top[1]])) top[1] = l + 1;
+      else spans.push([f, l + 1]);
     }
   for (const [line, { first, last }] of lines) {
-    code.add(line);
     const inner = at[last];
     // a line that declares a function: the function's count
     const declares = inner >= 0 && rs[inner].fn && rs[inner].startOffset >= first && DECLARES.test(src.slice(first, rs[inner].startOffset));
     const r = declares ? inner : common(at[first], at[last]);
     if (r >= 0 && rs[r].count > 0) run.add(line);
   }
-  return { run, code, spans };
+  return { run, spans };
 }
 
 // ---- pieces of JS/TS lines ------------------------------------------------------------------------
@@ -448,19 +497,6 @@ const addAll = (m: Map<string, Set<number>>, f: string, ls: Iterable<number>) =>
   m.set(f, s);
 };
 
-/** a text with its comments blanked (line breaks kept): as long as it, for the tokens of src/sourcemap.ts */
-function maskComments(file: string, text: string): string {
-  const cs = commentsOf(file, text);
-  if (!cs?.length) return text;
-  let out = '';
-  let at = 0;
-  for (const [a, b] of cs) {
-    out += text.slice(at, a) + text.slice(a, b).replace(/[^\n\u2028\u2029]/g, ' ');
-    at = b;
-  }
-  return out + text.slice(at);
-}
-
 let stripTs: ((code: string, o: object) => string) | null | undefined;
 // each text's transform, across reads (a run reads each batch's coverage, the same files in each)
 const TRANSFORMED = new Map<string, string | undefined>();
@@ -555,7 +591,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
       }
     };
     // with the generated text where it is known, the segments go down to its tokens
-    const opts = (generated: string | undefined) => ({ generated, code: maskComments, routines: (f: string, t: string) => lexOf(f, t)?.routines, statements: (f: string, t: string) => lexOf(f, t)?.statements });
+    const opts = (generated: string | undefined) => ({ generated, comments: commentsOf, routines: (f: string, t: string) => lexOf(f, t)?.routines, statements: (f: string, t: string) => lexOf(f, t)?.statements });
     const entry = cache?.[s.url];
     if (entry?.data) {
       // the generated text: the entry's own, or a TS file node transformed (mapped onto itself) transformed again
@@ -636,11 +672,12 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
         if (!keep(p) || (o.units?.includes(p) ?? false)) continue;
         const src = source(p);
         if (src === undefined) continue;
-        const { run, code, spans } = v8Lines(src, fns, p, linesOf(p, src));
+        const ls = linesOf(p, src);
+        const { run, spans } = v8Run(src, fns, ls);
         const file = relative(o.root, join(cwd, p));
         texts.set(file, src);
         addAll(cov.lines, file, run);
-        addAll(cov.executable, file, code);
+        addAll(cov.executable, file, ls.keys());
         cov.spans ??= new Map();
         cov.spans.set(file, spanUnion(cov.spans.get(file) ?? [], spans));
       }

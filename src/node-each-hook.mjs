@@ -17,7 +17,9 @@
 // data a test depends on that its coverage does not name (src/affected.ts). And the source maps of
 // the scripts that ran and name one (a TS file node transformed, --experimental-transform-types; a
 // loader's or a build's output), in the shape of node's source-map-cache (NODE_V8_COVERAGE): the
-// generated lines' lengths and the map, its sources as URLs (src/sourcemap.ts, src/coverage.ts readV8).
+// generated lines' lengths and the map, its sources as URLs (src/sourcemap.ts, src/coverage.ts readV8);
+// and of a TS file node transformed (its map maps it onto itself) its generated text, which readV8
+// would otherwise transform again to have it (texts; src/node-each.mjs puts it on the script once).
 
 import fs, { readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
@@ -119,6 +121,7 @@ if (out) {
     });
     post('Debugger.enable');
     const cache = {};
+    const texts = {};
     for (const p of named) {
       try {
         const at = new URL(p.sourceMapURL, p.url);
@@ -136,22 +139,23 @@ if (out) {
         data.sourceRoot = '';
         const src = post('Debugger.getScriptSource', { scriptId: p.scriptId }).scriptSource;
         cache[p.url] = { lineLengths: src.split(/\n|\u2028|\u2029/).map((l) => l.length), data, url: at.protocol === 'data:' ? null : at.href };
+        if (data.sources.includes(p.url)) texts[p.url] = src;
       } catch {
         // a map that does not read: the script's own offsets
       }
     }
-    return cache;
+    return { cache, texts };
   };
   process.on('exit', () => {
     try {
       chunks.push({ at: 'end', ...take() });
-      let maps = {};
+      let maps = { cache: {}, texts: {} };
       try {
         maps = sourceMaps();
       } catch {
         // no maps: the scripts' own offsets
       }
-      writeFileSync(out, JSON.stringify({ overlap, chunks, 'source-map-cache': maps }));
+      writeFileSync(out, JSON.stringify({ overlap, chunks, 'source-map-cache': maps.cache, texts: maps.texts }));
     } catch {
       // no coverage, the run as it was
     }
