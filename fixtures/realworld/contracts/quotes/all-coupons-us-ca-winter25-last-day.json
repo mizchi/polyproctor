@@ -1,0 +1,99 @@
+{
+  "request": {
+    "region": "US-CA",
+    "currency": "USD",
+    "date": "2027-02-28",
+    "items": [
+      {
+        "sku": "bk-001",
+        "category": "fiction",
+        "unitPriceCents": 1699,
+        "qty": 5
+      },
+      {
+        "sku": "bk-011",
+        "category": "fiction",
+        "unitPriceCents": 1999,
+        "qty": 1
+      },
+      {
+        "sku": "bk-028",
+        "category": "children",
+        "unitPriceCents": 1799,
+        "qty": 2
+      },
+      {
+        "sku": "bk-005",
+        "category": "textbook",
+        "unitPriceCents": 12599,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "WINTER25",
+      "FICTION2",
+      "SAVE10",
+      "FIVEOFF",
+      "BOGUS10"
+    ],
+    "shippingCents": 599
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-001",
+        "qty": 5,
+        "unitPriceCents": 1699,
+        "subtotalCents": 8495,
+        "discountCents": 3648,
+        "taxCents": 351,
+        "totalCents": 5198
+      },
+      {
+        "sku": "bk-011",
+        "qty": 1,
+        "unitPriceCents": 1999,
+        "subtotalCents": 1999,
+        "discountCents": 244,
+        "taxCents": 127,
+        "totalCents": 1882
+      },
+      {
+        "sku": "bk-028",
+        "qty": 2,
+        "unitPriceCents": 1799,
+        "subtotalCents": 3598,
+        "discountCents": 1229,
+        "taxCents": 172,
+        "totalCents": 2541
+      },
+      {
+        "sku": "bk-005",
+        "qty": 1,
+        "unitPriceCents": 12599,
+        "subtotalCents": 12599,
+        "discountCents": 1536,
+        "taxCents": 802,
+        "totalCents": 11865
+      }
+    ],
+    "subtotalCents": 26691,
+    "discountCents": 6657,
+    "taxCents": 1452,
+    "shippingCents": 599,
+    "totalCents": 22085,
+    "appliedCoupons": [
+      "WINTER25",
+      "FICTION2",
+      "SAVE10",
+      "FIVEOFF"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "BOGUS10",
+        "reason": "unknown"
+      }
+    ]
+  }
+}

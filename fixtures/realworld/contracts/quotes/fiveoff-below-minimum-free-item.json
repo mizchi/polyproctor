@@ -1,0 +1,78 @@
+{
+  "request": {
+    "region": "US-CA",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-036",
+        "category": "fiction",
+        "unitPriceCents": 1599,
+        "qty": 1
+      },
+      {
+        "sku": "bk-014",
+        "category": "comics",
+        "unitPriceCents": 899,
+        "qty": 1
+      },
+      {
+        "sku": "bk-053",
+        "category": "children",
+        "unitPriceCents": 0,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "FIVEOFF",
+      "SAVE10"
+    ],
+    "shippingCents": 599
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-036",
+        "qty": 1,
+        "unitPriceCents": 1599,
+        "subtotalCents": 1599,
+        "discountCents": 160,
+        "taxCents": 104,
+        "totalCents": 1543
+      },
+      {
+        "sku": "bk-014",
+        "qty": 1,
+        "unitPriceCents": 899,
+        "subtotalCents": 899,
+        "discountCents": 90,
+        "taxCents": 59,
+        "totalCents": 868
+      },
+      {
+        "sku": "bk-053",
+        "qty": 1,
+        "unitPriceCents": 0,
+        "subtotalCents": 0,
+        "discountCents": 0,
+        "taxCents": 0,
+        "totalCents": 0
+      }
+    ],
+    "subtotalCents": 2498,
+    "discountCents": 250,
+    "taxCents": 163,
+    "shippingCents": 599,
+    "totalCents": 3010,
+    "appliedCoupons": [
+      "SAVE10"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "FIVEOFF",
+        "reason": "not-eligible"
+      }
+    ]
+  }
+}

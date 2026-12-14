@@ -1,0 +1,53 @@
+{
+  "request": {
+    "region": "US-TX",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-013",
+        "category": "children",
+        "unitPriceCents": 699,
+        "qty": 5
+      },
+      {
+        "sku": "bk-026",
+        "category": "fiction",
+        "unitPriceCents": 2299,
+        "qty": 5
+      }
+    ],
+    "coupons": [],
+    "shippingCents": 649
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-013",
+        "qty": 5,
+        "unitPriceCents": 699,
+        "subtotalCents": 3495,
+        "discountCents": 175,
+        "taxCents": 208,
+        "totalCents": 3528
+      },
+      {
+        "sku": "bk-026",
+        "qty": 5,
+        "unitPriceCents": 2299,
+        "subtotalCents": 11495,
+        "discountCents": 575,
+        "taxCents": 682,
+        "totalCents": 11602
+      }
+    ],
+    "subtotalCents": 14990,
+    "discountCents": 750,
+    "taxCents": 890,
+    "shippingCents": 649,
+    "totalCents": 15779,
+    "appliedCoupons": [],
+    "rejectedCoupons": []
+  }
+}

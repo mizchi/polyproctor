@@ -1,0 +1,20 @@
+[package]
+name = "pricing"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The bookshop's pricing engine: discounts, coupons and tax (`pricing quote`)."
+
+[lib]
+# The doc comments carry no examples to run; tests/ holds them.
+doctest = false
+
+[[bin]]
+name = "pricing"
+path = "src/main.rs"
+# A thin wrapper over the library; tests/cli.rs runs the real binary.
+test = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,78 @@
+{
+  "request": {
+    "region": "JP",
+    "currency": "JPY",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-011",
+        "category": "fiction",
+        "unitPriceCents": 3000,
+        "qty": 1
+      },
+      {
+        "sku": "bk-022",
+        "category": "nonfiction",
+        "unitPriceCents": 5100,
+        "qty": 1
+      },
+      {
+        "sku": "bk-034",
+        "category": "comics",
+        "unitPriceCents": 2100,
+        "qty": 5
+      }
+    ],
+    "coupons": [
+      "FIVEOFF",
+      "SAVE10"
+    ],
+    "shippingCents": 1200
+  },
+  "quote": {
+    "currency": "JPY",
+    "lines": [
+      {
+        "sku": "bk-011",
+        "qty": 1,
+        "unitPriceCents": 3000,
+        "subtotalCents": 3000,
+        "discountCents": 300,
+        "taxCents": 270,
+        "totalCents": 2970
+      },
+      {
+        "sku": "bk-022",
+        "qty": 1,
+        "unitPriceCents": 5100,
+        "subtotalCents": 5100,
+        "discountCents": 510,
+        "taxCents": 459,
+        "totalCents": 5049
+      },
+      {
+        "sku": "bk-034",
+        "qty": 5,
+        "unitPriceCents": 2100,
+        "subtotalCents": 10500,
+        "discountCents": 1523,
+        "taxCents": 898,
+        "totalCents": 9875
+      }
+    ],
+    "subtotalCents": 18600,
+    "discountCents": 2333,
+    "taxCents": 1627,
+    "shippingCents": 1200,
+    "totalCents": 19094,
+    "appliedCoupons": [
+      "SAVE10"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "FIVEOFF",
+        "reason": "not-eligible"
+      }
+    ]
+  }
+}

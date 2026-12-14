@@ -1,0 +1,75 @@
+{
+  "request": {
+    "region": "US-CA",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-036",
+        "category": "fiction",
+        "unitPriceCents": 1599,
+        "qty": 1
+      },
+      {
+        "sku": "bk-007",
+        "category": "nonfiction",
+        "unitPriceCents": 1399,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "FICTION2",
+      "WINTER25",
+      "FREESHIP",
+      "save10"
+    ],
+    "shippingCents": 599
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-036",
+        "qty": 1,
+        "unitPriceCents": 1599,
+        "subtotalCents": 1599,
+        "discountCents": 0,
+        "taxCents": 116,
+        "totalCents": 1715
+      },
+      {
+        "sku": "bk-007",
+        "qty": 1,
+        "unitPriceCents": 1399,
+        "subtotalCents": 1399,
+        "discountCents": 0,
+        "taxCents": 101,
+        "totalCents": 1500
+      }
+    ],
+    "subtotalCents": 2998,
+    "discountCents": 0,
+    "taxCents": 217,
+    "shippingCents": 599,
+    "totalCents": 3814,
+    "appliedCoupons": [],
+    "rejectedCoupons": [
+      {
+        "code": "FICTION2",
+        "reason": "not-eligible"
+      },
+      {
+        "code": "WINTER25",
+        "reason": "not-eligible"
+      },
+      {
+        "code": "FREESHIP",
+        "reason": "unknown"
+      },
+      {
+        "code": "save10",
+        "reason": "unknown"
+      }
+    ]
+  }
+}

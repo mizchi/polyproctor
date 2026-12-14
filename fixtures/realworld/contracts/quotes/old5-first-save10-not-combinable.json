@@ -1,0 +1,78 @@
+{
+  "request": {
+    "region": "US-NY",
+    "currency": "USD",
+    "date": "2025-03-01",
+    "items": [
+      {
+        "sku": "bk-017",
+        "category": "nonfiction",
+        "unitPriceCents": 3299,
+        "qty": 1
+      },
+      {
+        "sku": "bk-019",
+        "category": "comics",
+        "unitPriceCents": 1999,
+        "qty": 1
+      },
+      {
+        "sku": "bk-044",
+        "category": "comics",
+        "unitPriceCents": 899,
+        "qty": 3
+      }
+    ],
+    "coupons": [
+      "OLD5",
+      "SAVE10"
+    ],
+    "shippingCents": 699
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-017",
+        "qty": 1,
+        "unitPriceCents": 3299,
+        "subtotalCents": 3299,
+        "discountCents": 165,
+        "taxCents": 278,
+        "totalCents": 3412
+      },
+      {
+        "sku": "bk-019",
+        "qty": 1,
+        "unitPriceCents": 1999,
+        "subtotalCents": 1999,
+        "discountCents": 100,
+        "taxCents": 169,
+        "totalCents": 2068
+      },
+      {
+        "sku": "bk-044",
+        "qty": 3,
+        "unitPriceCents": 899,
+        "subtotalCents": 2697,
+        "discountCents": 135,
+        "taxCents": 227,
+        "totalCents": 2789
+      }
+    ],
+    "subtotalCents": 7995,
+    "discountCents": 400,
+    "taxCents": 674,
+    "shippingCents": 699,
+    "totalCents": 8968,
+    "appliedCoupons": [
+      "OLD5"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "SAVE10",
+        "reason": "not-combinable"
+      }
+    ]
+  }
+}

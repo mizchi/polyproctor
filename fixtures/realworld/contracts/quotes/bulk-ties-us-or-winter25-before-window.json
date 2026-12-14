@@ -1,0 +1,75 @@
+{
+  "request": {
+    "region": "US-OR",
+    "currency": "USD",
+    "date": "2026-11-30",
+    "items": [
+      {
+        "sku": "bk-011",
+        "category": "fiction",
+        "unitPriceCents": 1999,
+        "qty": 10
+      },
+      {
+        "sku": "bk-018",
+        "category": "children",
+        "unitPriceCents": 999,
+        "qty": 30
+      },
+      {
+        "sku": "bk-013",
+        "category": "children",
+        "unitPriceCents": 699,
+        "qty": 4
+      }
+    ],
+    "coupons": [
+      "WINTER25"
+    ],
+    "shippingCents": 599
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-011",
+        "qty": 10,
+        "unitPriceCents": 1999,
+        "subtotalCents": 19990,
+        "discountCents": 1000,
+        "taxCents": 0,
+        "totalCents": 18990
+      },
+      {
+        "sku": "bk-018",
+        "qty": 30,
+        "unitPriceCents": 999,
+        "subtotalCents": 29970,
+        "discountCents": 1498,
+        "taxCents": 0,
+        "totalCents": 28472
+      },
+      {
+        "sku": "bk-013",
+        "qty": 4,
+        "unitPriceCents": 699,
+        "subtotalCents": 2796,
+        "discountCents": 0,
+        "taxCents": 0,
+        "totalCents": 2796
+      }
+    ],
+    "subtotalCents": 52756,
+    "discountCents": 2498,
+    "taxCents": 0,
+    "shippingCents": 599,
+    "totalCents": 50857,
+    "appliedCoupons": [],
+    "rejectedCoupons": [
+      {
+        "code": "WINTER25",
+        "reason": "expired"
+      }
+    ]
+  }
+}

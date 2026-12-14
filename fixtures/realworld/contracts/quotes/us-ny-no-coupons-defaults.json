@@ -1,0 +1,51 @@
+{
+  "request": {
+    "region": "US-NY",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-002",
+        "category": "nonfiction",
+        "unitPriceCents": 2699,
+        "qty": 1
+      },
+      {
+        "sku": "bk-004",
+        "category": "comics",
+        "unitPriceCents": 799,
+        "qty": 2
+      }
+    ]
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-002",
+        "qty": 1,
+        "unitPriceCents": 2699,
+        "subtotalCents": 2699,
+        "discountCents": 0,
+        "taxCents": 240,
+        "totalCents": 2939
+      },
+      {
+        "sku": "bk-004",
+        "qty": 2,
+        "unitPriceCents": 799,
+        "subtotalCents": 1598,
+        "discountCents": 0,
+        "taxCents": 142,
+        "totalCents": 1740
+      }
+    ],
+    "subtotalCents": 4297,
+    "discountCents": 0,
+    "taxCents": 382,
+    "shippingCents": 0,
+    "totalCents": 4679,
+    "appliedCoupons": [],
+    "rejectedCoupons": []
+  }
+}

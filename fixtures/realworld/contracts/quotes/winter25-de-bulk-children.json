@@ -1,0 +1,72 @@
+{
+  "request": {
+    "region": "DE",
+    "currency": "EUR",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-003",
+        "category": "children",
+        "unitPriceCents": 1471,
+        "qty": 6
+      },
+      {
+        "sku": "bk-013",
+        "category": "children",
+        "unitPriceCents": 643,
+        "qty": 1
+      },
+      {
+        "sku": "bk-027",
+        "category": "nonfiction",
+        "unitPriceCents": 1839,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "WINTER25"
+    ],
+    "shippingCents": 911
+  },
+  "quote": {
+    "currency": "EUR",
+    "lines": [
+      {
+        "sku": "bk-003",
+        "qty": 6,
+        "unitPriceCents": 1471,
+        "subtotalCents": 8826,
+        "discountCents": 2537,
+        "taxCents": 440,
+        "totalCents": 6729
+      },
+      {
+        "sku": "bk-013",
+        "qty": 1,
+        "unitPriceCents": 643,
+        "subtotalCents": 643,
+        "discountCents": 161,
+        "taxCents": 34,
+        "totalCents": 516
+      },
+      {
+        "sku": "bk-027",
+        "qty": 1,
+        "unitPriceCents": 1839,
+        "subtotalCents": 1839,
+        "discountCents": 0,
+        "taxCents": 129,
+        "totalCents": 1968
+      }
+    ],
+    "subtotalCents": 11308,
+    "discountCents": 2698,
+    "taxCents": 603,
+    "shippingCents": 911,
+    "totalCents": 10124,
+    "appliedCoupons": [
+      "WINTER25"
+    ],
+    "rejectedCoupons": []
+  }
+}

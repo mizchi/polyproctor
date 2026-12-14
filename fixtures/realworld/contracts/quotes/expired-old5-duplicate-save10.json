@@ -1,0 +1,64 @@
+{
+  "request": {
+    "region": "US-CA",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-026",
+        "category": "fiction",
+        "unitPriceCents": 2299,
+        "qty": 1
+      },
+      {
+        "sku": "bk-045",
+        "category": "textbook",
+        "unitPriceCents": 6599,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "OLD5",
+      "SAVE10",
+      "SAVE10"
+    ],
+    "shippingCents": 599
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-026",
+        "qty": 1,
+        "unitPriceCents": 2299,
+        "subtotalCents": 2299,
+        "discountCents": 230,
+        "taxCents": 150,
+        "totalCents": 2219
+      },
+      {
+        "sku": "bk-045",
+        "qty": 1,
+        "unitPriceCents": 6599,
+        "subtotalCents": 6599,
+        "discountCents": 660,
+        "taxCents": 431,
+        "totalCents": 6370
+      }
+    ],
+    "subtotalCents": 8898,
+    "discountCents": 890,
+    "taxCents": 581,
+    "shippingCents": 599,
+    "totalCents": 9188,
+    "appliedCoupons": [
+      "SAVE10"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "OLD5",
+        "reason": "expired"
+      }
+    ]
+  }
+}

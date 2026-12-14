@@ -1,0 +1,87 @@
+{
+  "request": {
+    "region": "US-TX",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-021",
+        "category": "fiction",
+        "unitPriceCents": 2099,
+        "qty": 1
+      },
+      {
+        "sku": "bk-001",
+        "category": "fiction",
+        "unitPriceCents": 1699,
+        "qty": 2
+      },
+      {
+        "sku": "bk-011",
+        "category": "fiction",
+        "unitPriceCents": 1999,
+        "qty": 1
+      },
+      {
+        "sku": "bk-025",
+        "category": "textbook",
+        "unitPriceCents": 5999,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "FICTION2"
+    ],
+    "shippingCents": 649
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-021",
+        "qty": 1,
+        "unitPriceCents": 2099,
+        "subtotalCents": 2099,
+        "discountCents": 0,
+        "taxCents": 131,
+        "totalCents": 2230
+      },
+      {
+        "sku": "bk-001",
+        "qty": 2,
+        "unitPriceCents": 1699,
+        "subtotalCents": 3398,
+        "discountCents": 850,
+        "taxCents": 159,
+        "totalCents": 2707
+      },
+      {
+        "sku": "bk-011",
+        "qty": 1,
+        "unitPriceCents": 1999,
+        "subtotalCents": 1999,
+        "discountCents": 1000,
+        "taxCents": 62,
+        "totalCents": 1061
+      },
+      {
+        "sku": "bk-025",
+        "qty": 1,
+        "unitPriceCents": 5999,
+        "subtotalCents": 5999,
+        "discountCents": 0,
+        "taxCents": 0,
+        "totalCents": 5999
+      }
+    ],
+    "subtotalCents": 13495,
+    "discountCents": 1850,
+    "taxCents": 352,
+    "shippingCents": 649,
+    "totalCents": 12646,
+    "appliedCoupons": [
+      "FICTION2"
+    ],
+    "rejectedCoupons": []
+  }
+}

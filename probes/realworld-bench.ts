@@ -15,37 +15,17 @@
 // Writes results/realworld-bench-<date>[-tag].{json,md}.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { derivedConfig } from './realworld-config.ts';
 
 const { values: flags } = parseArgs({ options: { reps: { type: 'string', default: '5' }, warmup: { type: 'string', default: '1' }, variants: { type: 'string' }, tag: { type: 'string' } } });
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const date = new Date().toISOString().slice(0, 10);
 
-/** the config less its coverage: no coverage spec, no coverage argument or environment */
-export function withoutCoverage(config: { suites: { coverage?: unknown; command?: { run: string[]; env?: Record<string, string> } }[] }) {
-  return {
-    ...config,
-    suites: config.suites.map((x) => ({
-      ...Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'coverage')),
-      ...(x.command
-        ? {
-            command: {
-              ...x.command,
-              run: x.command.run.filter((a) => !a.startsWith('--coverage=')),
-              ...(x.command.env ? { env: Object.fromEntries(Object.entries(x.command.env).filter(([k]) => !k.startsWith('PTS_COVERAGE'))) } : {}),
-            },
-          }
-        : {}),
-    })),
-  };
-}
-
 const config = join(root, 'pts.realworld.json');
-const nocov = join(root, '.pts', 'pts.realworld-nocov.json');
-mkdirSync(join(root, '.pts'), { recursive: true });
-writeFileSync(nocov, JSON.stringify(withoutCoverage(JSON.parse(readFileSync(config, 'utf8'))), null, 2));
+const nocov = derivedConfig(root, 'pts.realworld-nocov', { nocov: true });
 
 const ci = join(root, 'fixtures/realworld/scripts/ci.mjs');
 const pts = (cfg: string, ...args: string[]) => [process.execPath, join(root, 'bin/pts.mjs'), 'run', '--config', cfg, '--quiet', ...args];

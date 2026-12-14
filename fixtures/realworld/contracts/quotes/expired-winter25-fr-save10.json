@@ -1,0 +1,63 @@
+{
+  "request": {
+    "region": "FR",
+    "currency": "EUR",
+    "date": "2027-03-01",
+    "items": [
+      {
+        "sku": "bk-008",
+        "category": "children",
+        "unitPriceCents": 1563,
+        "qty": 2
+      },
+      {
+        "sku": "bk-056",
+        "category": "fiction",
+        "unitPriceCents": 2023,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "WINTER25",
+      "SAVE10"
+    ],
+    "shippingCents": 911
+  },
+  "quote": {
+    "currency": "EUR",
+    "lines": [
+      {
+        "sku": "bk-008",
+        "qty": 2,
+        "unitPriceCents": 1563,
+        "subtotalCents": 3126,
+        "discountCents": 313,
+        "taxCents": 155,
+        "totalCents": 2968
+      },
+      {
+        "sku": "bk-056",
+        "qty": 1,
+        "unitPriceCents": 2023,
+        "subtotalCents": 2023,
+        "discountCents": 202,
+        "taxCents": 100,
+        "totalCents": 1921
+      }
+    ],
+    "subtotalCents": 5149,
+    "discountCents": 515,
+    "taxCents": 255,
+    "shippingCents": 911,
+    "totalCents": 5800,
+    "appliedCoupons": [
+      "SAVE10"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "WINTER25",
+        "reason": "expired"
+      }
+    ]
+  }
+}

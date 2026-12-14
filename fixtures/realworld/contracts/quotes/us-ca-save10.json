@@ -1,0 +1,42 @@
+{
+  "request": {
+    "region": "US-CA",
+    "currency": "USD",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-011",
+        "category": "fiction",
+        "unitPriceCents": 1999,
+        "qty": 2
+      }
+    ],
+    "coupons": [
+      "SAVE10"
+    ],
+    "shippingCents": 599
+  },
+  "quote": {
+    "currency": "USD",
+    "lines": [
+      {
+        "sku": "bk-011",
+        "qty": 2,
+        "unitPriceCents": 1999,
+        "subtotalCents": 3998,
+        "discountCents": 400,
+        "taxCents": 261,
+        "totalCents": 3859
+      }
+    ],
+    "subtotalCents": 3998,
+    "discountCents": 400,
+    "taxCents": 261,
+    "shippingCents": 599,
+    "totalCents": 4458,
+    "appliedCoupons": [
+      "SAVE10"
+    ],
+    "rejectedCoupons": []
+  }
+}

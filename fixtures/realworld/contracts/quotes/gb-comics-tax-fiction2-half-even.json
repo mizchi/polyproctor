@@ -1,0 +1,93 @@
+{
+  "request": {
+    "region": "GB",
+    "currency": "GBP",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "sku": "bk-041",
+        "category": "fiction",
+        "unitPriceCents": 1105,
+        "qty": 2
+      },
+      {
+        "sku": "bk-049",
+        "category": "comics",
+        "unitPriceCents": 1737,
+        "qty": 1
+      },
+      {
+        "sku": "bk-054",
+        "category": "comics",
+        "unitPriceCents": 1500,
+        "qty": 1
+      },
+      {
+        "sku": "bk-043",
+        "category": "children",
+        "unitPriceCents": 1184,
+        "qty": 1
+      }
+    ],
+    "coupons": [
+      "FICTION2",
+      "FIVEOFF"
+    ],
+    "shippingCents": 593
+  },
+  "quote": {
+    "currency": "GBP",
+    "lines": [
+      {
+        "sku": "bk-041",
+        "qty": 2,
+        "unitPriceCents": 1105,
+        "subtotalCents": 2210,
+        "discountCents": 552,
+        "taxCents": 0,
+        "totalCents": 1658
+      },
+      {
+        "sku": "bk-049",
+        "qty": 1,
+        "unitPriceCents": 1737,
+        "subtotalCents": 1737,
+        "discountCents": 0,
+        "taxCents": 347,
+        "totalCents": 2084
+      },
+      {
+        "sku": "bk-054",
+        "qty": 1,
+        "unitPriceCents": 1500,
+        "subtotalCents": 1500,
+        "discountCents": 0,
+        "taxCents": 300,
+        "totalCents": 1800
+      },
+      {
+        "sku": "bk-043",
+        "qty": 1,
+        "unitPriceCents": 1184,
+        "subtotalCents": 1184,
+        "discountCents": 0,
+        "taxCents": 0,
+        "totalCents": 1184
+      }
+    ],
+    "subtotalCents": 6631,
+    "discountCents": 552,
+    "taxCents": 647,
+    "shippingCents": 593,
+    "totalCents": 7319,
+    "appliedCoupons": [
+      "FICTION2"
+    ],
+    "rejectedCoupons": [
+      {
+        "code": "FIVEOFF",
+        "reason": "not-eligible"
+      }
+    ]
+  }
+}
