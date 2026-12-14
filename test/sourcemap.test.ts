@@ -215,6 +215,9 @@ test('readV8: down to the tokens the transformed text shares with its source, wh
   const ran = (s: string) => spans.some(([a, b]) => src.indexOf(s) >= a && src.indexOf(s) < b);
   for (const s of ["'pos'", 'n > 10', ': n)', 'return x', 'pick(1)']) assert.ok(ran(s), s);
   for (const s of [': String(-n)', '? n * 2', '{ return -1; }', '?? 0']) assert.ok(!ran(s), s);
+  // a read again (its mappers kept, for the same texts) reads the same
+  const [again] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['tern.ts'] });
+  assert.deepEqual(again, c);
 });
 
 test('readV8: a bundle with an index map (sections); what it shook out ran not', { skip: !transforms }, () => {
@@ -272,4 +275,100 @@ test("readV8: a script with no map whose text is not the file's counts the file 
   node(dir, ['strip.ts'], 'cov-strip');
   const [s] = readV8(join(dir, 'cov-strip'), { suite: 's', root: dir, include: ['strip.ts'] });
   assert.deepEqual(lineSet(s), { 'strip.ts': [1, 2, 7] });
+});
+
+test('readV8: a class a bundle shook out ran its load-time code (its head, static members), not its methods or fields', { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'dist'));
+  writeFileSync(join(dir, 'src', 'lib.ts'), [
+    'export function used(): number {', // 1
+    '  return 1;', // 2
+    '}',
+    'export class Gone {', // 4
+    '  static count = 0;', // 5
+    '  static {', // 6
+    '    Gone.count = 1;', // 7
+    '  }',
+    '  size = 2;', // 9
+    '  grow(): number {', // 10
+    '    return this.size * 2;', // 11
+    '  }',
+    '}',
+    'export const late = (): number => {', // 14
+    '  return 3;', // 15
+    '};',
+    'export const LIMIT = 10;', // 17
+    '',
+  ].join('\n'));
+  writeFileSync(join(dir, 'src', 'use.ts'), 'console.log(used());\n');
+  // lib.ts up to the class (nothing uses what follows), then use.ts
+  writeFileSync(join(dir, 'bundle.mjs'), [
+    "import { stripTypeScriptTypes } from 'node:module';",
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    'const part = (code, url) => {',
+    "  const out = stripTypeScriptTypes(code, { mode: 'transform', sourceMap: true, sourceUrl: url });",
+    '  const at = out.lastIndexOf("//# sourceMappingURL=data:application/json;base64,");',
+    "  return { code: out.slice(0, at).replace(/\\n*$/, '\\n'), map: JSON.parse(Buffer.from(out.slice(at).split(',')[1], 'base64').toString()) };",
+    '};',
+    "const lib = readFileSync('src/lib.ts', 'utf8');",
+    "const a = part(lib.slice(0, lib.indexOf('export class Gone')), '../src/lib.ts');",
+    "const b = part(readFileSync('src/use.ts', 'utf8'), '../src/use.ts');",
+    "const lines = a.code.split('\\n').length - 1;",
+    "writeFileSync('dist/bundle.mjs.map', JSON.stringify({ version: 3, sections: [{ offset: { line: 0, column: 0 }, map: a.map }, { offset: { line: lines, column: 0 }, map: b.map }] }));",
+    "writeFileSync('dist/bundle.mjs', `${a.code}${b.code}//# sourceMappingURL=bundle.mjs.map\\n`);",
+    '',
+  ].join('\n'));
+  node(dir, ['bundle.mjs']);
+  node(dir, ['dist/bundle.mjs'], 'cov');
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['src/**'] });
+  // an edit to what runs at load (a static member, a constant) can keep it in the bundle: it ran; what
+  // runs when called (a method, an instance field, an arrow's body) did not
+  assert.deepEqual(lineSet(c), { 'src/lib.ts': [1, 2, 4, 5, 6, 7, 14, 17], 'src/use.ts': [1] });
+});
+
+test('readV8: the code a transform made ran not, but says nothing of the source its map points to (a namespace merged into one before it)', { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const src = [
+    'export namespace Geo {',
+    '  export const a = 1;',
+    '}',
+    'export namespace Geo {',
+    '  export const b = 2;',
+    '}',
+    'console.log(Geo.a + Geo.b);',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'ns.ts'), src);
+  node(dir, ['--experimental-transform-types', 'ns.ts'], 'cov');
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['ns.ts'] });
+  // `(Geo || (Geo = {}))` of the second ran not past `||`: Geo was there; the map puts it on `Geo {`
+  const at = src.lastIndexOf('Geo {');
+  assert.ok(c.spans!.get('ns.ts')!.some(([a, b]) => at >= a && at < b));
+  assert.deepEqual(lineSet(c), { 'ns.ts': [1, 2, 4, 5, 7] });
+});
+
+test("readV8: a script with no map fits the file where its functions' names are where V8 ran them; a BOM CommonJS keeps and ESM drops", { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  // the same length, other names: as a dev server's text of another file
+  const ran = 'export function alpha(n) {\n  if (n) return 1;\n  return 2;\n}\nalpha(1);\n';
+  writeFileSync(join(dir, 'a.mjs'), ran);
+  node(dir, ['a.mjs'], 'cov');
+  writeFileSync(join(dir, 'a.mjs'), ran.replaceAll('alpha', 'omega'));
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['a.mjs'] });
+  assert.deepEqual(lineSet(c), { 'a.mjs': [1, 2, 3, 5] });
+  // V8's offsets in a text with a BOM: CommonJS's include it, ESM's are after it
+  const body = 'function f(n) {\n  if (n) return 1;\n  return 2;\n}\nf(1);\n';
+  writeFileSync(join(dir, 'b.cjs'), `\uFEFF${body}`);
+  writeFileSync(join(dir, 'b.mjs'), `\uFEFFexport ${body}`);
+  node(dir, ['b.cjs'], 'cov-cjs');
+  node(dir, ['b.mjs'], 'cov-esm');
+  for (const f of ['b.cjs', 'b.mjs']) {
+    const [b] = readV8(join(dir, f === 'b.cjs' ? 'cov-cjs' : 'cov-esm'), { suite: 's', root: dir, include: [f] });
+    assert.deepEqual(lineSet(b), { [f]: [1, 2, 5] }, f);
+    const text = readFileSync(join(dir, f), 'utf8');
+    // `return 1;` ran, to its `;`
+    const semi = text.indexOf('return 1;') + 8;
+    assert.ok(b.spans!.get(f)!.some(([x, y]) => semi >= x && semi < y), f);
+  }
 });

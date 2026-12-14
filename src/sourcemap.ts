@@ -14,16 +14,18 @@
 //
 // A map is coarse: a transformer may map a statement, not each token (amaro, node's, does). When the
 // generated text is known, the segments go down to the tokens it shares with its sources (in order,
-// by a diff of their tokens, comments out): what the transformer copied maps character for
-// character. An index map's sections are one map. Beyond the segments, the ranges move by them, not
+// by a diff of their tokens, comments out): what the transformer copied (2 or more tokens in a row)
+// maps character for character. A range that did not run in which it copied nothing is code it made
+// (`ns || (ns = {})`): it says nothing of the source the map puts it on. An index map's sections are one map. Beyond the segments, the ranges move by them, not
 // by the characters, and toward "ran" (a test then reaches more
 // lines than it ran, never fewer): a range that ran widens (from the segment at or before its start
 // to the next segment after its last character on that line of the source, or as far after the last
 // segment in it as the generated text goes), one that did not narrows (from the first segment at or
 // after its start to as far after the last segment in it as the generated text goes, not past the
 // source's next segment), or goes when no segment is in it. The module's range is each source whole,
-// but the functions and classes of a source that no segment maps into: a bundle left them out (no
-// test reached them through it). A range whose ends fall in different sources stays in its start's
+// but the code that runs when called (a function, a class's methods and instance fields) that no
+// segment maps into: a bundle left it out (no test reached it through it). What runs on load (a
+// constant, an enum, a class's head and static members) ran: an edit to it can keep it in. A range whose ends fall in different sources stays in its start's
 // (one that ran, to its end) or goes.
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -281,10 +283,13 @@ export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, t
   };
   // down to the tokens: between two segments, the generated text's tokens and its source's from the
   // segment to the source's next, within the statement the segment is in (or up to the next one)
+  const copied: number[] = [];
+  const unaligned: [number, number][] = [];
   if (o.generated !== undefined && o.generated.length === total) {
+    // (the statements first: the sources' parse, whose comments o.code may take)
+    const stmts = srcs.map((S) => (S && o.statements?.(S.path, S.text)) || undefined);
     const gen = o.code ? o.code('generated.js', o.generated) : o.generated;
     const code = srcs.map((S) => S && (o.code ? o.code(S.path, S.text) : S.text));
-    const stmts = srcs.map((S) => (S && o.statements?.(S.path, S.text)) || undefined);
     const stmtEnd = (s: number, at: number) => {
       const xs = stmts[s];
       if (!xs) return srcs[s]!.text.length;
@@ -298,19 +303,64 @@ export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, t
       return lo < xs.length ? (xs[lo][0] <= at ? xs[lo][1] : xs[lo][0]) : srcs[s]!.text.length;
     };
     const more: Seg[] = [];
+    // the tokens of each text once; a slice of them by offsets
+    const genToks = tokens(gen, 0, total);
+    const srcToks = code.map((t) => (t === undefined ? [] : tokens(t, 0, t.length)));
+    const [genT, srcT] = [genToks.map((t) => t.t), srcToks.map((xs) => xs.map((t) => t.t))];
+    const within = (xs: { at: number; t: string }[], from: number, to: number) => {
+      let [lo, hi] = [0, xs.length];
+      while (lo < hi) {
+        const m = (lo + hi) >> 1;
+        if (xs[m].at < from) lo = m + 1;
+        else hi = m;
+      }
+      let j = lo;
+      while (j < xs.length && xs[j].at + xs[j].t.length <= to) j++;
+      return [lo, j] as const;
+    };
+    // the generated text before the first segment maps nowhere: not aligned
+    if (segs[0][0] > 0) unaligned.push([0, segs[0][0]]);
+    // the equal tokens, in the generated text's order: [its token's index, source, the source token's offset]
+    const eq: [number, number, number][] = [];
     segs.forEach(([g0, s, o0], i) => {
       const g1 = i + 1 < segs.length ? segs[i + 1][0] : total;
       const o1 = Math.min(next(s, o0), stmtEnd(s, o0));
-      if (g1 <= g0 || o1 <= o0) return;
-      const a = tokens(gen, g0, g1);
-      const b = tokens(code[s]!, o0, o1);
-      if (!a.length || !b.length || a.length * b.length > 4e6) return;
-      for (const [x, y] of common(a.map((t) => t.t), b.map((t) => t.t)) ?? []) more.push([a[x].at, s, b[y].at, 0]);
+      if (g1 <= g0) return;
+      const [a0, a1] = within(genToks, g0, g1);
+      const [b0, b1] = o1 > o0 ? within(srcToks[s], o0, o1) : [0, 0];
+      const [na, nb] = [a1 - a0, b1 - b0];
+      const pairs = !na || !nb ? [] : na * nb > 4e6 ? undefined : common(genT.slice(a0, a1), srcT[s].slice(b0, b1));
+      if (!pairs) {
+        unaligned.push([g0, g1]);
+        return;
+      }
+      for (const [x, y] of pairs) eq.push([a0 + x, s, srcToks[s][b0 + y].at]);
+    });
+    // what the transformer copied: 2 or more tokens in a row in the generated text, in order in the
+    // source (types may be gone between them there); a token alone among generated ones matched by chance
+    const chained = (k: number) => k + 1 < eq.length && eq[k + 1][0] === eq[k][0] + 1 && eq[k + 1][1] === eq[k][1] && eq[k + 1][2] > eq[k][2];
+    eq.forEach(([x, s, at], k) => {
+      if (!chained(k) && !(k > 0 && chained(k - 1))) return;
+      more.push([genToks[x].at, s, at, 0]);
+      copied.push(genToks[x].at);
     });
     segs.push(...more);
     sortSegs();
     bySrc = offsetsOf();
+    copied.sort((x, y) => x - y);
   }
+  const refined = o.generated !== undefined && o.generated.length === total;
+  // a range of the generated text in which no token was copied from a source, all of it aligned: code the transformer made
+  const made = (from: number, to: number) => {
+    if (!refined || unaligned.some(([a, b]) => a < to && b > from)) return false;
+    let [lo, hi] = [0, copied.length - 1];
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (copied[m] < from) lo = m + 1;
+      else hi = m - 1;
+    }
+    return !(lo < copied.length && copied[lo] < to);
+  };
   const glb = (g: number) => {
     let [lo, hi] = [0, segs.length - 1];
     let r = -1;
@@ -381,6 +431,9 @@ export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, t
           const end = segs[b][1] === s && segs[b][2] >= segs[a][2] ? Math.max(after(s, segs[b][2]), Math.min(segs[b][2] + r.endOffset - segs[b][0], S.text.length)) : S.text.length;
           push(s, fnOf(s), { startOffset: segs[a][2], endOffset: Math.max(end, segs[a][2] + 1), count: r.count });
         } else {
+          // what the transformer made (`ns || (ns = {})` of a namespace merged into one before it)
+          // ran not, but says nothing of the source the map puts it on
+          if (made(r.startOffset, r.endOffset)) return;
           // narrow: from the first segment at or after its start, to its end as far after the last
           // segment in it as the generated text goes, not past the source's next segment
           let a = glb(r.startOffset);

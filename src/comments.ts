@@ -371,15 +371,37 @@ function moduleSpans(program: unknown): CommentSpan[] {
 }
 
 /**
- * JS/TS: the top-level declarations of functions and classes (`function f`, `class C`, `const f = () =>`,
- * exported or not): what a bundle leaves out when nothing uses it, and cannot fold into its uses
- * (a constant, an enum's values) as it can a value (src/sourcemap.ts)
+ * JS/TS: the code of the top-level functions and classes that runs only when called (src/sourcemap.ts:
+ * a bundle that left one out ran none of it): a function declaration whole; a function's own span in
+ * `const f = () =>` (the binding is made on load); a class's methods, constructor, accessors and
+ * instance fields (its head, static fields and blocks and decorators run on load). A value (a
+ * constant, an enum) is out: a bundle may fold it into its uses, and a change can give it effects.
  */
 function routineSpans(program: unknown): CommentSpan[] {
-  const body = ((program as { body?: TsNode[] }).body ?? []) as TsNode[];
-  const routine = (n: TsNode | undefined | null): boolean =>
-    !!n && (/^(Function|Class)Declaration$/.test(n.type ?? '') ? n.declare !== true && !!n.body : n.type === 'VariableDeclaration' && n.declare !== true && ((n.declarations ?? []) as TsNode[]).every((d) => /^(ArrowFunction|Function|Class)Expression$/.test((d.init as TsNode | null)?.type ?? '')));
-  return body.filter((n) => routine(n) || (/^Export(Named|Default)Declaration$/.test(n.type ?? '') && routine(n.declaration as TsNode))).map((n): CommentSpan => [n.start!, n.end!]);
+  const out: CommentSpan[] = [];
+  const FN = /^(ArrowFunction|Function)Expression$/;
+  const members = (c: TsNode) => {
+    for (const m of (((c.body as TsNode | undefined)?.body ?? []) as TsNode[])) {
+      if (((m.decorators as unknown[] | undefined) ?? []).length || m.declare === true) continue;
+      const isMethod = m.type === 'MethodDefinition' || m.type === 'TSAbstractMethodDefinition';
+      // a method (static too: it runs when called), an instance field (it runs when one is made)
+      if ((isMethod && (m.value as TsNode | undefined)?.body) || (/^(PropertyDefinition|AccessorProperty)$/.test(m.type ?? '') && m.static !== true && m.value)) out.push([m.start!, m.end!]);
+    }
+  };
+  // n, and the export statement around it (a function's span is the statement's)
+  const one = (n: TsNode | undefined | null, outer: TsNode) => {
+    if (!n || n.declare === true) return;
+    if (n.type === 'FunctionDeclaration' && n.body) out.push([outer.start!, outer.end!]);
+    else if (n.type === 'ClassDeclaration') members(n);
+    else if (n.type === 'VariableDeclaration')
+      for (const d of (n.declarations ?? []) as TsNode[]) {
+        const init = d.init as TsNode | null;
+        if (init && FN.test(init.type ?? '')) out.push([init.start!, init.end!]);
+        else if (init?.type === 'ClassExpression') members(init);
+      }
+  };
+  for (const n of ((program as { body?: TsNode[] }).body ?? []) as TsNode[]) one(/^Export(Named|Default)Declaration$/.test(n.type ?? '') ? (n.declaration as TsNode) : n, n);
+  return out.sort((x, y) => x[0] - y[0]);
 }
 
 function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undefined {
@@ -441,6 +463,23 @@ export interface Lexed {
   statements?: CommentSpan[];
 }
 const memo = new Map<string, Map<string, Lexed | undefined>>();
+
+// each text's comments alone, by file kind
+const commentMemo = new Map<string, CommentSpan[] | undefined>();
+/** A JS or TS text's comments: its parse without its tree (oxc builds that lazily), or lexOf's if it has the text. */
+export function commentsOf(file: string, text: string): CommentSpan[] | undefined {
+  if (!JS.test(file)) return lexOf(file, text)?.comments;
+  const key = `${file.slice(file.lastIndexOf('.'))}\0${text}`;
+  const lexed = memo.get(file.slice(file.lastIndexOf('.')));
+  if (lexed?.has(text)) return lexed.get(text)?.comments;
+  if (commentMemo.has(key)) return commentMemo.get(key);
+  parseJs ??= (createRequire(import.meta.url)('oxc-parser') as { parseSync: Parse }).parseSync;
+  const p = parseJs(file, text);
+  const cs = p.errors.length ? undefined : p.comments.map((c): CommentSpan => [c.start, c.end]);
+  if (commentMemo.size >= 256) commentMemo.clear();
+  commentMemo.set(key, cs);
+  return cs;
+}
 
 /** the comments and strings of a source (see the top of this file); undefined as commentSpans */
 export function lexOf(file: string, text: string): Lexed | undefined {
