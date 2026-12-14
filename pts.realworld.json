@@ -18,7 +18,7 @@
       "cwd": "fixtures/realworld/pricing",
       "defaultWorkers": 2,
       "retries": 2,
-      "coverage": { "format": "llvm", "path": "coverage", "include": ["src/**", "tests/**"], "role": "unit", "perTest": true, "inputs": ["**", "../contracts/quotes/**"] }
+      "coverage": { "format": "llvm", "path": "coverage", "include": ["src/**", "tests/**"], "role": "unit", "perTest": true, "inputs": ["**", "!**/*.md", "../contracts/quotes/**"] }
     },
     {
       "name": "rw-shipping",
@@ -47,7 +47,7 @@
         "discover": { "glob": "tests/**/*.test.ts" },
         "format": "tap"
       },
-      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit", "inputs": ["**", "../contracts/catalog.json", "../contracts/order.schema.json", "../contracts/orders.sample.jsonl", "../contracts/quotes/**"] }
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit", "inputs": ["**", "!**/*.md", "../contracts/catalog.json", "../contracts/order.schema.json", "../contracts/orders.sample.jsonl", "../contracts/quotes/**"] }
     },
     {
       "name": "rw-analytics",
@@ -63,7 +63,7 @@
         "env": { "PYTHONPATH": "{root}/src:src", "PTS_COVERAGE": "{out}/coverage.lcov" },
         "select": { "arg": "{file}::{name}", "join": "::" }
       },
-      "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit", "inputs": ["**", "../contracts/orders.sample.jsonl", "../contracts/order.schema.json", "../contracts/catalog.json"] }
+      "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit", "inputs": ["**", "!**/*.md", "../contracts/orders.sample.jsonl", "../contracts/order.schema.json", "../contracts/catalog.json"] }
     },
     {
       "name": "rw-e2e",

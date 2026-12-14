@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { commandAdapter } from '../src/adapters.ts';
 import type { CoverageMap, MapFile } from '../src/affected.ts';
-import { diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
+import { codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
 import type { Coverage, Span } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 
@@ -345,6 +345,100 @@ test('affected: inputs reach beside the suite with .., and !glob leaves files ou
     const suite = (inputs?: string[]) => ({ name: 's', adapter: 'command' as const, cwd: 'app', ...(inputs ? { coverage: { format: 'go' as const, path: 'c', inputs } } : {}) });
     assert.deepEqual(inputFiles(root, suite()), ['app/go.mod', 'app/src/a.go', 'app/src/a_test.go']);
     assert.deepEqual(inputFiles(root, suite(['**', '../contracts/quotes/**', '!**/*_test.go'])), ['app/go.mod', 'app/src/a.go', 'contracts/quotes/x.json']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('affected: an input whose comments alone changed runs nothing; its code, or a file of unknown comments, the suite whole', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-inputs-code-'));
+  try {
+    const files: Record<string, string> = {
+      'src/a.mjs': 'export const a = () => 1;\n',
+      't/a.test.mjs': 'a tests\n',
+      'srv/main.rs': '/// The bulk threshold.\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 5; // copies\n',
+      'srv/style.css': '/* ink */\n.ink { color: #222; }\n',
+      'page.html': '<!-- hi -->\n<p>hi</p>\n',
+    };
+    for (const [f, text] of Object.entries(files)) {
+      mkdirSync(join(root, f, '..'), { recursive: true });
+      writeFileSync(join(root, f), text);
+    }
+    const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['**'] } };
+    const cov: Coverage = { suite: 's', unit: 't/a.test.mjs', name: ['a'], lines: new Map([['src/a.mjs', new Set([1])]]), executable: new Map([['src/a.mjs', new Set([1])]]), ok: true, ms: 10 };
+    const map = recordRun(emptyMap(), [cov], { root, suites: [suite], wholeUnits: new Set(['s:t/a.test.mjs']), wholeSuites: new Set(['s']) });
+    const whole = () => selectAffected(map, { root, suites: [suite], units: new Map([['s', ['t/a.test.mjs']]]) })[0].whole;
+    const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+    assert.equal(whole(), undefined);
+    // a doc comment reworded, a comment line and a blank line added: no code changed
+    write('srv/main.rs', '/// The bulk threshold: copies of one book.\n\n// tuned in 2026\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 5; // copies\n');
+    assert.equal(whole(), undefined);
+    // an attribute is code, and so is a line with a comment after it
+    write('srv/main.rs', '/// The bulk threshold.\n#[derive(Debug, Clone)]\nstruct S;\nconst BULK: u32 = 5; // copies\n');
+    assert.match(whole() ?? '', /srv\/main\.rs/);
+    write('srv/main.rs', '/// The bulk threshold.\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 5; // units\n');
+    assert.match(whole() ?? '', /srv\/main\.rs/);
+    write('srv/main.rs', files['srv/main.rs']);
+    write('srv/style.css', '/*\n * the ink\n */\n.ink { color: #222; }\n');
+    assert.equal(whole(), undefined);
+    write('srv/style.css', '.ink { color: #111; }\n');
+    assert.match(whole() ?? '', /srv\/style\.css/);
+    write('srv/style.css', files['srv/style.css']);
+    // HTML: its comments are not known, every change counts
+    write('page.html', '<!-- hello -->\n<p>hi</p>\n');
+    assert.match(whole() ?? '', /page\.html/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  assert.equal(codeOnly('a.py', '# note\nx = 1  # one\n\n'), 'x = 1  # one');
+  assert.equal(codeOnly('a.ml', '(* a\n   b *) let x = 1\n'), 'let x = 1');
+  assert.equal(codeOnly('a.html', '<p>'), undefined);
+});
+
+test('affected: a file a test read touches that test when it changes, whole; it is no input for the suite', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-reads-'));
+  try {
+    const files: Record<string, string> = {
+      'src/a.mjs': 'export const a = () => 1;\n',
+      't/a.test.mjs': 'a tests\n',
+      'data/books.json': '[{"title": "The River Promise"}]\n',
+      'data/rates.yaml': '# rates\nus: 7.25\n',
+      'data/other.json': '{}\n',
+    };
+    for (const [f, text] of Object.entries(files)) {
+      mkdirSync(join(root, f, '..'), { recursive: true });
+      writeFileSync(join(root, f), text);
+    }
+    const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['**'] } };
+    const cov = (name: string, reads: string[]): Coverage => ({ suite: 's', unit: 't/a.test.mjs', name: [name], lines: new Map([['src/a.mjs', new Set([1])]]), executable: new Map([['src/a.mjs', new Set([1])]]), ok: true, ms: 10, reads: new Set(reads) });
+    // a read of code it ran stays the code's (lines); a path outside the project is the reader's to drop
+    const map = recordRun(emptyMap(), [cov('books', ['data/books.json', 'src/a.mjs']), cov('rates', ['data/rates.yaml']), cov('plain', [])], {
+      root,
+      suites: [suite],
+      wholeUnits: new Set(['s:t/a.test.mjs']),
+      wholeSuites: new Set(['s']),
+    });
+    const books = map.entries.find((e) => e.name[0] === 'books')!;
+    assert.deepEqual(books.files['data/books.json'], { hash: books.files['data/books.json'].hash, lines: [], read: true });
+    assert.equal(books.files['src/a.mjs'].read, undefined);
+    const select = () => selectAffected(map, { root, suites: [suite], units: new Map([['s', ['t/a.test.mjs']]]) })[0];
+    const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+    write('data/books.json', '[{"title": "The River Promises"}]\n');
+    let c = select();
+    assert.equal(c.whole, undefined);
+    assert.deepEqual(c.units.map((u) => [u.unit, u.tests, u.reasons]), [['t/a.test.mjs', [['books']], ['books: data/books.json (read)']]]);
+    assert.equal(c.units[0].picks[0].kind, 'input');
+    write('data/books.json', files['data/books.json']);
+    // a comment in a file of known comments: nothing
+    write('data/rates.yaml', '# the rates\nus: 7.25\n');
+    assert.deepEqual(select().units, []);
+    write('data/rates.yaml', '# rates\nus: 7.5\n');
+    assert.deepEqual(select().units.map((u) => u.tests), [[['rates']]]);
+    write('data/rates.yaml', files['data/rates.yaml']);
+    // a file no test read: the inputs rule, the suite whole
+    write('data/other.json', '{"x": 1}\n');
+    c = select();
+    assert.match(c.whole ?? '', /data\/other\.json/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

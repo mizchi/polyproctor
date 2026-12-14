@@ -79,7 +79,22 @@ export interface Coverage {
    * the line's end (src/causes.ts).
    */
   pieces?: Map<string, Piece[]>;
+  /**
+   * Files it read that are not code it ran (data, fixtures, a config), relative to the project root:
+   * the V8 files' reads (src/node-each-hook.mjs), LCOV's RD: lines (src/pytest_pts.py). A change to
+   * one touches the test as a whole (src/affected.ts).
+   */
+  reads?: Set<string>;
 }
+
+/** an absolute path read, relative to the root: undefined outside it */
+function readOf(root: string, cwd: string, p: string): string | undefined {
+  const r = relative(root, resolve(cwd, p));
+  return r && !r.startsWith('..') && !isAbsolute(r) ? r : undefined;
+}
+const addRead = (cov: Coverage, f: string | undefined) => {
+  if (f !== undefined) (cov.reads ??= new Set()).add(f);
+};
 
 /** [start, end) character offsets, sorted and disjoint */
 export type Span = [number, number];
@@ -382,7 +397,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   const texts = new Map<string, string>();
   const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
   for (const f of files) {
-    const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; test?: { file?: string; name?: string[]; ms?: number } };
+    const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; reads?: string[]; test?: { file?: string; name?: string[]; ms?: number } };
     const paths = j.result.map((s) => urlPath(s.url, cwd, o.webRoot));
     const unit = j.test?.file ?? o.unit ?? (o.units ? paths.find((p) => p !== undefined && o.units!.includes(p)) : undefined);
     if (o.units && unit === undefined) continue; // the runner's own process: no test file in it
@@ -390,6 +405,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     const key = `${unit}\0${name.join('\0')}`;
     const cov: Coverage = byTest.get(key) ?? { suite: o.suite, ...(unit !== undefined ? { unit } : {}), name, lines: new Map(), executable: new Map(), ...(j.test?.ms !== undefined ? { ms: j.test.ms } : {}) };
     byTest.set(key, cov);
+    for (const r of j.reads ?? []) addRead(cov, readOf(o.root, cwd, r));
     j.result.forEach((s, i) => {
       const p = paths[i];
       if (p === undefined || !keep(p) || (o.units?.includes(p) ?? false)) return;
@@ -437,7 +453,14 @@ export function readLcov(text: string, o: ReadOptions): Coverage[] {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line.startsWith('TN:')) tn = line.slice(3);
-    else if (line.startsWith('SF:')) {
+    else if (line.startsWith('RD:')) {
+      // a pts extension: a file the test read (src/pytest_pts.py)
+      const t = testOf(tn);
+      const key = `${t.unit}\0${t.name.join('\0')}`;
+      const cov = byTest.get(key) ?? { suite: o.suite, ...t, lines: new Map(), executable: new Map() };
+      byTest.set(key, cov);
+      addRead(cov, readOf(o.root, cwd, line.slice(3)));
+    } else if (line.startsWith('SF:')) {
       const p = line.slice(3);
       const fromCwd = isAbsolute(p) ? relative(cwd, p) : p;
       file = keep(fromCwd) ? relative(o.root, join(cwd, fromCwd)) : undefined;

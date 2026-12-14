@@ -29,6 +29,10 @@
 // --config FILE: another config keeps its units and history in .pts/<its name>/
 // --retries N: rerun what fails up to N times (default each suite's "retries", else 0), in a new process with only
 //          the failed tests; a test that fails, then passes, is flaky, and does not fail the run (src/verdict.ts)
+// --red-cost S|off: what a red run that a retry would have turned green costs, in seconds (default 600):
+//          with fail-first's risks (--affected, --order fail-first) a failed test runs again only while
+//          the chance that it was a flake times S is worth the attempt's time (src/retry.ts); off: the
+//          suite's retries always
 // --shard-by count|work|bound: an equal count per suite, LPT on learned work, or that refined on the shards' lower bounds (default)
 // --shard i/n: run only shard i of n, split by learned cost (src/shard.ts); every machine with the same history
 //          splits the same way (the run prints the split's digest), or give --shard-plan FILE from `shards`
@@ -99,7 +103,9 @@ import { adapterFor, treeKey } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
-import { verdictCounts, verdictsOf } from './verdict.ts';
+import type { Triage } from './verdict.ts';
+import { caseKey, verdictCounts, verdictsOf } from './verdict.ts';
+import { DEFAULT_RED_COST_MS, flakeCounts, flakeRate, retryTriage } from './retry.ts';
 import { causesOf, causesText, lineKeysOf, lineNow, stackFrames, stackKeys, type LineKey } from './causes.ts';
 import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
 import type { CodeView, SourcesOf } from './sources.ts';
@@ -185,6 +191,7 @@ const { values: flags, positionals } = parseArgs({
     'no-record': { type: 'boolean', default: false },
     'measure-cpu': { type: 'boolean', default: false },
     retries: { type: 'string' },
+    'red-cost': { type: 'string' },
     shard: { type: 'string' },
     'shard-plan': { type: 'string' },
     'shard-by': { type: 'string' },
@@ -262,6 +269,8 @@ function findChromium(): string | undefined {
 interface Chosen {
   units: Map<string, Unit[]>;
   share: Map<string, number>;
+  /** a test's chance to fail (src/risk.ts): what the change touches in it, else its unit's reason, else its own rate */
+  risk?: (suite: string, unit: string, name: string[]) => number;
 }
 
 const CPU_MODELS = ['workers', 'util', 'learned'] as const;
@@ -368,6 +377,18 @@ async function runOnce(
   const ciLane = ciLaneOfRun();
   if (!opts.quiet && laneSpec()?.auto) console.error(laneNote(ciLane));
   const q = quarantineOf(st, sources, ciLane, { at: epoch, ...(opts.quiet ? { quiet: true } : {}) });
+  // the quarantine's triage first; an ordinary failure then by whether its next attempt is worth it
+  const stop = retryRuleOf(st, opts.chosen);
+  const stopped = new Map<string, string>();
+  const triage: Triage | undefined = stop
+    ? (c, attempts) => {
+        const t = q?.(c, attempts);
+        if (t !== undefined) return t;
+        const s = stop(c, attempts);
+        if (s && s !== 'retry' && 'fail' in s) stopped.set(caseKey(c), s.fail);
+        return s;
+      }
+    : q;
   const result = await execute({
     root,
     runId,
@@ -384,7 +405,7 @@ async function runOnce(
     // a run that does not learn skips it unless asked (about 20ms of a 0.7s run)
     measureCpu: opts.learn || !!opts.learnAlone || !!opts.learnAloneShare || flags['measure-cpu'],
     ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
-    ...(q ? { triage: q } : {}),
+    ...(triage ? { triage } : {}),
     env: st.chromium ? { PTS_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
@@ -396,7 +417,7 @@ async function runOnce(
   // the cases apart: result.json keeps the shape the probes read
   const allCases = result.batches.flatMap(attemptsOf).flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })));
   writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
-  const verdicts = verdictsOf(allCases, q);
+  const verdicts = verdictsOf(allCases, q).map((v) => (v.verdict === 'failed' && !v.note && stopped.has(caseKey(v)) ? { ...v, stopped: stopped.get(caseKey(v))! } : v));
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
   if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q, ciLane);
   sources.close?.();
@@ -846,7 +867,38 @@ function affectedChoice(st: Setup): { sel: SuiteChoice[]; chosen: Chosen } {
     units.set(c.suite, c.units.map((u) => ({ suite: c.suite, path: u.unit, ...(u.tests ? { tests: u.tests } : {}), risk: u.risk })));
     for (const u of c.units) if (u.tests && u.ms !== undefined && u.wholeMs) share.set(`${c.suite}:${u.unit}`, Math.min(1, Math.max(0.05, u.ms / u.wholeMs)));
   }
-  return { sel, chosen: { units, share } };
+  return { sel, chosen: { units, share, risk: testRisks(sel, loadMap(mapPath())) } };
+}
+
+/** each test's chance to fail: its pick's, else its unit's when the unit runs whole for a reason of its own, else its own rate */
+function testRisks(sel: SuiteChoice[], map: ReturnType<typeof loadMap>): NonNullable<Chosen['risk']> {
+  const picks = new Map<string, number>();
+  const units = new Map<string, number>();
+  for (const c of sel)
+    for (const u of c.units) {
+      if (u.kind) units.set(testKey(c.suite, u.unit, []), u.risk);
+      for (const p of u.picks) picks.set(testKey(c.suite, u.unit, p.name), p.risk);
+    }
+  return (suite, unit, name) => picks.get(testKey(suite, unit, name)) ?? units.get(testKey(suite, unit, [])) ?? riskOf(map.history, testKey(suite, unit, name), 'idle');
+}
+
+/** the retry rule (src/retry.ts) of this run: with risks to go by and a results database, unless --red-cost off */
+function retryRuleOf(st: Setup, chosen: Chosen | undefined): Triage | undefined {
+  const cost = flags['red-cost'] ?? String(DEFAULT_RED_COST_MS / 1000);
+  if (cost === 'off' || !chosen?.risk) return undefined;
+  const redCostMs = Number(cost) * 1000;
+  if (!(redCostMs >= 0)) throw new Error(`--red-cost must be seconds or off, not ${cost}`);
+  const db = existsSync(dbPath()) ? new ResultDb(dbPath()) : undefined;
+  const counts = db ? flakeCounts(db) : { tests: new Map(), suites: new Map() };
+  db?.close();
+  const v = variantOfSuite(st);
+  const risk = chosen.risk;
+  return retryTriage({
+    breakChance: (c) => risk(c.suite, c.file ?? '', c.name),
+    flakeRate: (c) => flakeRate(counts.tests.get(`${testIdOf(c)}\u0000${variantHash(v(c.suite))}`), counts.suites.get(c.suite)),
+    retries: (suite) => (flags.retries !== undefined ? Number(flags.retries) : (st.config.suites.find((s) => s.name === suite)?.retries ?? 0)),
+    redCostMs,
+  });
 }
 
 /** Every unit, with its risk: what the change touches in it, else its own rate when nothing does (fail-first without --affected). */
@@ -858,7 +910,7 @@ function riskChoice(st: Setup): Chosen {
     const ps = map.entries.filter((e) => e.suite === u.suite && e.unit === u.path).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
     return ps.length ? 1 - ps.reduce((a, p) => a * (1 - p), 1) : riskOf(map.history, testKey(u.suite, u.path, []), 'idle');
   };
-  return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u) }))])), share: new Map() };
+  return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u) }))])), share: new Map(), risk: testRisks(sel, map) };
 }
 
 function selectionSummary(sel: SuiteChoice[], st: Setup): string {
@@ -1115,7 +1167,7 @@ async function main() {
         reporters?.end({ wallMs: 0 });
         return;
       }
-      chosen = { units: mine, share: chosen?.share ?? new Map() };
+      chosen = { units: mine, share: chosen?.share ?? new Map(), ...(chosen?.risk ? { risk: chosen.risk } : {}) };
     }
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
@@ -1125,8 +1177,8 @@ async function main() {
     say(summarizePlan(plan));
     say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
     const vc = verdictCounts(vs);
-    if (vc.flaky || vc.exonerated || vs.some((v) => v.note) || result.batches.some((b) => b.retries?.length))
-      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}`).join('')}`);
+    if (vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
+      say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note || v.stopped).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}${v.stopped ? ` (${v.stopped})` : ''}`).join('')}`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)

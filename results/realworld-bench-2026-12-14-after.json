@@ -1,0 +1,535 @@
+{
+  "date": "2026-12-14",
+  "reps": 5,
+  "warmup": 1,
+  "summary": {
+    "native-seq": {
+      "median": 8854.090488000002,
+      "min": 8455.35790599999,
+      "max": 10464.120496000003,
+      "n": 5,
+      "failed": 0
+    },
+    "native-par": {
+      "median": 6086.487420000005,
+      "min": 5693.270808000001,
+      "max": 7857.32048699999,
+      "n": 5,
+      "failed": 1
+    },
+    "pts-par": {
+      "median": 6449.542170000001,
+      "min": 6255.3427139999985,
+      "max": 8467.165955000004,
+      "n": 5,
+      "failed": 0
+    },
+    "pts-opt": {
+      "median": 6802.455925000017,
+      "min": 6578.450847999979,
+      "max": 7372.494368000014,
+      "n": 5,
+      "failed": 0
+    },
+    "pts-opt-cov": {
+      "median": 9112.389693999983,
+      "min": 8543.090629000013,
+      "max": 10131.552104000002,
+      "n": 5,
+      "failed": 0
+    }
+  },
+  "stepStats": {
+    "native-seq": {
+      "pricing": 381,
+      "shipping": 838,
+      "api": 1875,
+      "analytics": 1902,
+      "e2e": 3872
+    },
+    "native-par": {
+      "pricing": 1358,
+      "shipping": 2136,
+      "api": 3758,
+      "analytics": 4038,
+      "e2e": 6050
+    }
+  },
+  "runs": [
+    {
+      "variant": "native-seq",
+      "round": 0,
+      "warmup": true,
+      "ms": 9260.082242,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 379
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 839
+        },
+        "api": {
+          "ok": true,
+          "ms": 1859
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 1949
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 4204
+        }
+      }
+    },
+    {
+      "variant": "native-par",
+      "round": 0,
+      "warmup": true,
+      "ms": 5848.044318,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 1355
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 2147
+        },
+        "api": {
+          "ok": true,
+          "ms": 3840
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 3864
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 5815
+        }
+      }
+    },
+    {
+      "variant": "pts-par",
+      "round": 0,
+      "warmup": true,
+      "ms": 7322.71162,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt",
+      "round": 0,
+      "warmup": true,
+      "ms": 7004.41692,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt-cov",
+      "round": 0,
+      "warmup": true,
+      "ms": 9234.617112,
+      "code": 0
+    },
+    {
+      "variant": "native-seq",
+      "round": 1,
+      "warmup": false,
+      "ms": 8854.090488000002,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 381
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 838
+        },
+        "api": {
+          "ok": true,
+          "ms": 1875
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 1862
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 3872
+        }
+      }
+    },
+    {
+      "variant": "native-par",
+      "round": 1,
+      "warmup": false,
+      "ms": 6248.9746989999985,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 1192
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 2136
+        },
+        "api": {
+          "ok": true,
+          "ms": 3867
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 4038
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 6216
+        }
+      }
+    },
+    {
+      "variant": "pts-par",
+      "round": 1,
+      "warmup": false,
+      "ms": 6479.883309999997,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt",
+      "round": 1,
+      "warmup": false,
+      "ms": 6745.853664000002,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt-cov",
+      "round": 1,
+      "warmup": false,
+      "ms": 9264.138926999993,
+      "code": 0
+    },
+    {
+      "variant": "native-seq",
+      "round": 2,
+      "warmup": false,
+      "ms": 9115.243409999995,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 381
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 871
+        },
+        "api": {
+          "ok": true,
+          "ms": 1902
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 2061
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 3875
+        }
+      }
+    },
+    {
+      "variant": "native-par",
+      "round": 2,
+      "warmup": false,
+      "ms": 6086.487420000005,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 1363
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 2317
+        },
+        "api": {
+          "ok": true,
+          "ms": 3758
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 3851
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 6050
+        }
+      }
+    },
+    {
+      "variant": "pts-par",
+      "round": 2,
+      "warmup": false,
+      "ms": 6449.542170000001,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt",
+      "round": 2,
+      "warmup": false,
+      "ms": 7068.9048010000115,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt-cov",
+      "round": 2,
+      "warmup": false,
+      "ms": 10131.552104000002,
+      "code": 0
+    },
+    {
+      "variant": "native-seq",
+      "round": 3,
+      "warmup": false,
+      "ms": 10464.120496000003,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 404
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 965
+        },
+        "api": {
+          "ok": true,
+          "ms": 2233
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 2089
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 4743
+        }
+      }
+    },
+    {
+      "variant": "native-par",
+      "round": 3,
+      "warmup": false,
+      "ms": 7857.32048699999,
+      "code": 1,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 1440
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 2898
+        },
+        "api": {
+          "ok": true,
+          "ms": 5055
+        },
+        "analytics": {
+          "ok": false,
+          "ms": 5520
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 7815
+        }
+      },
+      "tail": "=================================== FAILURES ===================================\n_____________ test_five_thousand_orders_are_analysed_within_budget _____________\n\nsynthetic = <function synthetic_records at 0x7f8f4a5a16c0>\n\n    def test_five_thousand_orders_are_analysed_within_budget(synthetic):\n        lines = [json.dumps(record) for record in synthetic(ORDERS, seed=99)]\n        started = time.perf_counter()\n        report = build_report(read_orders(lines))\n        elapsed = time.perf_counter() - started\n        assert report.orders_loaded == ORDERS\n>       assert elapsed < BUDGET_SECONDS, f\"analysing {ORDERS} orders took {elapsed:.3f}s, budget {BUDGET_SECONDS}s\"\nE       AssertionError: analysing 5000 orders took 0.755s, budget 0.6s\nE       assert 0.7548901929999374 < 0.6\n\ntests/test_performance.py:29: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_performance.py::test_five_thousand_orders_are_analysed_within_budget\n1 failed, 71 passed in 4.43s\n\nok   e2e        7.81s\ntotal 7.83s (parallel)\n{\"mode\":\"parallel\",\"totalMs\":7826,\"steps\":{\"pricing\":{\"ok\":true,\"ms\":1440},\"shipping\":{\"ok\":true,\"ms\":2898},\"api\":{\"ok\":true,\"ms\":5055},\"analytics\":{\"ok\":false,\"ms\":5520},\"e2e\":{\"ok\":true,\"ms\":7815}}}\n\n"
+    },
+    {
+      "variant": "pts-par",
+      "round": 3,
+      "warmup": false,
+      "ms": 8467.165955000004,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt",
+      "round": 3,
+      "warmup": false,
+      "ms": 7372.494368000014,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt-cov",
+      "round": 3,
+      "warmup": false,
+      "ms": 8543.090629000013,
+      "code": 0
+    },
+    {
+      "variant": "native-seq",
+      "round": 4,
+      "warmup": false,
+      "ms": 8455.35790599999,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 376
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 816
+        },
+        "api": {
+          "ok": true,
+          "ms": 1784
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 1824
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 3627
+        }
+      }
+    },
+    {
+      "variant": "native-par",
+      "round": 4,
+      "warmup": false,
+      "ms": 5693.270808000001,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 1358
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 1839
+        },
+        "api": {
+          "ok": true,
+          "ms": 3730
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 3992
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 5652
+        }
+      }
+    },
+    {
+      "variant": "pts-par",
+      "round": 4,
+      "warmup": false,
+      "ms": 6279.079933000001,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt",
+      "round": 4,
+      "warmup": false,
+      "ms": 6802.455925000017,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt-cov",
+      "round": 4,
+      "warmup": false,
+      "ms": 9112.389693999983,
+      "code": 0
+    },
+    {
+      "variant": "native-seq",
+      "round": 5,
+      "warmup": false,
+      "ms": 8790.506158999982,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 402
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 836
+        },
+        "api": {
+          "ok": true,
+          "ms": 1843
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 1902
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 3779
+        }
+      }
+    },
+    {
+      "variant": "native-par",
+      "round": 5,
+      "warmup": false,
+      "ms": 6055.118385000009,
+      "code": 0,
+      "steps": {
+        "pricing": {
+          "ok": true,
+          "ms": 1130
+        },
+        "shipping": {
+          "ok": true,
+          "ms": 2083
+        },
+        "api": {
+          "ok": true,
+          "ms": 3669
+        },
+        "analytics": {
+          "ok": true,
+          "ms": 4227
+        },
+        "e2e": {
+          "ok": true,
+          "ms": 6021
+        }
+      }
+    },
+    {
+      "variant": "pts-par",
+      "round": 5,
+      "warmup": false,
+      "ms": 6255.3427139999985,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt",
+      "round": 5,
+      "warmup": false,
+      "ms": 6578.450847999979,
+      "code": 0
+    },
+    {
+      "variant": "pts-opt-cov",
+      "round": 5,
+      "warmup": false,
+      "ms": 8719.222429999994,
+      "code": 0
+    }
+  ]
+}

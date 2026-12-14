@@ -93,8 +93,25 @@ export const HISTORY: Commit[] = [
     id: 'c05',
     kind: 'feature',
     message: "shipping: Christmas Eve 2026 off in the US",
-    expect: 'maybe a calendar test that counts the holidays',
+    expect: 'the calendar tests that count US holidays and business days, the estimate over the holidays',
     edits: [{ file: 'shipping/internal/calendar/holidays.go', from: '\t{2026, 11, 26, "Thanksgiving Day"},\n\t{2026, 12, 25, "Christmas Day"},', to: '\t{2026, 11, 26, "Thanksgiving Day"},\n\t{2026, 12, 24, "Christmas Eve"},\n\t{2026, 12, 25, "Christmas Day"},' }],
+  },
+  {
+    id: 'c05-tests',
+    kind: 'test',
+    message: 'shipping: the calendar and estimate tests know Christmas Eve',
+    expect: 'the five tests c05 broke, by their own blocks of the test files; nothing else',
+    edits: [
+      { file: 'shipping/internal/calendar/calendar_test.go', from: '\tfor _, d := range []time.Time{date(2026, 12, 24), date(2026, 12, 28), date(2026, 6, 22)} {', to: '\tfor _, d := range []time.Time{date(2026, 12, 28), date(2026, 6, 22)} {' },
+      { file: 'shipping/internal/calendar/calendar_test.go', from: '\t\t{"over Christmas", "US", date(2026, 12, 23), 2, date(2026, 12, 28)},', to: '\t\t{"over Christmas", "US", date(2026, 12, 23), 2, date(2026, 12, 29)},' },
+      { file: 'shipping/internal/calendar/calendar_test.go', from: '\t\t"US": {usHolidays, [3]int{11, 11, 11}},', to: '\t\t"US": {usHolidays, [3]int{11, 12, 11}},' },
+      { file: 'shipping/internal/calendar/calendar_test.go', from: '\t\t"US": {250, 250, 249},', to: '\t\t"US": {250, 249, 249},' },
+      {
+        file: 'shipping/internal/estimate/estimate_test.go',
+        from: '\t\t{"US-CA", "USD", 699, date(2026, 12, 28), 1699, date(2026, 12, 22)},\n\t\t{"US-TX", "USD", 774, date(2026, 12, 29), 1949, date(2026, 12, 23)},\n\t\t{"US-NY", "USD", 849, date(2026, 12, 30), 2199, date(2026, 12, 23)},',
+        to: '\t\t{"US-CA", "USD", 699, date(2026, 12, 29), 1699, date(2026, 12, 22)},\n\t\t{"US-TX", "USD", 774, date(2026, 12, 30), 1949, date(2026, 12, 23)},\n\t\t{"US-NY", "USD", 849, date(2026, 12, 31), 2199, date(2026, 12, 23)},',
+      },
+    ],
   },
   {
     id: 'c06',

@@ -30,6 +30,8 @@ export interface TestVerdict {
   exonerated?: string;
   /** a quarantined test that failed anyway: why its failures are taken for a break */
   note?: string;
+  /** a failed test whose retries stopped short of its suite's: why (src/retry.ts) */
+  stopped?: string;
   /** the first failure's message */
   message?: string;
 }

@@ -22,7 +22,10 @@
 //     nothing calls, runs nothing else
 //   - it runs again when it failed last time
 //   - the suite runs whole when a file among its inputs changed that no test's coverage names (an
-//     HTML page, a JSON fixture, a config): nothing says which tests read it
+//     HTML page, a JSON fixture, a config): nothing says which tests read it; but not when only its
+//     comments and blank lines changed, in a language whose comments are known (codeOnly); a file
+//     a test read (its coverage's reads: src/node-each-hook.mjs, src/pytest_pts.py) is no such input:
+//     a change to it touches the tests that read it, whole
 //
 // Comment-only edits run nothing. Coverage records what ran, so a change that would make a test
 // run code it did not run before is caught only through the code it did run (the condition that
@@ -53,6 +56,8 @@ export interface MapFile {
   blocks?: string[];
   /** the scheme of unrun's ids (src/blocks.ts, BLOCKS_VERSION); none: 1, before members were blocks */
   bv?: number;
+  /** a file the test read, not code it ran (lines empty): a change to it but in its comments touches the test */
+  read?: boolean;
 }
 
 /**
@@ -238,6 +243,12 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
       }
       files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(unrun ? { unrun, bv: BLOCKS_VERSION } : {}) };
     }
+    // the files it read that are not code it ran: whole, by their hash
+    for (const f of c.reads ?? []) {
+      if (files[f] || IGNORED.test(f)) continue;
+      const hash = snap(f);
+      if (hash) files[f] = { hash, lines: [], read: true };
+    }
     fresh.set(key(c), { suite: c.suite, unit: c.unit, name: c.name, ...(c.ms !== undefined ? { ms: c.ms } : {}), ok: c.ok ?? true, ...(unitHash ? { unitHash } : {}), files, at });
   }
   // the history of a changed line follows it to its text now (src/risk.ts)
@@ -395,6 +406,54 @@ export function diffLines(oldText: string, newText: string): Hunk[] {
 }
 
 // ---- what a change touches ---------------------------------------------------------------------
+
+/** whole-line comments by extension: line prefixes, and block delimiters */
+const COMMENTS: { ext: RegExp; line: string[]; block?: [string, string] }[] = [
+  { ext: /\.([cm]?[jt]sx?|rs|go|java|kts?|scala|swift|c|h|cc|cpp|hpp|cs|mbt)$/, line: ['//'], block: ['/*', '*/'] },
+  { ext: /\.(s?css|less)$/, line: [], block: ['/*', '*/'] },
+  { ext: /\.(py|pyi|sh|bash|ya?ml|toml|rb|pl|r)$/i, line: ['#'] },
+  { ext: /\.mli?$/, line: [], block: ['(*', '*)'] },
+  { ext: /\.sql$/, line: ['--'], block: ['/*', '*/'] },
+];
+
+/**
+ * A file's text less its blank lines and whole-line comments, each line trimmed; undefined for a file
+ * whose comments are not known (every change counts). A comment after code on its line stays: the
+ * comparison errs toward a change.
+ */
+export function codeOnly(file: string, text: string): string | undefined {
+  const c = COMMENTS.find((x) => x.ext.test(file));
+  if (!c) return undefined;
+  const out: string[] = [];
+  let inBlock = false;
+  for (const raw of text.split('\n')) {
+    let t = raw.trim();
+    if (inBlock) {
+      const end = t.indexOf(c.block![1]);
+      if (end < 0) continue;
+      inBlock = false;
+      t = t.slice(end + c.block![1].length).trim();
+    }
+    if (c.block && t.startsWith(c.block[0])) {
+      const end = t.indexOf(c.block[1], c.block[0].length);
+      if (end < 0) {
+        inBlock = true;
+        continue;
+      }
+      t = t.slice(end + c.block[1].length).trim();
+    }
+    if (!t || c.line.some((p) => t.startsWith(p))) continue;
+    out.push(t);
+  }
+  return out.join('\n');
+}
+
+/** the same code in both texts: only comments and blank lines differ (codeOnly) */
+function sameCode(file: string, was: string | undefined, now: string | undefined): boolean {
+  if (was === undefined || now === undefined) return false;
+  const a = codeOnly(file, was);
+  return a !== undefined && a === codeOnly(file, now);
+}
 
 /** 1-based lines that hold code: JS/TS by codeLines, other languages every line but blanks and comments */
 function codeSet(file: string, text: string): Set<number> {
@@ -641,7 +700,9 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
     const unitFiles = new Set(units.map((u) => relative(o.root, join(o.root, s.cwd, u))));
     const covered = new Set(entries.flatMap((e) => Object.keys(e.files)));
     const files = new Set([...Object.keys(inv), ...inputFiles(o.root, s)]);
-    const other = [...files].filter((f) => !unitFiles.has(f) && !covered.has(f) && !entries.some((e) => relative(o.root, join(o.root, s.cwd, e.unit)) === f) && inv[f] !== nowHash(f));
+    const other = [...files].filter(
+      (f) => !unitFiles.has(f) && !covered.has(f) && !entries.some((e) => relative(o.root, join(o.root, s.cwd, e.unit)) === f) && inv[f] !== nowHash(f) && !sameCode(f, inv[f] ? map.snapshots[inv[f]] : undefined, now(f)),
+    );
     if (other.length) return all(`changed: ${other.join(', ')} (no test's coverage names it)`, 'input');
 
     const choices: UnitChoice[] = [];
@@ -674,6 +735,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           const oldLines = (map.snapshots[e.unitHash!] ?? '').split('\n');
           for (const l of own) touched.push({ file: unitFile, text: oldLines[l - 1] ?? '' });
         }
+        let reads = 0;
         for (const [f, mf] of Object.entries(e.files)) {
           // the test file itself, when it changed: by its blocks, above
           if (byBlocks && f === unitFile) continue;
@@ -685,6 +747,14 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           }
           const k = `${f}\0${mf.hash}\0${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
           const old = map.snapshots[mf.hash] ?? '';
+          // a file it read: whole
+          if (mf.read) {
+            if (!sameCode(f, old, text)) {
+              why.push(`${f} (read)`);
+              reads++;
+            }
+            continue;
+          }
           if (!diffs.has(k)) diffs.set(k, touches(f, mf, old, text) ?? unmeasured(e, s.cwd, f, mf, old, text));
           const hit = diffs.get(k);
           if (!hit) continue;
@@ -692,8 +762,8 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           const oldLines = old.split('\n');
           for (const l of hit) touched.push({ file: f, text: oldLines[l - 1] ?? '' });
         }
-        // its own blocks of the test file only: as a changed test file (unit), else by the lines
-        const kind: RiskKind = own && why.length === 1 ? 'unit' : 'line';
+        // its own blocks of the test file only: as a changed test file (unit); files it read only: as an input; else by the lines
+        const kind: RiskKind = own && why.length === 1 ? 'unit' : reads && reads === why.length ? 'input' : 'line';
         if (why.length) picked.push({ e, p: { name: e.name, kind, why: why.join(' '), touched, risk: riskOf(h, key, kind, touched) } });
       }
       const chosen = new Set(picked.map((p) => p.e));

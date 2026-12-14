@@ -12,11 +12,16 @@
 //
 // A test by its full name (t.fullName, the path of titles joined by ' > ', as the TAP reports
 // them). overlap: tests ran at once (concurrency in the file), and the chunks are not theirs alone.
-// Of a chunk, the scripts of file: URLs that ran (not node's own, not node_modules', not this one).
+// Of a chunk, the scripts of file: URLs that ran (not node's own, not node_modules', not this one),
+// and the files read through node:fs (readFile, open, createReadStream, for reading; not node_modules'):
+// data a test depends on that its coverage does not name (src/affected.ts).
 
-import { writeFileSync } from 'node:fs';
+import fs, { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
+import { syncBuiltinESMExports } from 'node:module';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const out = process.env.PTS_EACH_OUT;
 if (out) {
@@ -37,7 +42,36 @@ if (out) {
   post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
   const self = import.meta.url;
   const ran = (script) => script.functions.some((f) => f.ranges.some((r) => r.count > 0));
-  const take = () => post('Profiler.takePreciseCoverage').result.filter((x) => x.url.startsWith('file:') && x.url !== self && !x.url.includes('/node_modules/') && ran(x));
+  // the files read since the last take: a path, a file: URL; not a descriptor, not for writing
+  let reads = new Set();
+  const pathOf = (p) => (typeof p === 'string' ? resolve(p) : p instanceof URL && p.protocol === 'file:' ? fileURLToPath(p) : Buffer.isBuffer(p) ? resolve(p.toString()) : undefined);
+  const forReading = (flags) => flags === undefined || flags === null || (typeof flags === 'string' ? flags.startsWith('r') : typeof flags === 'number' ? (flags & 3) !== fs.constants.O_WRONLY : true);
+  const note = (p, flags) => {
+    const f = pathOf(p);
+    if (f !== undefined && forReading(flags) && !f.includes('/node_modules/')) reads.add(f);
+  };
+  const wrap = (o, name, flagsOf) => {
+    const f = o[name];
+    if (typeof f !== 'function') return;
+    o[name] = function (p, ...rest) {
+      note(p, flagsOf(rest));
+      return f.call(this, p, ...rest);
+    };
+  };
+  // readFile's options: an object with its flag, or the encoding (a string)
+  const optFlags = (rest) => (typeof rest[0] === 'object' && rest[0] !== null ? (rest[0].flag ?? rest[0].flags) : undefined);
+  for (const n of ['readFileSync', 'readFile']) wrap(fs, n, optFlags);
+  for (const n of ['openSync', 'open']) wrap(fs, n, (rest) => rest[0]);
+  wrap(fs, 'createReadStream', optFlags);
+  wrap(fs.promises, 'readFile', optFlags);
+  wrap(fs.promises, 'open', (rest) => rest[0]);
+  syncBuiltinESMExports();
+  const take = () => {
+    const result = post('Profiler.takePreciseCoverage').result.filter((x) => x.url.startsWith('file:') && x.url !== self && !x.url.includes('/node_modules/') && ran(x));
+    const r = [...reads];
+    reads = new Set();
+    return { result, reads: r };
+  };
   const chunks = [];
   const open = [];
   let last;
@@ -52,21 +86,21 @@ if (out) {
   };
   beforeEach(
     guard((name) => {
-      const result = take();
+      const t = take();
       const parent = open.at(-1);
       if (parent !== undefined) {
         // a subtest: what ran since is its parent's; a test that is not under the open one ran beside it
         if (!name.startsWith(`${parent} > `)) overlap = true;
-        chunks.push({ at: 'test', test: parent, result });
-      } else chunks.push(last === undefined ? { at: 'import', result } : { at: 'between', prev: last, next: name, result });
+        chunks.push({ at: 'test', test: parent, ...t });
+      } else chunks.push(last === undefined ? { at: 'import', ...t } : { at: 'between', prev: last, next: name, ...t });
       open.push(name);
     }),
   );
   afterEach(
     guard((name) => {
-      const result = take();
+      const t = take();
       if (open.at(-1) !== name) overlap = true;
-      chunks.push({ at: 'test', test: name, result });
+      chunks.push({ at: 'test', test: name, ...t });
       const i = open.lastIndexOf(name);
       if (i >= 0) open.splice(i, 1);
       last = name;
@@ -74,7 +108,7 @@ if (out) {
   );
   process.on('exit', () => {
     try {
-      chunks.push({ at: 'end', result: take() });
+      chunks.push({ at: 'end', ...take() });
       writeFileSync(out, JSON.stringify({ overlap, chunks }));
     } catch {
       // no coverage, the run as it was

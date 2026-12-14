@@ -85,3 +85,29 @@ test("node-each: a file whose tests ran at once gets the file's coverage; the ot
   assert.deepEqual([...(b[0].lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2, 4, 5]);
   assert.equal(cov.filter((c) => c.unit === 'a.test.mjs').length, 8);
 });
+
+test('node-each: the files each test reads through node:fs, those read on load for every test', () => {
+  const dir = project();
+  mkdirSync(join(dir, 'data'));
+  writeFileSync(join(dir, 'data', 'books.json'), '[]\n');
+  writeFileSync(join(dir, 'data', 'prices.json'), '{}\n');
+  writeFileSync(join(dir, 'data', 'conf.json'), '{}\n');
+  writeFileSync(join(dir, 'r.test.mjs'), [
+    "import { test } from 'node:test';",
+    "import fs, { readFileSync, writeFileSync } from 'node:fs';",
+    "import { readFile } from 'node:fs/promises';",
+    "readFileSync('data/conf.json', 'utf8');",
+    "test('books', () => { readFileSync('data/books.json', 'utf8'); });",
+    "test('prices', async () => { await readFile(new URL('./data/prices.json', import.meta.url)); fs.openSync('data/books.json', 'r'); });",
+    "test('writes', () => { writeFileSync('data/out.json', '1'); fs.openSync('data/out2.json', 'w'); });",
+    '',
+  ].join('\n'));
+  const r = run(dir, [], ['r.test.mjs']);
+  assert.equal(r.status, 0, r.stdout);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['r.test.mjs'] });
+  const reads = (n: string) => [...(cov.find((c) => c.name.join(' > ') === n)?.reads ?? [])].filter((f) => f.startsWith('data/')).sort();
+  assert.deepEqual(reads('books'), ['data/books.json', 'data/conf.json']);
+  assert.deepEqual(reads('prices'), ['data/books.json', 'data/conf.json', 'data/prices.json']);
+  // a file opened for writing is no input
+  assert.deepEqual(reads('writes'), ['data/conf.json']);
+});

@@ -10,7 +10,7 @@
 // What it prints is TAP 14 (src/node-test-reporter.mjs): each process's stream as it ends, the
 // header and the plan once. With --coverage, each process preloads src/node-each-hook.mjs, which
 // takes V8's coverage between its tests (a take resets the counts), and each case the TAP reports
-// gets a file in DIR with `test: { file, name, ms }` (src/coverage.ts, readV8): coverage per test,
+// gets a file in DIR with `test: { file, name, ms }` and `reads`, the files it read (src/coverage.ts, readV8): coverage per test,
 // in a process per file. A case's coverage is what ran while it ran, while its parent tests ran (a
 // subtest runs inside its parent), between it and the tests on either side of it (a timer it left, a
 // suite's before hook), and the file's load and end (each test's process would have run them). When
@@ -60,8 +60,8 @@ function perCase(log, cases) {
     const key = c.name.join(' > ');
     if (!log.chunks.some((k) => k.at === 'test' && k.test === key)) continue; // its hooks did not run (skipped)
     const mine = new Set(c.name.map((_, i) => c.name.slice(0, i + 1).join(' > ')));
-    const result = log.chunks.filter((k) => k.at === 'import' || k.at === 'end' || (k.at === 'test' && mine.has(k.test)) || (k.at === 'between' && (mine.has(k.prev) || mine.has(k.next)))).flatMap((k) => k.result);
-    out.push({ name: c.name, ms: c.ms, result });
+    const own = log.chunks.filter((k) => k.at === 'import' || k.at === 'end' || (k.at === 'test' && mine.has(k.test)) || (k.at === 'between' && (mine.has(k.prev) || mine.has(k.next))));
+    out.push({ name: c.name, ms: c.ms, result: own.flatMap((k) => k.result), reads: [...new Set(own.flatMap((k) => k.reads ?? []))] });
   }
   return out;
 }
@@ -83,8 +83,8 @@ async function run(file, i) {
     const write = (j) => writeFileSync(join(cov, `${String(++n).padStart(4, '0')}.json`), JSON.stringify(j));
     if (!cases.length) {
       // no test ran: nothing to keep
-    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result) });
-    else for (const c of perCase(l, cases)) write({ result: c.result, test: { file, name: c.name, ms: c.ms } });
+    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result), reads: [...new Set(l.chunks.flatMap((k) => k.reads ?? []))] });
+    else for (const c of perCase(l, cases)) write({ result: c.result, reads: c.reads, test: { file, name: c.name, ms: c.ms } });
   }
   emit(out);
 }

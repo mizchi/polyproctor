@@ -4,13 +4,15 @@
 // The base: a full run with coverage records the map, as CI on the main branch would. Then per commit
 // of probes/realworld-history.ts, its edits on top of those before it:
 //   affected  pts run --affected (fail-first), with coverage, recording the map for the next commit
-//   full      every test, with coverage, recording nothing (its own state: .pts/pts.realworld-full):
-//             the truth, the tests that fail every attempt
+//   full      every test, without coverage (a CI that does not select needs none), recording nothing
+//             (its own state: .pts/pts.realworld-full): the truth, the tests that fail every attempt
 // and per commit: the tests each ran, its wall time (spawn to exit, services and builds in it), the
 // time to its first failure, what affected misses: a test full fails that affected left out (a miss
 // of the selection), or ran and saw pass (a flaky failure in full, or one in affected's order).
 //
-//   node probes/realworld-replay.ts [--commits 3-8] [--tag x]
+//   node probes/realworld-replay.ts [--commits 3-8] [--tag x] [--args '--red-cost off']
+//
+// --args: more arguments for affected's runs (an ablation: --red-cost off, the suites' retries always)
 //
 // Writes results/realworld-replay-<date>[-tag].{json,md}. The fixture's files are as they were at
 // the end: the edits undone, the files the history added removed.
@@ -24,7 +26,8 @@ import type { Commit, Edit } from './realworld-history.ts';
 import { HISTORY } from './realworld-history.ts';
 import { derivedConfig } from './realworld-config.ts';
 
-const { values: flags } = parseArgs({ options: { commits: { type: 'string' }, tag: { type: 'string' } } });
+const { values: flags } = parseArgs({ options: { commits: { type: 'string' }, tag: { type: 'string' }, args: { type: 'string' } } });
+const more = flags.args ? flags.args.split(/\s+/).filter(Boolean) : [];
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const fix = join(root, 'fixtures/realworld');
 const date = new Date().toISOString().slice(0, 10);
@@ -33,7 +36,7 @@ const commits = HISTORY.slice(lo - 1, (hi ?? lo));
 
 // a CI's state of its own, fresh: the map, the learned times, the results database
 const affectedCfg = derivedConfig(root, 'pts.realworld-replay');
-const fullCfg = derivedConfig(root, 'pts.realworld-full');
+const fullCfg = derivedConfig(root, 'pts.realworld-full', { nocov: true });
 for (const d of ['pts.realworld-replay', 'pts.realworld-full']) rmSync(join(root, '.pts', d), { recursive: true, force: true });
 const tmp = mkdtempSync(join(tmpdir(), 'pts-realworld-replay-'));
 const dbA = join(tmp, 'affected.db');
@@ -164,7 +167,7 @@ try {
   for (const c of commits) {
     for (const e of c.edits) apply(e);
     const w = why();
-    const affected = pts(affectedCfg, dbA, ['--affected']);
+    const affected = pts(affectedCfg, dbA, ['--affected', ...more]);
     const full = pts(fullCfg, dbF, ['--no-record']);
     const aFailed = new Set(affected.failed);
     const aRan = lastKeys.get(affected)!;
@@ -201,7 +204,7 @@ const totals = {
 };
 const tag = flags.tag ? `-${flags.tag}` : '';
 const out = join(root, `results/realworld-replay-${date}${tag}`);
-writeFileSync(`${out}.json`, `${JSON.stringify({ date, commits: [lo, hi ?? lo], base, totals, rows }, null, 2)}\n`);
+writeFileSync(`${out}.json`, `${JSON.stringify({ date, commits: [lo, hi ?? lo], args: more, base, totals, rows }, null, 2)}\n`);
 const median = (xs: (number | undefined)[]) => {
   const v = xs.filter((x): x is number => x !== undefined).sort((a, b) => a - b);
   return v.length ? v[Math.floor((v.length - 1) / 2)] : undefined;
@@ -209,7 +212,7 @@ const median = (xs: (number | undefined)[]) => {
 const md = [
   `# The bookshop's history replayed (${date})`,
   '',
-  `${rows.length} commits on fixtures/realworld; per commit \`pts run --affected\` (with coverage, recording the map) and a full run (every test, with coverage); wall time from spawn to exit.`,
+  `${rows.length} commits on fixtures/realworld; per commit \`pts run --affected\` (with coverage, recording the map) and a full run (every test, without coverage); wall time from spawn to exit.`,
   '',
   `base: affected's recording run ${s(base?.affected.ms)} (${base?.affected.tests} tests), full ${s(base?.full.ms)}.`,
   '',

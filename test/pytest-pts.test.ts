@@ -97,3 +97,39 @@ test('pytest_pts: sys.monitoring gives the records coverage.py gives, a record p
   assert.ok(hit('test_lib.py::TestBox::test_size', 'test_lib.py').includes(6));
   assert.ok(!hit('test_lib.py::test_one', 'test_lib.py').includes(6));
 });
+
+test('pytest_pts: the files each test opens for reading are its RD: lines, those opened on import every test\'s', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-pytest-reads-'));
+  mkdirSync(join(dir, 'data'));
+  writeFileSync(join(dir, 'data', 'conf.json'), '{}\n');
+  writeFileSync(join(dir, 'data', 'books.json'), '[]\n');
+  writeFileSync(join(dir, 'test_reads.py'), [
+    'import json, os, pathlib',
+    'CONF = json.loads(open("data/conf.json").read())',
+    '',
+    'def test_books():',
+    '    assert json.loads(pathlib.Path("data/books.json").read_text()) == []',
+    '',
+    'def test_writes(tmp_path):',
+    '    open("data/out.json", "w").write("1")',
+    '    os.close(os.open("data/out2.json", os.O_WRONLY | os.O_CREAT))',
+    '',
+    'def test_plain():',
+    '    assert CONF == {}',
+    '',
+  ].join('\n'));
+  const file = join(dir, 'cov.lcov');
+  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_pts', 'test_reads.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONPATH: src, PTS_COVERAGE: file } });
+  assert.equal(r.status, 0, r.stdout);
+  const reads = new Map<string, string[]>();
+  let tn = '';
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (line.startsWith('TN:')) reads.set((tn = line.slice(3)), []);
+    else if (line.startsWith('RD:')) reads.get(tn)!.push(line.slice(3).replace(`${dir}/`, ''));
+  }
+  assert.deepEqual(Object.fromEntries(reads), {
+    'test_reads.py::test_books': ['data/books.json', 'data/conf.json'],
+    'test_reads.py::test_writes': ['data/conf.json'],
+    'test_reads.py::test_plain': ['data/conf.json'],
+  });
+});

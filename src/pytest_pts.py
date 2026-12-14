@@ -19,7 +19,11 @@ conftest.py, and each test's setup, call and teardown run in a context of its ow
 import (no test's) goes to every test, but the headers of the functions at the top of each file and
 of the methods of its classes (their decorators and def line): those run for every test whether it
 calls the function or not. The statements coverage.py finds in a file are its DA lines.
-PTS_COVERAGE_SOURCE: the directory to measure (default the cwd).
+PTS_COVERAGE_SOURCE: the directory to measure (default the cwd). The files a test opens for reading
+(an audit hook on open: data, fixtures; not Python code, not the interpreter's or an installed
+package's) are RD: lines of
+its record, absolute paths (a pts extension of LCOV: src/coverage.ts); those opened on import go to
+every test.
 """
 
 import ast
@@ -102,7 +106,43 @@ class _Monitor:
 _cov = None
 _mon = None
 _tests = []
+# the files opened for reading, by context (a test's node id, "" between tests)
+_reads = {}
+_context = [""]
+_CODE = (".py", ".pyc", ".pyd", ".so", ".pth")
+
+
+def _audit(event, args):
+    if event != "open":
+        return
+    try:
+        path, mode, flags = args
+        if isinstance(path, int):
+            return
+        path = os.fsdecode(os.fspath(path))
+        # for reading a file that is there: not one it creates or truncates (an output, a temporary file)
+        if mode is None:
+            if flags is not None and (flags & os.O_ACCMODE == os.O_WRONLY or flags & (os.O_CREAT | os.O_TRUNC)):
+                return
+        elif "r" not in mode:
+            return
+        if path.endswith(_CODE) or "__pycache__" in path or "-packages" + os.sep in path:
+            return
+        path = os.path.abspath(path)
+        if path.startswith(_prefixes):
+            return
+        s = _reads.get(_context[0])
+        if s is None:
+            s = _reads[_context[0]] = set()
+        s.add(path)
+    except Exception:
+        pass
+
+
 if os.environ.get("PTS_COVERAGE"):
+    # the interpreter's own files are no test's data
+    _prefixes = tuple({os.path.join(p, "") for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)})
+    sys.addaudithook(_audit)
     _source = os.environ.get("PTS_COVERAGE_SOURCE") or os.getcwd()
     if hasattr(sys, "monitoring") and not os.environ.get("PTS_COVERAGE_TRACER") == "coverage.py":
         _mon = _Monitor(_source)
@@ -121,10 +161,12 @@ def pytest_runtest_protocol(item, nextitem):
         return
     _tests.append(item.nodeid)
     tracer.switch_context(item.nodeid)
+    _context[0] = item.nodeid
     try:
         yield
     finally:
         tracer.switch_context("")
+        _context[0] = ""
 
 
 def _headers(path):
@@ -177,8 +219,10 @@ def _write_coverage(path):
                 if c in per_test:
                     per_test[c][f].add(l)
     out = []
+    on_load = {r for r in _reads.get("", set()) if os.path.isfile(r)}
     for t, files in per_test.items():
         out.append(f"TN:{t}")
+        out.extend(f"RD:{r}" for r in sorted(on_load | {r for r in _reads.get(t, set()) if os.path.isfile(r)}))
         for f, lines in files.items():
             if lines.isdisjoint(statements[f]):
                 continue
