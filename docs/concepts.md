@@ -12,8 +12,8 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 | 学習 | 実行のたびに、時間、CPU、混雑、干渉を測って覚える | `src/history.ts`、`src/cpu.ts`、`src/executor.ts` |
 | 実行 | 計画をオンラインに実行し、ブラウザなどのドライバを持って共有する | `src/executor.ts`、`src/services.ts` |
 | 結果 | どのランナーの出力も 1 つのモデルで読み、書き出す | `src/results.ts`、`src/reporters.ts`、`src/adapters.ts` |
-| 選択と順序 | 変わった行に触れるテストだけを、落ちそうな順に流す | `src/coverage.ts`、`src/affected.ts`、`src/risk.ts` |
-| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts`、`src/causes.ts`、`src/pytest_pts.py`、`src/moon-tap.mjs`、`src/go-tap.mjs`、`src/cargo-each.mjs` |
+| 選択と順序 | 変わった行に触れるテストだけを、落ちそうな順に流す | `src/coverage.ts`、`src/affected.ts`、`src/risk.ts`、`src/node-each-hook.mjs` |
+| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/retry.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts`、`src/causes.ts`、`src/pytest_pts.py`、`src/moon-tap.mjs`、`src/go-tap.mjs`、`src/cargo-each.mjs` |
 
 ## 2. スケジューリングのモデル（README「モデル」、§1）
 
@@ -81,17 +81,21 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 - `command` アダプターは、コマンドと形式を書くだけでどのランナーも動かせる。
 - カバレッジ（V8、LCOV、go、istanbul）は、行と文字の範囲にそろえて比べる。行だけで比べると、行の中の分岐を自分だけが実行しているテストを消してしまう。
 
-## 7. 選択と順序（§14、§15、§34、§36、§38、§39、§41）
+## 7. 選択と順序（§14、§15、§34、§36、§38、§39、§41、§42）
 
 - **変わった行に触れるテストだけを流す**。テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、前回からの差分の行と文字の範囲に触れるテストを選ぶ。import の行は V8 がコードに数えないので、別に扱う。
 - JS/TS 以外の言語では、テストが届くのにカバレッジが測らないブロック（const、型、static）への変更でもテストを選ぶ（§34）。届くかどうかは sources digest と同じ規則（`reachOf`）で決めるので、選択と「同じコード」の判定が食い違わない。
 - テストのファイルの変更でも、テストごとのカバレッジがあり、宣言からテストを見つけられれば、届くブロックが変わったテストだけを選ぶ（§36）。新しいテスト、名前を変えたテスト、宣言を見つけられないテストがあれば、ファイルのテストを全部選ぶ。
 - node:test も、テストごとのカバレッジがあれば（`src/node-each.mjs`）、テストごとに選べる（§39）。カバレッジはファイルごとのプロセスの中で、テストの間に取るので、タイトルを計算するテストもテストごとになる（§41）。
+- 一番上に足したものが、古いコードが使っていない名前の関数だけなら、何にも触れない（§42）。名前を結ぶだけで何も走らず、変わるのは呼ぶところだからだ。デコレーターや属性のある関数とメソッドは除く。
+- **入力の規則**: どのテストのカバレッジにも出ない suite の入力（HTML、JSON、設定）が変わると、suite を全部流す。ただし、拡張子ごとのコメントの書き方で、コメントと空行だけの変更は外す（§42）。
+- **読んだファイル**: node（fs のフック）と pytest（audit hook の open）は、テストが読んだファイルをカバレッジの `reads` に記録する（§42）。読んだファイルは入力ではなくなり、変わると読んだテストだけを流す。
 - **落ちそうなテストを先に流す（fail-first）**。変わった行、ファイル、テスト、失敗の理由ごとに、これまでの失敗を覚えて見積もる。順序は、判定までの時間の期待値 E[V] で選ぶ。各段の事前分布の重みは、2 つの fixture で効き目が逆になったので、A = 2 のままにした（§38）。
 
-## 8. リトライ、シャード、判定（§17）
+## 8. リトライ、シャード、判定（§17、§42）
 
 - リトライはランナーの外に出した。落ちたテストだけを、アダプターごとの選び方（名前の正規表現、pytest の node ID、cargo の `--exact`）で流し直す。
+- `--affected` では、流し直す価値を見る（`src/retry.ts`、§42）。k 回落ちたあとで flake である確率 (1−b)q^k / ((1−b)q^k + b) に赤の費用（既定 600s）を掛け、次の試行の時間より小さければ流し直さない。q は良いコードで試行が落ちる割合（結果の DB、事前分布で縮める）、b は変更がテストを壊す確率（risk）。
 - 判定は ResultDB v2 にならって 5 つ: passed、failed、flaky（落ちてから通った）、skipped、exonerated（落ちたが免除）。
 - シャードは、学習した時間の LPT で機械に配る（件数の等分では余りが 1 台目に寄る）。どの機械も同じ履歴から同じ分け方を計算し、その digest を出すので、ずれれば分かる。
 
@@ -107,7 +111,7 @@ Chromium の ResultDB と LUCI Analysis にならった（`notes/flaky-tests.md`
   - Python、Rust、MoonBit、OCaml も同じ規則で見る（§29）。言語ごとに、コメント、続きの行、デコレーターと attribute、テストと関数の宣言の書き方を表にした。覚えるのは、カバレッジが測ったのに走らせなかったブロック（**unrun**）だ。digest は、unrun、ほかのテスト、新しい関数の宣言を除いた全部のブロックから作る。
   - カバレッジが行を持たない const や型は、テストが入れるブロックに名前が出るときだけ入れる（名前の参照の不動点）。
   - クラス、`describe`、Python のクラス、Rust の `mod`、`impl`、`trait`、OCaml の `struct` は入れ物で、中の文がそれぞれブロックになる（メンバー、§30）。行はいちばん内側のブロックで数える。Go も同じ表に入る（§31）。
-  - カバレッジは、pytest は coverage.py の context でテストごと、cargo test は LLVM の profile でバイナリごと（build id でバイナリを探す）、Playwright は Chromium の V8 でテストごと、moon test と OCaml の自前の TAP は 1 件ずつのプロセスでテストごとに取る。go test と、`perTest` の cargo test も 1 件ずつのプロセスでテストごとに取る（§31、§32）。node:test は、`src/node-each.mjs` がファイルごとのプロセスで流し、テストの間に V8 のカバレッジを取る（取ると回数が 0 に戻る）ので、テストごとになる（§39、§41）。
+  - カバレッジは、pytest は `sys.monitoring` の LINE イベントでテストごと（§42。前は coverage.py の context）、cargo test は LLVM の profile でバイナリごと（build id でバイナリを探す）、Playwright は Chromium の V8 でテストごと、moon test と OCaml の自前の TAP は 1 件ずつのプロセスでテストごとに取る。go test と、`perTest` の cargo test も 1 件ずつのプロセスでテストごとに取る（§31、§32）。go test は、カバレッジを取らないときはパッケージごとに 1 プロセスで流す（§42）。node:test は、`src/node-each.mjs` がファイルごとのプロセスで流し、テストの間に V8 のカバレッジを取る（取ると回数が 0 に戻る）ので、テストごとになる（§39、§41）。
   - digest はカバレッジが学ぶと変わる。そこで、テストのラベルは、過去のラベルのうち、そのコードが今の map で今と同じ digest になるいちばん新しいものにする（**relabel**、§33）。
 - **flaky の証拠**は、同じコードで通った結果と落ちた結果があること（Google の定義）。リトライの中でも、実行をまたいでもよい。
 - **隔離**はヒステリシスで決める（直近 30 判定に証拠が 2 つあれば入れ、10 回続けて通ったら出す。出たテストは新しい証拠でだけ入り直す）。隔離中のテストの失敗は免除する（exonerated）。

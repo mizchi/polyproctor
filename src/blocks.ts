@@ -99,6 +99,8 @@ function goNames(text: string): string[] | undefined {
 }
 
 const JS_CLASS = /^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\b/;
+/** a function bound to a name: const f = (x) => ..., const f = async function ... */
+const JS_FN_VALUE = /^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|(?:<[^>]*>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=]*)?=>)/;
 
 export const LANGS: { ext: RegExp; lang: Lang }[] = [
   {
@@ -109,7 +111,7 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       block: ['/*', '*/'],
       attr: /^@/,
       goesOn: /^(?:[}\])]|\.|\?\.|\?|:|,|\+|-|\*|\/(?![/*])|&&|\|\||\?\?|=>)/,
-      fn: (h) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h),
+      fn: (h) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h) || JS_FN_VALUE.test(h),
       title: (h) => {
         const m = /^(?:test|it|describe|suite|context)(?:\.\w+)*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/.exec(h);
         return m && !(m[1] === '`' && m[2].includes('${')) ? m[2].replace(/\\(.)/g, '$1') : undefined;
@@ -484,6 +486,25 @@ export function newFunctions(was: string, now: string, file: string): string[] {
   return bs
     .filter((b) => !known.has(b.id) && (L.fn!(b.head, b.text) || (b.parent !== undefined && !!L.method?.(b.head, byId.get(b.parent)!.head))))
     .map((b) => b.id);
+}
+
+/**
+ * The lines of the functions `now` adds at the top of the file under names `was` never used: binding
+ * one runs nothing a test could see (no decorator or attribute that runs code: L.fn), and the old
+ * code could not have named it, so only its uses can change what runs, and those are edits of their
+ * own. Not a method: a new one may override another, or make a type satisfy an interface (Go).
+ */
+export function freshFunctions(was: string, now: string, file: string): [number, number][] {
+  const fresh = new Set(newFunctions(was, now, file));
+  if (!fresh.size) return [];
+  const used = wordsOf(was);
+  const out: [number, number][] = [];
+  for (const b of blocksOf(now, file)) {
+    if (b.parent !== undefined || !fresh.has(b.id)) continue;
+    const name = /^(?:export\s+(?:default\s+)?)?(?:pub(?:\([^)]*\))?\s+)?(?:const\s+|async\s+|unsafe\s+|extern\s+"[^"]*"\s+)*(?:function\*?\s*|def\s+|fn\s+|func\s+|let\s+(?:rec\s+)?|const\s+|var\s+)([A-Za-z_$][\w$']*)/.exec(b.head)?.[1];
+    if (name !== undefined && !used.has(name)) out.push([b.from, b.to]);
+  }
+  return out;
 }
 
 /** the names a block declares that no coverage measures (a const, a type), used by name only */

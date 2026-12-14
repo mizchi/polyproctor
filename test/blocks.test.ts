@@ -187,7 +187,10 @@ test('by line, a change to a function a test does not call, or a comment, is no 
   assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [true, true]);
   a = after(`${p.cart}\nglobalThis.rate = 0.1;\n`);
   assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [false, false]);
+  // a function bound to a name is a function; a value computed on load is a statement
   a = after(`${p.cart}\nexport const tax = (n) => n * rate;\n`);
+  assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [true, true]);
+  a = after(`${p.cart}\nexport const tax = Number(rate);\n`);
   assert.deepEqual([same('lines', a, PRICE), same('lines', a, CART)], [false, false]);
   // a comment in a test file the coverage does not name: no new code; a test in it: new code to its tests
   p.put('n/src/cart.mjs', p.cart);

@@ -1,0 +1,1289 @@
+{
+  "date": "2026-12-14",
+  "commits": [
+    1,
+    26
+  ],
+  "args": [],
+  "base": {
+    "affected": {
+      "ms": 12785.048267,
+      "code": 0,
+      "runMs": 10673.940376999999,
+      "tests": 303,
+      "suites": [
+        "rw-analytics",
+        "rw-api",
+        "rw-e2e",
+        "rw-pricing",
+        "rw-shipping"
+      ],
+      "failed": [],
+      "flaky": []
+    },
+    "full": {
+      "ms": 10178.915879999999,
+      "code": 0,
+      "runMs": 9872.45659,
+      "firstFailureMs": 3499.758995,
+      "tests": 303,
+      "suites": [
+        "rw-analytics",
+        "rw-api",
+        "rw-e2e",
+        "rw-pricing",
+        "rw-shipping"
+      ],
+      "failed": [],
+      "flaky": [
+        "rw-analytics > tests/test_performance.py > test_five_thousand_orders_are_analysed_within_budget"
+      ]
+    }
+  },
+  "totals": {
+    "commits": 26,
+    "breaking": 8,
+    "affected": {
+      "ms": 247025.87052499998,
+      "tests": 800
+    },
+    "full": {
+      "ms": 482499.826597,
+      "tests": 7904
+    },
+    "failures": 66,
+    "leftOut": 0,
+    "passedInAffected": 0,
+    "onlyInAffected": 0,
+    "firstFailure": {
+      "affected": [
+        1736.259339000006,
+        1679.8754519999864,
+        1230.3669109999846,
+        9906.439835999998,
+        1667.0427189999887,
+        1144.4619900000066,
+        2838.9427209999985,
+        1701.2479980000583
+      ],
+      "full": [
+        3420.510494000003,
+        1388.6314620000119,
+        4547.921987999996,
+        11465.532159999997,
+        3908.5743360000383,
+        1457.6172039999844,
+        1215.7596149999936,
+        7418.081745999918
+      ]
+    }
+  },
+  "rows": [
+    {
+      "id": "c01",
+      "kind": "docs",
+      "message": "contracts: README wording",
+      "files": [
+        "contracts/README.md"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: 0 units, 16 tests left out\naffected: 0 of 46 units; 303 recorded tests left out (28.0s of their time when they last ran)",
+      "affected": {
+        "ms": 174.22273700000005,
+        "code": 0,
+        "tests": 0,
+        "suites": [],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 0 of 46 units; 303 recorded tests left out (28.0s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 9477.639581000003,
+        "code": 0,
+        "runMs": 9272.694084,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c02",
+      "kind": "docs",
+      "message": "pricing: a doc comment on the bulk threshold",
+      "files": [
+        "pricing/src/discount.rs"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: 0 units, 16 tests left out\naffected: 0 of 46 units; 303 recorded tests left out (28.0s of their time when they last ran)",
+      "affected": {
+        "ms": 235.09100699999544,
+        "code": 0,
+        "tests": 0,
+        "suites": [],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 0 of 46 units; 303 recorded tests left out (28.0s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 9713.241836000001,
+        "code": 0,
+        "runMs": 9351.635608,
+        "firstFailureMs": 1499.367072,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": [
+          "rw-analytics > tests/test_performance.py > test_five_thousand_orders_are_analysed_within_budget"
+        ]
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c03",
+      "kind": "break",
+      "message": "pricing: California at 7.5%",
+      "files": [
+        "pricing/src/tax.rs"
+      ],
+      "expect": "the tax table test, the US-CA golden quotes, the e2e cart totals in US-CA",
+      "why": "rw-pricing: 4 units, 40 tests left out\n  src/lib.rs [quote > tests > prices_the_contract_example; tax > tests > rates_follow_the_table_in_the_pricing_rules; tax > tests > tax_rounds_half_to_even] p=0.66: quote > tests > prices_the_contract_example: fixtures/realworld/pricing/src/tax.rs:14; tax > tests > rates_follow_the_table_in_the_pricing_rules: fixtures/realworld/pricing/src/tax.rs:14; tax > tests > tax_rounds_half_to_even: fixtures/realworld/pricing/src/tax.rs:14\n  tests/cli.rs [quote_prints_the_quote_and_exits_0] p=0.30: quote_prints_the_quote_and_exits_0: fixtures/realworld/pricing/src/tax.rs:14\n  tests/golden.rs [all_coupons_us_ca_winter25_last_day; expired_old5_duplicate_save10; fiveoff_below_minimum_free_item; rejected_not_eligible_and_unknown; us_ca_save10] p=0.83: all_coupons_us_ca_winter25_last_day: fixtures/realworld/pricing/src/tax.rs:14; expired_old5_duplicate_save10: fixtures/realworld/pricing/src/tax.rs:14; fiveoff_below_minimum_free_item: fixtures/realworld/pricing/src/tax.rs:14; rejected_not_eligible_and_unknown: fixtures/realworld/pricing/src/tax.rs:14; us_ca_save10: fixtures/realworld/pricing/src/tax.rs:14\n  tests/props.rs [appending_a_coupon_never_lowers_the_discount; coupon_order_changes_no_amount; discounts_and_tax_stay_within_bounds; every_distinct_coupon_is_applied_or_rejected_once_in_order; repeated_coupons_change_nothing; totals_are_the_sums_of_the_lines] p=0.88: appending_a_coupon_never_lowers_the_discount: fixtures/realworld/pricing/src/tax.rs:14; coupon_order_changes_no_amount: fixtures/realworld/pricing/src/tax.rs:14; discounts_and_tax_stay_within_bounds: fixtures/realworld/pricing/src/tax.rs:14; every_distinct_coupon_is_applied_or_rejected_once_in_order: fixtures/realworld/pricing/src/tax.rs:14; repeated_coupons_change_nothing: fixtures/realworld/pricing/src/tax.rs:14; totals_are_the_sums_of_the_lines: fixtures/realworld/pricing/src/tax.rs:14\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/pricing/src/tax.rs (no test's coverage names it))\naffected: 8 of 46 units; 272 recorded tests left out (17.9s of their time when they last ran)",
+      "affected": {
+        "ms": 16217.951551000006,
+        "code": 1,
+        "runMs": 15302.877836,
+        "firstFailureMs": 821.1856240000001,
+        "tests": 31,
+        "suites": [
+          "rw-e2e",
+          "rw-pricing"
+        ],
+        "failed": [
+          "rw-pricing > tests/cli.rs > quote_prints_the_quote_and_exits_0",
+          "rw-pricing > tests/golden.rs > expired_old5_duplicate_save10",
+          "rw-pricing > tests/golden.rs > all_coupons_us_ca_winter25_last_day",
+          "rw-pricing > tests/golden.rs > rejected_not_eligible_and_unknown",
+          "rw-pricing > tests/golden.rs > fiveoff_below_minimum_free_item",
+          "rw-pricing > tests/golden.rs > us_ca_save10",
+          "rw-pricing > src/lib.rs > tax > tests > rates_follow_the_table_in_the_pricing_rules",
+          "rw-pricing > src/lib.rs > quote > tests > prices_the_contract_example",
+          "rw-pricing > src/lib.rs > tax > tests > tax_rounds_half_to_even",
+          "rw-e2e > e2e/cart.spec.ts > prices the cart with tax and shipping",
+          "rw-e2e > e2e/cart.spec.ts > express shipping costs more and arrives sooner",
+          "rw-e2e > e2e/cart.spec.ts > applies a coupon and turns down one it does not know"
+        ],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 272 recorded tests left out (17.9s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 57246.487351,
+        "code": 1,
+        "runMs": 56732.01784,
+        "firstFailureMs": 2906.040983,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-pricing > src/lib.rs > quote > tests > prices_the_contract_example",
+          "rw-pricing > src/lib.rs > tax > tests > rates_follow_the_table_in_the_pricing_rules",
+          "rw-pricing > src/lib.rs > tax > tests > tax_rounds_half_to_even",
+          "rw-pricing > tests/cli.rs > quote_prints_the_quote_and_exits_0",
+          "rw-pricing > tests/golden.rs > all_coupons_us_ca_winter25_last_day",
+          "rw-pricing > tests/golden.rs > expired_old5_duplicate_save10",
+          "rw-pricing > tests/golden.rs > fiveoff_below_minimum_free_item",
+          "rw-pricing > tests/golden.rs > rejected_not_eligible_and_unknown",
+          "rw-pricing > tests/golden.rs > us_ca_save10",
+          "rw-e2e > e2e/cart.spec.ts > prices the cart with tax and shipping",
+          "rw-e2e > e2e/cart.spec.ts > applies a coupon and turns down one it does not know",
+          "rw-e2e > e2e/cart.spec.ts > express shipping costs more and arrives sooner"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c03-fix",
+      "kind": "fix",
+      "message": "pricing: California back at 7.25%",
+      "files": [
+        "pricing/src/tax.rs"
+      ],
+      "why": "rw-pricing: 4 units, 40 tests left out\n  src/lib.rs [quote > tests > prices_the_contract_example; tax > tests > rates_follow_the_table_in_the_pricing_rules; tax > tests > tax_rounds_half_to_even] p=0.88: quote > tests > prices_the_contract_example: failed last time; tax > tests > rates_follow_the_table_in_the_pricing_rules: failed last time; tax > tests > tax_rounds_half_to_even: failed last time\n  tests/cli.rs [quote_prints_the_quote_and_exits_0] p=0.50: quote_prints_the_quote_and_exits_0: failed last time\n  tests/golden.rs [all_coupons_us_ca_winter25_last_day; expired_old5_duplicate_save10; fiveoff_below_minimum_free_item; rejected_not_eligible_and_unknown; us_ca_save10] p=0.97: all_coupons_us_ca_winter25_last_day: failed last time; expired_old5_duplicate_save10: failed last time; fiveoff_below_minimum_free_item: failed last time; rejected_not_eligible_and_unknown: failed last time; us_ca_save10: failed last time\n  tests/props.rs [appending_a_coupon_never_lowers_the_discount; coupon_order_changes_no_amount; discounts_and_tax_stay_within_bounds; every_distinct_coupon_is_applied_or_rejected_once_in_order; repeated_coupons_change_nothing; totals_are_the_sums_of_the_lines] p=0.53: appending_a_coupon_never_lowers_the_discount: fixtures/realworld/pricing/src/tax.rs:14; coupon_order_changes_no_amount: fixtures/realworld/pricing/src/tax.rs:14; discounts_and_tax_stay_within_bounds: fixtures/realworld/pricing/src/tax.rs:14; every_distinct_coupon_is_applied_or_rejected_once_in_order: fixtures/realworld/pricing/src/tax.rs:14; repeated_coupons_change_nothing: fixtures/realworld/pricing/src/tax.rs:14; totals_are_the_sums_of_the_lines: fixtures/realworld/pricing/src/tax.rs:14\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/pricing/src/tax.rs (no test's coverage names it))\naffected: 8 of 46 units; 272 recorded tests left out (17.9s of their time when they last ran)",
+      "affected": {
+        "ms": 5028.593580000001,
+        "code": 0,
+        "runMs": 4187.595085,
+        "tests": 31,
+        "suites": [
+          "rw-e2e",
+          "rw-pricing"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 272 recorded tests left out (17.9s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7339.89508799999,
+        "code": 0,
+        "runMs": 7135.178815,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c05",
+      "kind": "feature",
+      "message": "shipping: Christmas Eve 2026 off in the US",
+      "files": [
+        "shipping/internal/calendar/holidays.go"
+      ],
+      "expect": "the calendar tests that count US holidays and business days, the estimate over the holidays",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 4 units, 25 tests left out\n  cmd/shipping/main_test.go p=0.39: TestRunServesUntilCanceled: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestRunRejectsBadPorts: fixtures/realworld/shipping/internal/calendar/holidays.go:41\n  internal/calendar/calendar_test.go p=0.92: TestUSObservedHolidays: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestGBSubstituteDays: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestJPSubstituteHolidays: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestHolidaysOnWeekendsAreNotMovedInDEAndFR: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestAddBusinessDays: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestAddBusinessDaysOutsideCoverage: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestHolidayTablesAreWellFormed: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestEasterHolidaysMatchComputus: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestBusinessDaysPerYear: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestAddBusinessDaysOverThreeYears: fixtures/realworld/shipping/internal/calendar/holidays.go:41\n  internal/estimate/estimate_test.go p=0.71: TestComputeContractExample: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestComputeOverTheHolidays: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestComputeSplitsHeavyOrdersIntoBoxes: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestComputeRejectsInvalidRequests: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestComputeRandomCartsKeepInvariants: fixtures/realworld/shipping/internal/calendar/holidays.go:41\n  internal/server/server_test.go p=0.89: TestHealthz: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestRouting: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestEstimateContractExample: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestEstimateRejectsInvalidRequests: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestEstimateRejectsLargeBodies: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestEstimateIsRateLimitedPerClient: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestInternalErrorsAreLoggedNotShown: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestRequestsAreLogged: fixtures/realworld/shipping/internal/calendar/holidays.go:41; TestEstimateServesConcurrentClients: fixtures/realworld/shipping/internal/calendar/holidays.go:41\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/shipping/internal/calendar/holidays.go (no test's coverage names it))\naffected: 8 of 46 units; 261 recorded tests left out (17.5s of their time when they last ran)",
+      "affected": {
+        "ms": 6970.049777999986,
+        "code": 1,
+        "runMs": 6242.49249,
+        "firstFailureMs": 952.318164,
+        "tests": 42,
+        "suites": [
+          "rw-e2e",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-shipping > internal/estimate/estimate_test.go > TestComputeOverTheHolidays",
+          "rw-shipping > internal/calendar/calendar_test.go > TestUSObservedHolidays",
+          "rw-shipping > internal/calendar/calendar_test.go > TestAddBusinessDays",
+          "rw-shipping > internal/calendar/calendar_test.go > TestHolidayTablesAreWellFormed",
+          "rw-shipping > internal/calendar/calendar_test.go > TestBusinessDaysPerYear"
+        ],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 261 recorded tests left out (17.5s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7944.742063000012,
+        "code": 1,
+        "runMs": 7741.872028000001,
+        "firstFailureMs": 1185.7614270000001,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-shipping > internal/estimate/estimate_test.go > TestComputeOverTheHolidays",
+          "rw-shipping > internal/calendar/calendar_test.go > TestUSObservedHolidays",
+          "rw-shipping > internal/calendar/calendar_test.go > TestAddBusinessDays",
+          "rw-shipping > internal/calendar/calendar_test.go > TestHolidayTablesAreWellFormed",
+          "rw-shipping > internal/calendar/calendar_test.go > TestBusinessDaysPerYear"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c05-tests",
+      "kind": "test",
+      "message": "shipping: the calendar and estimate tests know Christmas Eve",
+      "files": [
+        "shipping/internal/calendar/calendar_test.go",
+        "shipping/internal/estimate/estimate_test.go"
+      ],
+      "expect": "the five tests c05 broke, by their own blocks of the test files; nothing else",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 2 units, 46 tests left out\n  internal/calendar/calendar_test.go [TestUSObservedHolidays; TestAddBusinessDays; TestHolidayTablesAreWellFormed; TestBusinessDaysPerYear] p=0.39: TestUSObservedHolidays: failed last time; TestAddBusinessDays: failed last time; TestHolidayTablesAreWellFormed: failed last time; TestBusinessDaysPerYear: failed last time\n  internal/estimate/estimate_test.go [TestComputeOverTheHolidays] p=0.12: TestComputeOverTheHolidays: failed last time\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: 0 units, 16 tests left out\naffected: 2 of 46 units; 298 recorded tests left out (29.0s of their time when they last ran)",
+      "affected": {
+        "ms": 1126.4281869999832,
+        "code": 0,
+        "runMs": 580.972455,
+        "tests": 7,
+        "suites": [
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 2 of 46 units; 298 recorded tests left out (29.0s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 6974.05509400001,
+        "code": 0,
+        "runMs": 6735.918592,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c06",
+      "kind": "refactor",
+      "message": "shipping: packing names its box index",
+      "files": [
+        "shipping/internal/packing/packing.go"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 4 units, 36 tests left out\n  cmd/shipping/main_test.go [TestRunServesUntilCanceled] p=0.17: TestRunServesUntilCanceled: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5)\n  internal/estimate/estimate_test.go p=0.76: TestComputeContractExample: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestComputeSplitsHeavyOrdersIntoBoxes: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestComputeRejectsInvalidRequests: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestComputeRandomCartsKeepInvariants: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestComputeOverTheHolidays: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5)\n  internal/packing/packing_test.go [TestPackContractExample; TestPackFirstFitDecreasing; TestPackBoxCapacityIsInclusive; TestPackDoesNotDependOnInputOrder; TestPackRandomOrdersKeepInvariants] p=0.77: TestPackContractExample: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestPackFirstFitDecreasing: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestPackBoxCapacityIsInclusive: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestPackDoesNotDependOnInputOrder: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestPackRandomOrdersKeepInvariants: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5)\n  internal/server/server_test.go [TestEstimateContractExample; TestEstimateIsRateLimitedPerClient; TestRequestsAreLogged; TestEstimateServesConcurrentClients] p=0.52: TestEstimateContractExample: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestEstimateIsRateLimitedPerClient: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestRequestsAreLogged: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5); TestEstimateServesConcurrentClients: fixtures/realworld/shipping/internal/packing/packing.go:81,82,84,86,… (5)\nrw-api: 0 units, 109 tests left out\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/shipping/internal/packing/packing.go (no test's coverage names it))\naffected: 8 of 46 units; 272 recorded tests left out (16.9s of their time when they last ran)",
+      "affected": {
+        "ms": 5915.87281999999,
+        "code": 0,
+        "runMs": 5176.286205,
+        "tests": 39,
+        "suites": [
+          "rw-e2e",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 272 recorded tests left out (16.9s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7366.368552,
+        "code": 0,
+        "runMs": 7099.780793999999,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c07",
+      "kind": "break",
+      "message": "api: price-desc sorts the wrong way",
+      "files": [
+        "api/src/catalog.ts"
+      ],
+      "expect": "the API's sort test (e2e sorts price-asc only)",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 2 units, 106 tests left out\n  tests/catalog.test.ts [Catalog.search > sorts by price, title and year, breaking ties by sku; Catalog.search > pages through every query, category and sort without losing or repeating a book] p=0.18: Catalog.search > sorts by price, title and year, breaking ties by sku: fixtures/realworld/api/src/catalog.ts:78; Catalog.search > pages through every query, category and sort without losing or repeating a book: fixtures/realworld/api/src/catalog.ts:78\n  tests/integration/books.test.ts [catalog API > lists, searches, filters, sorts and pages books] p=0.09: catalog API > lists, searches, filters, sorts and pages books: fixtures/realworld/api/src/catalog.ts:78\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/api/src/catalog.ts (no test's coverage names it))\naffected: 6 of 46 units; 284 recorded tests left out (16.4s of their time when they last ran)",
+      "affected": {
+        "ms": 6182.150036999985,
+        "code": 1,
+        "runMs": 5431.783459,
+        "firstFailureMs": 480.000333,
+        "tests": 19,
+        "suites": [
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [
+          "rw-api > tests/catalog.test.ts > Catalog.search > sorts by price, title and year, breaking ties by sku",
+          "rw-api > tests/integration/books.test.ts > catalog API > lists, searches, filters, sorts and pages books"
+        ],
+        "flaky": [],
+        "selection": "affected: 6 of 46 units; 284 recorded tests left out (16.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 8518.794198999996,
+        "code": 1,
+        "runMs": 8230.434345,
+        "firstFailureMs": 4259.562134,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-api > tests/catalog.test.ts > Catalog.search > sorts by price, title and year, breaking ties by sku",
+          "rw-api > tests/integration/books.test.ts > catalog API > lists, searches, filters, sorts and pages books"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c07-fix",
+      "kind": "fix",
+      "message": "api: price-desc sorts high to low again",
+      "files": [
+        "api/src/catalog.ts"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 2 units, 106 tests left out\n  tests/catalog.test.ts [Catalog.search > sorts by price, title and year, breaking ties by sku; Catalog.search > pages through every query, category and sort without losing or repeating a book] p=0.16: Catalog.search > sorts by price, title and year, breaking ties by sku: failed last time; Catalog.search > pages through every query, category and sort without losing or repeating a book: fixtures/realworld/api/src/catalog.ts:78\n  tests/integration/books.test.ts [catalog API > lists, searches, filters, sorts and pages books] p=0.10: catalog API > lists, searches, filters, sorts and pages books: failed last time\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/api/src/catalog.ts (no test's coverage names it))\naffected: 6 of 46 units; 284 recorded tests left out (16.4s of their time when they last ran)",
+      "affected": {
+        "ms": 4682.409004999994,
+        "code": 0,
+        "runMs": 4056.2306469999994,
+        "tests": 19,
+        "suites": [
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 6 of 46 units; 284 recorded tests left out (16.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 6662.685387000005,
+        "code": 0,
+        "runMs": 6414.237924,
+        "tests": 303,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c09",
+      "kind": "test",
+      "message": "api: a test for a search that matches nothing",
+      "files": [
+        "api/tests/catalog.test.ts"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 1 units, 102 tests left out\n  tests/catalog.test.ts p=0.05: test file changed\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: 0 units, 16 tests left out\naffected: 1 of 46 units; 296 recorded tests left out (26.1s of their time when they last ran)",
+      "affected": {
+        "ms": 830.1093759999785,
+        "code": 0,
+        "runMs": 365.24857,
+        "tests": 8,
+        "suites": [
+          "rw-api"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 1 of 46 units; 296 recorded tests left out (26.1s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 6763.533060999995,
+        "code": 0,
+        "runMs": 6535.611207,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c10",
+      "kind": "style",
+      "message": "web: a darker ink",
+      "files": [
+        "web/styles.css"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 1 units, 108 tests left out\n  tests/integration/static.test.ts [storefront static files > serves every module the page imports, as JavaScript; storefront static files > answers HEAD and revalidates with the ETag] p=0.07: storefront static files > serves every module the page imports, as JavaScript: fixtures/realworld/web/styles.css (read); storefront static files > answers HEAD and revalidates with the ETag: fixtures/realworld/web/styles.css (read)\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/web/styles.css (no test's coverage names it))\naffected: 5 of 46 units; 286 recorded tests left out (16.4s of their time when they last ran)",
+      "affected": {
+        "ms": 4872.771023999987,
+        "code": 0,
+        "runMs": 4201.881764,
+        "tests": 18,
+        "suites": [
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 5 of 46 units; 286 recorded tests left out (16.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7961.532623000006,
+        "code": 0,
+        "runMs": 7718.819753,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c11",
+      "kind": "break",
+      "message": "web: 15 books a page",
+      "files": [
+        "web/constants.js"
+      ],
+      "expect": "the e2e catalog tests that count a page (the API keeps 12 by default)",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 1 units, 109 tests left out\n  tests/integration/static.test.ts [storefront static files > serves every module the page imports, as JavaScript] p=0.03: storefront static files > serves every module the page imports, as JavaScript: fixtures/realworld/web/constants.js (read)\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: 4 units, 0 tests left out\n  e2e/book.spec.ts p=0.51: a book out of stock cannot be added: fixtures/realworld/web/constants.js:43; shows a book and adds copies to the cart: fixtures/realworld/web/constants.js:43; a book that does not exist: fixtures/realworld/web/constants.js:43\n  e2e/cart.spec.ts p=0.70: a quantity changed, then the line removed: fixtures/realworld/web/constants.js:43; prices the cart with tax and shipping: fixtures/realworld/web/constants.js:43; in Japan the cart is in yen: fixtures/realworld/web/constants.js:43; express shipping costs more and arrives sooner: fixtures/realworld/web/constants.js:43; applies a coupon and turns down one it does not know: fixtures/realworld/web/constants.js:43\n  e2e/catalog.spec.ts p=0.70: pages through the results and keeps the page in the address: fixtures/realworld/web/constants.js:43; lists the first page of the catalog: fixtures/realworld/web/constants.js:43; filters by category and sorts by price: fixtures/realworld/web/constants.js:43; finds books as you type: fixtures/realworld/web/constants.js:43; shows prices in the region's currency: fixtures/realworld/web/constants.js:43\n  e2e/checkout.spec.ts p=0.51: checkout asks to log in first, then comes back to the cart: fixtures/realworld/web/constants.js:43; places an order, finds it in the export, and cancels it: fixtures/realworld/web/constants.js:43; a wrong password is turned down: fixtures/realworld/web/constants.js:43\naffected: 5 of 46 units; 287 recorded tests left out (16.4s of their time when they last ran)",
+      "affected": {
+        "ms": 11226.909337999998,
+        "code": 1,
+        "runMs": 10481.828504000001,
+        "firstFailureMs": 9161.359002000001,
+        "tests": 17,
+        "suites": [
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [
+          "rw-e2e > e2e/catalog.spec.ts > lists the first page of the catalog",
+          "rw-e2e > e2e/catalog.spec.ts > pages through the results and keeps the page in the address"
+        ],
+        "flaky": [],
+        "selection": "affected: 5 of 46 units; 287 recorded tests left out (16.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 25440.965916999994,
+        "code": 1,
+        "runMs": 25051.267616999998,
+        "firstFailureMs": 11075.83386,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-e2e > e2e/catalog.spec.ts > lists the first page of the catalog",
+          "rw-e2e > e2e/catalog.spec.ts > pages through the results and keeps the page in the address"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c11-fix",
+      "kind": "fix",
+      "message": "web: 12 books a page again",
+      "files": [
+        "web/constants.js"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 1 units, 109 tests left out\n  tests/integration/static.test.ts [storefront static files > serves every module the page imports, as JavaScript] p=0.03: storefront static files > serves every module the page imports, as JavaScript: fixtures/realworld/web/constants.js (read)\nrw-analytics: 0 units, 72 tests left out\nrw-e2e: 4 units, 0 tests left out\n  e2e/book.spec.ts p=0.14: a book out of stock cannot be added: fixtures/realworld/web/constants.js:43; shows a book and adds copies to the cart: fixtures/realworld/web/constants.js:43; a book that does not exist: fixtures/realworld/web/constants.js:43\n  e2e/cart.spec.ts p=0.22: a quantity changed, then the line removed: fixtures/realworld/web/constants.js:43; prices the cart with tax and shipping: fixtures/realworld/web/constants.js:43; in Japan the cart is in yen: fixtures/realworld/web/constants.js:43; express shipping costs more and arrives sooner: fixtures/realworld/web/constants.js:43; applies a coupon and turns down one it does not know: fixtures/realworld/web/constants.js:43\n  e2e/catalog.spec.ts p=0.30: pages through the results and keeps the page in the address: failed last time; lists the first page of the catalog: failed last time; filters by category and sorts by price: fixtures/realworld/web/constants.js:43; finds books as you type: fixtures/realworld/web/constants.js:43; shows prices in the region's currency: fixtures/realworld/web/constants.js:43\n  e2e/checkout.spec.ts p=0.14: checkout asks to log in first, then comes back to the cart: fixtures/realworld/web/constants.js:43; places an order, finds it in the export, and cancels it: fixtures/realworld/web/constants.js:43; a wrong password is turned down: fixtures/realworld/web/constants.js:43\naffected: 5 of 46 units; 287 recorded tests left out (16.4s of their time when they last ran)",
+      "affected": {
+        "ms": 5505.732761000021,
+        "code": 0,
+        "runMs": 4859.037880999999,
+        "tests": 17,
+        "suites": [
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 5 of 46 units; 287 recorded tests left out (16.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7155.157792000013,
+        "code": 0,
+        "runMs": 6799.580485,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c13",
+      "kind": "data",
+      "message": "contracts: a title corrected in the catalog",
+      "files": [
+        "contracts/catalog.json"
+      ],
+      "expect": "the analytics contract test (the sample orders' titles), the e2e search",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 9 units, 65 tests left out\n  tests/cart.test.ts p=0.16: CartService > opens a new cart unless given the id of an existing one: fixtures/realworld/contracts/catalog.json (read); CartService > adds to a line, sets and removes quantities, keeping the order lines were added in: fixtures/realworld/contracts/catalog.json (read); CartService > refuses unknown books, more than the stock and more than 99 of a book: fixtures/realworld/contracts/catalog.json (read); CartService > prices the cart in the currency of a region: fixtures/realworld/contracts/catalog.json (read); CartService > clears a cart and keeps it usable: fixtures/realworld/contracts/catalog.json (read)\n  tests/catalog.test.ts p=0.24: Catalog.search > returns the first page in catalog order by default, and an empty page past the end: fixtures/realworld/contracts/catalog.json (read); Catalog.search > finds nothing for a term no book has: fixtures/realworld/contracts/catalog.json (read); Catalog.search > matches title and author case-insensitively, every term: fixtures/realworld/contracts/catalog.json (read); Catalog.search > filters by category: fixtures/realworld/contracts/catalog.json (read); Catalog.search > sorts by price, title and year, breaking ties by sku: fixtures/realworld/contracts/catalog.json (read); Catalog.search > pages through every query, category and sort without losing or repeating a book: fixtures/realworld/contracts/catalog.json (read); Catalog stock > reserves all lines or none, and releases them back: fixtures/realworld/contracts/catalog.json (read); Catalog.load > loads contracts/catalog.json and rejects an invalid catalog: fixtures/realworld/contracts/catalog.json (read)\n  tests/currency.test.ts [currency > gives the unit prices of contracts/orders.sample.jsonl] p=0.03: currency > gives the unit prices of contracts/orders.sample.jsonl: fixtures/realworld/contracts/catalog.json (read)\n  tests/export.test.ts [orders export > exports thousands of stored orders, every line valid against the schema] p=0.03: orders export > exports thousands of stored orders, every line valid against the schema: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/books.test.ts p=0.16: catalog API > answers the health check: fixtures/realworld/contracts/catalog.json (read); catalog API > prices books in the currency of the region: fixtures/realworld/contracts/catalog.json (read); catalog API > answers 404 for unknown books and routes, 405 for wrong methods: fixtures/realworld/contracts/catalog.json (read); catalog API > answers 400 with every problem of the query: fixtures/realworld/contracts/catalog.json (read); catalog API > lists, searches, filters, sorts and pages books: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/cart-quote.test.ts p=0.26: cart and quote API > hands out a cart id and keeps using it: fixtures/realworld/contracts/catalog.json (read); cart and quote API > adds, changes and removes lines, within the stock: fixtures/realworld/contracts/catalog.json (read); cart and quote API > quotes the cart with the chosen shipping service and the coupons: fixtures/realworld/contracts/catalog.json (read); cart and quote API > quotes with flat-rate shipping when the shipping service fails: fixtures/realworld/contracts/catalog.json (read); cart and quote API > maps pricing failures to 422 and 5xx > rejected (exit 2) is a 422: fixtures/realworld/contracts/catalog.json (read); cart and quote API > maps pricing failures to 422 and 5xx > a crash is a 502: fixtures/realworld/contracts/catalog.json (read); cart and quote API > maps pricing failures to 422 and 5xx > an empty cart is a 409: fixtures/realworld/contracts/catalog.json (read); cart and quote API > refuses bodies that are not JSON, not an object, or too large: fixtures/realworld/contracts/catalog.json (read); quote API without PRICING_BIN > answers 503 pricing_unavailable: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/orders.test.ts p=0.18: login, checkout and orders API > logs in with a demo account and refuses wrong passwords: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > requires a valid login for orders: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > places an order from the cart, empties the cart and takes the stock: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > lists the customer's own orders and hides everybody else's: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > cancels an order once and puts the books back: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > exports every order as JSONL in the shape of order.schema.json: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/static.test.ts p=0.13: storefront static files > serves index.html at the root: fixtures/realworld/contracts/catalog.json (read); storefront static files > answers 404 outside the web directory, for dotfiles and missing files, 405 for POST: fixtures/realworld/contracts/catalog.json (read); storefront static files > answers HEAD and revalidates with the ETag: fixtures/realworld/contracts/catalog.json (read); storefront static files > serves every module the page imports, as JavaScript: fixtures/realworld/contracts/catalog.json (read)\n  tests/orders.test.ts [order state machine > walks an order through fulfilment and refuses to go back; OrderService > places an order from the cart and the quote, takes the stock and empties the cart; OrderService > refuses an empty cart, and a cart whose books sold out meanwhile; OrderService > refuses a cart that changed while it was being priced; OrderService > cancels a placed order once, putting the books back, but not a shipped one; OrderService > lists a customer's orders newest first and hides other customers' orders] p=0.18: order state machine > walks an order through fulfilment and refuses to go back: fixtures/realworld/contracts/catalog.json (read); OrderService > places an order from the cart and the quote, takes the stock and empties the cart: fixtures/realworld/contracts/catalog.json (read); OrderService > refuses an empty cart, and a cart whose books sold out meanwhile: fixtures/realworld/contracts/catalog.json (read); OrderService > refuses a cart that changed while it was being priced: fixtures/realworld/contracts/catalog.json (read); OrderService > cancels a placed order once, putting the books back, but not a shipped one: fixtures/realworld/contracts/catalog.json (read); OrderService > lists a customer's orders newest first and hides other customers' orders: fixtures/realworld/contracts/catalog.json (read)\nrw-analytics: 1 units, 71 tests left out\n  tests/test_contract.py [test_sample_lines_describe_catalog_books] p=0.03: test_sample_lines_describe_catalog_books: fixtures/realworld/contracts/catalog.json (read)\nrw-e2e: all 4 units (changed: fixtures/realworld/contracts/catalog.json (no test's coverage names it))\naffected: 14 of 46 units; 242 recorded tests left out (12.7s of their time when they last ran)",
+      "affected": {
+        "ms": 8384.446449999989,
+        "code": 1,
+        "runMs": 7181.981938,
+        "firstFailureMs": 464.578207,
+        "tests": 63,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [
+          "rw-analytics > tests/test_contract.py > test_sample_lines_describe_catalog_books",
+          "rw-e2e > e2e/catalog.spec.ts > finds books as you type"
+        ],
+        "flaky": [],
+        "selection": "affected: 14 of 46 units; 242 recorded tests left out (12.7s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 9020.121328000037,
+        "code": 1,
+        "runMs": 8776.29266,
+        "firstFailureMs": 3664.745668,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-analytics > tests/test_contract.py > test_sample_lines_describe_catalog_books",
+          "rw-e2e > e2e/catalog.spec.ts > finds books as you type"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c13-fix",
+      "kind": "fix",
+      "message": "contracts: the title as the orders have it",
+      "files": [
+        "contracts/catalog.json"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 9 units, 65 tests left out\n  tests/cart.test.ts p=0.42: CartService > opens a new cart unless given the id of an existing one: fixtures/realworld/contracts/catalog.json (read); CartService > adds to a line, sets and removes quantities, keeping the order lines were added in: fixtures/realworld/contracts/catalog.json (read); CartService > refuses unknown books, more than the stock and more than 99 of a book: fixtures/realworld/contracts/catalog.json (read); CartService > prices the cart in the currency of a region: fixtures/realworld/contracts/catalog.json (read); CartService > clears a cart and keeps it usable: fixtures/realworld/contracts/catalog.json (read)\n  tests/catalog.test.ts p=0.58: Catalog.search > returns the first page in catalog order by default, and an empty page past the end: fixtures/realworld/contracts/catalog.json (read); Catalog.search > finds nothing for a term no book has: fixtures/realworld/contracts/catalog.json (read); Catalog.search > matches title and author case-insensitively, every term: fixtures/realworld/contracts/catalog.json (read); Catalog.search > filters by category: fixtures/realworld/contracts/catalog.json (read); Catalog.search > sorts by price, title and year, breaking ties by sku: fixtures/realworld/contracts/catalog.json (read); Catalog.search > pages through every query, category and sort without losing or repeating a book: fixtures/realworld/contracts/catalog.json (read); Catalog stock > reserves all lines or none, and releases them back: fixtures/realworld/contracts/catalog.json (read); Catalog.load > loads contracts/catalog.json and rejects an invalid catalog: fixtures/realworld/contracts/catalog.json (read)\n  tests/currency.test.ts [currency > gives the unit prices of contracts/orders.sample.jsonl] p=0.10: currency > gives the unit prices of contracts/orders.sample.jsonl: fixtures/realworld/contracts/catalog.json (read)\n  tests/export.test.ts [orders export > exports thousands of stored orders, every line valid against the schema] p=0.10: orders export > exports thousands of stored orders, every line valid against the schema: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/books.test.ts p=0.42: catalog API > answers the health check: fixtures/realworld/contracts/catalog.json (read); catalog API > lists, searches, filters, sorts and pages books: fixtures/realworld/contracts/catalog.json (read); catalog API > prices books in the currency of the region: fixtures/realworld/contracts/catalog.json (read); catalog API > answers 404 for unknown books and routes, 405 for wrong methods: fixtures/realworld/contracts/catalog.json (read); catalog API > answers 400 with every problem of the query: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/cart-quote.test.ts p=0.63: cart and quote API > hands out a cart id and keeps using it: fixtures/realworld/contracts/catalog.json (read); cart and quote API > adds, changes and removes lines, within the stock: fixtures/realworld/contracts/catalog.json (read); cart and quote API > quotes the cart with the chosen shipping service and the coupons: fixtures/realworld/contracts/catalog.json (read); cart and quote API > quotes with flat-rate shipping when the shipping service fails: fixtures/realworld/contracts/catalog.json (read); cart and quote API > maps pricing failures to 422 and 5xx > rejected (exit 2) is a 422: fixtures/realworld/contracts/catalog.json (read); cart and quote API > maps pricing failures to 422 and 5xx > a crash is a 502: fixtures/realworld/contracts/catalog.json (read); cart and quote API > maps pricing failures to 422 and 5xx > an empty cart is a 409: fixtures/realworld/contracts/catalog.json (read); cart and quote API > refuses bodies that are not JSON, not an object, or too large: fixtures/realworld/contracts/catalog.json (read); quote API without PRICING_BIN > answers 503 pricing_unavailable: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/orders.test.ts p=0.48: login, checkout and orders API > logs in with a demo account and refuses wrong passwords: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > requires a valid login for orders: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > places an order from the cart, empties the cart and takes the stock: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > lists the customer's own orders and hides everybody else's: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > cancels an order once and puts the books back: fixtures/realworld/contracts/catalog.json (read); login, checkout and orders API > exports every order as JSONL in the shape of order.schema.json: fixtures/realworld/contracts/catalog.json (read)\n  tests/integration/static.test.ts p=0.35: storefront static files > serves index.html at the root: fixtures/realworld/contracts/catalog.json (read); storefront static files > serves every module the page imports, as JavaScript: fixtures/realworld/contracts/catalog.json (read); storefront static files > answers HEAD and revalidates with the ETag: fixtures/realworld/contracts/catalog.json (read); storefront static files > answers 404 outside the web directory, for dotfiles and missing files, 405 for POST: fixtures/realworld/contracts/catalog.json (read)\n  tests/orders.test.ts [order state machine > walks an order through fulfilment and refuses to go back; OrderService > places an order from the cart and the quote, takes the stock and empties the cart; OrderService > refuses an empty cart, and a cart whose books sold out meanwhile; OrderService > refuses a cart that changed while it was being priced; OrderService > cancels a placed order once, putting the books back, but not a shipped one; OrderService > lists a customer's orders newest first and hides other customers' orders] p=0.48: order state machine > walks an order through fulfilment and refuses to go back: fixtures/realworld/contracts/catalog.json (read); OrderService > places an order from the cart and the quote, takes the stock and empties the cart: fixtures/realworld/contracts/catalog.json (read); OrderService > refuses an empty cart, and a cart whose books sold out meanwhile: fixtures/realworld/contracts/catalog.json (read); OrderService > refuses a cart that changed while it was being priced: fixtures/realworld/contracts/catalog.json (read); OrderService > cancels a placed order once, putting the books back, but not a shipped one: fixtures/realworld/contracts/catalog.json (read); OrderService > lists a customer's orders newest first and hides other customers' orders: fixtures/realworld/contracts/catalog.json (read)\nrw-analytics: 1 units, 71 tests left out\n  tests/test_contract.py [test_sample_lines_describe_catalog_books] p=0.09: test_sample_lines_describe_catalog_books: failed last time\nrw-e2e: all 4 units (changed: fixtures/realworld/contracts/catalog.json (no test's coverage names it))\naffected: 14 of 46 units; 242 recorded tests left out (12.6s of their time when they last ran)",
+      "affected": {
+        "ms": 6500.148851000005,
+        "code": 0,
+        "runMs": 5327.720364,
+        "tests": 69,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 14 of 46 units; 242 recorded tests left out (12.6s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 6689.934062000015,
+        "code": 0,
+        "runMs": 6476.436754,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c15",
+      "kind": "break",
+      "message": "analytics: the euro at 0.93",
+      "files": [
+        "analytics/src/bookshop_analytics/fx.py"
+      ],
+      "expect": "the analytics goldens in USD (the FR orders converted)",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 13 units, 1 tests left out\n  tests/test_anomalies.py p=0.27: test_zscore_flags_a_spike_against_the_whole_series: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_trailing_window_finds_a_spike_the_trend_hides: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_iqr_finds_outliers_that_mask_each_other_for_zscore: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_flat_or_tiny_series_have_no_anomalies: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_cli.py p=0.27: test_report_writes_identical_files_whatever_the_hash_seed: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_validate_exit_status[valid]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_validate_exit_status[broken]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_unreadable_export_is_a_usage_error: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_cohorts.py p=0.21: test_retention_matrix_counts_customers_active_in_each_later_month: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_cancelled_or_refunded_orders_make_nobody_a_customer: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_repeat_purchase_rate: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_contract.py [test_vendored_schema_is_the_contract; test_every_sample_order_matches_the_contract_schema; test_sample_orders_add_up_and_are_in_export_order] p=0.21: test_vendored_schema_is_the_contract: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_every_sample_order_matches_the_contract_schema: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_sample_orders_add_up_and_are_in_export_order: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_forecast.py p=0.47: test_flat_forecasts: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_seasonal_naive_repeats_the_last_week[3-expected0]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_seasonal_naive_repeats_the_last_week[10-expected1]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_error_metrics: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_invalid_models_and_histories_are_rejected: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_backtest_fits_each_fold_on_the_past_only: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_seasonal_naive_wins_a_two_year_daily_backtest: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_best_smoothing_alpha_follows_how_fast_the_level_moves: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_golden.py p=0.43: test_headline: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_net_revenue_in_each_reporting_currency[USD-4149546]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_net_revenue_in_each_reporting_currency[EUR-3817536]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_net_revenue_in_each_reporting_currency[GBP-3278126]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_net_revenue_in_each_reporting_currency[JPY-6224302]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_revenue_by_region_category_and_month: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_products_pairs_and_unusual_days: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_money.py p=0.58: test_convert_rounds_half_to_even[tie-down]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_convert_rounds_half_to_even[tie-up]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_convert_rounds_half_to_even[eur-to-usd]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_convert_rounds_half_to_even[cross-rate]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_convert_rounds_half_to_even[negative]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_conversion_rejects_unknown_currencies_and_bad_tables: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_by_largest_remainder[100-weights0-expected0]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_by_largest_remainder[-5-weights1-expected1]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_by_largest_remainder[0-weights2-expected2]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_always_sums_to_the_amount_and_stays_close_to_the_share: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_formatting_uses_the_currency_minor_unit: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_orders.py p=0.43: test_parse_order_builds_typed_order_in_utc: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[total]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[subtotal]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[discount]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[currency]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_sku_on_two_lines_is_inconsistent: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_bad_lines_are_set_aside_with_line_numbers: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_performance.py p=0.08: test_five_thousand_orders_are_analysed_within_budget: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_products.py p=0.27: test_top_sellers_break_ties_deterministically: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_co_purchase_support_confidence_and_lift: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_rankings_do_not_depend_on_input_order: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_basket_analysis_finds_the_planted_pair_in_twenty_thousand_orders: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_report.py p=0.21: test_written_tables_reconcile_with_the_summary: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_jpy_report_has_whole_yen_converted_per_order: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_small_export_with_rejections_still_reports: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_revenue.py p=0.38: test_cancelled_and_refunded_orders_are_not_revenue: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_revenue_is_net_of_discount_and_leaves_out_tax_and_shipping: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_period_label[day0-week-2025-W01]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_period_label[day1-week-2026-W53]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_period_series_fill_gaps_with_zero: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_breakdowns_reconcile_exactly_in_the_reporting_currency: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_schema.py p=0.55: test_valid_record_passes: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[missing-total]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[unknown-status]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[zero-qty]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[boolean-qty]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[no-items]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[impossible-date]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_whole_float_is_an_integer_and_every_violation_is_reported: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_schema_outside_the_subset_fails_loudly[keyword]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_schema_outside_the_subset_fails_loudly[format]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\nrw-e2e: 0 units, 16 tests left out\naffected: 13 of 46 units; 233 recorded tests left out (17.6s of their time when they last ran)",
+      "affected": {
+        "ms": 2944.756812000007,
+        "code": 1,
+        "runMs": 2221.4158380000003,
+        "firstFailureMs": 421.121016,
+        "tests": 72,
+        "suites": [
+          "rw-analytics"
+        ],
+        "failed": [
+          "rw-analytics > tests/test_cli.py > test_report_writes_identical_files_whatever_the_hash_seed",
+          "rw-analytics > tests/test_revenue.py > test_breakdowns_reconcile_exactly_in_the_reporting_currency",
+          "rw-analytics > tests/test_money.py > test_convert_rounds_half_to_even[eur-to-usd]",
+          "rw-analytics > tests/test_money.py > test_convert_rounds_half_to_even[cross-rate]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[USD-4149546]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[EUR-3817536]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[GBP-3278126]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[JPY-6224302]",
+          "rw-analytics > tests/test_golden.py > test_revenue_by_region_category_and_month",
+          "rw-analytics > tests/test_golden.py > test_products_pairs_and_unusual_days",
+          "rw-analytics > tests/test_report.py > test_written_tables_reconcile_with_the_summary",
+          "rw-analytics > tests/test_report.py > test_jpy_report_has_whole_yen_converted_per_order"
+        ],
+        "flaky": [],
+        "selection": "affected: 13 of 46 units; 233 recorded tests left out (17.6s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7432.152784999984,
+        "code": 1,
+        "runMs": 7193.551528999999,
+        "firstFailureMs": 1219.015948,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-analytics > tests/test_cli.py > test_report_writes_identical_files_whatever_the_hash_seed",
+          "rw-analytics > tests/test_report.py > test_written_tables_reconcile_with_the_summary",
+          "rw-analytics > tests/test_report.py > test_jpy_report_has_whole_yen_converted_per_order",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[USD-4149546]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[EUR-3817536]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[GBP-3278126]",
+          "rw-analytics > tests/test_golden.py > test_net_revenue_in_each_reporting_currency[JPY-6224302]",
+          "rw-analytics > tests/test_golden.py > test_revenue_by_region_category_and_month",
+          "rw-analytics > tests/test_golden.py > test_products_pairs_and_unusual_days",
+          "rw-analytics > tests/test_money.py > test_convert_rounds_half_to_even[eur-to-usd]",
+          "rw-analytics > tests/test_money.py > test_convert_rounds_half_to_even[cross-rate]",
+          "rw-analytics > tests/test_revenue.py > test_breakdowns_reconcile_exactly_in_the_reporting_currency"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c15-fix",
+      "kind": "fix",
+      "message": "analytics: the euro back at 0.92",
+      "files": [
+        "analytics/src/bookshop_analytics/fx.py"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 12 units, 11 tests left out\n  tests/test_anomalies.py p=0.36: test_zscore_flags_a_spike_against_the_whole_series: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_trailing_window_finds_a_spike_the_trend_hides: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_iqr_finds_outliers_that_mask_each_other_for_zscore: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_flat_or_tiny_series_have_no_anomalies: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_cli.py [test_report_writes_identical_files_whatever_the_hash_seed] p=0.09: test_report_writes_identical_files_whatever_the_hash_seed: failed last time\n  tests/test_cohorts.py p=0.28: test_retention_matrix_counts_customers_active_in_each_later_month: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_cancelled_or_refunded_orders_make_nobody_a_customer: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_repeat_purchase_rate: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_contract.py p=0.54: test_vendored_schema_is_the_contract: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_every_sample_order_matches_the_contract_schema: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_sample_orders_add_up_and_are_in_export_order: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_sample_lines_describe_catalog_books: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_golden.py p=0.50: test_headline: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_net_revenue_in_each_reporting_currency[USD-4149546]: failed last time; test_net_revenue_in_each_reporting_currency[EUR-3817536]: failed last time; test_net_revenue_in_each_reporting_currency[GBP-3278126]: failed last time; test_net_revenue_in_each_reporting_currency[JPY-6224302]: failed last time; test_revenue_by_region_category_and_month: failed last time; test_products_pairs_and_unusual_days: failed last time\n  tests/test_money.py p=0.70: test_convert_rounds_half_to_even[tie-down]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_convert_rounds_half_to_even[tie-up]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_convert_rounds_half_to_even[eur-to-usd]: failed last time; test_convert_rounds_half_to_even[cross-rate]: failed last time; test_convert_rounds_half_to_even[negative]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_conversion_rejects_unknown_currencies_and_bad_tables: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_by_largest_remainder[100-weights0-expected0]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_by_largest_remainder[-5-weights1-expected1]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_by_largest_remainder[0-weights2-expected2]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_allocate_always_sums_to_the_amount_and_stays_close_to_the_share: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_formatting_uses_the_currency_minor_unit: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_orders.py p=0.54: test_parse_order_builds_typed_order_in_utc: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[total]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[subtotal]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[discount]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_inconsistent_order_is_explained[currency]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_sku_on_two_lines_is_inconsistent: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_bad_lines_are_set_aside_with_line_numbers: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_performance.py p=0.11: test_five_thousand_orders_are_analysed_within_budget: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_products.py p=0.36: test_top_sellers_break_ties_deterministically: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_co_purchase_support_confidence_and_lift: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_rankings_do_not_depend_on_input_order: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_basket_analysis_finds_the_planted_pair_in_twenty_thousand_orders: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_report.py p=0.26: test_written_tables_reconcile_with_the_summary: failed last time; test_jpy_report_has_whole_yen_converted_per_order: failed last time; test_small_export_with_rejections_still_reports: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\n  tests/test_revenue.py p=0.48: test_cancelled_and_refunded_orders_are_not_revenue: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_revenue_is_net_of_discount_and_leaves_out_tax_and_shipping: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_period_label[day0-week-2025-W01]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_period_label[day1-week-2026-W53]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_period_series_fill_gaps_with_zero: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_breakdowns_reconcile_exactly_in_the_reporting_currency: failed last time\n  tests/test_schema.py p=0.67: test_valid_record_passes: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[missing-total]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[unknown-status]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[zero-qty]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[boolean-qty]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[no-items]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_violation_is_reported_at_its_path[impossible-date]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_whole_float_is_an_integer_and_every_violation_is_reported: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_schema_outside_the_subset_fails_loudly[keyword]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61; test_schema_outside_the_subset_fails_loudly[format]: fixtures/realworld/analytics/src/bookshop_analytics/fx.py:61\nrw-e2e: 0 units, 16 tests left out\naffected: 12 of 46 units; 243 recorded tests left out (18.1s of their time when they last ran)",
+      "affected": {
+        "ms": 1812.509618000011,
+        "code": 0,
+        "runMs": 976.3355550000001,
+        "tests": 64,
+        "suites": [
+          "rw-analytics"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 12 of 46 units; 243 recorded tests left out (18.1s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 8015.388674000045,
+        "code": 0,
+        "runMs": 7769.671107,
+        "tests": 304,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c17",
+      "kind": "feature",
+      "message": "analytics: anomalies by a fixed floor, with its test",
+      "files": [
+        "analytics/src/bookshop_analytics/anomalies.py",
+        "analytics/tests/test_anomalies.py"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 5 units, 49 tests left out\n  tests/test_anomalies.py p=0.05: test file changed\n  tests/test_contract.py p=0.11: test_vendored_schema_is_the_contract: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_every_sample_order_matches_the_contract_schema: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_sample_orders_add_up_and_are_in_export_order: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_sample_lines_describe_catalog_books: fixtures/realworld/analytics/tests/test_anomalies.py:5\n  tests/test_golden.py p=0.94: test_headline: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_net_revenue_in_each_reporting_currency[USD-4149546]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_net_revenue_in_each_reporting_currency[EUR-3817536]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_net_revenue_in_each_reporting_currency[GBP-3278126]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_net_revenue_in_each_reporting_currency[JPY-6224302]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_revenue_by_region_category_and_month: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_products_pairs_and_unusual_days: fixtures/realworld/analytics/tests/test_anomalies.py:5\n  tests/test_orders.py p=0.17: test_parse_order_builds_typed_order_in_utc: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_inconsistent_order_is_explained[total]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_inconsistent_order_is_explained[subtotal]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_inconsistent_order_is_explained[discount]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_inconsistent_order_is_explained[currency]: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_sku_on_two_lines_is_inconsistent: fixtures/realworld/analytics/tests/test_anomalies.py:5; test_bad_lines_are_set_aside_with_line_numbers: fixtures/realworld/analytics/tests/test_anomalies.py:5\n  tests/test_performance.py p=0.03: test_five_thousand_orders_are_analysed_within_budget: fixtures/realworld/analytics/tests/test_anomalies.py:5\nrw-e2e: 0 units, 16 tests left out\naffected: 5 of 46 units; 281 recorded tests left out (18.9s of their time when they last ran)",
+      "affected": {
+        "ms": 1696.0275300000212,
+        "code": 0,
+        "runMs": 929.989875,
+        "tests": 24,
+        "suites": [
+          "rw-analytics"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 5 of 46 units; 281 recorded tests left out (18.9s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 8691.69688599999,
+        "code": 0,
+        "runMs": 8442.633226,
+        "firstFailureMs": 5217.411897,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": [
+          "rw-analytics > tests/test_performance.py > test_five_thousand_orders_are_analysed_within_budget"
+        ]
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c18",
+      "kind": "refactor",
+      "message": "pricing: subtract takes the discount by value",
+      "files": [
+        "pricing/src/discount.rs"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/pricing/src/discount.rs (no test's coverage names it))\naffected: 4 of 46 units; 289 recorded tests left out (10.3s of their time when they last ran)",
+      "affected": {
+        "ms": 5958.646239999973,
+        "code": 0,
+        "runMs": 5104.040660999999,
+        "tests": 16,
+        "suites": [
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 4 of 46 units; 289 recorded tests left out (10.3s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7466.242246999987,
+        "code": 0,
+        "runMs": 7234.712004,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c19",
+      "kind": "contract",
+      "message": "pricing: appliedCoupons renamed couponsApplied",
+      "files": [
+        "pricing/src/quote.rs"
+      ],
+      "expect": "the pricing goldens and CLI tests, the e2e coupon test (the API reads appliedCoupons); not the API tests (a fake pricing binary)",
+      "why": "rw-pricing: 4 units, 0 tests left out\n  src/lib.rs p=0.93: date > tests > parses_days_that_exist_and_orders_them: fixtures/realworld/pricing/src/quote.rs:24; date > tests > rejects_other_shapes_and_impossible_days: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > an_expired_percent_coupon_does_not_block_another: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > bulk_starts_at_five_units: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > fiction2_halves_every_second_unit_by_price: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > fiveoff_needs_usd_and_a_minimum_subtotal: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > line_coupons_need_a_line_they_apply_to: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > order_percent_coupons_do_not_combine: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > unknown_codes_are_rejected_and_repeats_count_once: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > winter25_discounts_the_amount_after_bulk: fixtures/realworld/pricing/src/quote.rs:24; discount > tests > winter25_is_valid_from_december_to_february: fixtures/realworld/pricing/src/quote.rs:24; money > tests > allocation_is_exact_and_proportional: fixtures/realworld/pricing/src/quote.rs:24; money > tests > allocation_ties_go_to_the_earlier_part: fixtures/realworld/pricing/src/quote.rs:24; money > tests > rounds_other_fractions_to_nearest: fixtures/realworld/pricing/src/quote.rs:24; money > tests > rounds_ties_to_even: fixtures/realworld/pricing/src/quote.rs:24; money > tests > wide_products_do_not_overflow: fixtures/realworld/pricing/src/quote.rs:24; quote > tests > shipping_is_added_but_not_taxed: fixtures/realworld/pricing/src/quote.rs:24; request > tests > coupons_and_shipping_default_to_none: fixtures/realworld/pricing/src/quote.rs:24; request > tests > parses_a_full_request: fixtures/realworld/pricing/src/quote.rs:24; request > tests > rejects_a_sku_given_twice: fixtures/realworld/pricing/src/quote.rs:24; request > tests > rejects_bad_dates_and_shipping: fixtures/realworld/pricing/src/quote.rs:24; request > tests > rejects_bodies_that_are_not_requests: fixtures/realworld/pricing/src/quote.rs:24; request > tests > rejects_invalid_items: fixtures/realworld/pricing/src/quote.rs:24; request > tests > rejects_unknown_regions_and_foreign_currencies: fixtures/realworld/pricing/src/quote.rs:24; quote > tests > prices_the_contract_example: fixtures/realworld/pricing/src/quote.rs:24; tax > tests > rates_follow_the_table_in_the_pricing_rules: fixtures/realworld/pricing/src/quote.rs:24; tax > tests > tax_rounds_half_to_even: fixtures/realworld/pricing/src/quote.rs:24\n  tests/cli.rs p=0.58: invalid_request_exits_2_with_the_error: fixtures/realworld/pricing/src/quote.rs:24; malformed_json_exits_2_with_an_error: fixtures/realworld/pricing/src/quote.rs:24; wrong_invocation_is_a_usage_error: fixtures/realworld/pricing/src/quote.rs:24; quote_prints_the_quote_and_exits_0: fixtures/realworld/pricing/src/quote.rs:24\n  tests/golden.rs p=0.94: bulk_ties_us_or_winter25_before_window: fixtures/realworld/pricing/src/quote.rs:24; every_golden_file_has_a_test: fixtures/realworld/pricing/src/quote.rs:24; expired_winter25_fr_save10: fixtures/realworld/pricing/src/quote.rs:24; fiction2_us_tx_textbook_exempt: fixtures/realworld/pricing/src/quote.rs:24; fiveoff_save10_allocation_remainders: fixtures/realworld/pricing/src/quote.rs:24; gb_comics_tax_fiction2_half_even: fixtures/realworld/pricing/src/quote.rs:24; jp_yen_save10_tie_fiveoff_not_eligible: fixtures/realworld/pricing/src/quote.rs:24; old5_first_save10_not_combinable: fixtures/realworld/pricing/src/quote.rs:24; us_ny_no_coupons_defaults: fixtures/realworld/pricing/src/quote.rs:24; us_tx_tax_ties_half_even: fixtures/realworld/pricing/src/quote.rs:24; winter25_de_bulk_children: fixtures/realworld/pricing/src/quote.rs:24; all_coupons_us_ca_winter25_last_day: fixtures/realworld/pricing/src/quote.rs:24; expired_old5_duplicate_save10: fixtures/realworld/pricing/src/quote.rs:24; fiveoff_below_minimum_free_item: fixtures/realworld/pricing/src/quote.rs:24; rejected_not_eligible_and_unknown: fixtures/realworld/pricing/src/quote.rs:24; us_ca_save10: fixtures/realworld/pricing/src/quote.rs:24\n  tests/props.rs p=0.23: allocation_is_exact_and_by_largest_remainder: fixtures/realworld/pricing/src/quote.rs:24; rounding_is_to_nearest_with_ties_to_even: fixtures/realworld/pricing/src/quote.rs:24; appending_a_coupon_never_lowers_the_discount: fixtures/realworld/pricing/src/quote.rs:24; coupon_order_changes_no_amount: fixtures/realworld/pricing/src/quote.rs:24; discounts_and_tax_stay_within_bounds: fixtures/realworld/pricing/src/quote.rs:24; every_distinct_coupon_is_applied_or_rejected_once_in_order: fixtures/realworld/pricing/src/quote.rs:24; repeated_coupons_change_nothing: fixtures/realworld/pricing/src/quote.rs:24; totals_are_the_sums_of_the_lines: fixtures/realworld/pricing/src/quote.rs:24\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/pricing/src/quote.rs (no test's coverage names it))\naffected: 8 of 46 units; 234 recorded tests left out (8.8s of their time when they last ran)",
+      "affected": {
+        "ms": 118154.814609,
+        "code": 1,
+        "runMs": 116316.27208,
+        "firstFailureMs": 1000.4001920000001,
+        "tests": 71,
+        "suites": [
+          "rw-e2e",
+          "rw-pricing"
+        ],
+        "failed": [
+          "rw-pricing > tests/cli.rs > quote_prints_the_quote_and_exits_0",
+          "rw-pricing > tests/golden.rs > all_coupons_us_ca_winter25_last_day",
+          "rw-pricing > tests/golden.rs > bulk_ties_us_or_winter25_before_window",
+          "rw-pricing > tests/golden.rs > expired_old5_duplicate_save10",
+          "rw-pricing > tests/golden.rs > expired_winter25_fr_save10",
+          "rw-pricing > tests/golden.rs > fiction2_us_tx_textbook_exempt",
+          "rw-pricing > tests/golden.rs > fiveoff_below_minimum_free_item",
+          "rw-pricing > tests/golden.rs > fiveoff_save10_allocation_remainders",
+          "rw-pricing > tests/golden.rs > jp_yen_save10_tie_fiveoff_not_eligible",
+          "rw-pricing > tests/golden.rs > gb_comics_tax_fiction2_half_even",
+          "rw-pricing > tests/golden.rs > old5_first_save10_not_combinable",
+          "rw-pricing > tests/golden.rs > rejected_not_eligible_and_unknown",
+          "rw-pricing > tests/golden.rs > us_ca_save10",
+          "rw-pricing > tests/golden.rs > us_tx_tax_ties_half_even",
+          "rw-pricing > tests/golden.rs > us_ny_no_coupons_defaults",
+          "rw-pricing > tests/golden.rs > winter25_de_bulk_children",
+          "rw-pricing > src/lib.rs > quote > tests > prices_the_contract_example",
+          "rw-e2e > e2e/checkout.spec.ts > places an order, finds it in the export, and cancels it",
+          "rw-e2e > e2e/cart.spec.ts > prices the cart with tax and shipping",
+          "rw-e2e > e2e/cart.spec.ts > applies a coupon and turns down one it does not know",
+          "rw-e2e > e2e/cart.spec.ts > express shipping costs more and arrives sooner",
+          "rw-e2e > e2e/cart.spec.ts > in Japan the cart is in yen",
+          "rw-e2e > e2e/cart.spec.ts > a quantity changed, then the line removed"
+        ],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 234 recorded tests left out (8.8s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 187770.422012,
+        "code": 1,
+        "runMs": 187566.265717,
+        "firstFailureMs": 1011.60332,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-pricing > src/lib.rs > quote > tests > prices_the_contract_example",
+          "rw-pricing > tests/cli.rs > quote_prints_the_quote_and_exits_0",
+          "rw-pricing > tests/golden.rs > all_coupons_us_ca_winter25_last_day",
+          "rw-pricing > tests/golden.rs > expired_winter25_fr_save10",
+          "rw-pricing > tests/golden.rs > bulk_ties_us_or_winter25_before_window",
+          "rw-pricing > tests/golden.rs > fiveoff_below_minimum_free_item",
+          "rw-pricing > tests/golden.rs > fiveoff_save10_allocation_remainders",
+          "rw-pricing > tests/golden.rs > expired_old5_duplicate_save10",
+          "rw-pricing > tests/golden.rs > gb_comics_tax_fiction2_half_even",
+          "rw-pricing > tests/golden.rs > jp_yen_save10_tie_fiveoff_not_eligible",
+          "rw-pricing > tests/golden.rs > us_ca_save10",
+          "rw-pricing > tests/golden.rs > us_ny_no_coupons_defaults",
+          "rw-pricing > tests/golden.rs > old5_first_save10_not_combinable",
+          "rw-pricing > tests/golden.rs > us_tx_tax_ties_half_even",
+          "rw-pricing > tests/golden.rs > fiction2_us_tx_textbook_exempt",
+          "rw-pricing > tests/golden.rs > winter25_de_bulk_children",
+          "rw-pricing > tests/golden.rs > rejected_not_eligible_and_unknown",
+          "rw-e2e > e2e/cart.spec.ts > prices the cart with tax and shipping",
+          "rw-e2e > e2e/cart.spec.ts > applies a coupon and turns down one it does not know",
+          "rw-e2e > e2e/cart.spec.ts > express shipping costs more and arrives sooner",
+          "rw-e2e > e2e/cart.spec.ts > a quantity changed, then the line removed",
+          "rw-e2e > e2e/checkout.spec.ts > places an order, finds it in the export, and cancels it",
+          "rw-e2e > e2e/cart.spec.ts > in Japan the cart is in yen"
+        ],
+        "flaky": [
+          "rw-shipping > internal/ratelimit/ratelimit_test.go > TestLimiterRefillsOnRealClock"
+        ]
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c19-fix",
+      "kind": "fix",
+      "message": "pricing: appliedCoupons as the contract has it",
+      "files": [
+        "pricing/src/quote.rs"
+      ],
+      "why": "rw-pricing: 4 units, 0 tests left out\n  src/lib.rs p=0.74: date > tests > parses_days_that_exist_and_orders_them: fixtures/realworld/pricing/src/quote.rs:25; date > tests > rejects_other_shapes_and_impossible_days: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > an_expired_percent_coupon_does_not_block_another: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > bulk_starts_at_five_units: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > fiction2_halves_every_second_unit_by_price: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > fiveoff_needs_usd_and_a_minimum_subtotal: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > line_coupons_need_a_line_they_apply_to: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > order_percent_coupons_do_not_combine: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > unknown_codes_are_rejected_and_repeats_count_once: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > winter25_discounts_the_amount_after_bulk: fixtures/realworld/pricing/src/quote.rs:25; discount > tests > winter25_is_valid_from_december_to_february: fixtures/realworld/pricing/src/quote.rs:25; money > tests > allocation_is_exact_and_proportional: fixtures/realworld/pricing/src/quote.rs:25; money > tests > allocation_ties_go_to_the_earlier_part: fixtures/realworld/pricing/src/quote.rs:25; money > tests > rounds_other_fractions_to_nearest: fixtures/realworld/pricing/src/quote.rs:25; money > tests > rounds_ties_to_even: fixtures/realworld/pricing/src/quote.rs:25; money > tests > wide_products_do_not_overflow: fixtures/realworld/pricing/src/quote.rs:25; quote > tests > prices_the_contract_example: failed last time; quote > tests > shipping_is_added_but_not_taxed: fixtures/realworld/pricing/src/quote.rs:25; request > tests > coupons_and_shipping_default_to_none: fixtures/realworld/pricing/src/quote.rs:25; request > tests > parses_a_full_request: fixtures/realworld/pricing/src/quote.rs:25; request > tests > rejects_a_sku_given_twice: fixtures/realworld/pricing/src/quote.rs:25; request > tests > rejects_bad_dates_and_shipping: fixtures/realworld/pricing/src/quote.rs:25; request > tests > rejects_bodies_that_are_not_requests: fixtures/realworld/pricing/src/quote.rs:25; request > tests > rejects_invalid_items: fixtures/realworld/pricing/src/quote.rs:25; request > tests > rejects_unknown_regions_and_foreign_currencies: fixtures/realworld/pricing/src/quote.rs:25; tax > tests > rates_follow_the_table_in_the_pricing_rules: fixtures/realworld/pricing/src/quote.rs:25; tax > tests > tax_rounds_half_to_even: fixtures/realworld/pricing/src/quote.rs:25\n  tests/cli.rs p=0.14: invalid_request_exits_2_with_the_error: fixtures/realworld/pricing/src/quote.rs:25; malformed_json_exits_2_with_an_error: fixtures/realworld/pricing/src/quote.rs:25; quote_prints_the_quote_and_exits_0: failed last time; wrong_invocation_is_a_usage_error: fixtures/realworld/pricing/src/quote.rs:25\n  tests/golden.rs p=0.75: all_coupons_us_ca_winter25_last_day: failed last time; bulk_ties_us_or_winter25_before_window: failed last time; every_golden_file_has_a_test: fixtures/realworld/pricing/src/quote.rs:25; expired_old5_duplicate_save10: failed last time; expired_winter25_fr_save10: failed last time; fiction2_us_tx_textbook_exempt: failed last time; fiveoff_below_minimum_free_item: failed last time; fiveoff_save10_allocation_remainders: failed last time; gb_comics_tax_fiction2_half_even: failed last time; jp_yen_save10_tie_fiveoff_not_eligible: failed last time; old5_first_save10_not_combinable: failed last time; rejected_not_eligible_and_unknown: failed last time; us_ca_save10: failed last time; us_ny_no_coupons_defaults: failed last time; us_tx_tax_ties_half_even: failed last time; winter25_de_bulk_children: failed last time\n  tests/props.rs p=0.19: allocation_is_exact_and_by_largest_remainder: fixtures/realworld/pricing/src/quote.rs:25; appending_a_coupon_never_lowers_the_discount: fixtures/realworld/pricing/src/quote.rs:25; coupon_order_changes_no_amount: fixtures/realworld/pricing/src/quote.rs:25; discounts_and_tax_stay_within_bounds: fixtures/realworld/pricing/src/quote.rs:25; every_distinct_coupon_is_applied_or_rejected_once_in_order: fixtures/realworld/pricing/src/quote.rs:25; repeated_coupons_change_nothing: fixtures/realworld/pricing/src/quote.rs:25; rounding_is_to_nearest_with_ties_to_even: fixtures/realworld/pricing/src/quote.rs:25; totals_are_the_sums_of_the_lines: fixtures/realworld/pricing/src/quote.rs:25\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/pricing/src/quote.rs (no test's coverage names it))\naffected: 8 of 46 units; 234 recorded tests left out (8.8s of their time when they last ran)",
+      "affected": {
+        "ms": 6772.931365999975,
+        "code": 0,
+        "runMs": 4986.759188,
+        "tests": 71,
+        "suites": [
+          "rw-e2e",
+          "rw-pricing"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 234 recorded tests left out (8.8s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7853.223416000023,
+        "code": 0,
+        "runMs": 7593.584477,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c21",
+      "kind": "break",
+      "message": "shipping: US West standard base at 4.49",
+      "files": [
+        "shipping/internal/rates/rates.go"
+      ],
+      "expect": "the rate card's tests, the e2e cart totals with standard shipping",
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 4 units, 29 tests left out\n  cmd/shipping/main_test.go p=0.06: TestRunServesUntilCanceled: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRunRejectsBadPorts: fixtures/realworld/shipping/internal/rates/rates.go:54\n  internal/estimate/estimate_test.go p=0.33: TestComputeContractExample: fixtures/realworld/shipping/internal/rates/rates.go:54; TestComputeOverTheHolidays: fixtures/realworld/shipping/internal/rates/rates.go:54; TestComputeSplitsHeavyOrdersIntoBoxes: fixtures/realworld/shipping/internal/rates/rates.go:54; TestComputeRejectsInvalidRequests: fixtures/realworld/shipping/internal/rates/rates.go:54; TestComputeRandomCartsKeepInvariants: fixtures/realworld/shipping/internal/rates/rates.go:54\n  internal/rates/rates_test.go p=0.27: TestQuotesContractExample: fixtures/realworld/shipping/internal/rates/rates.go:54; TestQuotesChargePerStartedKilogram: fixtures/realworld/shipping/internal/rates/rates.go:54; TestQuotesChargeExtraBoxes: fixtures/realworld/shipping/internal/rates/rates.go:54; TestCarriersPerZone: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRateCardIsConsistent: fixtures/realworld/shipping/internal/rates/rates.go:54; TestQuotesRejectsUnpricedOrInvalidShipments: fixtures/realworld/shipping/internal/rates/rates.go:54\n  internal/server/server_test.go p=0.24: TestHealthz: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRouting: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateContractExample: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateRejectsInvalidRequests: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateRejectsLargeBodies: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateIsRateLimitedPerClient: fixtures/realworld/shipping/internal/rates/rates.go:54; TestInternalErrorsAreLoggedNotShown: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRequestsAreLogged: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateServesConcurrentClients: fixtures/realworld/shipping/internal/rates/rates.go:54\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/shipping/internal/rates/rates.go (no test's coverage names it))\naffected: 8 of 46 units; 267 recorded tests left out (9.4s of their time when they last ran)",
+      "affected": {
+        "ms": 11712.321528000059,
+        "code": 1,
+        "runMs": 10883.035866,
+        "firstFailureMs": 871.9623359999998,
+        "tests": 38,
+        "suites": [
+          "rw-e2e",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-shipping > internal/rates/rates_test.go > TestQuotesChargePerStartedKilogram",
+          "rw-shipping > internal/rates/rates_test.go > TestQuotesContractExample",
+          "rw-shipping > internal/estimate/estimate_test.go > TestComputeContractExample",
+          "rw-shipping > internal/rates/rates_test.go > TestRateCardIsConsistent",
+          "rw-shipping > internal/estimate/estimate_test.go > TestComputeOverTheHolidays",
+          "rw-shipping > internal/server/server_test.go > TestEstimateContractExample",
+          "rw-e2e > e2e/cart.spec.ts > prices the cart with tax and shipping",
+          "rw-e2e > e2e/cart.spec.ts > applies a coupon and turns down one it does not know"
+        ],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 267 recorded tests left out (9.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 37692.08439799992,
+        "code": 1,
+        "runMs": 37294.486056,
+        "firstFailureMs": 7020.4834040000005,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [
+          "rw-shipping > internal/estimate/estimate_test.go > TestComputeContractExample",
+          "rw-shipping > internal/estimate/estimate_test.go > TestComputeOverTheHolidays",
+          "rw-shipping > internal/server/server_test.go > TestEstimateContractExample",
+          "rw-shipping > internal/rates/rates_test.go > TestQuotesContractExample",
+          "rw-shipping > internal/rates/rates_test.go > TestQuotesChargePerStartedKilogram",
+          "rw-shipping > internal/rates/rates_test.go > TestRateCardIsConsistent",
+          "rw-e2e > e2e/cart.spec.ts > prices the cart with tax and shipping",
+          "rw-e2e > e2e/cart.spec.ts > applies a coupon and turns down one it does not know"
+        ],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c21-fix",
+      "kind": "fix",
+      "message": "shipping: US West standard base back at 3.99",
+      "files": [
+        "shipping/internal/rates/rates.go"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 4 units, 29 tests left out\n  cmd/shipping/main_test.go p=0.06: TestRunServesUntilCanceled: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRunRejectsBadPorts: fixtures/realworld/shipping/internal/rates/rates.go:54\n  internal/estimate/estimate_test.go p=0.23: TestComputeContractExample: failed last time; TestComputeOverTheHolidays: failed last time; TestComputeSplitsHeavyOrdersIntoBoxes: fixtures/realworld/shipping/internal/rates/rates.go:54; TestComputeRejectsInvalidRequests: fixtures/realworld/shipping/internal/rates/rates.go:54; TestComputeRandomCartsKeepInvariants: fixtures/realworld/shipping/internal/rates/rates.go:54\n  internal/rates/rates_test.go p=0.33: TestQuotesContractExample: failed last time; TestQuotesChargePerStartedKilogram: failed last time; TestQuotesChargeExtraBoxes: fixtures/realworld/shipping/internal/rates/rates.go:54; TestCarriersPerZone: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRateCardIsConsistent: failed last time; TestQuotesRejectsUnpricedOrInvalidShipments: fixtures/realworld/shipping/internal/rates/rates.go:54\n  internal/server/server_test.go p=0.30: TestHealthz: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRouting: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateContractExample: failed last time; TestEstimateRejectsInvalidRequests: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateRejectsLargeBodies: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateIsRateLimitedPerClient: fixtures/realworld/shipping/internal/rates/rates.go:54; TestInternalErrorsAreLoggedNotShown: fixtures/realworld/shipping/internal/rates/rates.go:54; TestRequestsAreLogged: fixtures/realworld/shipping/internal/rates/rates.go:54; TestEstimateServesConcurrentClients: fixtures/realworld/shipping/internal/rates/rates.go:54\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/shipping/internal/rates/rates.go (no test's coverage names it))\naffected: 8 of 46 units; 267 recorded tests left out (9.4s of their time when they last ran)",
+      "affected": {
+        "ms": 5550.307404000079,
+        "code": 0,
+        "runMs": 4802.472828,
+        "tests": 38,
+        "suites": [
+          "rw-e2e",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 8 of 46 units; 267 recorded tests left out (9.4s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 7581.696929999976,
+        "code": 0,
+        "runMs": 7375.173341000001,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c23",
+      "kind": "docs",
+      "message": "pricing: README on the exit codes",
+      "files": [
+        "pricing/README.md"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: 0 units, 16 tests left out\naffected: 0 of 46 units; 305 recorded tests left out (15.5s of their time when they last ran)",
+      "affected": {
+        "ms": 201.75175799999852,
+        "code": 0,
+        "tests": 0,
+        "suites": [],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 0 of 46 units; 305 recorded tests left out (15.5s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 8485.828821999952,
+        "code": 0,
+        "runMs": 8241.529474,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c24",
+      "kind": "test",
+      "message": "e2e: the first page has a next page",
+      "files": [
+        "e2e/catalog.spec.ts"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 0 units, 110 tests left out\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: 1 units, 15 tests left out\n  e2e/catalog.spec.ts [lists the first page of the catalog] p=0.05: lists the first page of the catalog: test file changed: fixtures/realworld/e2e/catalog.spec.ts:10\naffected: 1 of 46 units; 304 recorded tests left out (15.3s of their time when they last ran)",
+      "affected": {
+        "ms": 2198.389087999938,
+        "code": 0,
+        "runMs": 1653.687453,
+        "tests": 1,
+        "suites": [
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 1 of 46 units; 304 recorded tests left out (15.3s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 8734.455544000026,
+        "code": 0,
+        "runMs": 8412.079454,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    },
+    {
+      "id": "c25",
+      "kind": "refactor",
+      "message": "api: the search terms by a named helper",
+      "files": [
+        "api/src/catalog.ts"
+      ],
+      "why": "rw-pricing: 0 units, 55 tests left out\nrw-shipping: 0 units, 51 tests left out\nrw-api: 2 units, 101 tests left out\n  tests/catalog.test.ts [Catalog.search > returns the first page in catalog order by default, and an empty page past the end; Catalog.search > finds nothing for a term no book has; Catalog.search > matches title and author case-insensitively, every term; Catalog.search > filters by category; Catalog.search > sorts by price, title and year, breaking ties by sku; Catalog.search > pages through every query, category and sort without losing or repeating a book; Catalog stock > reserves all lines or none, and releases them back] p=0.72: Catalog.search > returns the first page in catalog order by default, and an empty page past the end: fixtures/realworld/api/src/catalog.ts:118; Catalog.search > finds nothing for a term no book has: fixtures/realworld/api/src/catalog.ts:118; Catalog.search > matches title and author case-insensitively, every term: fixtures/realworld/api/src/catalog.ts:118; Catalog.search > filters by category: fixtures/realworld/api/src/catalog.ts:118; Catalog.search > sorts by price, title and year, breaking ties by sku: fixtures/realworld/api/src/catalog.ts:118; Catalog.search > pages through every query, category and sort without losing or repeating a book: fixtures/realworld/api/src/catalog.ts:118; Catalog stock > reserves all lines or none, and releases them back: fixtures/realworld/api/src/catalog.ts:118\n  tests/integration/books.test.ts [catalog API > lists, searches, filters, sorts and pages books; catalog API > prices books in the currency of the region] p=0.62: catalog API > lists, searches, filters, sorts and pages books: fixtures/realworld/api/src/catalog.ts:118; catalog API > prices books in the currency of the region: fixtures/realworld/api/src/catalog.ts:118\nrw-analytics: 0 units, 73 tests left out\nrw-e2e: all 4 units (changed: fixtures/realworld/api/src/catalog.ts (no test's coverage names it))\naffected: 6 of 46 units; 280 recorded tests left out (9.5s of their time when they last ran)",
+      "affected": {
+        "ms": 6170.52807,
+        "code": 0,
+        "runMs": 5266.080734,
+        "tests": 25,
+        "suites": [
+          "rw-api",
+          "rw-e2e"
+        ],
+        "failed": [],
+        "flaky": [],
+        "selection": "affected: 6 of 46 units; 280 recorded tests left out (9.5s of their time when they last ran)"
+      },
+      "full": {
+        "ms": 8501.48094899999,
+        "code": 0,
+        "runMs": 8244.843661,
+        "tests": 305,
+        "suites": [
+          "rw-analytics",
+          "rw-api",
+          "rw-e2e",
+          "rw-pricing",
+          "rw-shipping"
+        ],
+        "failed": [],
+        "flaky": []
+      },
+      "leftOut": [],
+      "passedInAffected": [],
+      "onlyInAffected": []
+    }
+  ]
+}

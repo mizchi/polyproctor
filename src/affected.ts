@@ -9,7 +9,8 @@
 //   - a test runs again when a hunk of a file it ran touches its code: an old line it ran, or, when
 //     the old and new hunks have as many lines, a changed character it ran (V8); a hunk that adds
 //     code where there was none (an insertion, comment to code) touches the tests that ran the code
-//     lines around it
+//     lines around it, unless all it adds is new functions under new names (src/blocks.ts:
+//     freshFunctions): a helper touches what its first callers' edits touch
 //   - an import or re-export changed (no code to V8, but what the module loads) touches every test
 //     that loaded the file
 //   - not JS/TS: a hunk on a block the test reaches that its coverage does not measure (a const, a
@@ -35,7 +36,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
-import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
+import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
@@ -504,6 +505,8 @@ export function touches(file: string, f: MapFile, oldText: string, newText: stri
   const newLines = newText.split('\n');
   const starts = lineStarts(oldText);
   const ranChar = (s: number, e: number) => (f.spans ?? []).some(([x, y]) => x < e && s < y);
+  let fresh: [number, number][] | undefined;
+  const inFresh = (l: number) => (fresh ??= isBlockFile(file) ? freshFunctions(oldText, newText, file) : []).some(([a, b]) => a <= l && l <= b);
   const hit: number[] = [];
   for (const h of hunks) {
     const olds = Array.from({ length: h.b - h.a }, (_, i) => h.a + i + 1);
@@ -530,7 +533,8 @@ export function touches(file: string, f: MapFile, oldText: string, newText: stri
         }
       } else touched = codeBefore.filter((l) => run.has(l));
     }
-    if (!touched.length && !codeBefore.length && addsCode) {
+    // code where there was none, all of it new functions (a helper, before its first call): their uses
+    if (!touched.length && !codeBefore.length && addsCode && !news.every((l) => !newCode.has(l) || inFresh(l))) {
       // code where there was none: the code lines around it
       let up = h.a;
       while (up > 0 && !oldCode.has(up)) up--;

@@ -69,6 +69,32 @@ test('touches: lines a test ran, not comments, nor lines it did not run', () => 
   assert.equal(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  // why\n\n  return 'neg';")), undefined);
 });
 
+test('touches: a new function under a new name touches nothing until something calls it', () => {
+  // what every importer ran: the top-level statements around the insertion
+  const js = ['const LIMIT = 10;', '', 'export function search(q) {', "  return q.split(' ').slice(0, LIMIT);", '}', ''].join('\n');
+  const all: MapFile = { hash: '', lines: [1, 3, 4] };
+  const at = (text: string, add: string) => text.replace('\n\n', `\n\n${add}\n\n`);
+  assert.equal(touches('a.ts', all, js, at(js, '/** the words of a search */\nconst wordsOf = (q: string): string[] => q.split(/\\s+/);')), undefined);
+  assert.equal(touches('a.ts', all, js, at(js, 'function wordsOf(q) {\n  return q.split(/\\s+/);\n}')), undefined);
+  assert.equal(touches('a.ts', all, js, at(js, 'const LIMITS = (q) => q;\nconst search2 = (q) => LIMIT;')), undefined);
+  // a name the old code used (a global it shadows), code that runs on import: the lines around it
+  const uses = js.replace("q.split(' ')", 'words(q)');
+  assert.deepEqual(touches('a.ts', all, uses, at(uses, 'const words = (q) => q.split(/\\s+/);')), [1, 3]);
+  assert.deepEqual(touches('a.ts', all, js, at(js, 'const wordsOf = (q) => q.split(/\\s+/);\nconst ALL = wordsOf(\'a b\');')), [1, 3]);
+  const py = ['LIMIT = 10', '', '', 'def search(q):', '    return q.split()[:LIMIT]', ''].join('\n');
+  const pyAll: MapFile = { hash: '', lines: [1, 4, 5] };
+  const pyAt = (add: string) => py.replace('\n\n\n', `\n\n\n${add}\n\n\n`);
+  assert.equal(touches('a.py', pyAll, py, pyAt('def words(q):\n    return q.split()')), undefined);
+  // a decorator runs on import
+  assert.deepEqual(touches('a.py', pyAll, py, pyAt('@register\ndef words(q):\n    return q.split()')), [1, 4]);
+  // Go: a function, not a method (it may make a type satisfy an interface)
+  const go = ['package s', '', 'type T struct{}', '', 'func Search(q string) int {', '\treturn len(q)', '}', ''].join('\n');
+  const goAll: MapFile = { hash: '', lines: [5, 6, 7] };
+  const goAt = (add: string) => go.replace('type T struct{}\n\n', `type T struct{}\n\n${add}\n\n`);
+  assert.equal(touches('a.go', goAll, go, goAt('func words(q string) []string {\n\treturn nil\n}')), undefined);
+  assert.deepEqual(touches('a.go', goAll, go, goAt('func (T) String() string {\n\treturn "t"\n}')), [5]);
+});
+
 test('touches: with V8 spans, the characters a test ran within a line', () => {
   // x <= 0: the if ran, its return did not
   const ret = SRC.indexOf("return 'pos'");
