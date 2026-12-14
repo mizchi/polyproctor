@@ -1,0 +1,297 @@
+{
+  "reps": 2,
+  "rows": [
+    {
+      "mutant": "node: reserve takes one more",
+      "suite": "flaky-node",
+      "tests": 12,
+      "selected": 3,
+      "selectedBefore": 3,
+      "failing": [
+        "tests/cart.test.mjs > reserves stock",
+        "tests/cart.test.mjs > reserves the last items under load"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/cart.test.mjs: reserves stock: fixtures/flaky/node/src/cart.mjs:7",
+        "tests/cart.test.mjs: reserves the last items under load: fixtures/flaky/node/src/cart.mjs:7",
+        "tests/debounce.test.mjs: debounces the search input: failed last time"
+      ]
+    },
+    {
+      "mutant": "node: total ignores qty",
+      "suite": "flaky-node",
+      "tests": 12,
+      "selected": 7,
+      "selectedBefore": 7,
+      "failing": [
+        "tests/cart.test.mjs > totals the cart",
+        "tests/price.test.mjs > prices 2 items",
+        "tests/price.test.mjs > prices 3 items",
+        "tests/price.test.mjs > prices 5 items",
+        "tests/price.test.mjs > prices 8 items"
+      ],
+      "missed": [],
+      "missedBefore": [],
+      "reasons": [
+        "tests/cart.test.mjs: totals the cart: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/debounce.test.mjs: debounces the search input: failed last time",
+        "tests/price.test.mjs: prices 1 items: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/price.test.mjs: prices 2 items: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/price.test.mjs: prices 3 items: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/price.test.mjs: prices 5 items: fixtures/flaky/node/src/cart.mjs:2",
+        "tests/price.test.mjs: prices 8 items: fixtures/flaky/node/src/cart.mjs:2"
+      ]
+    }
+  ],
+  "offline": [
+    {
+      "policy": "longest first",
+      "loo": 0.8387075925126186,
+      "perMutant": {
+        "node: reserve takes one more": 0.9196469965804218,
+        "node: total ignores qty": 0.7577681884448154
+      }
+    },
+    {
+      "policy": "shortest first",
+      "loo": 0.06547761081053657,
+      "perMutant": {
+        "node: reserve takes one more": 0.0803530034195781,
+        "node: total ignores qty": 0.05060221820149506
+      }
+    },
+    {
+      "policy": "kind",
+      "loo": 0.06547761081053657,
+      "perMutant": {
+        "node: reserve takes one more": 0.0803530034195781,
+        "node: total ignores qty": 0.05060221820149506
+      }
+    },
+    {
+      "policy": "test",
+      "loo": 0.06547761081053657,
+      "perMutant": {
+        "node: reserve takes one more": 0.0803530034195781,
+        "node: total ignores qty": 0.05060221820149506
+      }
+    },
+    {
+      "policy": "file",
+      "loo": 0.06547761081053657,
+      "perMutant": {
+        "node: reserve takes one more": 0.0803530034195781,
+        "node: total ignores qty": 0.05060221820149506
+      }
+    },
+    {
+      "policy": "line",
+      "loo": 0.06547761081053657,
+      "perMutant": {
+        "node: reserve takes one more": 0.0803530034195781,
+        "node: total ignores qty": 0.05060221820149506
+      }
+    },
+    {
+      "policy": "oracle",
+      "loo": 0.06547761081053657,
+      "perMutant": {
+        "node: reserve takes one more": 0.0803530034195781,
+        "node: total ignores qty": 0.05060221820149506
+      }
+    }
+  ],
+  "picks": [
+    {
+      "mutant": "node: reserve takes one more",
+      "picks": [
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs",
+            "reserves stock"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return stock - qty;"
+            }
+          ],
+          "ms": 1.571471
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs",
+            "reserves the last items under load"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return stock - qty;"
+            }
+          ],
+          "ms": 1.770974
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/debounce.test.mjs",
+            "debounces the search input"
+          ],
+          "kind": "again",
+          "touched": [],
+          "ms": 16.214646
+        }
+      ],
+      "failing": [
+        [
+          "flaky-node",
+          "tests/cart.test.mjs",
+          "reserves stock"
+        ],
+        [
+          "flaky-node",
+          "tests/cart.test.mjs",
+          "reserves the last items under load"
+        ]
+      ]
+    },
+    {
+      "mutant": "node: total ignores qty",
+      "picks": [
+        {
+          "key": [
+            "flaky-node",
+            "tests/cart.test.mjs",
+            "totals the cart"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 3.222617
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/debounce.test.mjs",
+            "debounces the search input"
+          ],
+          "kind": "again",
+          "touched": [],
+          "ms": 16.214646
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs",
+            "prices 1 items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 3.330202
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs",
+            "prices 2 items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 2.545371
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs",
+            "prices 3 items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 1.520365
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs",
+            "prices 5 items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 1.61237
+        },
+        {
+          "key": [
+            "flaky-node",
+            "tests/price.test.mjs",
+            "prices 8 items"
+          ],
+          "kind": "line",
+          "touched": [
+            {
+              "file": "fixtures/flaky/node/src/cart.mjs",
+              "text": "  return items.reduce((a, i) => a + i.price * i.qty, 0);"
+            }
+          ],
+          "ms": 1.599851
+        }
+      ],
+      "failing": [
+        [
+          "flaky-node",
+          "tests/cart.test.mjs",
+          "totals the cart"
+        ],
+        [
+          "flaky-node",
+          "tests/price.test.mjs",
+          "prices 2 items"
+        ],
+        [
+          "flaky-node",
+          "tests/price.test.mjs",
+          "prices 3 items"
+        ],
+        [
+          "flaky-node",
+          "tests/price.test.mjs",
+          "prices 5 items"
+        ],
+        [
+          "flaky-node",
+          "tests/price.test.mjs",
+          "prices 8 items"
+        ]
+      ]
+    }
+  ]
+}
