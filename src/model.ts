@@ -20,8 +20,9 @@ export interface CoverageSpec {
   /** unit: tests that call the code; e2e: tests that drive it from outside. Compared pairwise. */
   role?: 'unit' | 'e2e';
   /**
-   * Files the suite may depend on beyond its coverage, globs relative to cwd (default all): a change
-   * to one no test's coverage names runs the suite whole (src/affected.ts)
+   * Files the suite may depend on beyond its coverage, globs relative to cwd (default all; `..` for
+   * files beside it, `!glob` to leave out what an earlier glob took): a change to one no test's
+   * coverage names runs the suite whole (src/affected.ts)
    */
   inputs?: string[];
 }

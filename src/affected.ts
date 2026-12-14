@@ -31,7 +31,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, matchesGlob, relative } from 'node:path';
 import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeLines } from './coverage.ts';
@@ -172,12 +172,16 @@ export function loadMap(path: string): CoverageMap {
 const hashOf = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 16);
 const IGNORED = /(^|\/)(node_modules|\.git|\.pts|\.pts-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage|target|_build|\.mooncakes)(\/|$)/;
 
-/** The files a suite may depend on beyond its coverage: its inputs globs (default all) under its cwd, relative to the root. */
+/**
+ * The files a suite may depend on beyond its coverage: its inputs globs (default all) from its cwd
+ * (`..` reaches beside it), but those a `!glob` leaves out, relative to the root.
+ */
 export function inputFiles(root: string, s: SuiteSpec): string[] {
   const cwd = join(root, s.cwd);
   const globs = s.coverage?.inputs ?? ['**'];
-  return [...new Set(globs.flatMap((g) => globSync(g, { cwd })))]
-    .filter((f) => !IGNORED.test(f) && statSync(join(cwd, f)).isFile())
+  const out = globs.filter((g) => g.startsWith('!')).map((g) => g.slice(1));
+  return [...new Set(globs.filter((g) => !g.startsWith('!')).flatMap((g) => globSync(g, { cwd })))]
+    .filter((f) => !IGNORED.test(f) && !out.some((g) => matchesGlob(f, g)) && statSync(join(cwd, f)).isFile())
     .map((f) => relative(root, join(cwd, f)))
     .sort();
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { commandAdapter } from '../src/adapters.ts';
 import type { CoverageMap, MapFile } from '../src/affected.ts';
-import { diffLines, emptyMap, grepOf, recordRun, selectAffected, touches } from '../src/affected.ts';
+import { diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
 import type { Coverage, Span } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 
@@ -330,6 +330,21 @@ mod tests {
     // a renamed test too
     write(lib.replace('fn race_is_in_range', 'fn race_is_small'));
     assert.equal(select().units[0].reasons[0], 'test file changed');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('affected: inputs reach beside the suite with .., and !glob leaves files out', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pts-inputs-'));
+  try {
+    for (const f of ['app/src/a.go', 'app/src/a_test.go', 'app/go.mod', 'contracts/quotes/x.json', 'contracts/notes.md', 'other/b.go']) {
+      mkdirSync(join(root, f, '..'), { recursive: true });
+      writeFileSync(join(root, f), 'x\n');
+    }
+    const suite = (inputs?: string[]) => ({ name: 's', adapter: 'command' as const, cwd: 'app', ...(inputs ? { coverage: { format: 'go' as const, path: 'c', inputs } } : {}) });
+    assert.deepEqual(inputFiles(root, suite()), ['app/go.mod', 'app/src/a.go', 'app/src/a_test.go']);
+    assert.deepEqual(inputFiles(root, suite(['**', '../contracts/quotes/**', '!**/*_test.go'])), ['app/go.mod', 'app/src/a.go', 'contracts/quotes/x.json']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,0 +1,92 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    {
+      "name": "rw-stack",
+      "kind": "command",
+      "command": ["node", "scripts/stack.mjs"],
+      "cwd": "fixtures/realworld",
+      "ready": "stack ready at (?<url>http://\\S+)",
+      "exports": { "PTS_BASE_URL": "{url}" }
+    }
+  ],
+  "suites": [
+    {
+      "name": "rw-pricing",
+      "adapter": "cargo",
+      "cwd": "fixtures/realworld/pricing",
+      "defaultWorkers": 2,
+      "retries": 2,
+      "coverage": { "format": "llvm", "path": "coverage", "include": ["src/**", "tests/**"], "role": "unit", "perTest": true, "inputs": ["**", "../contracts/quotes/**"] }
+    },
+    {
+      "name": "rw-shipping",
+      "adapter": "command",
+      "cwd": "fixtures/realworld/shipping",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "splittable": false,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{root}/src/go-tap.mjs", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "discover": { "glob": "**/*_test.go" },
+        "format": "tap",
+        "perUnitOverheadPriorMs": 300
+      },
+      "coverage": { "format": "go", "path": "coverage", "role": "unit", "inputs": ["go.mod", "**/*.go"] }
+    },
+    {
+      "name": "rw-api",
+      "adapter": "command",
+      "cwd": "fixtures/realworld/api",
+      "defaultWorkers": 2,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{root}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
+        "discover": { "glob": "tests/**/*.test.ts" },
+        "format": "tap"
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit", "inputs": ["**", "../contracts/catalog.json", "../contracts/order.schema.json", "../contracts/orders.sample.jsonl", "../contracts/quotes/**"] }
+    },
+    {
+      "name": "rw-analytics",
+      "adapter": "command",
+      "cwd": "fixtures/realworld/analytics",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "retries": 2,
+      "command": {
+        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_pts", "{units}"],
+        "discover": { "glob": "tests/test_*.py" },
+        "format": "tap",
+        "env": { "PYTHONPATH": "{root}/src:src", "PTS_COVERAGE": "{out}/coverage.lcov" },
+        "select": { "arg": "{file}::{name}", "join": "::" }
+      },
+      "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit", "inputs": ["**", "../contracts/orders.sample.jsonl", "../contracts/order.schema.json", "../contracts/catalog.json"] }
+    },
+    {
+      "name": "rw-e2e",
+      "adapter": "command",
+      "cwd": "fixtures/realworld",
+      "services": ["browser", "rw-stack"],
+      "defaultWorkers": 2,
+      "retries": 2,
+      "command": {
+        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": "e2e/*.spec.ts" },
+        "format": "tap",
+        "env": { "PTS_COVERAGE_DIR": "{out}/coverage" },
+        "perUnitOverheadPriorMs": 20
+      },
+      "coverage": {
+        "format": "v8",
+        "path": "coverage",
+        "webRoot": "web",
+        "include": ["web/**"],
+        "role": "e2e",
+        "inputs": ["playwright.config.ts", "e2e/**", "web/**", "scripts/stack.mjs", "contracts/catalog.json", "api/package.json", "api/src/**", "pricing/Cargo.toml", "pricing/Cargo.lock", "pricing/src/**", "shipping/go.mod", "shipping/**/*.go", "!shipping/**/*_test.go"]
+      }
+    }
+  ]
+}
