@@ -72,6 +72,8 @@
       "services": ["browser", "rw-stack"],
       "defaultWorkers": 2,
       "retries": 2,
+      "testTimeoutMs": 30000,
+      "parallelTests": true,
       "command": {
         "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
         "discover": { "glob": "e2e/*.spec.ts" },

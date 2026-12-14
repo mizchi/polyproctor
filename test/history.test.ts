@@ -173,3 +173,64 @@ test("a batch's rate alone is kept by variant and k, interpolated between the k 
   close(h.selfRateAt('e2e', 1), 1); // flat beyond
   close(h.selfRateAt('e2e', 8), 0.85);
 });
+
+test('a failing run does not move a passing time; failing tests are learned apart, per unit and per suite', () => {
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const u = { suite: 'e2e', path: 'cart.spec.ts' };
+  h.observeUnit(u, 9000, true); // failed, nothing known: its only time
+  assert.equal(h.data.units['e2e:cart.spec.ts'].ms, 9000);
+  h.observeUnit(u, 2000, false); // the first pass replaces it
+  assert.equal(h.data.units['e2e:cart.spec.ts'].ms, 2000);
+  h.observeUnit(u, 104000, true); // three tests timed out: not its passing time
+  assert.equal(h.data.units['e2e:cart.spec.ts'].ms, 2000);
+  h.observeUnit(u, 3000, false);
+  assert.equal(h.data.units['e2e:cart.spec.ts'].ms, 2500);
+  assert.deepEqual([h.data.units['e2e:cart.spec.ts'].n, h.data.units['e2e:cart.spec.ts'].fails, h.data.units['e2e:cart.spec.ts'].passes], [4, 2, 2]);
+  // a history from before passes were counted: n - fails passed
+  h.data.units['e2e:old.spec.ts'] = { ms: 1000, n: 3, fails: 1 };
+  h.observeUnit({ suite: 'e2e', path: 'old.spec.ts' }, 50000, true);
+  assert.equal(h.data.units['e2e:old.spec.ts'].ms, 1000);
+
+  // every attempt's failed cases: their mean per run, an EWMA over runs; the tests of a unit that ran whole
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  h.observeCases(
+    [5000, 5000, 5000].map((ms) => ({ suite: 'e2e', file: 'cart.spec.ts', ms })),
+    names.map((n) => ({ suite: 'e2e', file: 'cart.spec.ts', name: [n] })),
+  );
+  assert.deepEqual([h.data.units['e2e:cart.spec.ts'].failTestMs, h.data.units['e2e:cart.spec.ts'].failTests, h.data.units['e2e:cart.spec.ts'].tests], [5000, 3, 5]);
+  assert.deepEqual(h.data.failTests!.e2e, { ms: 5000, n: 3 });
+  h.observeCases([{ suite: 'e2e', file: 'cart.spec.ts', ms: 30000 }], []);
+  assert.deepEqual([h.data.units['e2e:cart.spec.ts'].failTestMs, h.data.units['e2e:cart.spec.ts'].failTests], [17500, 4]);
+});
+
+test('the failing case of a unit: every test failing, as long as its failing tests took, shrunk toward the timeout, spread by a runner that spreads a file', () => {
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const names = (n: number) => Array.from({ length: n }, (_, i) => ({ suite: 'e2e', file: 'cart.spec.ts', name: [`t${i}`] }));
+  h.observeUnit({ suite: 'e2e', path: 'cart.spec.ts' }, 2000, false);
+  h.observeUnit({ suite: 'e2e', path: 'book.spec.ts' }, 900, false);
+  h.observeUnit({ suite: 'unit', path: 'a.test.ts' }, 400, false);
+  h.observeCases([5000, 5000, 5000].map((ms) => ({ suite: 'e2e', file: 'cart.spec.ts', ms })), names(5));
+  const config = (timeout?: number, spread?: boolean) => ({
+    cores: 4,
+    services: [],
+    suites: [
+      { name: 'e2e', adapter: 'command' as const, cwd: '.', ...(timeout ? { testTimeoutMs: timeout } : {}), ...(spread ? { parallelTests: true } : {}) },
+      { name: 'unit', adapter: 'command' as const, cwd: '.' },
+    ],
+  });
+  const fail = (c: ReturnType<typeof config>, path: string, k: number, suite = 'e2e') => h.estimates(c, (s) => s, () => 0).failMs!({ suite, path }, k);
+  // 3 failing tests at 5s and one timeout's worth: 11.25s each, 5 tests
+  assert.equal(fail(config(30000), 'cart.spec.ts', 1), 5 * 11250);
+  // without a timeout, what failing tests took
+  assert.equal(fail(config(), 'cart.spec.ts', 1), 5 * 5000);
+  // spread over 4 of the batch's workers
+  assert.equal(fail(config(30000, true), 'cart.spec.ts', 4), (5 * 11250) / 4);
+  assert.equal(fail(config(30000, true), 'cart.spec.ts', 8), 11250);
+  // a unit that never failed: the timeout (its number of tests unknown: one); the suite's failing tests without one
+  assert.equal(fail(config(30000), 'book.spec.ts', 1), 30000);
+  assert.equal(fail(config(), 'book.spec.ts', 1), 5000);
+  // a suite with no failure and no timeout: as long as it passes
+  assert.equal(fail(config(), 'a.test.ts', 1, 'unit'), 400);
+  // a unit that runs some of its tests: those
+  assert.equal(h.estimates(config(30000), (s) => s, () => 0).failMs!({ suite: 'e2e', path: 'cart.spec.ts', tests: [['t0'], ['t1']] }, 1), 2 * 11250);
+});

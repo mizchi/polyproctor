@@ -90,6 +90,15 @@
 // this, one cold run after a reboot taught go 0.49s of overhead per package
 // instead of about 0.15s, kept in the fit for the next 30 runs. A machine that
 // is always cold (a fresh CI runner every time) still learns, from cold runs.
+//
+// A unit's stored duration is its passing time: an observation in which it failed does not move it
+// once it has passed (on the bookshop, three e2e tests that timed out at 30s taught cart.spec.ts
+// 104s, and the plans after it expected e2e to take 53s, 28s, 20s, 12s while it took 4s). What its
+// failing tests took is learned apart, per unit and per suite (observeCases: every attempt's
+// failed cases), and so is how many tests it has. The planner's failing case (failMs) takes every
+// test of a broken unit failing, each as long as the unit's failing tests took, shrunk toward the
+// suite's per-test timeout (testTimeoutMs) by FAIL_PRIOR_WEIGHT failing tests: a test that failed
+// in 5s once may wait 30s for what never comes the next time (c19 of the bookshop).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -97,9 +106,17 @@ import type { AdapterName, Config, Estimates, Unit } from './model.ts';
 import { unitId } from './model.ts';
 
 interface Stat {
+  /** the passing time (failing times only while it has never passed) */
   ms: number;
   n: number;
   fails: number;
+  /** observations in which it passed (n - fails in a history from before they were counted) */
+  passes?: number;
+  /** a failing test of the unit: its time (an EWMA over runs of their mean), and how many were seen (every attempt) */
+  failTestMs?: number;
+  failTests?: number;
+  /** its number of tests, when it last ran whole */
+  tests?: number;
   /** learned from cold observations only */
   cold?: boolean;
   /** at the anchor, like ms, but learned from warm batches that ran alone only: the reference the interference is measured against */
@@ -153,9 +170,13 @@ export interface HistoryData {
   selfRates?: Record<string, Record<string, { r: number; n: number }>>;
   /** the delay a suite's units get from the suites it shares a service with (see the top of the file) */
   interference?: Record<string, Interference>;
+  /** a failing test of the suite: its time (an EWMA over runs of their mean), and how many were seen */
+  failTests?: Record<string, { ms: number; n: number }>;
 }
 
 const ALPHA = 0.5; // weight of the newest observation
+/** failing tests' worth of the per-test timeout in a unit's failing test time (see the top of the file) */
+export const FAIL_PRIOR_WEIGHT = 1;
 const MAX_OBS = 30;
 // sum of x^2 over an interference fit's observations below which a pair says nothing: one batch beside the other for its whole life
 const MIN_PRESENCE = 1;
@@ -266,16 +287,64 @@ export class History {
   }
   private ewma(table: Record<string, Stat>, key: string, ms: number, failed = false, cold = false) {
     const s = table[key];
-    if (!s) table[key] = { ms, n: 1, fails: failed ? 1 : 0, ...(cold ? { cold } : {}) };
-    else {
-      s.n++;
-      if (failed) s.fails++;
-      if (cold && !s.cold) return; // does not overwrite a warm value
-      if (!cold && s.cold) {
-        s.ms = ms; // the first warm observation replaces cold ones
-        delete s.cold;
-      } else s.ms = ALPHA * ms + (1 - ALPHA) * s.ms;
+    if (!s) {
+      table[key] = { ms, n: 1, fails: failed ? 1 : 0, passes: failed ? 0 : 1, ...(cold ? { cold } : {}) };
+      return;
     }
+    const passed = s.passes ?? s.n - s.fails;
+    s.n++;
+    if (failed) {
+      s.fails++;
+      s.passes = passed;
+      // its failing tests' time is learned apart (observeCases); a failing time stands only until it passes
+      if (passed > 0) return;
+    } else {
+      s.passes = passed + 1;
+      if (passed === 0) {
+        // the first pass replaces the failing times
+        s.ms = ms;
+        if (cold) s.cold = true;
+        else delete s.cold;
+        return;
+      }
+    }
+    if (cold && !s.cold) return; // does not overwrite a warm value
+    if (!cold && s.cold) {
+      s.ms = ms; // the first warm observation replaces cold ones
+      delete s.cold;
+    } else s.ms = ALPHA * ms + (1 - ALPHA) * s.ms;
+  }
+  /**
+   * The cases of a run: failed, from every attempt (what failing tests take, by unit and by suite);
+   * whole, those of the units that ran whole in a first attempt (how many tests each has).
+   */
+  observeCases(failed: { suite: string; file?: string; ms?: number }[], whole: { suite: string; file?: string; name: string[] }[]) {
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const push = <T>(m: Map<string, T[]>, k: string, v: T) => {
+      const xs = m.get(k);
+      if (xs) xs.push(v);
+      else m.set(k, [v]);
+    };
+    const take = (st: { ms: number; n: number } | undefined, xs: number[]) =>
+      st && st.n > 0 ? { ms: ALPHA * mean(xs) + (1 - ALPHA) * st.ms, n: st.n + xs.length } : { ms: mean(xs), n: xs.length };
+    const suites = new Map<string, number[]>();
+    const units = new Map<string, number[]>();
+    for (const c of failed) {
+      if (c.ms === undefined) continue;
+      push(suites, c.suite, c.ms);
+      if (c.file) push(units, unitId({ suite: c.suite, path: c.file }), c.ms);
+    }
+    for (const [suite, xs] of suites) (this.data.failTests ??= {})[suite] = take(this.data.failTests?.[suite], xs);
+    for (const [id, xs] of units) {
+      const s = this.data.units[id];
+      if (!s) continue;
+      const t = take(s.failTests ? { ms: s.failTestMs!, n: s.failTests } : undefined, xs);
+      s.failTestMs = t.ms;
+      s.failTests = t.n;
+    }
+    const names = new Map<string, string[]>();
+    for (const c of whole) if (c.file) push(names, unitId({ suite: c.suite, path: c.file }), c.name.join('\u0000'));
+    for (const [id, ns] of names) if (this.data.units[id]) this.data.units[id].tests = new Set(ns).size;
   }
   observeUnit(u: Unit, ms: number, failed: boolean, cold = false) {
     this.ewma(this.data.units, unitId(u), ms, failed, cold);
@@ -418,9 +487,24 @@ export class History {
       medianMs.set(s.name, xs.length ? xs[Math.floor(xs.length / 2)] : UNIT_PRIOR);
     }
     const ov = (suite: string) => this.data.overhead[variant(suite)];
+    const specs = new Map(config.suites.map((s) => [s.name, s]));
     return {
       // the per-unit overhead b is fitted on the residual against n / k already, so it is not stretched
       unitMs: (u, k) => (this.data.units[unitId(u)]?.ms ?? medianMs.get(u.suite) ?? UNIT_PRIOR) * (flat ? 1 : this.stretchAt(u.suite, k)) + (ov(u.suite)?.b ?? bPrior(u.suite)),
+      // broken: every test of it failing, each as long as its failing tests took, shrunk toward the
+      // suite's per-test timeout (else what the suite's failing tests took, else a passing test's time);
+      // a runner that spreads a file's tests spreads them over the batch's workers
+      failMs: (u, k) => {
+        const st = this.data.units[unitId(u)];
+        const spec = specs.get(u.suite);
+        const n = Math.max(1, u.tests?.length ?? st?.tests ?? 1);
+        const passing = (st?.ms ?? medianMs.get(u.suite) ?? UNIT_PRIOR) / Math.max(1, st?.tests ?? n);
+        const prior = spec?.testTimeoutMs ?? this.data.failTests?.[u.suite]?.ms ?? passing;
+        const f = st?.failTests ? (st.failTests * st.failTestMs! + FAIL_PRIOR_WEIGHT * prior) / (st.failTests + FAIL_PRIOR_WEIGHT) : prior;
+        const stretch = flat ? 1 : this.stretchAt(u.suite, k);
+        const work = n * f * stretch;
+        return (spec?.parallelTests ? Math.max(f * stretch, work / Math.max(1, Math.min(k, n))) : work) + (ov(u.suite)?.b ?? bPrior(u.suite));
+      },
       stretch: (suite, n) => (flat ? 1 : this.stretchAt(suite, n)),
       selfRate: (suite, k) => this.selfRateAt(variant(suite), k),
       interference: (suite, beside) => this.interferenceAt(suite, Object.fromEntries(beside.map((t) => [t, 1]))),

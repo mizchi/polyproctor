@@ -8,7 +8,7 @@ import type { Coverage } from '../src/coverage.ts';
 import type { Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
-import { expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor } from '../src/planner.ts';
+import { expectedEndMs, expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
 import { DECAY, emptyHistory, observe, PRIOR, riskOf, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
@@ -168,6 +168,35 @@ test('fail-first plan: a probe batch of the risky unit ahead of the rest, a soon
   // with nothing risky, fail-first plans for the end like makespan does
   const safe = ctxOf(2, ds.map((d) => ({ ms: d.ms })), { overhead: 500, maxWorkers: 2 });
   assert.equal(planOptimized(safe).estMakespanMs, planOptimized({ ...safe, order: 'makespan' }).estMakespanMs);
+});
+
+test('expected end: the end, plus each risky unit\'s chance times how much later its failing time ends the run', () => {
+  const ctx = ctxOf(1, [{ ms: 1000, risk: 0.1 }, { ms: 1000 }]);
+  const s = sequentialSchedule(ctx, makeBatches(ctx, ctx.config.suites[0], { m: 1, k: 1 }));
+  // no failing times: the end
+  assert.equal(expectedEndMs(ctx, s), 2000);
+  // f0 fails in 5s: its batch 4s longer, 10% of the time
+  const failing = { ...ctx, est: { ...ctx.est, failMs: (u: Unit) => (u.path === 'f0' ? 5000 : 1000) } };
+  near(expectedEndMs(failing, s), 2000 + 0.1 * 4000);
+  // a failing time no longer than its passing one changes nothing
+  near(expectedEndMs({ ...ctx, est: { ...ctx.est, failMs: () => 500 } }, s), 2000);
+});
+
+test('fail-first plan with failing times: a unit the change may break, whose tests time out, gets the workers to spread them', () => {
+  // four files of a suite that spreads a file's tests (Playwright fullyParallel), 1s to start a runner;
+  // the change may break cart (3%), whose 5 tests then wait 30s each
+  const ds = [{ ms: 2000, risk: 0.03 }, { ms: 1500, risk: 0.03 }, { ms: 1500, risk: 0.03 }, { ms: 1500, risk: 0.03 }];
+  const ctx = ctxOf(4, ds, { overhead: 1000, maxWorkers: 4, live: true });
+  const failMs = (u: Unit, k: number) => (u.path === 'f0' ? Math.max(30000, (5 * 30000) / Math.min(k, 5)) : 1500);
+  const withFail = { ...ctx, est: { ...ctx.est, failMs } };
+  const before = planOptimized(ctx);
+  const after = planOptimized(withFail);
+  const cartK = (p: typeof before) => p.batches.find((b) => b.units.some((u) => u.path === 'f0'))!.workers;
+  assert.equal(cartK(before), 1, JSON.stringify(before.search));
+  assert.ok(cartK(after) >= 4, JSON.stringify(after.search));
+  assert.ok(expectedEndMs(withFail, after.schedule) < expectedEndMs(withFail, before.schedule) - 1000);
+  assert.equal(after.estEndMs, expectedEndMs(withFail, after.schedule));
+  assert.equal(before.estEndMs, undefined);
 });
 
 test('playwright TAP reporter: each test as it ends, groups as subtests, read back by the tap parser', () => {

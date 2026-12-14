@@ -10,9 +10,10 @@
 // time to its first failure, what affected misses: a test full fails that affected left out (a miss
 // of the selection), or ran and saw pass (a flaky failure in full, or one in affected's order).
 //
-//   node probes/realworld-replay.ts [--commits 3-8] [--tag x] [--args '--red-cost off']
+//   node probes/realworld-replay.ts [--commits 3-8] [--tag x] [--args '--red-cost off'] [--no-full]
 //
 // --args: more arguments for affected's runs (an ablation: --red-cost off, the suites' retries always)
+// --no-full: affected's runs only (a quick look at its times; nothing to compare its failures with)
 //
 // Writes results/realworld-replay-<date>[-tag].{json,md}. The fixture's files are as they were at
 // the end: the edits undone, the files the history added removed.
@@ -26,7 +27,7 @@ import type { Commit, Edit } from './realworld-history.ts';
 import { HISTORY } from './realworld-history.ts';
 import { derivedConfig } from './realworld-config.ts';
 
-const { values: flags } = parseArgs({ options: { commits: { type: 'string' }, tag: { type: 'string' }, args: { type: 'string' } } });
+const { values: flags } = parseArgs({ options: { commits: { type: 'string' }, tag: { type: 'string' }, args: { type: 'string' }, 'no-full': { type: 'boolean', default: false } } });
 const more = flags.args ? flags.args.split(/\s+/).filter(Boolean) : [];
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const fix = join(root, 'fixtures/realworld');
@@ -161,14 +162,15 @@ let base: { affected: Run; full: Run } | undefined;
 const s = (ms: number | undefined) => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)}s`);
 try {
   // the base: CI on the main branch records the map; full learns its times on it too
-  base = { affected: pts(affectedCfg, dbA, []), full: pts(fullCfg, dbF, ['--no-record']) };
+  const fullRun = (): Run => (flags['no-full'] ? { ms: 0, code: 0, tests: 0, suites: [], failed: [], flaky: [] } : pts(fullCfg, dbF, ['--no-record']));
+  base = { affected: pts(affectedCfg, dbA, []), full: fullRun() };
   console.error(`base: affected's recording run ${s(base.affected.ms)} (${base.affected.tests} tests, failed ${base.affected.failed.length}), full ${s(base.full.ms)} (${base.full.tests} tests, failed ${base.full.failed.length})`);
   for (const c of HISTORY.slice(0, lo - 1)) for (const e of c.edits) apply(e);
   for (const c of commits) {
     for (const e of c.edits) apply(e);
     const w = why();
     const affected = pts(affectedCfg, dbA, ['--affected', ...more]);
-    const full = pts(fullCfg, dbF, ['--no-record']);
+    const full = fullRun();
     const aFailed = new Set(affected.failed);
     const aRan = lastKeys.get(affected)!;
     const leftOut = full.failed.filter((k) => !aFailed.has(k) && !aRan.has(k));

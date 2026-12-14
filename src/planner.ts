@@ -448,6 +448,35 @@ export function expectedVerdictMs(ctx: PlanContext, s: ScheduledBatch[]): number
   }
   return e + pass * makespan(s);
 }
+
+/**
+ * E[time to the end] when the change may break units: the end of the schedule, plus, for each unit
+ * it may break (independent risks, one at a time), its chance times how much later the run ends
+ * when it takes its failing time (Estimates.failMs) instead: its batch longer by the difference in
+ * its LPT over the batch's k workers, the rest of the schedule as it is. Without failing times, or
+ * nothing risky, the end.
+ */
+export function expectedEndMs(ctx: PlanContext, s: ScheduledBatch[]): number {
+  const end = makespan(s);
+  const failMs = ctx.est.failMs;
+  if (!failMs) return end;
+  let extra = 0;
+  for (const x of s) {
+    const b = x.batch;
+    if (!b.units.some((u) => riskOfUnit(u) > 0)) continue;
+    const ds = b.units.map((u) => ctx.est.unitMs(u, b.workers));
+    const len = lptMakespan(ds, b.workers);
+    b.units.forEach((u, i) => {
+      const p = riskOfUnit(u);
+      if (p <= 0) return;
+      const f = failMs(u, b.workers);
+      if (f <= ds[i]) return;
+      const longer = lptMakespan(ds.map((d, j) => (j === i ? f : d)), b.workers) - len;
+      extra += p * Math.max(0, x.endMs + longer - end);
+    });
+  }
+  return end + extra;
+}
 const area = (s: ScheduledBatch[]) => sum(s.map((x) => (x.endMs - x.startMs) * coresOf(x.batch)));
 
 /**
@@ -522,7 +551,11 @@ export function planSequential(ctx: PlanContext): Plan {
   return { strategy: 'sequential', cores: ctx.config.cores, admitCores: ctx.config.cores, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule), lowerBound: lowerBound(ctx) };
 }
 
-const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[]) => (ctx.order === 'fail-first' ? { estVerdictMs: expectedVerdictMs(ctx, schedule) } : {});
+const hasRisk = (ctx: PlanContext) => [...ctx.units.values()].some((us) => us.some((u) => riskOfUnit(u) > 0));
+const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[]) => ({
+  ...(ctx.order === 'fail-first' ? { estVerdictMs: expectedVerdictMs(ctx, schedule) } : {}),
+  ...(hasRisk(ctx) && ctx.est.failMs ? { estEndMs: expectedEndMs(ctx, schedule) } : {}),
+});
 
 /** Every runner at once with its own default parallelism, the OS shares the cores. */
 export function planParallel(ctx: PlanContext): Plan {
@@ -547,9 +580,12 @@ export interface OptimizeOptions {
 }
 
 /**
- * Coordinate descent over per-suite shapes, scored by simulation: makespan, then core-time; or,
- * fail-first, the expected time to the verdict, then makespan (the shapes include probes, the
- * priorities P(fails) / time).
+ * Coordinate descent over per-suite shapes, scored by simulation: the end (the expected end when
+ * the change may break units: expectedEndMs), then core-time; or, fail-first, the expected time to
+ * the verdict plus the expected end, then the end (the shapes include probes, the priorities
+ * P(fails) / time). The verdict ends the wait to start on a fix, the end the wait for every failure
+ * and the machine: a plan that brings the first failure in sooner but runs the tests a change
+ * breaks one after another (three 30s timeouts in a batch of one worker) loses on the second.
  */
 export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Plan & { search: SearchTrace } {
   const suites = ctx.config.suites.filter((s) => (ctx.units.get(s.name)?.length ?? 0) > 0);
@@ -559,7 +595,8 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
   const priorities: Priority[] = failFirst ? ['risk', 'lpt', 'area', 'release'] : ['lpt', 'area', 'release'];
   const admitFactors = opts.admitFactors ?? [1];
   let evaluations = 0;
-  type Cand = { ms: number; area: number; verdict: number; priority: Priority; admitFactor: number; schedule: ScheduledBatch[]; batches: Batch[] };
+  const risky = hasRisk(ctx);
+  type Cand = { ms: number; end: number; area: number; verdict: number; priority: Priority; admitFactor: number; schedule: ScheduledBatch[]; batches: Batch[] };
   const evaluate = (sh: Map<string, Shape>) => {
     const batches = suites.flatMap((s) => makeBatches(ctx, s, sh.get(s.name)!));
     let best: Cand | undefined;
@@ -567,13 +604,15 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
       for (const p of priorities) {
         evaluations++;
         const schedule = simulate(ctx, batches, p, ctx.config.cores * f);
-        const cand = { ms: makespan(schedule), area: area(schedule), verdict: failFirst ? expectedVerdictMs(ctx, schedule) : 0, priority: p, admitFactor: f, schedule, batches };
+        const ms = makespan(schedule);
+        const cand = { ms, end: risky ? expectedEndMs(ctx, schedule) : ms, area: area(schedule), verdict: failFirst ? expectedVerdictMs(ctx, schedule) : 0, priority: p, admitFactor: f, schedule, batches };
         if (!best || better(cand, best)) best = cand;
       }
     return best!;
   };
-  const byEnd = (a: Cand, b: Cand) => a.ms < b.ms - 0.5 || (Math.abs(a.ms - b.ms) <= 0.5 && a.area < b.area - 0.5);
-  const better = (a: Cand, b: Cand) => (failFirst ? a.verdict < b.verdict - 0.5 || (Math.abs(a.verdict - b.verdict) <= 0.5 && byEnd(a, b)) : byEnd(a, b));
+  const byEnd = (a: Cand, b: Cand) => a.end < b.end - 0.5 || (Math.abs(a.end - b.end) <= 0.5 && a.area < b.area - 0.5);
+  const both = (c: Cand) => c.verdict + c.end;
+  const better = (a: Cand, b: Cand) => (failFirst ? both(a) < both(b) - 0.5 || (Math.abs(both(a) - both(b)) <= 0.5 && byEnd(a, b)) : byEnd(a, b));
 
   let current = evaluate(shapes);
   for (let iter = 0; iter < 50; iter++) {
@@ -602,6 +641,7 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
     schedule: current.schedule,
     estMakespanMs: current.ms,
     ...(failFirst ? { estVerdictMs: current.verdict } : {}),
+    ...(risky && ctx.est.failMs ? { estEndMs: current.end } : {}),
     lowerBound: lowerBound(ctx),
     search: { shapes: Object.fromEntries(shapes), priority: current.priority, admitFactor: current.admitFactor, evaluations },
   };

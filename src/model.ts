@@ -102,6 +102,14 @@ export interface SuiteSpec {
    * attempt is a result pts sees and keeps (src/verdict.ts). Default 0.
    */
   retries?: number;
+  /**
+   * How long a test may run before its runner fails it (Playwright's test timeout): the prior of
+   * how long a failing test takes, for the plan's failing case (Estimates.failMs). Without it, a
+   * failing test is taken to take as long as a passing one until failures are seen.
+   */
+  testTimeoutMs?: number;
+  /** Whether the runner spreads one file's tests over its workers (Playwright fullyParallel). Default false. */
+  parallelTests?: boolean;
   env?: Record<string, string>;
 }
 
@@ -150,6 +158,11 @@ export interface Estimates {
    * counts them: src/costmodel.ts). Used instead of interference when present.
    */
   interferenceWorkers?(suite: string, beside: Record<string, number>): number;
+  /**
+   * How long the unit takes, with k workers in its batch, when the change breaks it: every test of
+   * it failing, each as long as its failing tests took (src/history.ts). Undefined: as unitMs.
+   */
+  failMs?(u: Unit, k: number): number;
   /** Fixed cost of one runner invocation: process start, config, transform, worker spawn. */
   overheadMs(suite: string): number;
   serviceStartMs(service: string): number;
@@ -190,6 +203,8 @@ export interface Plan {
   estMakespanMs: number;
   /** fail-first: the expected time to the verdict (the first failure known, or the end) */
   estVerdictMs?: number;
+  /** with risks: the expected time to the end, the units the change breaks taking their failing time */
+  estEndMs?: number;
   lowerBound: LowerBound;
 }
 

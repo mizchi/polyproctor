@@ -361,7 +361,21 @@ const parseShapes = (v?: string): Record<string, Shape> | undefined =>
 async function runOnce(
   st: Setup,
   strategy: Strategy,
-  opts: { learn: boolean; learnAlone?: boolean; learnAloneShare?: boolean; quiet: boolean; label?: string; admit?: number[]; model?: CpuModel; config?: Config; search?: Search; reporters?: ReturnType<typeof openReporters>; chosen?: Chosen },
+  opts: {
+    learn: boolean;
+    learnAlone?: boolean;
+    learnAloneShare?: boolean;
+    /** learn what failing tests take and how many tests each unit has, even when not learning the rest (a run of some of a unit's tests) */
+    learnFails?: boolean;
+    quiet: boolean;
+    label?: string;
+    admit?: number[];
+    model?: CpuModel;
+    config?: Config;
+    search?: Search;
+    reporters?: ReturnType<typeof openReporters>;
+    chosen?: Chosen;
+  },
 ) {
   // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units
   const plan = planWith(st.ctx(opts.config, opts.model, false, opts.chosen), strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
@@ -412,10 +426,17 @@ async function runOnce(
   });
   mark('execute');
   opts.reporters?.end({ wallMs: result.wallMs });
-  if (opts.learn || opts.learnAlone) st.history.save();
-  mark('history saved');
   // the cases apart: result.json keeps the shape the probes read
   const allCases = result.batches.flatMap(attemptsOf).flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })));
+  // what failing tests take (every attempt), and how many tests the units that ran whole have (the plan's failing case)
+  const learnFails = opts.learn || !!opts.learnFails;
+  if (learnFails)
+    st.history.observeCases(
+      allCases.filter((c) => c.status === 'failed'),
+      result.batches.flatMap((b) => (b.cases ?? []).filter((c) => b.batch.units.some((u) => u.path === c.file && !u.tests))),
+    );
+  if (opts.learn || opts.learnAlone || learnFails) st.history.save();
+  mark('history saved');
   writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
   const verdicts = verdictsOf(allCases, q).map((v) => (v.verdict === 'failed' && !v.note && stopped.has(caseKey(v)) ? { ...v, stopped: stopped.get(caseKey(v))! } : v));
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
@@ -1171,7 +1192,8 @@ async function main() {
     }
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
-    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: !flags['no-learn'] && strategy !== 'parallel' && !partial, quiet: flags.quiet!, reporters, config, chosen });
+    const learns = !flags['no-learn'] && strategy !== 'parallel';
+    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen });
     // a reporter on stdout keeps it: the run's own summary goes to stderr
     const say = reporters?.stdout ? console.error : console.log;
     say(summarizePlan(plan));
@@ -1179,6 +1201,7 @@ async function main() {
     const vc = verdictCounts(vs);
     if (vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
       say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note || v.stopped).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}${v.stopped ? ` (${v.stopped})` : ''}`).join('')}`);
+    if (plan.estEndMs !== undefined) say(`end: ${(result.wallMs / 1000).toFixed(1)}s (expected ${(plan.estEndMs / 1000).toFixed(1)}s, the units the change may break taking their failing time)`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)
