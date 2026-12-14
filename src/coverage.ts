@@ -4,7 +4,9 @@
 //
 //   v8        a directory of V8 ScriptCoverage JSON: NODE_V8_COVERAGE (one file per process, so per
 //             test file under node --test), or Chromium's page.coverage written per test
-//             (fixtures/shop/e2e/cov.ts). Block counts become lines below.
+//             (fixtures/shop/e2e/cov.ts). Block counts become lines below. A script that names a
+//             source map (node's source-map-cache in the file, or its text's sourceMappingURL)
+//             counts on its sources, its ranges moved onto them (src/sourcemap.ts)
 //   lcov      LCOV tracefiles (c8, nyc, coverage.py `coverage lcov`, node --test-reporter=lcov,
 //             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test,
 //             with its unit when it starts with one (TN:tests/test_shop.py::TestCart::test_adds, as
@@ -43,8 +45,9 @@ import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, read
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { lexOf } from './comments.ts';
+import { type Mapper, type SourceMapEntry, lineLengthsOf, mapOfText, mapperOf } from './sourcemap.ts';
 
 export type CoverageFormat = 'v8' | 'lcov' | 'go' | 'istanbul' | 'coveralls' | 'bisect' | 'llvm';
 export const COVERAGE_FORMATS: CoverageFormat[] = ['v8', 'lcov', 'go', 'istanbul', 'coveralls', 'bisect', 'llvm'];
@@ -280,6 +283,8 @@ interface V8Range {
 }
 interface V8Script {
   url: string;
+  /** the script's text, when the file keeps it (Playwright's coverage does) */
+  source?: string;
   functions: { functionName?: string; ranges: V8Range[]; isBlockCoverage?: boolean }[];
 }
 
@@ -451,7 +456,8 @@ function urlPath(url: string, cwd: string, webRoot?: string): string | undefined
 /**
  * A directory of V8 coverage JSON: one Coverage per file, or per test where the file says which
  * (`test: { file, name, ms }`, as fixtures/shop/e2e/cov.ts writes), else the unit among its
- * scripts (node --test runs each test file in a process of its own).
+ * scripts (node --test runs each test file in a process of its own). A script with a source map
+ * (transformed TS, a build's output, a bundle) counts on its sources, and the unit is among them.
  */
 export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
@@ -468,13 +474,41 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     if (!ls) linesByFile.set(f, (ls = codeLines(src, f)));
     return ls;
   };
+  // each script's map, once per URL (src/sourcemap.ts): node's source-map-cache in the file, else the
+  // generated text's own (its source in the file, or on disk), a map beside it or inline. Its sources
+  // by URL, relative to the map's (or the script's) URL, as paths from cwd.
+  const mappers = new Map<string, Mapper | undefined>();
+  const mapperFor = (s: V8Script, p: string | undefined, cache: Record<string, SourceMapEntry> | undefined): Mapper | undefined => {
+    if (mappers.has(s.url)) return mappers.get(s.url);
+    let m: Mapper | undefined;
+    const sourcePath = (base: string) => (src: string) => {
+      if (isAbsolute(src) && existsSync(src)) return relative(cwd, src);
+      try {
+        return urlPath(new URL(src, base).href, cwd, o.webRoot);
+      } catch {
+        return undefined;
+      }
+    };
+    const entry = cache?.[s.url];
+    if (entry?.data) m = mapperOf({ lineLengths: entry.lineLengths, data: entry.data }, sourcePath(entry.url ?? s.url), source);
+    else {
+      const text = s.source ?? (p !== undefined && !/(^|\/)node_modules\//.test(p) ? source(p) : undefined);
+      const got = text === undefined ? undefined : mapOfText(text, p === undefined ? undefined : join(cwd, p));
+      if (got) m = mapperOf({ lineLengths: lineLengthsOf(text!), data: got.data }, sourcePath(got.at ? pathToFileURL(got.at).href : s.url), source);
+    }
+    mappers.set(s.url, m);
+    return m;
+  };
   const byTest = new Map<string, Coverage>();
   const texts = new Map<string, string>();
   const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
   for (const f of files) {
-    const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; reads?: string[]; test?: { file?: string; name?: string[]; ms?: number } };
+    const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; reads?: string[]; test?: { file?: string; name?: string[]; ms?: number }; 'source-map-cache'?: Record<string, SourceMapEntry> };
     const paths = j.result.map((s) => urlPath(s.url, cwd, o.webRoot));
-    const unit = j.test?.file ?? o.unit ?? (o.units ? paths.find((p) => p !== undefined && o.units!.includes(p)) : undefined);
+    const maps = j.result.map((s, i) => mapperFor(s, paths[i], j['source-map-cache']));
+    // a script's files: itself, and its sources where its map maps it (a test file built to dist/ is the unit, or its source)
+    const filesOf = (i: number) => [...(paths[i] === undefined ? [] : [paths[i]!]), ...(maps[i]?.sources ?? [])];
+    const unit = j.test?.file ?? o.unit ?? (o.units ? j.result.flatMap((_, i) => filesOf(i)).find((p) => o.units!.includes(p)) : undefined);
     if (o.units && unit === undefined) continue; // the runner's own process: no test file in it
     const name = j.test?.name ?? o.name ?? [];
     const key = `${unit}\0${name.join('\0')}`;
@@ -482,17 +516,22 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     byTest.set(key, cov);
     for (const r of j.reads ?? []) addRead(cov, readOf(o.root, cwd, r));
     j.result.forEach((s, i) => {
-      const p = paths[i];
-      if (p === undefined || !keep(p) || (o.units?.includes(p) ?? false)) return;
-      const src = source(p);
-      if (src === undefined) return;
-      const { run, code, spans } = v8Lines(src, s.functions, p, linesOf(p, src));
-      const file = relative(o.root, join(cwd, p));
-      texts.set(file, src);
-      addAll(cov.lines, file, run);
-      addAll(cov.executable, file, code);
-      cov.spans ??= new Map();
-      cov.spans.set(file, spanUnion(cov.spans.get(file) ?? [], spans));
+      const [m, p0] = [maps[i], paths[i]];
+      // a unit's script, and the sources it was built from: the test's own code
+      if (p0 !== undefined && (o.units?.includes(p0) ?? false)) return;
+      if (m && !m.sources.some((p) => keep(p) && !(o.units?.includes(p) ?? false))) return;
+      for (const [p, fns] of m ? m.map(s.functions) : p0 === undefined ? [] : [[p0, s.functions] as const]) {
+        if (!keep(p) || (o.units?.includes(p) ?? false)) continue;
+        const src = source(p);
+        if (src === undefined) continue;
+        const { run, code, spans } = v8Lines(src, fns, p, linesOf(p, src));
+        const file = relative(o.root, join(cwd, p));
+        texts.set(file, src);
+        addAll(cov.lines, file, run);
+        addAll(cov.executable, file, code);
+        cov.spans ??= new Map();
+        cov.spans.set(file, spanUnion(cov.spans.get(file) ?? [], spans));
+      }
     });
   }
   if (o.pieces) {

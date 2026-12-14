@@ -14,9 +14,12 @@
 // them). overlap: tests ran at once (concurrency in the file), and the chunks are not theirs alone.
 // Of a chunk, the scripts of file: URLs that ran (not node's own, not node_modules', not this one),
 // and the files read through node:fs (readFile, open, createReadStream, for reading; not node_modules'):
-// data a test depends on that its coverage does not name (src/affected.ts).
+// data a test depends on that its coverage does not name (src/affected.ts). And the source maps of
+// the scripts that ran and name one (a TS file node transformed, --experimental-transform-types; a
+// loader's or a build's output), in the shape of node's source-map-cache (NODE_V8_COVERAGE): the
+// generated lines' lengths and the map, its sources as URLs (src/sourcemap.ts, src/coverage.ts readV8).
 
-import fs, { writeFileSync } from 'node:fs';
+import fs, { readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { syncBuiltinESMExports } from 'node:module';
 import { resolve } from 'node:path';
@@ -106,10 +109,49 @@ if (out) {
       last = name;
     }),
   );
+  // the maps of the scripts that ran: the inspector names each script's map (sourceMapURL) as it
+  // tells of the scripts parsed so far, when the debugger starts (at once, on the main thread)
+  const sourceMaps = () => {
+    const urls = new Set(chunks.flatMap((k) => k.result.map((x) => x.url)));
+    const named = [];
+    s.on('Debugger.scriptParsed', ({ params: p }) => {
+      if (p.sourceMapURL && urls.has(p.url)) named.push(p);
+    });
+    post('Debugger.enable');
+    const cache = {};
+    for (const p of named) {
+      try {
+        const at = new URL(p.sourceMapURL, p.url);
+        let text;
+        if (at.protocol === 'data:') {
+          const comma = at.href.indexOf(',');
+          const body = at.href.slice(comma + 1);
+          text = at.href.slice(0, comma).endsWith(';base64') ? Buffer.from(body, 'base64').toString('utf8') : decodeURIComponent(body);
+        } else if (at.protocol === 'file:') text = readFileSync(at, 'utf8');
+        else continue;
+        const data = JSON.parse(text);
+        if (!Array.isArray(data.sources)) continue;
+        const base = at.protocol === 'data:' ? p.url : at.href;
+        data.sources = data.sources.map((x) => (x === null ? x : new URL(`${data.sourceRoot ?? ''}${x}`, base).href));
+        data.sourceRoot = '';
+        const src = post('Debugger.getScriptSource', { scriptId: p.scriptId }).scriptSource;
+        cache[p.url] = { lineLengths: src.split(/\n|\u2028|\u2029/).map((l) => l.length), data, url: at.protocol === 'data:' ? null : at.href };
+      } catch {
+        // a map that does not read: the script's own offsets
+      }
+    }
+    return cache;
+  };
   process.on('exit', () => {
     try {
       chunks.push({ at: 'end', ...take() });
-      writeFileSync(out, JSON.stringify({ overlap, chunks }));
+      let maps = {};
+      try {
+        maps = sourceMaps();
+      } catch {
+        // no maps: the scripts' own offsets
+      }
+      writeFileSync(out, JSON.stringify({ overlap, chunks, 'source-map-cache': maps }));
     } catch {
       // no coverage, the run as it was
     }

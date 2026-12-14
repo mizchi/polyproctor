@@ -111,3 +111,43 @@ test('node-each: the files each test reads through node:fs, those read on load f
   // a file opened for writing is no input
   assert.deepEqual(reads('writes'), ['data/conf.json']);
 });
+
+test('node-each: a TS file node transformed (--experimental-transform-types), by the maps the hook writes', { skip: !process.allowedNodeEnvironmentFlags.has('--experimental-transform-types') }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-node-each-'));
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'src', 'lib.ts'), [
+    'export enum Size {', // 1
+    '  S,', // 2
+    '  L,', // 3
+    '}',
+    'export class Box {', // 5
+    '  constructor(private readonly w: number) {}', // 6
+    '  area(): number {', // 7
+    '    return this.w * this.w;', // 8
+    '  }',
+    '}',
+    'export function label(n: number): string {', // 11
+    '  if (n > 100) {', // 12
+    "    return 'big';", // 13
+    '  }',
+    '  return Size[Size.S];', // 15
+    '}',
+    '',
+  ].join('\n'));
+  writeFileSync(join(dir, 't.test.ts'), [
+    "import { test } from 'node:test';",
+    "import { Box, label } from './src/lib.ts';",
+    "test('area', () => { new Box(2).area(); });",
+    "test('big', () => { label(1000); });",
+    "test('small', () => { label(1); });",
+    '',
+  ].join('\n'));
+  const r = spawnSync(process.execPath, [each, '--coverage', 'cov', '--', 't.test.ts'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '--experimental-transform-types --no-warnings' } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['t.test.ts'] });
+  const lines = (n: string) => [...(cov.find((c) => c.name.join(' > ') === n)?.lines.get('src/lib.ts') ?? [])].sort((x, y) => x - y);
+  // the file's load (the enum, the class) for each, and what each ran
+  assert.deepEqual(lines('area'), [1, 2, 3, 5, 6, 7, 8]);
+  assert.deepEqual(lines('big'), [1, 2, 3, 5, 11, 12, 13]);
+  assert.deepEqual(lines('small'), [1, 2, 3, 5, 11, 12, 15]);
+});

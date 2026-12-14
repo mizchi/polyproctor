@@ -10,7 +10,8 @@
 // What it prints is TAP 14 (src/node-test-reporter.mjs): each process's stream as it ends, the
 // header and the plan once. With --coverage, each process preloads src/node-each-hook.mjs, which
 // takes V8's coverage between its tests (a take resets the counts), and each case the TAP reports
-// gets a file in DIR with `test: { file, name, ms }` and `reads`, the files it read (src/coverage.ts, readV8): coverage per test,
+// gets a file in DIR with `test: { file, name, ms }`, `reads`, the files it read, and the source maps
+// of its scripts that name one (src/coverage.ts, readV8): coverage per test,
 // in a process per file. A case's coverage is what ran while it ran, while its parent tests ran (a
 // subtest runs inside its parent), between it and the tests on either side of it (a timer it left, a
 // suite's before hook), and the file's load and end (each test's process would have run them). When
@@ -80,7 +81,12 @@ async function run(file, i) {
   if (log && existsSync(log)) {
     const l = JSON.parse(readFileSync(log, 'utf8'));
     const cases = parseAll('tap', out, '');
-    const write = (j) => writeFileSync(join(cov, `${String(++n).padStart(4, '0')}.json`), JSON.stringify(j));
+    // with the maps of its scripts (src/node-each-hook.mjs)
+    const maps = l['source-map-cache'] ?? {};
+    const write = (j) => {
+      const mine = Object.fromEntries(j.result.filter((x) => maps[x.url]).map((x) => [x.url, maps[x.url]]));
+      writeFileSync(join(cov, `${String(++n).padStart(4, '0')}.json`), JSON.stringify(Object.keys(mine).length ? { ...j, 'source-map-cache': mine } : j));
+    };
     if (!cases.length) {
       // no test ran: nothing to keep
     } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result), reads: [...new Set(l.chunks.flatMap((k) => k.reads ?? []))] });
