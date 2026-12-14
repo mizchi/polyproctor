@@ -6,7 +6,8 @@
 // as data: a command line, a discovery command or glob, and the format its results come in.
 
 import { execFile } from 'node:child_process';
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, globSync, readFileSync, readdirSync } from 'node:fs';
 import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -16,6 +17,39 @@ import type { StreamParser, TestCase } from './results.ts';
 import { libtestBinaryTimes, parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
 
 const run = promisify(execFile);
+
+/** directories no discovery looks in: dependencies, build output, caches, reports */
+const SKIPPED_DIRS = new Set(['node_modules', '.git', '.pts', '.pts-out', 'test-results', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.e2e', 'coverage', 'target', '_build', '.mooncakes']);
+/** files whose text can change what a runner discovers (a target, a test path, a test dir) */
+const MANIFESTS = /^(Cargo\.toml|go\.mod|package\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|conftest\.py|dune|dune-project|moon\.(pkg|mod)\.json|(playwright|vitest|e2e)\.config\.[cm]?[jt]s)$/;
+
+/**
+ * The tree a suite's discovery reads: the paths of the files under cwd (less SKIPPED_DIRS) and the text
+ * of its manifests, as a hash. A test file added or removed, or a manifest changed, changes it; an
+ * edit inside a file does not.
+ */
+export function treeKey(cwd: string): string {
+  const h = createHash('sha1');
+  const walk = (dir: string, rel: string) => {
+    let es;
+    try {
+      es = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of es.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!SKIPPED_DIRS.has(e.name)) walk(join(dir, e.name), r);
+      } else if (e.isFile()) {
+        h.update(`${r}\n`);
+        if (MANIFESTS.test(e.name)) h.update(readFileSync(join(dir, e.name)));
+      }
+    }
+  };
+  walk(cwd, '');
+  return h.digest('hex').slice(0, 16);
+}
 
 export interface Invocation {
   argv: string[];
@@ -38,6 +72,11 @@ export interface UnitResult {
 
 export interface Adapter {
   discover(cwd: string): Promise<string[]>;
+  /**
+   * What discovery depends on, cheaply (a glob's files themselves); a cache of the units stands while
+   * it is the same. Without it: the suite's tree (treeKey).
+   */
+  discoveryKey?(cwd: string): string;
   /**
    * grep: a regex of the test names to run, when the batch runs only some (adapters that cannot filter
    * run all); tests: the same tests by file and names, for runners that take them one by one
@@ -268,9 +307,9 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
         const { stdout } = await run(argv[0], argv.slice(1), { cwd, maxBuffer: 64 << 20 });
         return [...new Set(stdout.split('\n').map((l) => l.trim()).filter(Boolean))].sort();
       }
-      const globs = Array.isArray(d.glob) ? d.glob : [d.glob];
-      return [...new Set(globs.flatMap((g) => globSync(g, { cwd })))].sort();
+      return globbed(d.glob, cwd);
     },
+    ...(spec.discover && !Array.isArray(spec.discover) ? { discoveryKey: (cwd: string) => createHash('sha1').update(globbed((spec.discover as { glob: string | string[] }).glob, cwd).join('\n')).digest('hex').slice(0, 16) } : {}),
     invocation(cwd, units, k, out, grep, tests) {
       const v = { ...vars(cwd, k, out), ...(grep !== undefined ? { grep } : {}) };
       // a suite without discovery is one unit, '.', which is not an argument
@@ -294,6 +333,8 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
     ...(spec.report || !STREAMING.has(spec.format) ? {} : { live: (cwd: string, suite: string) => parser(spec.format, suite, { relative: relTo(cwd) }) }),
   };
 }
+
+const globbed = (glob: string | string[], cwd: string) => [...new Set((Array.isArray(glob) ? glob : [glob]).flatMap((g) => globSync(g, { cwd })))].sort();
 
 export const suiteCwd = (root: string, s: SuiteSpec) => resolve(root, s.cwd);
 export const exists = existsSync;

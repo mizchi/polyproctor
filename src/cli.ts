@@ -95,7 +95,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
-import { adapterFor } from './adapters.ts';
+import { adapterFor, treeKey } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
@@ -314,18 +314,25 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
 
 async function discover(config: Config, adapters: Map<string, Adapter>, refresh: boolean): Promise<Map<string, Unit[]>> {
   const cache = join(stateDir, 'units.json');
-  // the cache's suites, and the suites it does not have yet (new in the config) discovered
+  const keysFile = join(stateDir, 'units.keys.json');
+  // a suite's cached units stand while what its discovery reads is the same (a test file added in a
+  // commit is discovered, in a CI that keeps .pts between runs too); the others are discovered
   const cached = !refresh && existsSync(cache) ? (JSON.parse(readFileSync(cache, 'utf8')) as Record<string, Unit[]>) : {};
-  if (config.suites.every((s) => cached[s.name])) return new Map(config.suites.map((s) => [s.name, cached[s.name]]));
+  const keys0 = !refresh && existsSync(keysFile) ? (JSON.parse(readFileSync(keysFile, 'utf8')) as Record<string, string>) : {};
+  const keys = Object.fromEntries(config.suites.map((s) => [s.name, adapters.get(s.name)!.discoveryKey?.(join(root, s.cwd)) ?? treeKey(join(root, s.cwd))]));
+  const fresh = (s: SuiteSpec) => cached[s.name] && keys0[s.name] === keys[s.name];
+  if (config.suites.every(fresh)) return new Map(config.suites.map((s) => [s.name, cached[s.name]]));
   const entries = await Promise.all(
     config.suites.map(async (s) => {
-      if (cached[s.name]) return [s.name, cached[s.name]] as const;
+      if (fresh(s)) return [s.name, cached[s.name]] as const;
       const paths = await adapters.get(s.name)!.discover(join(root, s.cwd));
       return [s.name, paths.map((path) => ({ suite: s.name, path }))] as const;
     }),
   );
   mkdirSync(stateDir, { recursive: true });
-  writeFileSync(cache, JSON.stringify(Object.fromEntries(entries), null, 2) + '\n');
+  // the suites of other configs that share the state stay
+  writeFileSync(cache, JSON.stringify({ ...cached, ...Object.fromEntries(entries) }, null, 2) + '\n');
+  writeFileSync(keysFile, JSON.stringify({ ...keys0, ...keys }, null, 2) + '\n');
   return new Map(entries);
 }
 

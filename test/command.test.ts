@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { commandAdapter, unitOfCase } from '../src/adapters.ts';
+import { commandAdapter, treeKey, unitOfCase } from '../src/adapters.ts';
 import { execute } from '../src/executor.ts';
 import { History } from '../src/history.ts';
 import type { Config, Unit } from '../src/model.ts';
@@ -50,6 +50,32 @@ test('command: discovery by glob or command, cases to units', async () => {
     { path: 'e2e/cart.spec.ts', ms: 15, ok: false },
     { path: './pkg/a', ms: 7, ok: true },
   ]);
+});
+
+test('discovery keys: a glob by its files, a tree by its paths and manifests', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-key-'));
+  mkdirSync(join(dir, 'tests'));
+  mkdirSync(join(dir, 'target'));
+  writeFileSync(join(dir, 'tests/a_test.go'), 'x');
+  writeFileSync(join(dir, 'Cargo.toml'), '[package]');
+  const a = commandAdapter({ run: ['r'], discover: { glob: 'tests/*_test.go' }, format: 'tap' }, root);
+  const glob0 = a.discoveryKey!(dir);
+  const tree0 = treeKey(dir);
+  // an edit inside a test file, or anything in a build directory: the same keys
+  writeFileSync(join(dir, 'tests/a_test.go'), 'y');
+  writeFileSync(join(dir, 'target/out.rlib'), '');
+  assert.equal(a.discoveryKey!(dir), glob0);
+  assert.equal(treeKey(dir), tree0);
+  // a test file added: both change
+  writeFileSync(join(dir, 'tests/b_test.go'), '');
+  assert.notEqual(a.discoveryKey!(dir), glob0);
+  const tree1 = treeKey(dir);
+  assert.notEqual(tree1, tree0);
+  // a manifest's text changes the tree's key (a [[test]] target)
+  writeFileSync(join(dir, 'Cargo.toml'), '[package]\n[[test]]');
+  assert.notEqual(treeKey(dir), tree1);
+  // a discovery command has no key of its own (the tree's)
+  assert.equal(commandAdapter({ run: ['r'], discover: ['ls'], format: 'tap' }, root).discoveryKey, undefined);
 });
 
 test('command: the executor reads a stream as it comes and reports each case before the batch ends', async () => {
