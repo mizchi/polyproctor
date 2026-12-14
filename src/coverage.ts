@@ -44,6 +44,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lexOf } from './comments.ts';
 
 export type CoverageFormat = 'v8' | 'lcov' | 'go' | 'istanbul' | 'coveralls' | 'bisect' | 'llvm';
 export const COVERAGE_FORMATS: CoverageFormat[] = ['v8', 'lcov', 'go', 'istanbul', 'coveralls', 'bisect', 'llvm'];
@@ -170,8 +171,71 @@ function lineStarts(src: string): number[] {
   return out;
 }
 
-/** Lines of JS/TS that hold code, with the offsets of their first and last character of code. */
-export function codeLines(src: string): Map<number, { first: number; last: number }> {
+type CodeLines = Map<number, { first: number; last: number }>;
+// per extension, by the text itself (the coverage of each test reads the same files again)
+const codeMemo = new Map<string, Map<string, CodeLines>>();
+
+/**
+ * Lines of JS/TS that hold code, with the offsets of their first and last character of code: not
+ * blank, not comments (a comment a tool reads, #! or #__PURE__, is code, as src/comments.ts takes
+ * it), not closing brackets alone, not an import or a re-export from a module. Comments and strings
+ * by src/comments.ts, exactly: a // in a string or a regex is code, and a line that starts inside a
+ * template literal is code whatever it holds. A source that does not parse is read by the lines.
+ */
+export function codeLines(src: string, file = 'x.js'): CodeLines {
+  const ext = /\.[cm]?[jt]sx?$/.test(file) ? file.slice(file.lastIndexOf('.')) : '.js';
+  let m = codeMemo.get(ext);
+  if (!m) codeMemo.set(ext, (m = new Map()));
+  let r = m.get(src);
+  if (!r) {
+    if (m.size >= 256) m.clear();
+    r = codeLinesOf(src, `x${ext}`);
+    m.set(src, r);
+  }
+  return r;
+}
+
+const NOT_CODE = (t: string) => /^[})\]\s;,]*$/.test(t) || /^(import|export)\s.*\bfrom\s/.test(t) || /^import\s+['"]/.test(t);
+
+function codeLinesOf(src: string, file: string): CodeLines {
+  const lex = lexOf(file, src);
+  if (!lex) return codeLinesByLines(src);
+  const cs = lex.comments.filter((_, i) => !lex.kept[i]);
+  const ss = lex.strings;
+  const starts = lineStarts(src);
+  const out: CodeLines = new Map();
+  let [ci, si] = [0, 0];
+  for (let i = 0; i < starts.length; i++) {
+    const s = starts[i];
+    const e = i + 1 < starts.length ? starts[i + 1] - 1 : src.length;
+    while (ci < cs.length && cs[ci][1] <= s) ci++;
+    while (si < ss.length && ss[si][1] <= s) si++;
+    // the line's code: its characters outside comments, the blanks around them out
+    let code = '';
+    let first = -1;
+    let last = -1;
+    let at = s;
+    for (let k = ci; at < e; k++) {
+      const [cA, cB] = k < cs.length && cs[k][0] < e ? cs[k] : [e, e];
+      for (let j = at; j < Math.min(cA, e); j++)
+        if (!/\s/.test(src[j])) {
+          if (first < 0) first = j;
+          last = j;
+        }
+      code += `${src.slice(at, Math.min(cA, e))} `;
+      at = Math.max(at, cB);
+    }
+    if (first < 0) continue;
+    // a line that goes on in a string (a template literal's, with its ${}): code, whatever it holds
+    const inString = si < ss.length && ss[si][0] < s && first < ss[si][1];
+    if (!inString && NOT_CODE(code.trim())) continue;
+    out.set(i + 1, { first, last });
+  }
+  return out;
+}
+
+/** codeLines by the lines: a // after code ends it when no quote follows it */
+function codeLinesByLines(src: string): CodeLines {
   const starts = lineStarts(src);
   const out = new Map<number, { first: number; last: number }>();
   let inBlock = false;
@@ -217,7 +281,7 @@ interface V8Script {
 const DECLARES = /^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*=\s*)?(?:async\s+)?(?:static\s+)?$/;
 
 /** Lines run in one script, by the innermost range that holds each line's code. */
-export function v8Lines(src: string, fns: V8Script['functions']): { run: Set<number>; code: Set<number>; spans: Span[] } {
+export function v8Lines(src: string, fns: V8Script['functions'], file = 'x.js', lines = codeLines(src, file)): { run: Set<number>; code: Set<number>; spans: Span[] } {
   const rs = fns.flatMap((f) => f.ranges.map((r, i) => ({ ...r, fn: i === 0 })));
   // parents before children: by start, the wider first; V8's ranges nest
   const order = rs.map((_, i) => i).sort((a, b) => rs[a].startOffset - rs[b].startOffset || rs[b].endOffset - rs[a].endOffset);
@@ -244,7 +308,6 @@ export function v8Lines(src: string, fns: V8Script['functions']): { run: Set<num
   const run = new Set<number>();
   const code = new Set<number>();
   const spans: Span[] = [];
-  const lines = codeLines(src);
   for (const { first, last } of lines.values())
     for (let i = first; i <= last; i++) {
       // a character runs with its innermost range; blanks join their neighbours
@@ -393,6 +456,13 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     if (!sources.has(f)) sources.set(f, existsSync(join(cwd, f)) ? readFileSync(join(cwd, f), 'utf8') : undefined);
     return sources.get(f);
   };
+  // each file's code lines once, for all the tests that loaded it (codeLines' own memo holds 256 texts)
+  const linesByFile = new Map<string, CodeLines>();
+  const linesOf = (f: string, src: string) => {
+    let ls = linesByFile.get(f);
+    if (!ls) linesByFile.set(f, (ls = codeLines(src, f)));
+    return ls;
+  };
   const byTest = new Map<string, Coverage>();
   const texts = new Map<string, string>();
   const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
@@ -411,7 +481,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
       if (p === undefined || !keep(p) || (o.units?.includes(p) ?? false)) return;
       const src = source(p);
       if (src === undefined) return;
-      const { run, code, spans } = v8Lines(src, s.functions);
+      const { run, code, spans } = v8Lines(src, s.functions, p, linesOf(p, src));
       const file = relative(o.root, join(cwd, p));
       texts.set(file, src);
       addAll(cov.lines, file, run);
@@ -824,7 +894,7 @@ export function sourceCode(root: string, cwd: string, include: string[]): Map<st
   const out = new Map<string, Set<number>>();
   for (const f of new Set(include.flatMap((g) => globSync(g, { cwd })))) {
     if (!/\.[cm]?[jt]sx?$/.test(f) || /(^|\/)node_modules\//.test(f)) continue;
-    out.set(relative(root, join(cwd, f)), new Set(codeLines(readFileSync(join(cwd, f), 'utf8')).keys()));
+    out.set(relative(root, join(cwd, f)), new Set(codeLines(readFileSync(join(cwd, f), 'utf8'), f).keys()));
   }
   return out;
 }

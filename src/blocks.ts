@@ -429,7 +429,7 @@ export const blocksOf = (src: string, file = 'x.js'): Block[] => read(src, file)
 
 function readBlocks(src: string, L: Lang, file: string): { blocks: Block[]; owner: Int32Array } {
   const lines = strip(src, L, file);
-  const code = L.name === 'js' ? codeLines(src) : undefined;
+  const code = L.name === 'js' ? codeLines(src, file) : undefined;
   const blocks: Block[] = [];
   // each line's block: the innermost (a member's line is the member's, not its container's)
   const owner = new Int32Array(lines.length + 2).fill(-1);

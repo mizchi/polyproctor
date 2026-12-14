@@ -25,6 +25,34 @@ test('code lines: no blanks, comments, brackets or imports', () => {
   assert.equal(src.slice(l8.first, l8.last + 1), 'return 1;');
 });
 
+test('code lines: comments and strings by the lexer, a line that goes on in a template literal is code', () => {
+  const src = [
+    "const web = (s) => /^https?:\\/\\//.test(s) && s.length > 8; // a URL", // 1: the // of the regex is code
+    "run(); // don't", // 2: a quote after the comment
+    'const sql = `', // 3
+    '  // not a comment', // 4
+    '/* nor this', // 5
+    '  );', // 6
+    "import x from 'y';", // 7: code in the string
+    '`;', // 8
+    'done(); /* after */', // 9
+  ].join('\n');
+  const text = (l: number, s = src, f = 'a.mjs') => {
+    const c = codeLines(s, f).get(l);
+    return c && s.slice(c.first, c.last + 1);
+  };
+  assert.deepEqual([...codeLines(src, 'a.mjs').keys()], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(text(1), "const web = (s) => /^https?:\\/\\//.test(s) && s.length > 8;");
+  assert.equal(text(2), 'run();');
+  assert.equal(text(9), 'done();');
+  // a comment a tool reads is code; an import is none
+  assert.deepEqual([...codeLines('#!/usr/bin/env node\nimport a from "a";\na();\n', 'b.mjs').keys()], [1, 3]);
+  // TS by its parser; a source that does not parse, by the lines as before
+  assert.deepEqual([...codeLines('const n: number = 1; // one\n', 'c.ts')].map(([l, c]) => [l, c.last]), [[1, 19]]);
+  const bad = 'f( {\n  // c\n  `\n// in a string\n`;\n';
+  assert.deepEqual([...codeLines(bad, 'd.js').keys()], [1, 3, 5]);
+});
+
 test('v8: lines and code from a real V8, the innermost range that holds the line', () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-v8-'));
   const src = [
@@ -56,6 +84,29 @@ test('v8: lines and code from a real V8, the innermost range that holds the line
   const ran = (i: number) => spans.some(([a, b]) => a <= i && i < b);
   assert.ok(ran(l13 + src.split('\n')[12].indexOf('1')));
   assert.ok(!ran(l13 + src.split('\n')[12].indexOf('2')));
+});
+
+test('v8: a line of a template literal is code, though it starts like a comment, and runs with its function', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-v8-tl-'));
+  const src = [
+    'export function sql(t) {', // 1
+    '  return `select *', // 2
+    '// from a line that looks like a comment', // 3
+    'from ${t}`;', // 4
+    '}',
+    'export function never() {', // 6
+    '  return `x', // 7
+    '/* y', // 8
+    '`;', // 9
+    '}',
+    "sql('t');", // 11
+  ].join('\n');
+  writeFileSync(join(dir, 'tl.mjs'), src);
+  const r = spawnSync(process.execPath, [join(dir, 'tl.mjs')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0);
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['tl.mjs'] });
+  assert.deepEqual(lineSet(c), { 'tl.mjs': [1, 2, 3, 4, 11] });
+  assert.deepEqual([...c.executable.get('tl.mjs')!].sort((a, b) => a - b), [1, 2, 3, 4, 6, 7, 8, 9, 11]);
 });
 
 test('jsPieceStarts: branches and bodies, and the lead of the lines that hold them', () => {

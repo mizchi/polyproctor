@@ -494,14 +494,13 @@ export function codeHunks(file: string, oldText: string, newText: string): Hunk[
  * and closing brackets. A line in a string that starts like a comment is code (src/comments.ts tells).
  */
 function codeSet(file: string, text: string): Set<number> {
+  if (/\.[cm]?[jt]sx?$/.test(file)) return new Set(codeLines(text, file).keys());
   const code = codeByLine(file, text, true);
-  const js = /\.[cm]?[jt]sx?$/.test(file);
-  const out = js ? new Set(codeLines(text).keys()) : new Set<number>();
+  const out = new Set<number>();
   text.split('\n').forEach((l, i) => {
     const t = (code ? code[i] : l).trim();
     if (!t || (!code && COMMENT.test(t)) || /^[})\]\s;,]*$/.test(t)) return;
-    // JS/TS: what codeLines leaves out as a comment
-    if (!js || COMMENT.test(l.trim())) out.add(i + 1);
+    out.add(i + 1);
   });
   return out;
 }
