@@ -1,61 +1,47 @@
 #!/usr/bin/env node
-// node --test, a process per test, for the command adapter with coverage per test (pts.flaky.json):
+// node --test, for the command adapter with coverage per test (pts.flaky.json):
 //
 //   node src/node-each.mjs [--concurrency K] [--coverage DIR] [--grep RE] -- FILE...
 //
-// Run in the package's root. A unit is a test file. Its tests come from its source: the titles of
-// its test calls (src/blocks.ts), each test a title path with no titled block under it, those whose
-// path (joined by spaces) the regex matches (pts's {grep}). Each runs alone, in a process of its
-// own and in that process alone (--test-name-pattern with its full path, test isolation none), K at
-// a time; its subtests run with it. Then once more with all of those skipped (--test-skip-pattern),
-// for the tests the source does not name (titles computed, as in a loop).
+// Run in the package's root. A unit is a test file. Each runs in a process of its own, and in that
+// process alone (test isolation none), K at a time; with --grep, the tests whose names (titles joined
+// by spaces) the regex matches (--test-name-pattern, pts's {grep}).
 //
 // What it prints is TAP 14 (src/node-test-reporter.mjs): each process's stream as it ends, the
-// header and the plan once. With --coverage, each test's process writes its V8 coverage, and each
-// file of it goes to DIR with `test: { file, name, ms }`, the test it belongs to (src/coverage.ts,
-// readV8): coverage per test, at the cost of a process per test. The name is the case's, when the
-// process reported one (a describe whose tests the source does not show, as one written on a line,
-// is the test it holds); a test with subtests is one process (node runs a subtest only with its
-// parent), its coverage under the test's path, which no case has. The last process's coverage is the
-// file's (no `test`) unless one case ran in it, and is kept only when a test ran.
+// header and the plan once. With --coverage, each process preloads src/node-each-hook.mjs, which
+// takes V8's coverage between its tests (a take resets the counts), and each case the TAP reports
+// gets a file in DIR with `test: { file, name, ms }` (src/coverage.ts, readV8): coverage per test,
+// in a process per file. A case's coverage is what ran while it ran, while its parent tests ran (a
+// subtest runs inside its parent), between it and the tests on either side of it (a timer it left, a
+// suite's before hook), and the file's load and end (each test's process would have run them). When
+// the tests of a file ran at once (concurrency in the file), the file's coverage (no `test`), kept
+// only when a test ran.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { titledBlocks } from './blocks.ts';
-import { parseAll } from './results.ts';
 
 const dash = process.argv.indexOf('--');
 const { values: a, positionals } = parseArgs({ args: process.argv.slice(2, dash < 0 ? undefined : dash), allowPositionals: true, options: { concurrency: { type: 'string', default: '1' }, coverage: { type: 'string' }, grep: { type: 'string' } } });
 const files = [...positionals, ...(dash < 0 ? [] : process.argv.slice(dash + 1))];
 const K = Math.max(1, Number(a.concurrency) || 1);
-const re = a.grep ? new RegExp(a.grep) : undefined;
 const cov = a.coverage ? resolve(a.coverage) : undefined;
 if (cov) mkdirSync(cov, { recursive: true });
 const reporter = fileURLToPath(new URL('./node-test-reporter.mjs', import.meta.url));
+const hook = new URL('./node-each-hook.mjs', import.meta.url).href;
 // node 23 dropped the experimental prefix
 const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? '--test-isolation=none' : '--experimental-test-isolation=none';
-const exact = (path) => `^${path.join(' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
-
-/** a file's tests by their titles from the top: the paths no other path goes on from */
-function testsOf(file) {
-  const paths = [...titledBlocks(readFileSync(file, 'utf8'), file).values()];
-  const key = (p) => p.join('\0');
-  const inner = new Set(paths.flatMap((p) => paths.filter((q) => q.length > p.length && key(q.slice(0, p.length)) === key(p)).map(() => key(p))));
-  const seen = new Set();
-  return paths.filter((p) => !inner.has(key(p)) && !seen.has(key(p)) && seen.add(key(p)) && (!re || re.test(p.join(' '))));
-}
-
-const jobs = [];
-for (const file of files) {
-  const tests = testsOf(file);
-  for (const name of tests) jobs.push({ file, name, args: [`--test-name-pattern=${exact(name)}`] });
-  // the rest: what the source does not name
-  jobs.push({ file, rest: true, args: [...(re ? [`--test-name-pattern=${a.grep}`] : []), ...tests.map((t) => `--test-skip-pattern=${exact(t)}`)] });
-}
+const work = cov ? mkdtempSync(join(tmpdir(), 'pts-node-each-')) : undefined;
+// the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
+// as bin/pts.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
+const parseAll = cov ? await (async () => {
+  const js = fileURLToPath(new URL('../dist/results.js', import.meta.url));
+  const ts = fileURLToPath(new URL('./results.ts', import.meta.url));
+  return (await import(existsSync(js) && statSync(js).mtimeMs >= statSync(ts).mtimeMs ? js : ts)).parseAll;
+})() : undefined;
 
 let points = 0;
 let failed = false;
@@ -67,38 +53,46 @@ const emit = (out) => {
   if (text) process.stdout.write(`${text}\n`);
 };
 
+/** each case's chunks (src/node-each-hook.mjs): its own and its parents', those beside it, the file's load and end */
+function perCase(log, cases) {
+  const out = [];
+  for (const c of cases) {
+    const key = c.name.join(' > ');
+    if (!log.chunks.some((k) => k.at === 'test' && k.test === key)) continue; // its hooks did not run (skipped)
+    const mine = new Set(c.name.map((_, i) => c.name.slice(0, i + 1).join(' > ')));
+    const result = log.chunks.filter((k) => k.at === 'import' || k.at === 'end' || (k.at === 'test' && mine.has(k.test)) || (k.at === 'between' && (mine.has(k.prev) || mine.has(k.next)))).flatMap((k) => k.result);
+    out.push({ name: c.name, ms: c.ms, result });
+  }
+  return out;
+}
+
 let n = 0;
-async function run(job) {
-  const dir = cov ? mkdtempSync(join(tmpdir(), 'pts-node-each-')) : undefined;
-  const t0 = performance.now();
+async function run(file, i) {
+  const log = work ? join(work, `${i}.json`) : undefined;
   // not a child of a node --test this runs under (which would take its reporter over)
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const p = spawn(process.execPath, ['--test', isolation, `--test-reporter=${reporter}`, ...job.args, job.file], { env: { ...env, ...(dir ? { NODE_V8_COVERAGE: dir } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const args = [...(log ? ['--import', hook] : []), '--test', isolation, `--test-reporter=${reporter}`, ...(a.grep ? [`--test-name-pattern=${a.grep}`] : []), file];
+  const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PTS_EACH_OUT: log } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   p.stdout.on('data', (d) => (out += d));
   const code = await new Promise((r) => p.on('close', r));
-  const ms = performance.now() - t0;
   if (code !== 0) failed = true;
-  if (dir) {
-    // the name its coverage goes by: the one case the process reported (a describe whose tests the
-    // source does not show, a test with one subtest), else the job's; the rest's, only with one case
+  if (log && existsSync(log)) {
+    const l = JSON.parse(readFileSync(log, 'utf8'));
     const cases = parseAll('tap', out, '');
-    const name = cases.length === 1 ? cases[0].name : job.name;
-    if (cases.length > 0) {
-      const id = String(++n).padStart(4, '0');
-      for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
-        const j = JSON.parse(readFileSync(join(dir, f), 'utf8'));
-        writeFileSync(join(cov, `${id}-${f}`), JSON.stringify(name ? { ...j, test: { file: job.file, name, ms } } : j));
-      }
-    }
-    rmSync(dir, { recursive: true, force: true });
+    const write = (j) => writeFileSync(join(cov, `${String(++n).padStart(4, '0')}.json`), JSON.stringify(j));
+    if (!cases.length) {
+      // no test ran: nothing to keep
+    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result) });
+    else for (const c of perCase(l, cases)) write({ result: c.result, test: { file, name: c.name, ms: c.ms } });
   }
   emit(out);
 }
 
-const queue = [...jobs];
+const queue = files.map((f, i) => [f, i]);
 await Promise.all(Array.from({ length: Math.min(K, queue.length) }, async () => {
-  while (queue.length) await run(queue.shift());
+  while (queue.length) await run(...queue.shift());
 }));
+if (work) rmSync(work, { recursive: true, force: true });
 process.stdout.write(`1..${points}\n`);
 process.exit(failed ? 1 : 0);

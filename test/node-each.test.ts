@@ -23,39 +23,65 @@ function project() {
     "  describe('deeper', () => { it('inner b', () => { throw new Error('x'); }); });",
     '});',
     "test('with sub', async (t) => { await t.test('sub 1', () => { three(); }); });",
+    "test('two subs', async (t) => { one(); await t.test('s1', () => { two(); }); await t.test('s2', () => { three(); }); });",
     'for (const i of [1, 2]) test(`made ${i}`, () => {});',
+    '',
+  ].join('\n'));
+  // tests that run at once: their takes are not theirs alone
+  writeFileSync(join(dir, 'b.test.mjs'), [
+    "import { describe, it } from 'node:test';",
+    "import { one, two } from './src/lib.mjs';",
+    'const wait = (ms) => new Promise((r) => setTimeout(r, ms));',
+    "describe('at once', { concurrency: true }, () => {",
+    "  it('slow', async () => { await wait(30); one(); });",
+    "  it('fast', async () => { await wait(5); two(); });",
+    '});',
     '',
   ].join('\n'));
   return dir;
 }
 
-const run = (dir: string, ...args: string[]) => spawnSync(process.execPath, [each, '--concurrency', '3', '--coverage', 'cov', ...args, '--', 'a.test.mjs'], { cwd: dir, encoding: 'utf8' });
+const run = (dir: string, args: string[] = [], files = ['a.test.mjs']) => spawnSync(process.execPath, [each, '--concurrency', '3', '--coverage', 'cov', ...args, '--', ...files], { cwd: dir, encoding: 'utf8' });
 const names = (xs: { name: string[] }[]) => xs.map((x) => x.name.join(' > ')).sort();
 
-test('node-each: a process per test, one TAP stream, coverage under the case it ran', () => {
+test('node-each: a process per file, one TAP stream, coverage under the case it ran', () => {
   const dir = project();
   const r = run(dir);
   assert.equal(r.status, 1, 'a failing test fails the run');
   const cases = parseAll('tap', r.stdout, 'unit');
-  assert.deepEqual(names(cases), ['group > deeper > inner b', 'group > inner a', 'made 1', 'made 2', 'top one', 'with sub > sub 1']);
+  assert.deepEqual(names(cases), ['group > deeper > inner b', 'group > inner a', 'made 1', 'made 2', 'top one', 'two subs > s1', 'two subs > s2', 'with sub > sub 1']);
   assert.equal(cases.find((c) => c.name.at(-1) === 'inner b')?.status, 'failed');
   assert.match(r.stdout, /^1\.\.\d+\n$/m);
   const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['a.test.mjs'] });
-  // the describe written on one line is the test it holds; the computed titles share one process
-  assert.deepEqual(names(cov), ['', 'group > deeper > inner b', 'group > inner a', 'top one', 'with sub > sub 1']);
+  // each case, the computed titles and the subtests too
+  assert.deepEqual(names(cov), names(cases));
   const lines = (n: string) => [...(cov.find((c) => c.name.join(' > ') === n)?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y);
   assert.deepEqual(lines('top one'), [1, 2]);
   assert.deepEqual(lines('group > inner a'), [4, 5]);
   assert.deepEqual(lines('with sub > sub 1'), [7, 8]);
-  assert.deepEqual(lines(''), []);
+  assert.deepEqual(lines('made 1'), []);
+  // a subtest: what it ran, and what its parent ran itself
+  assert.deepEqual(lines('two subs > s1'), [1, 2, 4, 5]);
+  assert.deepEqual(lines('two subs > s2'), [1, 2, 7, 8]);
   assert.ok(cov.every((c) => c.unit === 'a.test.mjs'));
 });
 
-test('node-each: --grep runs the tests it matches, those the source hides among them', () => {
+test('node-each: --grep runs the tests it matches', () => {
   const dir = project();
-  const r = run(dir, '--grep', 'top one|group deeper inner b');
+  const r = run(dir, ['--grep', 'top one|group deeper inner b|made 2']);
   const cases = parseAll('tap', r.stdout, 'unit');
-  assert.deepEqual(names(cases), ['group > deeper > inner b', 'top one']);
+  assert.deepEqual(names(cases), ['group > deeper > inner b', 'made 2', 'top one']);
   const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['a.test.mjs'] });
-  assert.deepEqual(names(cov), ['group > deeper > inner b', 'top one']);
+  assert.deepEqual(names(cov), ['group > deeper > inner b', 'made 2', 'top one']);
+});
+
+test("node-each: a file whose tests ran at once gets the file's coverage; the others theirs", () => {
+  const dir = project();
+  const r = run(dir, [], ['a.test.mjs', 'b.test.mjs']);
+  assert.deepEqual(names(parseAll('tap', r.stdout, 'unit')).filter((x) => x.startsWith('at once')), ['at once > fast', 'at once > slow']);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['a.test.mjs', 'b.test.mjs'] });
+  const b = cov.filter((c) => c.unit === 'b.test.mjs');
+  assert.deepEqual(names(b), ['']);
+  assert.deepEqual([...(b[0].lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2, 4, 5]);
+  assert.equal(cov.filter((c) => c.unit === 'a.test.mjs').length, 8);
 });
