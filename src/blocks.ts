@@ -347,15 +347,18 @@ function strip(src: string, L: Lang): { text: string; indent?: number }[] {
   return out;
 }
 
-const memo = new Map<string, { blocks: Block[]; owner: Int32Array }>();
+// per language, by the text itself: a key made of the two would be a new string at each call, hashed
+// and compared whole again (a text read once and passed around keeps its hash)
+const memo = new Map<Lang, Map<string, { blocks: Block[]; owner: Int32Array }>>();
 function read(src: string, file: string) {
   const L = langOf(file) ?? LANGS[0].lang;
-  const k = `${L.name}\0${src}`;
-  let r = memo.get(k);
+  let m = memo.get(L);
+  if (!m) memo.set(L, (m = new Map()));
+  let r = m.get(src);
   if (!r) {
-    if (memo.size >= 256) memo.clear();
+    if (m.size >= 256) m.clear();
     r = readBlocks(src, L);
-    memo.set(k, r);
+    m.set(src, r);
   }
   return r;
 }

@@ -400,6 +400,7 @@ async function runOnce(
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
   if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q, ciLane);
   sources.close?.();
+  mark('results recorded');
   writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
@@ -411,8 +412,9 @@ async function runOnce(
   mark('cases, result, trace, otlp written');
   for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
   if (!flags['no-record']) recordCoverage(st, runDir, result);
-  if (!flags['no-record']) recordSpectra(st, runId, runDir);
   mark('coverage recorded');
+  if (!flags['no-record']) recordSpectra(st, runId, runDir);
+  mark('spectra recorded');
   return { plan, result, runDir, verdicts };
 }
 
@@ -724,7 +726,7 @@ function recordResults(
  * unit's as a whole has other tests' lines in it), of an attempt that passed or failed; others: the
  * other units of its batch (relative to the root), which ran in its process.
  */
-function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: TestCase & { batch: string }; others: string[]; cwd: string }[] {
+function attemptCoverage(config: Config, runDir: string, want: (k: TestCase) => boolean = () => true): { c: Coverage; k: TestCase & { batch: string }; others: string[]; cwd: string }[] {
   const out: { c: Coverage; k: TestCase & { batch: string }; others: string[]; cwd: string }[] = [];
   const result = JSON.parse(readFileSync(join(runDir, 'result.json'), 'utf8')) as RunResult;
   const cases = existsSync(join(runDir, 'cases.json')) ? (JSON.parse(readFileSync(join(runDir, 'cases.json'), 'utf8')) as (TestCase & { batch: string })[]) : [];
@@ -737,6 +739,8 @@ function attemptCoverage(config: Config, runDir: string): { c: Coverage; k: Test
       const path = join(runDir, 'batches', b.batch.id, spec.path);
       if (!existsSync(path)) continue;
       const mine = cases.filter((c) => c.batch === b.batch.id && (c.status === 'passed' || c.status === 'failed'));
+      // a batch without a test it wants is not read (its coverage can take seconds: LLVM's, per test)
+      if (!mine.some(want)) continue;
       for (const c of readCoverage(spec.format, path, { suite: s.name, root, cwd, webRoot: spec.webRoot, include: spec.include, units, pieces: true, ...(spec.objects ? { objects: spec.objects } : {}) })) {
         if (!c.name.length) continue;
         const k = mine.find((x) => unitOfCase(x.file, units) === c.unit && x.name.join('\0') === c.name.join('\0'));
@@ -790,10 +794,11 @@ function recordSpectra(st: Setup, runId: string, runDir: string) {
       return texts.get(f);
     };
     const rows: Parameters<ResultDb['recordSpectra']>[1] = [];
-    for (const { c, k, others, cwd } of attemptCoverage(st.config, runDir)) {
+    const wanted = (k: TestCase) => flaky.has(`${testIdOf(k)}\0${variantHash(v(k.suite))}`);
+    for (const { c, k, others, cwd } of attemptCoverage(st.config, runDir, wanted)) {
       const testId = testIdOf(k);
       const vh = variantHash(v(k.suite));
-      if (!flaky.has(`${testId}\0${vh}`)) continue;
+      if (!wanted(k)) continue;
       const keys = lineKeysOf(c.lines, text, c.pieces, others);
       // a failing attempt's stack: where it failed, of the lines it ran (src/causes.ts)
       const stack = k.status === 'failed' ? stackKeys(keys, stackFrames(`${k.message ?? ''}\n${k.details ?? ''}`, projectPath(cwd)), text) : undefined;
@@ -809,6 +814,7 @@ function recordSpectra(st: Setup, runId: string, runDir: string) {
 function recordCoverage(st: Setup, runDir: string, result: RunResult) {
   if (!st.config.suites.some((s) => s.coverage)) return;
   const { covs } = readRunCoverage(st.config, runDir);
+  mark('coverage: read');
   if (!covs.length) return;
   const map = loadMap(mapPath());
   // what the tests that ran did, against why they ran: the selection the map before the run makes
@@ -819,11 +825,14 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult) {
     // suites without coverage: their units, as a whole
     ...result.batches.filter((b) => !st.config.suites.find((s) => s.name === b.batch.suite)?.coverage).flatMap((b) => b.units.map((u) => ({ suite: b.batch.suite, unit: u.path, name: [], ok: u.ok }))),
   ];
+  mark('coverage: the selection before the run');
   map.history = observe(map.history ?? emptyHistory(), observationsOf(before, ran));
   const wholeUnits = new Set(result.batches.flatMap((b) => b.batch.units.filter((u) => !u.tests).map((u) => `${u.suite}:${u.path}`)));
   const wholeSuites = new Set(st.config.suites.filter((s) => (st.units.get(s.name) ?? []).length > 0 && st.units.get(s.name)!.every((u) => wholeUnits.has(`${s.name}:${u.path}`))).map((s) => s.name));
   recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites });
+  mark('coverage: into the map');
   writeFileSync(mapPath(), JSON.stringify(map));
+  mark('coverage: map written');
 }
 
 const unitPaths = (st: Setup) => new Map([...st.units].map(([s, us]) => [s, us.map((u) => u.path)]));

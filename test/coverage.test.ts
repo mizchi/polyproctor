@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { Coverage } from '../src/coverage.ts';
-import { atoms, codeLines, elfBuildId, globRe, jsPieceStarts, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
+import { atoms, codeLines, elfBuildId, globRe, profrawBinaryIds, jsPieceStarts, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const lineSet = (c: Coverage) => Object.fromEntries([...c.lines].map(([f, ls]) => [f, [...ls].sort((a, b) => a - b)]));
@@ -232,6 +232,31 @@ test('coveralls and bisect: a test per file or directory that names it; a line o
 test("llvm: a binary's build id, as llvm-profdata names a profile's binary", { skip: process.platform !== 'linux' }, () => {
   assert.match(elfBuildId(process.execPath) ?? '', /^[0-9a-f]{16,}$/);
   assert.equal(elfBuildId(join(import.meta.dirname, 'coverage.test.ts')), undefined);
+});
+
+test("llvm: a raw profile's binary ids, from its header (no llvm-profdata show)", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pts-profraw-'));
+  const id = 'e0f32d59c97a5f7e3b0ed261f8f5726a6bec9e73';
+  const raw = (version: number, fields: number, ids: string[]) => {
+    const idBytes = ids.map((x) => {
+      const b = Buffer.from(x, 'hex');
+      const len = Buffer.alloc(8);
+      len.writeBigUInt64LE(BigInt(b.length));
+      return Buffer.concat([len, b, Buffer.alloc((8 - (b.length % 8)) % 8)]);
+    });
+    const h = Buffer.alloc(fields * 8);
+    h.writeBigUInt64LE(0xff6c70726f667281n, 0);
+    // the version's high bits are flags (an instrumentation variant)
+    h.writeBigUInt64LE(BigInt(version) | (1n << 56n), 8);
+    h.writeBigUInt64LE(BigInt(idBytes.reduce((a, b) => a + b.length, 0)), 16);
+    return Buffer.concat([h, ...idBytes, Buffer.alloc(64)]);
+  };
+  const file = (name: string, b: Buffer) => (writeFileSync(join(dir, name), b), join(dir, name));
+  assert.deepEqual(profrawBinaryIds(file('v10.profraw', raw(10, 16, [id]))), [id]);
+  assert.deepEqual(profrawBinaryIds(file('v8.profraw', raw(8, 11, [id, '0102']))), [id, '0102']);
+  // a version it does not know, or not a profile: undefined (llvm-profdata show then)
+  assert.equal(profrawBinaryIds(file('v11.profraw', raw(11, 18, [id]))), undefined);
+  assert.equal(profrawBinaryIds(file('x.profraw', Buffer.from('not a profile at all, not at all'))), undefined);
 });
 
 test('go: a directory of profiles, a test per subdirectory that names it (src/go-tap.mjs)', () => {
