@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bookshop</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#/" data-testid="nav-home">Bookshop</a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="#/" data-testid="nav-catalog">Catalog</a>
+        <a href="#/cart" data-testid="nav-cart">Cart <span class="count" data-testid="cart-count">0</span></a>
+        <a href="#/orders" data-testid="nav-orders">Orders</a>
+        <span class="user" data-testid="user-name" hidden></span>
+        <a href="#/login" data-testid="nav-login">Log in</a>
+        <button type="button" class="link" data-testid="logout-button" hidden>Log out</button>
+      </nav>
+    </header>
+    <main id="app" data-testid="app" data-route="">
+      <noscript>The bookshop needs JavaScript.</noscript>
+    </main>
+    <div class="toast" data-testid="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>
