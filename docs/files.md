@@ -16,7 +16,8 @@ src/
   results.ts    テストケースのモデルと、TAP / go test2json（ストリーム）、JUnit / xUnit、CTRF、vitest・Playwright・e2e の JSON の読み込み（13）
   reporters.ts  ケースを TAP 14、JUnit XML、CTRF、dot、list で書き出す（13）
   coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）。行の中の部分: bisect の点（37）、V8 は構文（oxc-parser）から（39）
-  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）
+  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）。コメントだけを変えた差分の塊は外す。行末のコメントも（45）
+  comments.ts   ソースのコメントの正確な位置。文字列の中の // や # はコメントにしない。JS/TS は oxc-parser、Python、Go、Rust、MoonBit、OCaml は文字列とコメントの走査。doc テストや指示のように、道具が読むコメントはコードとみる（45）
   risk.ts       テストがどれくらい落ちそうかを、変わった行、ファイル、テスト、理由ごとの履歴から見積もる（15）
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
   playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）

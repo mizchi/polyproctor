@@ -34,11 +34,12 @@ else {
   dirs = [];
   for (let rep = 0; rep < reps; rep++)
     for (let k = 1; k <= kMax; k++) {
-      const cfg = { ...base, suites: base.suites.map((s: any) => ({ ...s, defaultWorkers: Math.min(k, s.maxWorkers ?? k) })) };
+      // kept in a temporary directory: the project and its state are the repository's
+      const cfg = { ...base, root, suites: base.suites.map((s: any) => ({ ...s, defaultWorkers: Math.min(k, s.maxWorkers ?? k) })) };
       const file = join(tmp, `k${k}.json`);
       writeFileSync(file, JSON.stringify(cfg));
       const before = new Set(readdirSync(join(root, '.proctor/runs')));
-      execFileSync('node', [join(root, 'src/cli.ts'), 'run', '--strategy', 'sequential', '--no-learn', '--measure-cpu', '--quiet', '--config', file], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
+      execFileSync('node', [join(root, 'src/cli.ts'), 'run', '--strategy', 'sequential', '--no-learn', '--measure-cpu', '--quiet', '--config', file, '--state', join(root, '.proctor')], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
       const d = readdirSync(join(root, '.proctor/runs')).find((x) => !before.has(x))!;
       dirs.push(join(root, '.proctor/runs', d));
       console.error(`rep ${rep} k=${k}: ${d}`);

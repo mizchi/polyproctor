@@ -16,7 +16,7 @@
 //   - not JS/TS: a hunk on a block the test reaches that its coverage does not measure (a const, a
 //     type: no coverage of Rust, MoonBit, OCaml or Go counts them as code) touches the test when its
 //     sources digest takes the block (src/sources.ts: a block it reaches names it)
-//   - its unit runs whole when the test file changed, or it has no record (new); but in a test file
+//   - its unit runs whole when the test file changed (but in its comments), or it has no record (new); but in a test file
 //     whose blocks are read, with coverage per test, only the tests whose own blocks of it changed
 //     (src/sources.ts: the digest of the file as the test reaches it), unless it declares a test
 //     none of the records has (new, or renamed): a change to one test's body, a comment, a helper
@@ -28,7 +28,9 @@
 //     a test read (its coverage's reads: src/node-each-hook.mjs, src/pytest_proctor.py) is no such input:
 //     a change to it touches the tests that read it, whole
 //
-// Comment-only edits run nothing. Coverage records what ran, so a change that would make a test
+// Comment-only edits run nothing, a comment after code on its line too (src/comments.ts: the
+// comments of JS/TS, Python, Go, Rust, MoonBit and OCaml, exactly; a hunk whose code is the same
+// without them touches no test). Coverage records what ran, so a change that would make a test
 // run code it did not run before is caught only through the code it did run (the condition that
 // decides): sound for the code-and-data a test reaches through covered lines, not for reflection,
 // timing, or files read without being executed (the inputs rule covers the latter).
@@ -38,6 +40,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
 import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
+import { codeByLine } from './comments.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
 import type { RiskHistory, RiskKind, Touch } from './risk.ts';
@@ -420,7 +423,8 @@ const COMMENTS: { ext: RegExp; line: string[]; block?: [string, string] }[] = [
 /**
  * A file's text less its blank lines and whole-line comments, each line trimmed; undefined for a file
  * whose comments are not known (every change counts). A comment after code on its line stays: the
- * comparison errs toward a change.
+ * comparison errs toward a change (sameCode reads those by codeHunks, where src/comments.ts knows the
+ * language).
  */
 export function codeOnly(file: string, text: string): string | undefined {
   const c = COMMENTS.find((x) => x.ext.test(file));
@@ -449,20 +453,53 @@ export function codeOnly(file: string, text: string): string | undefined {
   return out.join('\n');
 }
 
-/** the same code in both texts: only comments and blank lines differ (codeOnly) */
+/** the same code in both texts: only comments and blank lines differ (codeOnly, codeHunks) */
 function sameCode(file: string, was: string | undefined, now: string | undefined): boolean {
   if (was === undefined || now === undefined) return false;
   const a = codeOnly(file, was);
-  return a !== undefined && a === codeOnly(file, now);
+  return (a !== undefined && a === codeOnly(file, now)) || !codeHunks(file, was, now).length;
 }
 
-/** 1-based lines that hold code: JS/TS by codeLines, other languages every line but blanks and comments */
+/**
+ * The hunks of a diff that change code: not one whose lines hold the same code with their comments
+ * out (src/comments.ts: a comment edited, added or removed, after code on its line too, or a blank
+ * line). A line the diff keeps whose code changed (a comment opened in one hunk and closed in
+ * another, around it) is a hunk of its own, the line for itself. All the diff's hunks where the
+ * comments are not known.
+ */
+export function codeHunks(file: string, oldText: string, newText: string): Hunk[] {
+  const hunks = diffLines(oldText, newText);
+  if (!hunks.length) return hunks;
+  const oc = codeByLine(file, oldText);
+  const nc = oc && codeByLine(file, newText);
+  if (!oc || !nc) return hunks;
+  const code = (ls: string[], from: number, to: number) => ls.slice(from, to).filter((l) => l.trim()).join('\n');
+  const out: Hunk[] = [];
+  let i = 0;
+  let j = 0;
+  for (const h of [...hunks, undefined]) {
+    for (; i < (h ? h.a : oc.length); i++, j++) if (oc[i] !== nc[j]) out.push({ a: i, b: i + 1, c: j, d: j + 1 });
+    if (!h) break;
+    if (code(oc, h.a, h.b) !== code(nc, h.c, h.d)) out.push(h);
+    i = h.b;
+    j = h.d;
+  }
+  return out;
+}
+
+/**
+ * 1-based lines that hold code: JS/TS by codeLines, other languages every line but blanks, comments
+ * and closing brackets. A line in a string that starts like a comment is code (src/comments.ts tells).
+ */
 function codeSet(file: string, text: string): Set<number> {
-  if (/\.[cm]?[jt]sx?$/.test(file)) return new Set(codeLines(text).keys());
-  const out = new Set<number>();
+  const code = codeByLine(file, text, true);
+  const js = /\.[cm]?[jt]sx?$/.test(file);
+  const out = js ? new Set(codeLines(text).keys()) : new Set<number>();
   text.split('\n').forEach((l, i) => {
-    const t = l.trim();
-    if (t && !COMMENT.test(t) && !/^[})\]\s;,]*$/.test(t)) out.add(i + 1);
+    const t = (code ? code[i] : l).trim();
+    if (!t || (!code && COMMENT.test(t)) || /^[})\]\s;,]*$/.test(t)) return;
+    // JS/TS: what codeLines leaves out as a comment
+    if (!js || COMMENT.test(l.trim())) out.add(i + 1);
   });
   return out;
 }
@@ -495,7 +532,8 @@ const lineStarts = (text: string) => {
 
 /** The old lines of a recorded file where a change lands on what a test that ran `f` ran there, if any. */
 export function touches(file: string, f: MapFile, oldText: string, newText: string): number[] | undefined {
-  const hunks = diffLines(oldText, newText);
+  const hunks = codeHunks(file, oldText, newText);
+  if (!hunks.length) return undefined;
   const run = new Set(f.lines);
   const oldCode = codeSet(file, oldText);
   const newCode = codeSet(file, newText);
@@ -527,8 +565,8 @@ export function touches(file: string, f: MapFile, oldText: string, newText: stri
           let s = 0;
           while (s < o.length - p && s < nw.length - p && o[o.length - 1 - s] === nw[nw.length - 1 - s]) s++;
           const base = starts[h.a + i];
-          // an insertion within the line: the characters on either side
-          const [cs, ce] = o.length - s > p ? [base + p, base + o.length - s] : [base + Math.max(0, p - 1), base + p + 1];
+          // an insertion within the line: the characters on either side; the same text whose code changed (codeHunks): all of it
+          const [cs, ce] = o === nw ? [base, base + o.length] : o.length - s > p ? [base + p, base + o.length - s] : [base + Math.max(0, p - 1), base + p + 1];
           if (oldCode.has(h.a + i + 1) && ranChar(cs, ce)) touched.push(h.a + i + 1);
         }
       } else touched = codeBefore.filter((l) => run.has(l));
@@ -632,7 +670,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
     const ran = new Set(ranBlocks(oldText, f, mf.lines));
     const reached = (l: number) => ranBlocks(oldText, f, [l]).filter((id) => !r.skip.has(id) && !ran.has(id));
     const hit = new Set<number>();
-    for (const hk of diffLines(oldText, newText)) {
+    for (const hk of codeHunks(f, oldText, newText)) {
       for (let l = hk.a + 1; l <= hk.b; l++) if (reached(l).length) hit.add(l);
       // an insertion inside such a block (a field, an item of a group)
       if (hk.a === hk.b && hk.a > 0) {
@@ -677,7 +715,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
       }
       const reached = (l: number) => ranBlocks(was, unitFile, [l]).some((id) => !before.skip.has(id));
       const hit = new Set<number>();
-      for (const hk of diffLines(was, text)) {
+      for (const hk of codeHunks(unitFile, was, text)) {
         for (let l = hk.a + 1; l <= hk.b; l++) if (reached(l)) hit.add(l);
         if (hk.a === hk.b && hk.a > 0 && reached(hk.a) && reached(hk.a + 1)) hit.add(hk.a);
       }
@@ -718,8 +756,9 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
         choices.push(wholeUnit(u, 'unit', 'new test file'));
         continue;
       }
-      // the test file changed: by its blocks, each test's own, else the unit whole
-      const byBlocks = es.some((e) => e.unitHash !== nowHash(unitFile)) ? (unitByBlocks(es, s.cwd, unitFile) ?? null) : undefined;
+      // the test file changed: by its blocks, each test's own, else the unit whole; but not in its comments only, as each record ran on it
+      const unitChanged = es.some((e) => e.unitHash !== nowHash(unitFile) && !sameCode(unitFile, e.unitHash ? map.snapshots[e.unitHash] : undefined, now(unitFile)));
+      const byBlocks = unitChanged ? (unitByBlocks(es, s.cwd, unitFile) ?? null) : undefined;
       if (byBlocks === null) {
         choices.push(wholeUnit(u, 'unit', 'test file changed'));
         continue;

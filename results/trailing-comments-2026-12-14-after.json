@@ -1,0 +1,4877 @@
+{
+  "date": "2026-12-14",
+  "config": "proctor.realworld.json",
+  "module": "src/affected.ts",
+  "perFile": 12,
+  "staleFiles": 0,
+  "baseTests": 1,
+  "summary": {
+    ".go": {
+      "edits": 108,
+      "selecting": 0,
+      "tests": 0
+    },
+    ".js": {
+      "edits": 156,
+      "selecting": 0,
+      "tests": 0
+    },
+    ".py": {
+      "edits": 289,
+      "selecting": 0,
+      "tests": 0
+    },
+    ".rs": {
+      "edits": 134,
+      "selecting": 0,
+      "tests": 0
+    },
+    ".ts": {
+      "edits": 281,
+      "selecting": 3,
+      "tests": 189
+    }
+  },
+  "rows": [
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/__init__.py",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 67,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 74,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 86,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 100,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/anomalies.py",
+      "line": 104,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/cohorts.py",
+      "line": 80,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 70,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 80,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 106,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 120,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 138,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 154,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/forecast.py",
+      "line": 159,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/fx.py",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 74,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 77,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 79,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/money.py",
+      "line": 84,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 72,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 108,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 161,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 170,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 183,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 191,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/orders.py",
+      "line": 200,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 12,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 88,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 93,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 107,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/products.py",
+      "line": 111,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 79,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 93,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 102,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 126,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 164,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 190,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 269,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 303,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/report.py",
+      "line": 330,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 80,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 98,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 107,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 125,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 136,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 153,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/revenue.py",
+      "line": 164,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 48,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 107,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 115,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 124,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 131,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 139,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/src/bookshop_analytics/schema.py",
+      "line": 146,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 87,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 94,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/conftest.py",
+      "line": 122,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 5,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_anomalies.py",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cli.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 2,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_cohorts.py",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 5,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_contract.py",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 5,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 41,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 77,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 95,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 103,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_forecast.py",
+      "line": 108,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 70,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 76,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_golden.py",
+      "line": 79,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 4,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 32,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 48,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_money.py",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 2,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_orders.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 12,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_performance.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 4,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_products.py",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 4,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 67,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_report.py",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 78,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 81,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_revenue.py",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 1,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 48,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/analytics/tests/test_schema.py",
+      "line": 59,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 61,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 67,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 70,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 76,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 80,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 66,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 77,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 98,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 115,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 126,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 140,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 151,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 12,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 41,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 48,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 54,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 65,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 73,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 85,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 96,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 104,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 105,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 119,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 129,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 141,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 65,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 74,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 78,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 38,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 61,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 11,
+      "tests": 63
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 27,
+      "tests": 63
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 43,
+      "tests": 63
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 61,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 81,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 102,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 118,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 143,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 169,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 200,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 234,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 255,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 54,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 76,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 84,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 41,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 5,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 102,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 120,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 129,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 141,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 162,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 181,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 54,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 119,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 144,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 164,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 183,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 209,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 234,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 252,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 65,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 70,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 78,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 86,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 101,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 38,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 81,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 100,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 108,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 116,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 67,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 79,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 104,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 115,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 131,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 146,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 5,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 73,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 86,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 93,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 100,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 109,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 88,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 98,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 115,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 127,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 140,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 152,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 163,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 41,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 74,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 4,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 78,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 110,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 126,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 140,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 159,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 175,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 188,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/category.rs",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 66,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 73,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 77,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/date.rs",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 164,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 190,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 217,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 247,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 281,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 316,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 346,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 376,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 413,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/discount.rs",
+      "line": 447,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/lib.rs",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/lib.rs",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/lib.rs",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 44,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/main.rs",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 70,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 77,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 89,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 104,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 117,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/money.rs",
+      "line": 124,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 78,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 94,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 101,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 111,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 120,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 129,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/quote.rs",
+      "line": 137,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 38,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 54,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 73,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/region.rs",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 72,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 105,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 123,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 145,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 167,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 187,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 219,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 252,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 279,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 300,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 331,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/request.rs",
+      "line": 358,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 12,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 48,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 51,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/src/tax.rs",
+      "line": 61,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 32,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 65,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 67,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/golden.rs",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 86,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 107,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 129,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 157,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 182,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 203,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 228,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 255,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 278,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/pricing/tests/props.rs",
+      "line": 306,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 57,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 72,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 79,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/cmd/shipping/main.go",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 84,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 101,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 112,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 124,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 135,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 146,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 158,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 170,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/calendar.go",
+      "line": 178,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/holidays.go",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/holidays.go",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/calendar/holidays.go",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 77,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 109,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 119,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 125,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 133,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 143,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 149,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/estimate/estimate.go",
+      "line": 155,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 63,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 66,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 71,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 76,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 79,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 85,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 87,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/packing/packing.go",
+      "line": 92,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 46,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 72,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 76,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 87,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 94,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/ratelimit/ratelimit.go",
+      "line": 98,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 85,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 87,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 89,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 93,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 95,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 97,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 99,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 101,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/rates/rates.go",
+      "line": 103,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 16,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 19,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/middleware.go",
+      "line": 78,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 65,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 113,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 125,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 141,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 155,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 166,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 181,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 195,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 212,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/server/server.go",
+      "line": 228,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 83,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 84,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 85,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 86,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 87,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 88,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 89,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/shipping/internal/zones/zones.go",
+      "line": 91,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 55,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 61,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 68,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/api.js",
+      "line": 74,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 62,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 67,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 72,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 76,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 86,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 90,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/app.js",
+      "line": 100,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 3,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 5,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 8,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/constants.js",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 15,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 25,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/dom.js",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 4,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 31,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/format.js",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 48,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 53,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/store.js",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 6,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 13,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 23,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/book.js",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 27,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 64,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 81,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 111,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 127,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 144,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 162,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 187,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 202,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/cart.js",
+      "line": 223,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 10,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 34,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 58,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 66,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 82,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 96,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/catalog.js",
+      "line": 115,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 11,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 17,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 28,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 35,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 60,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 69,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 84,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/checkout.js",
+      "line": 89,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 7,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 12,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 21,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 32,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 36,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 39,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 42,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 49,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/components.js",
+      "line": 52,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 4,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 18,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 22,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 26,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 30,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 33,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 37,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 43,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 47,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/login.js",
+      "line": 50,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 9,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 14,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 20,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 24,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 29,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 40,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 45,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 56,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 61,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 65,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 75,
+      "tests": 0
+    },
+    {
+      "file": "fixtures/realworld/web/views/orders.js",
+      "line": 79,
+      "tests": 0
+    }
+  ]
+}

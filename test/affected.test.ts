@@ -69,6 +69,38 @@ test('touches: lines a test ran, not comments, nor lines it did not run', () => 
   assert.equal(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  // why\n\n  return 'neg';")), undefined);
 });
 
+test('touches: a comment after code on its line is no code, nor one opened and closed in other hunks', () => {
+  const pos: MapFile = { hash: '', lines: [2, 3, 4] };
+  const spans: Span[] = [[0, SRC.length]];
+  for (const f of [pos, { ...pos, spans }]) {
+    // added, edited, removed
+    const commented = edit("  return 'neg';", "  return 'neg'; // the rest");
+    assert.equal(touches('f.mjs', f, SRC, commented), undefined);
+    assert.equal(touches('f.mjs', f, commented, commented.replace('the rest', 'all else')), undefined);
+    assert.equal(touches('f.mjs', f, commented, SRC), undefined);
+    assert.equal(touches('f.mjs', f, SRC, edit("  if (x > 0) return 'pos';", "  if (x > 0) /* a */ return 'pos';")), undefined);
+    // code with it, or a // in a string
+    assert.deepEqual(touches('f.mjs', f, SRC, edit("  return 'neg';", "  return 'NEG'; // the rest")), [4]);
+    assert.deepEqual(touches('f.mjs', f, SRC, edit("'neg'", "'neg // not a comment'")), [4]);
+  }
+  // a comment that opens in one hunk and closes in another comments out the lines between
+  const out = edit("  if (x > 0) return 'pos';\n  return 'neg';", "  /*\n  if (x > 0) return 'pos';\n  */\n  return 'neg';");
+  for (const spans of [undefined, [[0, SRC.length]] as Span[]]) {
+    assert.deepEqual(touches('f.mjs', { ...pos, spans }, SRC, out), [3]);
+    // and code where there was none, out of a comment: the code around it (as the test ran on it: 2 and 6)
+    assert.deepEqual(touches('f.mjs', { hash: '', lines: [2, 6], spans }, out, SRC), [2, 6]);
+  }
+  // Python and Go, by lines
+  const py = ['def f(x):', "    if x > 0: return 'pos'  # up", "    return '#neg'", ''].join('\n');
+  const pyRan: MapFile = { hash: '', lines: [2, 3] };
+  assert.equal(touches('a.py', pyRan, py, py.replace('# up', '# above zero')), undefined);
+  assert.deepEqual(touches('a.py', pyRan, py, py.replace("'#neg'", "'#NEG'")), [3]);
+  const go = ['package s', '', 'func F(x int) string {', '\tif x > 0 {', '\t\treturn "pos" // up', '\t}', '\treturn `neg', '// not a comment`', '}', ''].join('\n');
+  const goRan: MapFile = { hash: '', lines: [4, 5, 7, 8] };
+  assert.equal(touches('a.go', goRan, go, go.replace('// up', '// above zero')), undefined);
+  assert.deepEqual(touches('a.go', goRan, go, go.replace('// not a comment', '// NOT a comment')), [8]);
+});
+
 test('touches: a new function under a new name touches nothing until something calls it', () => {
   // what every importer ran: the top-level statements around the insertion
   const js = ['const LIMIT = 10;', '', 'export function search(q) {', "  return q.split(' ').slice(0, LIMIT);", '}', ''].join('\n');
@@ -335,9 +367,13 @@ mod tests {
   const names = (c: ReturnType<typeof select>) => c.units.flatMap((u) => (u.tests ?? (u.picks.length ? u.picks.map((p) => p.name) : [])).map((n) => n.join(' > ')));
   const write = (t: string) => writeFileSync(join(root, 'src/lib.rs'), t);
   try {
-    // a comment: nothing; before, the unit whole
+    // a comment: nothing, by the blocks or by the code without comments (§45)
     write(lib.replace('How many items a restock adds', 'How many items one restock adds'));
     assert.deepEqual(select().units, []);
+    assert.deepEqual(select(false).units, []);
+    // before the blocks, a change of code the test does not reach: the unit whole
+    write(lib.replace('assert!(race() < 100)', 'assert!(race() < 101)'));
+    assert.deepEqual(names(select()), ['tests > race_is_in_range']);
     assert.equal(select(false).units[0].reasons[0], 'test file changed');
     // one test's body: that test
     write(lib.replace('assert_eq!(restock(5), 15)', 'assert_eq!(restock(5), 16)'));
@@ -399,10 +435,12 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
     // a doc comment reworded, a comment line and a blank line added: no code changed
     write('srv/main.rs', '/// The bulk threshold: copies of one book.\n\n// tuned in 2026\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 5; // copies\n');
     assert.equal(whole(), undefined);
-    // an attribute is code, and so is a line with a comment after it
+    // an attribute is code; a comment after code on its line is not (src/comments.ts), but the code before it is
     write('srv/main.rs', '/// The bulk threshold.\n#[derive(Debug, Clone)]\nstruct S;\nconst BULK: u32 = 5; // copies\n');
     assert.match(whole() ?? '', /srv\/main\.rs/);
     write('srv/main.rs', '/// The bulk threshold.\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 5; // units\n');
+    assert.equal(whole(), undefined);
+    write('srv/main.rs', '/// The bulk threshold.\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 6; // units\n');
     assert.match(whole() ?? '', /srv\/main\.rs/);
     write('srv/main.rs', files['srv/main.rs']);
     write('srv/style.css', '/*\n * the ink\n */\n.ink { color: #222; }\n');
@@ -419,6 +457,33 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
   assert.equal(codeOnly('a.py', '# note\nx = 1  # one\n\n'), 'x = 1  # one');
   assert.equal(codeOnly('a.ml', '(* a\n   b *) let x = 1\n'), 'let x = 1');
   assert.equal(codeOnly('a.html', '<p>'), undefined);
+});
+
+test('affected: a test file whose comments alone changed runs nothing, its tests found by their declarations or not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'proctor-unit-comments-'));
+  try {
+    const write = (f: string, text: string) => {
+      mkdirSync(join(root, f, '..'), { recursive: true });
+      writeFileSync(join(root, f), text);
+    };
+    const unit = (cases: string, note: string) => `import { test } from 'node:test';\nimport { a } from '../src/a.mjs';\n// cases from a table\nfor (const n of [${cases}]) test(\`case \${n}\`, () => a()); // ${note}\n`;
+    write('src/a.mjs', 'export const a = () => 1;\n');
+    write('t/a.test.mjs', unit('1, 2', 'one each'));
+    const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', perTest: true } };
+    const cov = (n: number): Coverage => ({ suite: 's', unit: 't/a.test.mjs', name: [`case ${n}`], lines: new Map([['src/a.mjs', new Set([1])]]), executable: new Map([['src/a.mjs', new Set([1])]]), ok: true, ms: 10 });
+    const map = recordRun(emptyMap(), [cov(1), cov(2)], { root, suites: [suite], wholeUnits: new Set(['s:t/a.test.mjs']), wholeSuites: new Set(['s']) });
+    const select = () => selectAffected(map, { root, suites: [suite], units: new Map([['s', ['t/a.test.mjs']]]) })[0].units.map((u) => u.reasons[0]);
+    assert.deepEqual(select(), []);
+    // the titles are made at run time: no test is found by its declaration, so a change of code runs the file whole
+    write('t/a.test.mjs', unit('1, 2', 'one test each'));
+    assert.deepEqual(select(), []);
+    write('t/a.test.mjs', unit('1, 2', 'one each').replace('// cases from a table\n', '/* cases\n   from a table */\n'));
+    assert.deepEqual(select(), []);
+    write('t/a.test.mjs', unit('1, 2, 3', 'one each'));
+    assert.deepEqual(select(), ['test file changed']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('affected: a file a test read touches that test when it changes, whole; it is no input for the suite', () => {

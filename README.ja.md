@@ -30,7 +30,7 @@ proctor は、テストの実行を次の問いに分けて、それぞれに答
 
 | 問い | proctor の答え | 主なファイル | 記録 |
 |---|---|---|---|
-| 何を流すか | 前回から変わったコードのブロックに届くテストだけ。テストごとのカバレッジを、そのときのファイルの中身と一緒に覚え（coverage-map）、カバレッジの外の入力は `inputs` の glob で見る | `affected.ts`, `blocks.ts`, `coverage.ts` | §14, §28, §34, §36, §42 |
+| 何を流すか | 前回から変わったコードのブロックに届くテストだけ。テストごとのカバレッジを、そのときのファイルの中身と一緒に覚え（coverage-map）、カバレッジの外の入力は `inputs` の glob で見る | `affected.ts`, `blocks.ts`, `comments.ts`, `coverage.ts` | §14, §28, §34, §36, §42, §45 |
 | どれが落ちそうか | 変わった行、ファイル、テストが、前にどのテストを壊したかの履歴から、unit が落ちる確率（risk）を見積もる | `risk.ts` | §15, §38 |
 | どう並べるか | suite を moldable job とみなし、suite ごとの batch の数とワーカー数、優先度、投入上限を、シミュレータの上で探す。目的は makespan。fail-first なら、判定までの時間と、落ちるときも含めた終了時間の期待値 | `planner.ts`, `graph.ts`, `search.ts` | §1, §12, §15, §43, §44 |
 | どう流すか | コア予算と資源の容量を守って batch を起動する。ブラウザや dev server はサービスとして 1 回だけ起動し、ランナーどうしで共有する。落ちたテストだけを新しいプロセスで流し直す | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42 |
@@ -148,7 +148,7 @@ npm install --save-dev github:mizchi/polyproctor
 npx ppr run --affected
 ```
 
-- プロジェクトは構成のあるディレクトリ（既定は今のディレクトリの `proctor.config.json`）。
+- プロジェクトは構成のあるディレクトリ（既定は今のディレクトリの `proctor.config.json`）か、構成の `root`。
 - ランナーは npm scripts と同じように探す: suite の `cwd` から上へ `node_modules/.bin`、最後に ppr 自身のもの。
 - コマンドの中の `{root}` はプロジェクト、`{ppr}` は ppr のパッケージ（その reporter や plugin）。
 - `.proctor/` は CI の実行の間で残す（actions/cache）。`--shard` なら、あとで各機械の状態を `ppr state merge` でまとめる。
@@ -191,6 +191,7 @@ npx ppr run --affected
 
 | 項目 | 意味 |
 |---|---|
+| `root` | プロジェクトのディレクトリ。構成からの相対パス（既定は構成のディレクトリ）。構成をほかの場所に置くとき |
 | `cores` | 使ってよいコアの数 |
 | `services` | 起動して共有するもの: `browser`（Playwright の ws と CDP）、`static`、`command`（起動を待つ正規表現と、env に流す値） |
 | `resources` | 容量つきの共有資源（API のレート制限、端末など）。`per-worker` か `per-batch` で数える |
@@ -226,7 +227,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§44）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§45）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -239,6 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - **選択は、行の中の文字の範囲、import の行、ブロックまで見たカバレッジで、見落としなしに効く**（§14、§28、§34、§36）。
   - 本屋の 26 のコミットでは、流したテストは全部の 10%、時間は 51%（§42）。
   - 効かなかったのは、カバレッジの外にあるもの。コメント、データ、ヘルパーの追加、タイムアウトのリトライで、それぞれ直した。
+  - コメントは、行の始まり方ではなく字句で見分ける（§45）。行末に足したコメントは何も流さない（前は 968 個のうち 840 個でテストを流した）。`*` で始まる Rust の行も、コードとして見る。
 - **落ちるときの時間も計画に入れる**（§43、§44）。
   - 30s のタイムアウトが k=1 の batch に直列に並ぶと、通るときの計画では見えない。
   - 落ちるときの時間と、一緒に落ちる度合いと、リトライを期待終了時間に入れた。
@@ -278,7 +280,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§44）。行った順。数字、表、生データへの道筋 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§45）。行った順。数字、表、生データへの道筋 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

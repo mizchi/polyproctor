@@ -224,7 +224,17 @@ const { values: flags, positionals } = parseArgs({
   },
 });
 
-const root = dirname(resolve(flags.config!));
+// the project: the config's directory, or its root (relative to it), for a config kept elsewhere
+const root = (() => {
+  const dir = dirname(resolve(flags.config!));
+  let r: string | undefined;
+  try {
+    r = (JSON.parse(readFileSync(flags.config!, 'utf8')) as Partial<Config>).root;
+  } catch {
+    // no config yet (help), or one that does not parse: setup says so
+  }
+  return r ? resolve(dir, r) : dir;
+})();
 
 const ORDERS = ['makespan', 'fail-first'] as const;
 function planOrder(): (typeof ORDERS)[number] {

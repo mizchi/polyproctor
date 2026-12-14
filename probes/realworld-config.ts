@@ -29,6 +29,7 @@ export function derivedConfig(root: string, name: string, o: { nocov?: boolean }
   const config = JSON.parse(readFileSync(join(root, 'proctor.realworld.json'), 'utf8')) as Config;
   const path = join(root, '.proctor', `${name}.json`);
   mkdirSync(join(root, '.proctor'), { recursive: true });
-  writeFileSync(path, JSON.stringify(o.nocov ? withoutCoverage(config) : config, null, 2));
+  // kept in .proctor/: the project is the directory above it
+  writeFileSync(path, JSON.stringify({ root: '..', ...(o.nocov ? withoutCoverage(config) : config) }, null, 2));
   return path;
 }
