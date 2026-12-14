@@ -1,0 +1,60 @@
+# ファイルの地図
+
+実験のディレクトリの中身と、ファイルごとの役割。括弧の数字は、それを入れた [results.md](results.md) の節（§n）。層ごとの見取り図は [concepts.md](concepts.md) の 1 にある。
+
+
+```
+src/
+  model.ts      データモデル（Suite, Unit, Batch, Service, Resource, Plan）
+  planner.ts    スケジューラ: LPT, シミュレータ（投入上限 + processor sharing）, 下界, 探索。fail-first の順序と、判定までの時間の期待値 E[V]（15）。落ちそうな unit が落ちるときの期待終了時間 E[T]（43）。一緒に落ちる場合と別々の場合の混合、再シミュレーション、リトライ（44）
+  graph.ts      汎用のタスクグラフ（ノード、辺、資源、機械）と、そのイベント駆動のシミュレータ。planner.ts はこれを通してシミュレーションする（12）
+  replay.ts     記録した計画を、batch・順序・投入のコスト・上限のまま、モデルの時間で再生する（12）
+  diagnose.ts   投入の判断、クリティカルチェーン、slack、Graham の証明書（12）
+  otlp.ts       実行を OTLP/JSON のトレースにする（span link、cicd.* / test.* / sched.* の属性）（12）
+  search.ts     広い探索: Perotin–Sun の始点、upward rank、serial SGS と FBI、random keys、挿入。モデルの誤差の中では座標降下の計画を残す（12）
+  costmodel.ts  見積もりのモデルの変種（log 空間、USL、ワーカー数による干渉、因子分解）、記録からの学び直し、Monte Carlo（12）
+  results.ts    テストケースのモデルと、TAP / go test2json（ストリーム）、JUnit / xUnit、CTRF、vitest・Playwright・e2e の JSON の読み込み（13）
+  reporters.ts  ケースを TAP 14、JUnit XML、CTRF、dot、list で書き出す（13）
+  coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）。行の中の部分: bisect の点（37）、V8 は構文（oxc-parser）から（39）
+  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）
+  risk.ts       テストがどれくらい落ちそうかを、変わった行、ファイル、テスト、理由ごとの履歴から見積もる（15）
+  node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
+  playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）
+  history.ts    実行時間の履歴（EWMA）と、オーバーヘッドの最小二乗フィット。通る時間と落ちるテストの時間を分けて学び、落ちるときの unit の時間を出す（43）。落ちるテストの割合と、一緒に落ちる度合い ρ も学ぶ（44）
+  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）。`cargo` は cargo test（17）。カバレッジが llvm なら `-C instrument-coverage` で組む（29）。`coverage.perTest` なら `cargo-each.mjs` で 1 件ずつ流す（32）
+  services.ts   ドライバ管理: browser（Playwright ws + CDP）, static, command
+  executor.ts   計画をオンラインで実行する（コア予算、資源、サービスの寿命）。実行後に履歴と CPU 重みを学習する
+  cpu.ts        /proc から CPU を測る: batch のプロセスツリーの CPU 時間、実行待ち（schedstat）、I/O の詰まり（PSI）
+  report.ts     ASCII ガントチャート, Chrome trace（Perfetto で開ける）
+  cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage
+  profile.ts    PTS_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
+  verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）
+  retry.ts      流し直す価値: 落ちた試行のあとで flake である確率と、赤の費用と、次の試行の時間で、流し直すかを決める（42）。壊れた unit が何回流し直されるかを、計画のために数える（44）
+  shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
+  pytest_pts.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PTS_COVERAGE で、テストごとの LCOV も書く（29）。行は sys.monitoring で取り、テストが読んだファイルも書く（42）
+  moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）
+  go-tap.mjs    go test のバイナリを 1 回組み、TAP 14 を書く。カバレッジを取るときはテストを 1 件ずつ並べて流し、テストごとの coverprofile を書く（31）。取らないときはパッケージごとに 1 プロセス（42）
+  cargo-each.mjs  cargo test のテストを 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）
+  node-each.mjs   node --test をテストのファイルごとのプロセスで流し、TAP 14 とテストごとの V8 カバレッジを書く（39、41）
+  node-each-hook.mjs  node-each が先に読み込むフック: テストの間に V8 のカバレッジを取る（41）。テストが読んだファイルも記録する（42）
+  causes.ts     flaky なテストの原因の行: 落ちた試行と通った試行のカバレッジを Ochiai で比べる（35）。行の中の部分（37）。同じコードで通りも落ちもした試行だけを比べる（39）。同点なら、失敗のスタックが指す行を後ろに（40）
+  resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）。テストが走ったコードの記録（33）と、試行ごとの走った行（35）
+  flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）
+  sources.ts    テストごとの sources: そのテストが触るファイル（coverage-map）、テストのファイル、どのテストのカバレッジにも出ない入力の digest（21）。JS/TS は、走らせたブロックと import だけを、コメントを除いて使う（28）。py、rust、MoonBit、OCaml も同じ。const や型は、名前が出てくるときだけ使う（29）。過去のラベルを、そのコードが今の map で同じ digest になる限り引き継ぐ（33）
+  blocks.ts     ファイルの先頭の文（ブロック）、その id と、コメントを除いた中身。テストが走らせたブロックと、ほかのテストのブロック（28）。JS/TS、Python、Rust、MoonBit、OCaml の表（29）。入れ物のメンバー（30）。Go（31）
+bin/pts.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
+scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）
+fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 7 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP、go test）の 36 件で、10 件が既知の率で落ちる（正解は truth.json、18、29、31。原因の行も、35）。realworld/ は本屋のモノレポ（Rust、Go、TypeScript、Python、Playwright と共有の contracts/、42）
+probes/         ブラウザ共有や CPU の測り方などを確かめた使い捨てのスクリプト、ベンチの集計、混雑の補正の比較
+examples/       実践例のシミュレーション（1 台、複数台、makespan 以外の目的）。ランナーは動かさない
+notes/          Playwright / e2e の機能メモ、パターン集、Google と LUCI の flaky テストへの取り組み（flaky-tests.md、18）
+docs/           この実験の概念（concepts.md）、入れた最適化と効き目（optimizations.md）、見張りの統計（watch.md）のまとめ
+reports/        汎用の依存グラフ solver に向けた先行実装・研究の調査報告
+research_notes/ その調査の観点ごとのメモ（出典つき）
+test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知、テストごとの sources とブロックの単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ
+pts.config.json サンプルの構成（4コア、5 suite、2 service）
+pts.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .pts/pts.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
+pts.bench.json  fixtures/bench を pts から走らせる構成（16）
+pts.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright、moon test、OCaml、go test で流す構成。全 suite でリトライ 2 回（18）。node:test はカバレッジも取る（21）。ほかの 5 つも取る（29）。go はテストごと（31）、cargo もテストごと（32）
+pts.realworld.json  fixtures/realworld の 5 つの suite（cargo、go-tap、node-each、pytest、Playwright と、e2e のスタック）。カバレッジをテストごとに取る（42）。e2e はテストのタイムアウト 30s と、ファイルの中のテストを並べて流すこと（43）
+```

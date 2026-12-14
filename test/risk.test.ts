@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { emptyMap, observationsOf, recordRun, selectAffected } from '../src/affected.ts';
 import type { Coverage } from '../src/coverage.ts';
-import type { Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
+import type { Batch, Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
-import { expectedEndMs, expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor } from '../src/planner.ts';
+import { batchMsWhen, batchOf, expectedEndMs, expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
 import { DECAY, emptyHistory, observe, PRIOR, riskOf, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
@@ -119,8 +119,12 @@ test('carry: a recorded change moves each changed line\'s history to its new tex
   assert.ok(riskOf(map.history, test, 'line', [{ file: 'src/p.mjs', text: '  return Math.floor(r * a);' }]) > PRIOR.line);
 });
 
-function ctxOf(cores: number, ds: { ms: number; risk?: number }[], o: { live?: boolean; overhead?: number; maxWorkers?: number } = {}): PlanContext {
-  const config: Config = { cores, services: [], suites: [{ name: 's', adapter: 'vitest', cwd: '.', ...(o.maxWorkers ? { maxWorkers: o.maxWorkers } : {}) }] };
+function ctxOf(cores: number, ds: { ms: number; risk?: number }[], o: { live?: boolean; overhead?: number; maxWorkers?: number; parallelTests?: boolean; retries?: number } = {}): PlanContext {
+  const config: Config = {
+    cores,
+    services: [],
+    suites: [{ name: 's', adapter: 'vitest', cwd: '.', ...(o.maxWorkers ? { maxWorkers: o.maxWorkers } : {}), ...(o.parallelTests ? { parallelTests: true } : {}), ...(o.retries ? { retries: o.retries } : {}) }],
+  };
   const ms = new Map<string, number>();
   const units: Unit[] = ds.map((d, i) => {
     const u: Unit = { suite: 's', path: `f${i}`, ...(d.risk !== undefined ? { risk: d.risk } : {}) };
@@ -170,32 +174,93 @@ test('fail-first plan: a probe batch of the risky unit ahead of the rest, a soon
   assert.equal(planOptimized(safe).estMakespanMs, planOptimized({ ...safe, order: 'makespan' }).estMakespanMs);
 });
 
-test('expected end: the end, plus each risky unit\'s chance times how much later its failing time ends the run', () => {
+/** each unit failing as f says, every one of its tests failing unless f says how many */
+const failing = (ctx: PlanContext, f: (u: Unit) => { tests: number; testMs: number; failing?: number }, rho = 0): PlanContext => ({
+  ...ctx,
+  est: { ...ctx.est, failCase: (u) => ({ failing: f(u).tests, ...f(u), fixedMs: 0 }), coFailure: rho },
+});
+
+test('a batch when units fail: their tests at their failing time, spread over the workers by a runner that spreads a file, and their retries after it', () => {
+  const ds = [{ ms: 2000, risk: 0.03 }, { ms: 1500 }, { ms: 1500 }, { ms: 1500 }];
+  const cart = (u: Unit) => (u.path === 'f0' ? { tests: 5, testMs: 30000 } : { tests: 1, testMs: 1500 });
+  const of = (o: Parameters<typeof ctxOf>[2]) => {
+    const ctx = failing(ctxOf(3, ds, { overhead: 1000, ...o }), cart);
+    return { ctx, b: batchOf(ctx, ctx.config.suites[0], ctx.units.get('s')!, 3, 'b') };
+  };
+  // nothing fails: the estimate
+  const { ctx: c0, b: b0 } = of({});
+  assert.equal(batchMsWhen(c0, b0, () => false), b0.estMs);
+  // one worker runs cart's 5 tests, 150s
+  assert.equal(batchMsWhen(c0, b0, (u) => u.path === 'f0'), 1000 + 150000);
+  // spread: 5 tests of 30s on 3 workers, the 1.5s files beside them
+  const { ctx: c1, b: b1 } = of({ parallelTests: true });
+  assert.equal(batchMsWhen(c1, b1, (u) => u.path === 'f0'), 1000 + 60000);
+  // and a retry of the 5 on 3 workers after it (the suite's retries, no rule)
+  const { ctx: c2, b: b2 } = of({ parallelTests: true, retries: 1 });
+  assert.equal(batchMsWhen(c2, b2, (u) => u.path === 'f0'), 2 * (1000 + 60000));
+  // the rule may stop them
+  assert.equal(batchMsWhen({ ...c2, retriesWhenBroken: () => 0 }, b2, (u) => u.path === 'f0'), 1000 + 60000);
+  // 2 of cart's 5 tests fail: 2 x 30s side by side, its other 3 tests 3/5 of its 2s; the retry runs the 2
+  const two = failing(ctxOf(3, ds, { overhead: 1000, parallelTests: true, retries: 1 }), (u) => (u.path === 'f0' ? { tests: 5, failing: 2, testMs: 30000 } : { tests: 1, testMs: 1500 }));
+  assert.equal(batchMsWhen(two, batchOf(two, two.config.suites[0], two.units.get('s')!, 3, 'b'), (u) => u.path === 'f0'), 1000 + 30000 + 1000 + 30000);
+});
+
+test('expected end: each case of units failing, its chance times how much later the plan ends, the plan simulated again', () => {
   const ctx = ctxOf(1, [{ ms: 1000, risk: 0.1 }, { ms: 1000 }]);
   const s = sequentialSchedule(ctx, makeBatches(ctx, ctx.config.suites[0], { m: 1, k: 1 }));
+  const again = (c: PlanContext) => (bs: Batch[]) => sequentialSchedule(c, bs);
   // no failing times: the end
   assert.equal(expectedEndMs(ctx, s), 2000);
   // f0 fails in 5s: its batch 4s longer, 10% of the time
-  const failing = { ...ctx, est: { ...ctx.est, failMs: (u: Unit) => (u.path === 'f0' ? 5000 : 1000) } };
-  near(expectedEndMs(failing, s), 2000 + 0.1 * 4000);
+  const f5 = failing(ctx, (u) => ({ tests: 1, testMs: u.path === 'f0' ? 5000 : 1000 }));
+  near(expectedEndMs(f5, s, again(f5)), 2000 + 0.1 * 4000);
   // a failing time no longer than its passing one changes nothing
-  near(expectedEndMs({ ...ctx, est: { ...ctx.est, failMs: () => 500 } }, s), 2000);
+  near(expectedEndMs(failing(ctx, () => ({ tests: 1, testMs: 1000 })), s, again(ctx)), 2000);
+});
+
+test('expected end: units that fail together; a case that holds the cores delays what waits for them', () => {
+  // 2 cores: a batch of f0 and f1 on one worker (2s), beside f2 (5.5s); f0 and f1 at 10% each, 5s when they fail
+  const ctx = ctxOf(2, [{ ms: 1000, risk: 0.1 }, { ms: 1000, risk: 0.1 }, { ms: 5500 }]);
+  const us = ctx.units.get('s')!;
+  const suite = ctx.config.suites[0];
+  const plan = (c: PlanContext) => simulate(c, [batchOf(c, suite, us.slice(0, 2), 1, 'a'), batchOf(c, suite, us.slice(2), 1, 'b')]);
+  const at = (rho: number) => {
+    const c = failing(ctx, () => ({ tests: 1, testMs: 5000 }), rho);
+    return expectedEndMs(c, plan(c));
+  };
+  // on their own (first order): either alone ends the run at 6s, 0.5s late
+  near(at(0), 5500 + 0.1 * 500 + 0.1 * 500);
+  // together (one break takes both, 10%): one after the other, 10s
+  near(at(1), 5500 + 0.1 * 4500);
+  near(at(0.25), 0.25 * at(1) + 0.75 * at(0));
+  // spread over 2 workers instead, together is cheaper: they fail side by side
+  const wide = (rho: number) => {
+    const c = failing(ctxOf(2, [{ ms: 1000, risk: 0.1 }, { ms: 1000, risk: 0.1 }]), () => ({ tests: 1, testMs: 5000 }), rho);
+    return expectedEndMs(c, simulate(c, [batchOf(c, c.config.suites[0], c.units.get('s')!, 2, 'a')]));
+  };
+  near(wide(0), 1000 + 2 * 0.1 * 4000);
+  near(wide(1), 1000 + 0.1 * 4000);
+  // the knock-on: 1 core, f0 at 30% ahead of f1; f0's 5s and a retry hold the core f1 waits for
+  const one = failing(ctxOf(1, [{ ms: 1000, risk: 0.3 }, { ms: 1000 }], { retries: 1 }), (u) => ({ tests: 1, testMs: u.path === 'f0' ? 5000 : 1000 }));
+  const [x, y] = one.units.get('s')!;
+  const s1 = simulate(one, [batchOf(one, one.config.suites[0], [x], 1, 'a'), batchOf(one, one.config.suites[0], [y], 1, 'b')], 'lpt', 1);
+  near(expectedEndMs(one, s1), 2000 + 0.3 * (5000 + 5000 - 1000));
 });
 
 test('fail-first plan with failing times: a unit the change may break, whose tests time out, gets the workers to spread them', () => {
   // four files of a suite that spreads a file's tests (Playwright fullyParallel), 1s to start a runner;
   // the change may break cart (3%), whose 5 tests then wait 30s each
   const ds = [{ ms: 2000, risk: 0.03 }, { ms: 1500, risk: 0.03 }, { ms: 1500, risk: 0.03 }, { ms: 1500, risk: 0.03 }];
-  const ctx = ctxOf(4, ds, { overhead: 1000, maxWorkers: 4, live: true });
-  const failMs = (u: Unit, k: number) => (u.path === 'f0' ? Math.max(30000, (5 * 30000) / Math.min(k, 5)) : 1500);
-  const withFail = { ...ctx, est: { ...ctx.est, failMs } };
+  const ctx = ctxOf(4, ds, { overhead: 1000, maxWorkers: 4, live: true, parallelTests: true });
+  const withFail = failing(ctx, (u) => (u.path === 'f0' ? { tests: 5, testMs: 30000 } : { tests: 1, testMs: 1500 }));
   const before = planOptimized(ctx);
   const after = planOptimized(withFail);
   const cartK = (p: typeof before) => p.batches.find((b) => b.units.some((u) => u.path === 'f0'))!.workers;
   assert.equal(cartK(before), 1, JSON.stringify(before.search));
   assert.ok(cartK(after) >= 4, JSON.stringify(after.search));
-  assert.ok(expectedEndMs(withFail, after.schedule) < expectedEndMs(withFail, before.schedule) - 1000);
-  assert.equal(after.estEndMs, expectedEndMs(withFail, after.schedule));
+  const again = (p: typeof after) => (bs: Batch[]) => simulateGiven(withFail, bs, withFail.config.cores * p.search.admitFactor);
+  assert.ok(expectedEndMs(withFail, after.schedule, again(after)) < expectedEndMs(withFail, before.schedule, again(before)) - 1000);
+  assert.equal(after.estEndMs, expectedEndMs(withFail, after.schedule, again(after)));
   assert.equal(before.estEndMs, undefined);
 });
 

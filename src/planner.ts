@@ -38,6 +38,10 @@
 // go first in each batch by p/t and the rest longest first, a suite's riskiest units may go in a
 // small batch of their own ahead of the rest (a probe: Playwright orders files itself, so only a
 // batch of their own runs them first), and the queue may put batches by P(fails) / time.
+//
+// Where the change may break units, both orders also count what a break costs at the end
+// (expectedEndMs): a broken unit's tests wait out their timeouts and run again as the retry rule
+// says, units fail together as the history says, and the plan is simulated again for each such case.
 
 import type { Graph, GraphEdge, GraphNode, RateModel } from './graph.ts';
 import { simulateGraph } from './graph.ts';
@@ -94,6 +98,11 @@ export interface PlanContext {
   order?: 'makespan' | 'fail-first';
   /** whether a suite's runner reports each result as it comes (else at its batch's end) */
   live?: (suite: string) => boolean;
+  /**
+   * How many retries a unit's failing tests get when the change broke it, each taking testMs (the
+   * retry rule of the run, src/retry.ts). Default: its suite's retries.
+   */
+  retriesWhenBroken?: (u: Unit, testMs: number) => number;
 }
 
 const riskOfUnit = (u: Unit) => u.risk ?? 0;
@@ -450,32 +459,135 @@ export function expectedVerdictMs(ctx: PlanContext, s: ScheduledBatch[]): number
 }
 
 /**
- * E[time to the end] when the change may break units: the end of the schedule, plus, for each unit
- * it may break (independent risks, one at a time), its chance times how much later the run ends
- * when it takes its failing time (Estimates.failMs) instead: its batch longer by the difference in
- * its LPT over the batch's k workers, the rest of the schedule as it is. Without failing times, or
- * nothing risky, the end.
+ * A batch's length when these of its units fail (the rest as estimated): a failing unit's failing
+ * tests take their failing time and its other tests their share of its passing time
+ * (Estimates.failCase), and the failing tests run again as often as the retry rule lets them
+ * (ctx.retriesWhenBroken, else the suite's retries), each retry a new invocation over them on as
+ * many workers as there are tests (at most k), right after the attempt before: a batch holds its
+ * cores through its retries (src/executor.ts, retryOf). A runner that spreads a file's tests over
+ * its workers (parallelTests) has the failing tests as items of their own in the LPT, any other
+ * the unit's tests one after another. Without failing times, the estimate.
  */
-export function expectedEndMs(ctx: PlanContext, s: ScheduledBatch[]): number {
-  const end = makespan(s);
-  const failMs = ctx.est.failMs;
-  if (!failMs) return end;
-  let extra = 0;
-  for (const x of s) {
-    const b = x.batch;
-    if (!b.units.some((u) => riskOfUnit(u) > 0)) continue;
-    const ds = b.units.map((u) => ctx.est.unitMs(u, b.workers));
-    const len = lptMakespan(ds, b.workers);
-    b.units.forEach((u, i) => {
-      const p = riskOfUnit(u);
-      if (p <= 0) return;
-      const f = failMs(u, b.workers);
-      if (f <= ds[i]) return;
-      const longer = lptMakespan(ds.map((d, j) => (j === i ? f : d)), b.workers) - len;
-      extra += p * Math.max(0, x.endMs + longer - end);
-    });
+export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => boolean): number {
+  const fc = ctx.est.failCase;
+  if (!fc || !b.units.some(failing)) return b.estMs;
+  const suite = suiteOf(ctx, b.suite);
+  const overhead = ctx.est.overheadMs(b.suite);
+  const items = (c: { failing: number; testMs: number; fixedMs: number }, passingMs = 0) =>
+    suite.parallelTests
+      ? [c.fixedMs + c.testMs, ...Array.from({ length: c.failing - 1 }, () => c.testMs), ...(passingMs > 0 ? [passingMs] : [])]
+      : [c.fixedMs + c.failing * c.testMs + passingMs];
+  const broken: { u: Unit; failing: number; retries: number }[] = [];
+  const first: number[] = [];
+  for (const u of b.units) {
+    if (!failing(u)) {
+      first.push(ctx.est.unitMs(u, b.workers));
+      continue;
+    }
+    const c = fc(u, b.workers);
+    first.push(...items(c, (ctx.est.unitMs(u, b.workers) * (c.tests - c.failing)) / c.tests));
+    broken.push({ u, failing: c.failing, retries: ctx.retriesWhenBroken?.(u, c.testMs) ?? suite.retries ?? 0 });
   }
-  return end + extra;
+  let ms = overhead + lptMakespan(first, b.workers);
+  for (let i = 1; ; i++) {
+    const again = broken.filter((x) => x.retries >= i);
+    if (!again.length) break;
+    const k = Math.max(1, Math.min(b.workers, sum(again.map((x) => x.failing))));
+    ms += overhead + lptMakespan(again.flatMap((x) => items(fc(x.u, k))), k);
+  }
+  return ms;
+}
+
+/** the schedule again, in the order given (the executor's queue: the plan's batches by start), under an admission cap */
+export const simulateGiven = (ctx: PlanContext, batches: Batch[], admit = ctx.config.cores): ScheduledBatch[] =>
+  scheduleOf(batches, simulateGraph(planGraph(ctx, batches, { order: 'given' }), { rates: planRates(ctx), admitCap: () => admit }));
+
+/** a unit with p at least this fails in the most likely case, the one expectedEndMs expands around */
+const LIKELY = 0.5;
+/** at most this many cases of each part of expectedEndMs are simulated again; the rest as below */
+export const CASES_MAX = 4;
+
+/**
+ * E[time to the end] when the change may break units. Which units fail together comes from a mixture
+ * of two joint distributions, each keeping every unit's risk as its chance of failing:
+ *  - with weight rho (Estimates.coFailure, learned from the runs in which units failed), one break
+ *    takes them down together: one uniform U for the run, and every unit with risk above it fails
+ *    (comonotone: a unit fails only when every riskier one does). Its cases are the j riskiest
+ *    units, j = 1..n, the j-th with chance p_(j) - p_(j+1).
+ *  - with weight 1 - rho, each fails on its own (independent). Its 2^n cases are expanded around the
+ *    most likely one S0 (the units with risk >= LIKELY failing): T(S0) plus, for each unit, its
+ *    chance of being otherwise (p, or 1 - p for one in S0) times what that alone changes. Exact
+ *    while at most one unit is otherwise; with small risks the first-order sum of each unit failing.
+ * A case's end comes from simulating the plan again in its order (resim, default simulateGiven), the
+ * failing units' batches longer by their failing time and retries (batchMsWhen), so that a batch
+ * waiting for the cores a longer one holds starts later too. At most CASES_MAX cases of each part
+ * are simulated: of the first, all units failing and the likeliest others, a case left out taking
+ * the end of the next one simulated (more units failing); of the second, the units whose case moves
+ * their batch's end most (chance times how much), the others taking their batch's later end alone.
+ * The expectation is the schedule's end plus each case's chance times how much later it ends than
+ * the plan simulated again with nothing failing. Without failing times, or nothing risky, the end.
+ */
+export function expectedEndMs(ctx: PlanContext, s: ScheduledBatch[], resim?: (batches: Batch[]) => ScheduledBatch[], casesMax = CASES_MAX): number {
+  const end = makespan(s);
+  if (!ctx.est.failCase) return end;
+  const risky = s.flatMap((x) => x.batch.units).filter((u) => riskOfUnit(u) > 0);
+  if (!risky.length) return end;
+  const order = [...s].sort((a, b) => a.startMs - b.startMs).map((x) => x.batch);
+  const again = resim ?? ((bs: Batch[]) => simulateGiven(ctx, bs));
+  const index = new Map(risky.map((u, i) => [u, i]));
+  const batchOfUnit = new Map(order.flatMap((b) => b.units.map((u) => [u, b] as const)));
+  const lengths = new Map<string, number>();
+  const lengthWhen = (b: Batch, failing: Set<Unit>) => {
+    const key = `${b.id}\0${b.units.filter((u) => failing.has(u)).map((u) => index.get(u)).join(',')}`;
+    let ms = lengths.get(key);
+    if (ms === undefined) lengths.set(key, (ms = batchMsWhen(ctx, b, (u) => failing.has(u))));
+    return ms;
+  };
+  const cases = new Map<string, ScheduledBatch[]>();
+  const scheduleWhen = (failing: Set<Unit>) => {
+    const key = [...failing].map((u) => index.get(u)!).sort((a, b) => a - b).join(',');
+    let x = cases.get(key);
+    if (x === undefined) cases.set(key, (x = again(order.map((b) => (b.units.some((u) => failing.has(u)) ? { ...b, estMs: lengthWhen(b, failing) } : b)))));
+    return x;
+  };
+  const endWhen = (failing: Set<Unit>) => makespan(scheduleWhen(failing));
+  const t0 = endWhen(new Set());
+  const rho = Math.min(1, Math.max(0, ctx.est.coFailure ?? 0));
+
+  let together = 0;
+  if (rho > 0) {
+    const byRisk = [...risky].sort((a, b) => riskOfUnit(b) - riskOfUnit(a));
+    const chance = byRisk.map((u, j) => riskOfUnit(u) - (j + 1 < byRisk.length ? riskOfUnit(byRisk[j + 1]) : 0));
+    const n = byRisk.length;
+    const simulated = new Set([n - 1, ...chance.map((p, j) => ({ p, j })).filter((x) => x.p > 0 && x.j < n - 1).sort((a, b) => b.p - a.p).slice(0, casesMax - 1).map((x) => x.j)]);
+    let next = Infinity;
+    for (let j = n - 1; j >= 0; j--) {
+      if (simulated.has(j)) next = endWhen(new Set(byRisk.slice(0, j + 1)));
+      if (chance[j] > 0) together += chance[j] * (next - t0);
+    }
+  }
+
+  let apart = 0;
+  if (rho < 1) {
+    const likely = new Set(risky.filter((u) => riskOfUnit(u) >= LIKELY));
+    const sl = scheduleWhen(likely);
+    const tl = makespan(sl);
+    // a case not simulated: its batch's end alone moves
+    const alone = (b: Batch, longer: number) => Math.max(...sl.map((x) => x.endMs + (x.batch.id === b.id ? longer : 0))) - tl;
+    apart = tl - t0;
+    const others = risky.map((u) => {
+      const other = new Set(likely);
+      if (likely.has(u)) other.delete(u);
+      else other.add(u);
+      const b = batchOfUnit.get(u)!;
+      const longer = lengthWhen(b, other) - lengthWhen(b, likely);
+      return { other, p: likely.has(u) ? 1 - riskOfUnit(u) : riskOfUnit(u), longer, alone: alone(b, longer) };
+    });
+    const ranked = [...others].sort((a, b) => b.p * Math.abs(b.longer) - a.p * Math.abs(a.longer));
+    const simulated = new Set(ranked.slice(0, casesMax));
+    for (const o of others) apart += o.p * (simulated.has(o) ? endWhen(o.other) - tl : o.alone);
+  }
+  return end + rho * together + (1 - rho) * apart;
 }
 const area = (s: ScheduledBatch[]) => sum(s.map((x) => (x.endMs - x.startMs) * coresOf(x.batch)));
 
@@ -548,20 +660,20 @@ export function planSequential(ctx: PlanContext): Plan {
   // fail-first: one after the other by P(fails) / time (the sequential search rule)
   if (ctx.order === 'fail-first') batches = [...batches].sort((a, b) => priorityKey('risk', b, () => 0) - priorityKey('risk', a, () => 0));
   const schedule = sequentialSchedule(ctx, batches);
-  return { strategy: 'sequential', cores: ctx.config.cores, admitCores: ctx.config.cores, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule), lowerBound: lowerBound(ctx) };
+  return { strategy: 'sequential', cores: ctx.config.cores, admitCores: ctx.config.cores, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule, (bs) => sequentialSchedule(ctx, bs)), lowerBound: lowerBound(ctx) };
 }
 
 const hasRisk = (ctx: PlanContext) => [...ctx.units.values()].some((us) => us.some((u) => riskOfUnit(u) > 0));
-const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[]) => ({
+const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[], resim: (bs: Batch[]) => ScheduledBatch[]) => ({
   ...(ctx.order === 'fail-first' ? { estVerdictMs: expectedVerdictMs(ctx, schedule) } : {}),
-  ...(hasRisk(ctx) && ctx.est.failMs ? { estEndMs: expectedEndMs(ctx, schedule) } : {}),
+  ...(hasRisk(ctx) && ctx.est.failCase ? { estEndMs: expectedEndMs(ctx, schedule, resim) } : {}),
 });
 
 /** Every runner at once with its own default parallelism, the OS shares the cores. */
 export function planParallel(ctx: PlanContext): Plan {
   const batches = ctx.config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: defaultWorkers(ctx, s) }));
   const schedule = processorSharing(ctx, batches);
-  return { strategy: 'parallel', cores: ctx.config.cores, admitCores: Infinity, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule), lowerBound: lowerBound(ctx) };
+  return { strategy: 'parallel', cores: ctx.config.cores, admitCores: Infinity, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule, (bs) => simulateGiven(ctx, bs, Infinity)), lowerBound: lowerBound(ctx) };
 }
 
 export interface SearchTrace {
@@ -597,6 +709,8 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
   let evaluations = 0;
   const risky = hasRisk(ctx);
   type Cand = { ms: number; end: number; area: number; verdict: number; priority: Priority; admitFactor: number; schedule: ScheduledBatch[]; batches: Batch[] };
+  // the order and the admission cap of a shape for the verdict and the end with nothing failing;
+  // the shapes with their expected end (each is some 15 simulations: once a shape)
   const evaluate = (sh: Map<string, Shape>) => {
     const batches = suites.flatMap((s) => makeBatches(ctx, s, sh.get(s.name)!));
     let best: Cand | undefined;
@@ -605,14 +719,15 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
         evaluations++;
         const schedule = simulate(ctx, batches, p, ctx.config.cores * f);
         const ms = makespan(schedule);
-        const cand = { ms, end: risky ? expectedEndMs(ctx, schedule) : ms, area: area(schedule), verdict: failFirst ? expectedVerdictMs(ctx, schedule) : 0, priority: p, admitFactor: f, schedule, batches };
+        const cand = { ms, end: ms, area: area(schedule), verdict: failFirst ? expectedVerdictMs(ctx, schedule) : 0, priority: p, admitFactor: f, schedule, batches };
         if (!best || better(cand, best)) best = cand;
       }
+    if (risky) best!.end = expectedEndMs(ctx, best!.schedule, (bs) => simulateGiven(ctx, bs, ctx.config.cores * best!.admitFactor));
     return best!;
   };
   const byEnd = (a: Cand, b: Cand) => a.end < b.end - 0.5 || (Math.abs(a.end - b.end) <= 0.5 && a.area < b.area - 0.5);
-  const both = (c: Cand) => c.verdict + c.end;
-  const better = (a: Cand, b: Cand) => (failFirst ? both(a) < both(b) - 0.5 || (Math.abs(both(a) - both(b)) <= 0.5 && byEnd(a, b)) : byEnd(a, b));
+  const score = (c: Cand) => (failFirst ? c.verdict : 0) + c.end;
+  const better = (a: Cand, b: Cand) => (failFirst ? score(a) < score(b) - 0.5 || (Math.abs(score(a) - score(b)) <= 0.5 && byEnd(a, b)) : byEnd(a, b));
 
   let current = evaluate(shapes);
   for (let iter = 0; iter < 50; iter++) {
@@ -641,7 +756,7 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
     schedule: current.schedule,
     estMakespanMs: current.ms,
     ...(failFirst ? { estVerdictMs: current.verdict } : {}),
-    ...(risky && ctx.est.failMs ? { estEndMs: current.end } : {}),
+    ...(risky && ctx.est.failCase ? { estEndMs: current.end } : {}),
     lowerBound: lowerBound(ctx),
     search: { shapes: Object.fromEntries(shapes), priority: current.priority, admitFactor: current.admitFactor, evaluations },
   };

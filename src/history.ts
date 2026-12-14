@@ -95,10 +95,25 @@
 // once it has passed (on the bookshop, three e2e tests that timed out at 30s taught cart.spec.ts
 // 104s, and the plans after it expected e2e to take 53s, 28s, 20s, 12s while it took 4s). What its
 // failing tests took is learned apart, per unit and per suite (observeCases: every attempt's
-// failed cases), and so is how many tests it has. The planner's failing case (failMs) takes every
-// test of a broken unit failing, each as long as the unit's failing tests took, shrunk toward the
-// suite's per-test timeout (testTimeoutMs) by FAIL_PRIOR_WEIGHT failing tests: a test that failed
-// in 5s once may wait 30s for what never comes the next time (c19 of the bookshop).
+// failed cases), and so is how many tests it has and what share of them failed when it ran whole
+// and failed. The planner's failing case (failCase) takes that share of a broken unit's tests
+// failing (the unit's, else its suite's, else FAIL_SHARE_PRIOR), each as long as the unit's failing
+// tests took, shrunk toward the suite's per-test timeout (testTimeoutMs) by FAIL_PRIOR_WEIGHT
+// failing tests: a test that failed in 5s once may wait 30s for what never comes the next time
+// (c19 of the bookshop).
+//
+// Units also fail together: a change that breaks a contract takes down every end-to-end file that
+// goes through it. How much, beyond their risks, is one number rho (observeCoFailure), the weight of
+// "one break takes them down together" against "each fails on its own" in the planner's failing
+// cases (src/planner.ts, expectedEndMs). Under that mixture, when u fails, another unit v fails with
+//
+//   P(v | u) = rho min(1, p_v / p_u) + (1 - rho) p_v
+//
+// so every run in which risky units failed gives, for each failed u and each other risky v,
+// 1(v failed) - p_v against rho (min(1, p_v / p_u) - p_v). rho is the ratio of their sums, each
+// decayed by CO_FAIL_DECAY per run, with CO_FAIL_WEIGHT of CO_FAIL_PRIOR in it, clipped to [0, 1].
+// A run in which nothing failed says nothing of it (it says the risks were high, not how failures
+// go together).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -117,6 +132,8 @@ interface Stat {
   failTests?: number;
   /** its number of tests, when it last ran whole */
   tests?: number;
+  /** the share of its tests that failed when it ran whole and failed (an EWMA over those runs) */
+  failShare?: number;
   /** learned from cold observations only */
   cold?: boolean;
   /** at the anchor, like ms, but learned from warm batches that ran alone only: the reference the interference is measured against */
@@ -172,11 +189,21 @@ export interface HistoryData {
   interference?: Record<string, Interference>;
   /** a failing test of the suite: its time (an EWMA over runs of their mean), and how many were seen */
   failTests?: Record<string, { ms: number; n: number }>;
+  /** the share of a failing unit's tests that failed, by suite (an EWMA over runs of their mean) */
+  failShares?: Record<string, number>;
+  /** how units fail together beyond their risks: the sums of rho's estimate (see the top of the file) */
+  coFail?: { num: number; den: number };
 }
 
 const ALPHA = 0.5; // weight of the newest observation
 /** failing tests' worth of the per-test timeout in a unit's failing test time (see the top of the file) */
 export const FAIL_PRIOR_WEIGHT = 1;
+/** the share of a failing unit's tests that fail, before any is seen */
+export const FAIL_SHARE_PRIOR = 0.5;
+/** rho before any run in which risky units failed, its weight (in the estimate's denominator), and the decay of the sums per run (see the top of the file) */
+export const CO_FAIL_PRIOR = 0.5;
+export const CO_FAIL_WEIGHT = 1;
+export const CO_FAIL_DECAY = 0.8;
 const MAX_OBS = 30;
 // sum of x^2 over an interference fit's observations below which a pair says nothing: one batch beside the other for its whole life
 const MIN_PRESENCE = 1;
@@ -316,9 +343,10 @@ export class History {
   }
   /**
    * The cases of a run: failed, from every attempt (what failing tests take, by unit and by suite);
-   * whole, those of the units that ran whole in a first attempt (how many tests each has).
+   * whole, those of the units that ran whole in a first attempt (how many tests each has, and the
+   * share of them that failed in one that failed).
    */
-  observeCases(failed: { suite: string; file?: string; ms?: number }[], whole: { suite: string; file?: string; name: string[] }[]) {
+  observeCases(failed: { suite: string; file?: string; ms?: number }[], whole: { suite: string; file?: string; name: string[]; status?: string }[]) {
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
     const push = <T>(m: Map<string, T[]>, k: string, v: T) => {
       const xs = m.get(k);
@@ -343,8 +371,51 @@ export class History {
       s.failTests = t.n;
     }
     const names = new Map<string, string[]>();
-    for (const c of whole) if (c.file) push(names, unitId({ suite: c.suite, path: c.file }), c.name.join('\u0000'));
-    for (const [id, ns] of names) if (this.data.units[id]) this.data.units[id].tests = new Set(ns).size;
+    const failing = new Map<string, string[]>();
+    for (const c of whole) {
+      if (!c.file) continue;
+      const id = unitId({ suite: c.suite, path: c.file });
+      push(names, id, c.name.join('\u0000'));
+      if (c.status === 'failed') push(failing, id, c.name.join('\u0000'));
+    }
+    const shares = new Map<string, number[]>();
+    for (const [id, ns] of names) {
+      const s = this.data.units[id];
+      if (!s) continue;
+      s.tests = new Set(ns).size;
+      const f = failing.get(id);
+      if (!f) continue;
+      const share = new Set(f).size / s.tests;
+      s.failShare = s.failShare === undefined ? share : ALPHA * share + (1 - ALPHA) * s.failShare;
+      push(shares, id.slice(0, id.indexOf(':')), share);
+    }
+    for (const [suite, xs] of shares) {
+      const was = this.data.failShares?.[suite];
+      (this.data.failShares ??= {})[suite] = was === undefined ? mean(xs) : ALPHA * mean(xs) + (1 - ALPHA) * was;
+    }
+  }
+  /** A run's risky units (risk > 0), each with whether it failed for good: how they failed together (rho, see the top of the file). */
+  observeCoFailure(units: { risk: number; failed: boolean }[]) {
+    const risky = units.filter((u) => u.risk > 0 && u.risk < 1);
+    if (risky.length < 2 || !risky.some((u) => u.failed)) return;
+    let num = 0;
+    let den = 0;
+    for (const u of risky) {
+      if (!u.failed) continue;
+      for (const v of risky) {
+        if (v === u) continue;
+        num += Number(v.failed) - v.risk;
+        den += Math.min(1, v.risk / u.risk) - v.risk;
+      }
+    }
+    const c = this.data.coFail;
+    this.data.coFail = { num: (c?.num ?? 0) * CO_FAIL_DECAY + num, den: (c?.den ?? 0) * CO_FAIL_DECAY + den };
+  }
+  /** rho: how units fail together beyond their risks, 0 (each on its own) to 1 (one break takes them down together) */
+  coFailure(): number {
+    const c = this.data.coFail;
+    const r = ((c?.num ?? 0) + CO_FAIL_WEIGHT * CO_FAIL_PRIOR) / ((c?.den ?? 0) + CO_FAIL_WEIGHT);
+    return Math.min(1, Math.max(0, r));
   }
   observeUnit(u: Unit, ms: number, failed: boolean, cold = false) {
     this.ewma(this.data.units, unitId(u), ms, failed, cold);
@@ -491,20 +562,20 @@ export class History {
     return {
       // the per-unit overhead b is fitted on the residual against n / k already, so it is not stretched
       unitMs: (u, k) => (this.data.units[unitId(u)]?.ms ?? medianMs.get(u.suite) ?? UNIT_PRIOR) * (flat ? 1 : this.stretchAt(u.suite, k)) + (ov(u.suite)?.b ?? bPrior(u.suite)),
-      // broken: every test of it failing, each as long as its failing tests took, shrunk toward the
-      // suite's per-test timeout (else what the suite's failing tests took, else a passing test's time);
-      // a runner that spreads a file's tests spreads them over the batch's workers
-      failMs: (u, k) => {
+      // broken: the share of its tests that fail when it fails, each as long as its failing tests took,
+      // shrunk toward the suite's per-test timeout (else what the suite's failing tests took, else a
+      // passing test's time)
+      failCase: (u, k) => {
         const st = this.data.units[unitId(u)];
         const spec = specs.get(u.suite);
         const n = Math.max(1, u.tests?.length ?? st?.tests ?? 1);
         const passing = (st?.ms ?? medianMs.get(u.suite) ?? UNIT_PRIOR) / Math.max(1, st?.tests ?? n);
         const prior = spec?.testTimeoutMs ?? this.data.failTests?.[u.suite]?.ms ?? passing;
         const f = st?.failTests ? (st.failTests * st.failTestMs! + FAIL_PRIOR_WEIGHT * prior) / (st.failTests + FAIL_PRIOR_WEIGHT) : prior;
-        const stretch = flat ? 1 : this.stretchAt(u.suite, k);
-        const work = n * f * stretch;
-        return (spec?.parallelTests ? Math.max(f * stretch, work / Math.max(1, Math.min(k, n))) : work) + (ov(u.suite)?.b ?? bPrior(u.suite));
+        const share = st?.failShare ?? this.data.failShares?.[u.suite] ?? FAIL_SHARE_PRIOR;
+        return { tests: n, failing: Math.min(n, Math.max(1, Math.round(n * share))), testMs: f * (flat ? 1 : this.stretchAt(u.suite, k)), fixedMs: ov(u.suite)?.b ?? bPrior(u.suite) };
       },
+      coFailure: this.coFailure(),
       stretch: (suite, n) => (flat ? 1 : this.stretchAt(suite, n)),
       selfRate: (suite, k) => this.selfRateAt(variant(suite), k),
       interference: (suite, beside) => this.interferenceAt(suite, Object.fromEntries(beside.map((t) => [t, 1]))),

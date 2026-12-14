@@ -1,6 +1,6 @@
 # flaky テストについて Google（と Chromium の LUCI）がしていること
 
-pts の結果 DB・flaky の検知・隔離（README の 19）の下調べ。2026-12-10 に一次資料を読んで、要点を書き出した。数字はどれも出典のまま。Google Testing Blog の 2 本は WebFetch で本文が取れなかったため、HTML を落として本文を抜き出して読んだ。
+pts の結果 DB・flaky の検知・隔離（[docs/results.md](../docs/results.md) の §18、§19）の下調べ。2026-12-10 に一次資料を読んで、要点を書き出した。数字はどれも出典のまま。Google Testing Blog の 2 本は WebFetch で本文が取れなかったため、HTML を落として本文を抜き出して読んだ。
 
 ## Google の記事と論文
 

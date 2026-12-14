@@ -84,7 +84,7 @@ export interface Compared {
   admit: string;
 }
 
-/** The four strategies of the README, on the model only. */
+/** The four strategies of docs/results.md §1, on the model only. */
 export function compare(ctx: PlanContext): Compared {
   const seq = planSequential(ctx);
   const par = planParallel(ctx);

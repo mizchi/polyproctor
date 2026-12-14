@@ -6,7 +6,7 @@
 //     next to each other in name order.
 //   - each machine: setup S (checkout, install, cache restore; 60s, and 20% of
 //     machines miss the cache and take 90s more), then one runner invocation
-//     (a = 2.2s, the Playwright fixed cost measured in the README) with k = 4
+//     (a = 2.2s, the Playwright fixed cost measured in docs/results.md) with k = 4
 //     workers that take the files in name order.
 //   - the planner only knows last run's durations: actual x lognormal noise (sigma 0.3).
 

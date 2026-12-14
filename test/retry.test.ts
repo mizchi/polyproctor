@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestCase } from '../src/results.ts';
 import { ResultDb } from '../src/resultdb.ts';
-import { flakeChance, flakeCounts, flakeRate, Q0, retryTriage } from '../src/retry.ts';
+import { flakeChance, flakeCounts, flakeRate, Q0, retriesWhenBroken, retryTriage } from '../src/retry.ts';
 import { verdictsOf } from '../src/verdict.ts';
 
 const failed = (name: string, ms: number, attempt = 0): TestCase & { attempt?: number } => ({ suite: 's', file: 'a.test', name: [name], status: 'failed', ms, message: 'boom', ...(attempt ? { attempt } : {}) });
@@ -46,6 +46,21 @@ test('retry: a slow failure the change explains stops; a cheap or flaky one, or 
   // no risk known, or all retries spent: the suite's retries stand, an ordinary failure
   assert.equal(rule(undefined, 0.01)(slow, [slow]), undefined);
   assert.equal(rule(0.3, 0.01)(slow, [slow, failed('slow', 30_000, 1), failed('slow', 30_000, 2)]), undefined);
+});
+
+test('retry: the retries a broken test gets are those the triage grants it, attempt by attempt', () => {
+  const triage = (b: number, q: number) => retryTriage({ breakChance: () => b, flakeRate: () => q, retries: () => 2, redCostMs: 600_000 });
+  // how many attempts after the first the triage lets a test that fails every time have
+  const granted = (b: number, q: number, ms: number) => {
+    const attempts: TestCase[] = [failed('t', ms)];
+    while (attempts.length <= 2 && triage(b, q)(attempts[0], attempts) === undefined) attempts.push(failed('t', ms, attempts.length));
+    return attempts.length - 1;
+  };
+  for (const [b, q, ms] of [[0.3, 0.01, 30_000], [0.3, 0.01, 5_000], [0.9, 0.01, 200], [0.03, 0.02, 30_000], [0.03, 0.02, 5_000], [0.001, 0.01, 30_000]])
+    assert.equal(retriesWhenBroken(b, q, 2, 600_000, ms), granted(b, q, ms), `${b} ${q} ${ms}`);
+  // the e2e test of the bookshop that waits 30s: one retry (a flake 39% likely after one failure, 1.3% after two)
+  assert.equal(retriesWhenBroken(0.03, 0.02, 2, 600_000, 30_000), 1);
+  assert.equal(retriesWhenBroken(0.03, 0.02, 0, 600_000, 30_000), 0);
 });
 
 test('retry: the flake counts are the attempts of runs a test passed or was flaky in, per test and per suite', () => {

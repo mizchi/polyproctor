@@ -3,7 +3,7 @@
 // variant (relearn: the calibration and the learning runs, in order, as the bench learned them),
 // and every planned run is replayed with it (src/replay.ts: the recorded batches, order, admission
 // costs and cap). The planned runs do not teach the units, f or c, so this is out of sample, as the
-// README's figures are. "saved history" is the bench's own history file; "relearned" must be close
+// figures of docs/results.md §12 are. "saved history" is the bench's own history file; "relearned" must be close
 // to it (the runs of the older benches were learned by older code). The Monte Carlo replays each
 // plan 200 times with the spreads the default model keeps: p50, and how many of the runs fall in
 // [p10, p90].

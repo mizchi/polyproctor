@@ -5,8 +5,8 @@
 //   node src/cli.ts run   [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M] [--no-learn]
 //   node src/cli.ts analyze                        bottleneck report from history
 //   node src/cli.ts calibrate [--ks K,K,...]       every suite alone at its default k, then at each k (learns)
-//   node src/cli.ts bench [--reps N]               experiments for the README
-//   node src/cli.ts bench-search [--reps N]        the planner's searches compared on this machine (README, 12)
+//   node src/cli.ts bench [--reps N]               the strategies compared (docs/results.md §1)
+//   node src/cli.ts bench-search [--reps N]        the planner's searches compared on this machine (docs/results.md §12)
 //   node src/cli.ts report [suite=]FORMAT:FILE ...  any runners' results (FILE - = stdin) as one report
 //   node src/cli.ts exec --format F [--suite S] [--results FILE] -- CMD ...
 //                                                  any test command, its results read as they come
@@ -105,7 +105,8 @@ import type { ShardSplit } from './shard.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import type { Triage } from './verdict.ts';
 import { caseKey, verdictCounts, verdictsOf } from './verdict.ts';
-import { DEFAULT_RED_COST_MS, flakeCounts, flakeRate, retryTriage } from './retry.ts';
+import type { RetryRule } from './retry.ts';
+import { DEFAULT_RED_COST_MS, flakeCounts, flakeRate, retriesWhenBroken, retryTriage } from './retry.ts';
 import { causesOf, causesText, lineKeysOf, lineNow, stackFrames, stackKeys, type LineKey } from './causes.ts';
 import { fileBlobs, ResultDb, sourcesOf, testIdOf, variantHash } from './resultdb.ts';
 import type { CodeView, SourcesOf } from './sources.ts';
@@ -377,8 +378,11 @@ async function runOnce(
     chosen?: Chosen;
   },
 ) {
-  // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units
-  const plan = planWith(st.ctx(opts.config, opts.model, false, opts.chosen), strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
+  // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units.
+  // The retry rule twice: the plan counts the retries a broken test gets, the run takes them
+  const rule = retryRuleOf(st, opts.chosen);
+  const ctx = { ...st.ctx(opts.config, opts.model, false, opts.chosen), retriesWhenBroken: retriesOfBroken(st, rule) };
+  const plan = planWith(ctx, strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
   mark('plan');
   const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${strategy}${opts.label ? '-' + opts.label : ''}`;
   const runDir = join(stateDir, 'runs', runId);
@@ -392,7 +396,7 @@ async function runOnce(
   if (!opts.quiet && laneSpec()?.auto) console.error(laneNote(ciLane));
   const q = quarantineOf(st, sources, ciLane, { at: epoch, ...(opts.quiet ? { quiet: true } : {}) });
   // the quarantine's triage first; an ordinary failure then by whether its next attempt is worth it
-  const stop = retryRuleOf(st, opts.chosen);
+  const stop = rule ? retryTriage(rule) : undefined;
   const stopped = new Map<string, string>();
   const triage: Triage | undefined = stop
     ? (c, attempts) => {
@@ -428,17 +432,21 @@ async function runOnce(
   opts.reporters?.end({ wallMs: result.wallMs });
   // the cases apart: result.json keeps the shape the probes read
   const allCases = result.batches.flatMap(attemptsOf).flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })));
-  // what failing tests take (every attempt), and how many tests the units that ran whole have (the plan's failing case)
+  const verdicts = verdictsOf(allCases, q).map((v) => (v.verdict === 'failed' && !v.note && stopped.has(caseKey(v)) ? { ...v, stopped: stopped.get(caseKey(v))! } : v));
+  // what failing tests take (every attempt), how many tests the units that ran whole have, and how
+  // the risky units failed together (the plan's failing cases)
   const learnFails = opts.learn || !!opts.learnFails;
-  if (learnFails)
+  if (learnFails) {
     st.history.observeCases(
       allCases.filter((c) => c.status === 'failed'),
       result.batches.flatMap((b) => (b.cases ?? []).filter((c) => b.batch.units.some((u) => u.path === c.file && !u.tests))),
     );
+    const failed = new Set(verdicts.filter((v) => v.verdict === 'failed').map((v) => unitId({ suite: v.suite, path: v.file ?? '' })));
+    st.history.observeCoFailure(plan.batches.flatMap((b) => b.units).map((u) => ({ risk: u.risk ?? 0, failed: failed.has(unitId(u)) })));
+  }
   if (opts.learn || opts.learnAlone || learnFails) st.history.save();
   mark('history saved');
   writeFileSync(join(runDir, 'cases.json'), JSON.stringify(allCases));
-  const verdicts = verdictsOf(allCases, q).map((v) => (v.verdict === 'failed' && !v.note && stopped.has(caseKey(v)) ? { ...v, stopped: stopped.get(caseKey(v))! } : v));
   writeFileSync(join(runDir, 'verdicts.json'), JSON.stringify(verdicts));
   if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q, ciLane);
   sources.close?.();
@@ -904,7 +912,7 @@ function testRisks(sel: SuiteChoice[], map: ReturnType<typeof loadMap>): NonNull
 }
 
 /** the retry rule (src/retry.ts) of this run: with risks to go by and a results database, unless --red-cost off */
-function retryRuleOf(st: Setup, chosen: Chosen | undefined): Triage | undefined {
+function retryRuleOf(st: Setup, chosen: Chosen | undefined): RetryRule | undefined {
   const cost = flags['red-cost'] ?? String(DEFAULT_RED_COST_MS / 1000);
   if (cost === 'off' || !chosen?.risk) return undefined;
   const redCostMs = Number(cost) * 1000;
@@ -914,12 +922,21 @@ function retryRuleOf(st: Setup, chosen: Chosen | undefined): Triage | undefined 
   db?.close();
   const v = variantOfSuite(st);
   const risk = chosen.risk;
-  return retryTriage({
+  return {
     breakChance: (c) => risk(c.suite, c.file ?? '', c.name),
     flakeRate: (c) => flakeRate(counts.tests.get(`${testIdOf(c)}\u0000${variantHash(v(c.suite))}`), counts.suites.get(c.suite)),
-    retries: (suite) => (flags.retries !== undefined ? Number(flags.retries) : (st.config.suites.find((s) => s.name === suite)?.retries ?? 0)),
+    suiteFlakeRate: (suite) => flakeRate(undefined, counts.suites.get(suite)),
+    retries: suiteRetries(st),
     redCostMs,
-  });
+  };
+}
+
+const suiteRetries = (st: Setup) => (suite: string) => (flags.retries !== undefined ? Number(flags.retries) : (st.config.suites.find((s) => s.name === suite)?.retries ?? 0));
+
+/** for the plan: how many retries a unit's tests get when the change broke it (the rule, with the unit's risk; without one, its suite's retries) */
+function retriesOfBroken(st: Setup, rule: RetryRule | undefined): (u: Unit, testMs: number) => number {
+  if (!rule) return (u) => suiteRetries(st)(u.suite);
+  return (u, ms) => retriesWhenBroken(u.risk ?? 0, rule.suiteFlakeRate?.(u.suite) ?? 0, rule.retries(u.suite), rule.redCostMs, ms);
 }
 
 /** Every unit, with its risk: what the change touches in it, else its own rate when nothing does (fail-first without --affected). */
@@ -1201,7 +1218,7 @@ async function main() {
     const vc = verdictCounts(vs);
     if (vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
       say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note || v.stopped).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}${v.stopped ? ` (${v.stopped})` : ''}`).join('')}`);
-    if (plan.estEndMs !== undefined) say(`end: ${(result.wallMs / 1000).toFixed(1)}s (expected ${(plan.estEndMs / 1000).toFixed(1)}s, the units the change may break taking their failing time)`);
+    if (plan.estEndMs !== undefined) say(`end: ${(result.wallMs / 1000).toFixed(1)}s (expected ${(plan.estEndMs / 1000).toFixed(1)}s, the units the change may break failing, together or apart, with their retries)`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)
@@ -1451,7 +1468,7 @@ async function bench(st: Setup, reps: number) {
 }
 
 /**
- * The planner's searches on this machine (README, 12). After the same learning as bench (the
+ * The planner's searches on this machine (docs/results.md §12). After the same learning as bench (the
  * calibration, then three optimized runs), interleaved runs of
  *   descent      the coordinate descent the planner had (admission searched),
  *   full search  src/search.ts (admission searched; the plan's order is the queue's),

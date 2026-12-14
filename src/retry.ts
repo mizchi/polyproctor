@@ -75,9 +75,22 @@ export interface RetryRule {
   breakChance: (c: TestCase) => number | undefined;
   /** q for this test */
   flakeRate: (c: TestCase) => number;
+  /** q for a test of the suite that has no counts of its own (the plan's: src/planner.ts, batchMsWhen) */
+  suiteFlakeRate?: (suite: string) => number;
   /** its suite's retries */
   retries: (suite: string) => number;
   redCostMs: number;
+}
+
+/**
+ * How many retries a test the change broke gets under the rule: it fails on every attempt, each
+ * taking ms, and runs again while P(flake | k) × redCost ≥ ms, at most its suite's retries (what
+ * retryTriage decides, attempt by attempt; the planner's failing case, src/planner.ts).
+ */
+export function retriesWhenBroken(b: number, q: number, retries: number, redCostMs: number, ms: number): number {
+  let k = 0;
+  while (k < retries && flakeChance(b, q, k + 1) * redCostMs >= ms) k++;
+  return k;
 }
 
 /**

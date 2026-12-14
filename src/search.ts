@@ -51,7 +51,7 @@ export interface SearchOptions {
   generators?: Generator[];
   /**
    * keep the descent's plan unless another is better by more than this share of its makespan
-   * (default 0.05, the mean error of the model on the planned runs it replays, README 12). Inside
+   * (default 0.05, the mean error of the model on the planned runs it replays, docs/results.md §12). Inside
    * the model's error, the plan the other generators find is the one the model's errors favour
    * (the optimizer's curse): on this machine, an order 0.4% better on the model ran 6% slower,
    * and a plan 3.6% better ran 7% slower. 0 takes the best plan whatever its margin.

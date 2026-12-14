@@ -104,7 +104,7 @@ export interface SuiteSpec {
   retries?: number;
   /**
    * How long a test may run before its runner fails it (Playwright's test timeout): the prior of
-   * how long a failing test takes, for the plan's failing case (Estimates.failMs). Without it, a
+   * how long a failing test takes, for the plan's failing case (Estimates.failCase). Without it, a
    * failing test is taken to take as long as a passing one until failures are seen.
    */
   testTimeoutMs?: number;
@@ -159,10 +159,17 @@ export interface Estimates {
    */
   interferenceWorkers?(suite: string, beside: Record<string, number>): number;
   /**
-   * How long the unit takes, with k workers in its batch, when the change breaks it: every test of
-   * it failing, each as long as its failing tests took (src/history.ts). Undefined: as unitMs.
+   * The unit when the change breaks it, with k workers in its batch: failing of its tests failing,
+   * each taking testMs (as long as its failing tests took, src/history.ts), the rest passing, and
+   * fixedMs once for the unit (its share of the runner's overhead). Undefined: nothing known of
+   * failing times.
    */
-  failMs?(u: Unit, k: number): number;
+  failCase?(u: Unit, k: number): { tests: number; failing: number; testMs: number; fixedMs: number };
+  /**
+   * How units fail together beyond their risks, learned (src/history.ts): 0, each on its own; 1, one
+   * break takes them down together, the riskiest first. Default 0.
+   */
+  coFailure?: number;
   /** Fixed cost of one runner invocation: process start, config, transform, worker spawn. */
   overheadMs(suite: string): number;
   serviceStartMs(service: string): number;
