@@ -10,6 +10,7 @@
 //              (same idea as Playwright's webServer.wait named groups)
 
 import { spawn } from 'node:child_process';
+import { pathFor } from './adapters.ts';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve } from 'node:path';
@@ -95,7 +96,8 @@ export async function startService(spec: ServiceSpec, root: string): Promise<Run
   // generic command
   const [cmd, ...args] = spec.command ?? [];
   if (!cmd) throw new Error(`service ${spec.name}: command is empty`);
-  const child = spawn(cmd, args, { cwd: resolve(root, spec.cwd ?? '.'), stdio: ['ignore', 'pipe', 'pipe'] });
+  const cwd = resolve(root, spec.cwd ?? '.');
+  const child = spawn(cmd, args, { cwd, env: { ...process.env, PATH: pathFor(cwd) }, stdio: ['ignore', 'pipe', 'pipe'] });
   const re = new RegExp(spec.ready ?? '.');
   const vars = await new Promise<Record<string, string>>((res, rej) => {
     let buf = '';

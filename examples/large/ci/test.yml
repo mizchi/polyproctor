@@ -1,0 +1,130 @@
+# .github/workflows/test.yml of the large monorepo: every run fans out over 4 machines.
+#
+#   plan    pins the state every machine starts from (main's latest: unit times, coverage map, results database)
+#   test    4 machines, each its own share: --shard i/4. Every machine splits the same way, from the same
+#           state (the run prints the split's digest). Pull requests: only what the change reaches
+#   merge   one report over the 4 runs (JUnit), the gate (every machine passed); on main,
+#           the machines' states merged into one (`ppr state merge`) and saved for the next run
+#
+# Machines are not shared: a resource's capacity in proctor.config.json is per machine.
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MACHINES: 4
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      state: ${{ steps.state.outputs.cache-matched-key }}
+    steps:
+      - id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .proctor
+            !.proctor/runs
+          key: ppr-main-none
+          restore-keys: ppr-main-
+          lookup-only: true
+
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - run: pip install pytest
+      - run: npx playwright install --with-deps chromium
+      - if: needs.plan.outputs.state != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .proctor
+            !.proctor/runs
+          key: ${{ needs.plan.outputs.state }}
+      - name: test
+        run: >
+          npx ppr run --shard ${{ matrix.shard }}/${{ env.MACHINES }}
+          ${{ github.event_name == 'pull_request' && '--affected' || '' }}
+          --watch-lane auto --watch-period 90d
+          --reporter junit=junit-${{ matrix.shard }}.xml
+      # the machine's state after its run: what it learned, and its run (cases, verdicts, trace)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: state-${{ matrix.shard }}
+          path: .proctor
+          include-hidden-files: true
+
+  merge:
+    needs: [plan, test]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # the base: the state the machines started from
+      - if: needs.plan.outputs.state != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .proctor
+            !.proctor/runs
+          key: ${{ needs.plan.outputs.state }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: state-*
+          path: machines
+      # one report over the machines' runs (a machine with nothing to run in a pull request has no run)
+      - name: verdict
+        run: |
+          shopt -s nullglob
+          runs=(machines/state-*/runs/*)
+          npx ppr merge "${runs[@]}" --reporter junit=junit.xml --reporter dot
+      - name: state
+        if: always() && github.event_name == 'push'
+        run: npx ppr state merge machines/state-*
+      - if: always() && github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .proctor
+            !.proctor/runs
+          key: ppr-main-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit
+          path: junit.xml
+      # the gate: a machine whose tests failed, or that never finished, fails the run (a quarantined
+      # test's failure, exonerated, does not fail its machine)
+      - if: always() && needs.test.result != 'success'
+        run: exit 1

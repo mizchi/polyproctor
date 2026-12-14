@@ -1,4 +1,4 @@
-// proctor (polyproctor): a polyglot test orchestrator.
+// proctor (polyproctor): a polyglot test orchestrator. The command is ppr (bin/ppr.mjs).
 //
 //   node src/cli.ts discover                       list units per suite (cached in .proctor/units.json)
 //   node src/cli.ts plan  [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M]
@@ -22,11 +22,16 @@
 //                                                  rates, changepoints, quarantine, failure clusters (src/flaky.ts)
 //   node src/cli.ts db merge FILE ...              other results databases (the shards', runs' at once) into this one
 //   node src/cli.ts db lanes [--json]              the CI runs the database has, which ran at once, and the lanes learned
+//   node src/cli.ts state merge DIR ...            the states of a sharded run's machines (their .proctor/<config>/: history,
+//                                                  coverage map, results database) into this one, which they started from
+//                                                  (src/statemerge.ts)
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
 //          (tap, junit, go-json, ctrf, vitest-json, playwright-json, e2e-json).
-// --config FILE: another config keeps its units and history in .proctor/<its name>/
+// --config FILE: the project is the config's directory (default proctor.config.json here); another config than
+//          proctor.config.json keeps its units and history in .proctor/<its name>/
+// --state DIR: the state (history, coverage map, results database, runs) in DIR instead (a machine's copy of it)
 // --retries N: rerun what fails up to N times (default each suite's "retries", else 0), in a new process with only
 //          the failed tests; a test that fails, then passes, is flaky, and does not fail the run (src/verdict.ts)
 // --red-cost S|off: what a red run that a retry would have turned green costs, in seconds (default 600):
@@ -95,7 +100,7 @@ import { mark, profileReport } from './profile.ts';
 mark('cli: modules loaded');
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
@@ -131,6 +136,7 @@ import {
   watchProfiles,
 } from './flaky.ts';
 import type { RunResult } from './executor.ts';
+import type { HistoryData } from './history.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
 import { coresOf, unitId } from './model.ts';
@@ -152,9 +158,11 @@ import { unitOfCase } from './adapters.ts';
 import type { SuiteChoice } from './affected.ts';
 import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
+import { mergeHistory, mergeMaps } from './statemerge.ts';
 
-const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const defaultConfig = join(root, 'proctor.config.json');
+// The project is the config's directory: suites' cwd, the coverage's paths and the state (.proctor/) are
+// relative to it. --config defaults to proctor.config.json in the current directory.
+const defaultConfig = 'proctor.config.json';
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -198,6 +206,8 @@ const { values: flags, positionals } = parseArgs({
     'shard-by': { type: 'string' },
     out: { type: 'string' },
     db: { type: 'string' },
+    /** the state directory: history, coverage map, results database, runs (default .proctor/ beside the config) */
+    state: { type: 'string' },
     'no-quarantine': { type: 'boolean', default: false },
     'no-watch': { type: 'boolean', default: false },
     'watch-alpha': { type: 'string' },
@@ -214,6 +224,8 @@ const { values: flags, positionals } = parseArgs({
   },
 });
 
+const root = dirname(resolve(flags.config!));
+
 const ORDERS = ['makespan', 'fail-first'] as const;
 function planOrder(): (typeof ORDERS)[number] {
   const o = flags.order ?? (flags.affected ? 'fail-first' : 'makespan');
@@ -222,7 +234,10 @@ function planOrder(): (typeof ORDERS)[number] {
 }
 
 // another config keeps its own units and history
-const stateDir = resolve(flags.config!) === defaultConfig ? join(root, '.proctor') : join(root, '.proctor', basename(flags.config!, '.json'));
+const stateDir = flags.state ? resolve(flags.state) : basename(flags.config!) === defaultConfig ? join(root, '.proctor') : join(root, '.proctor', basename(flags.config!, '.json'));
+
+/** this machine's units of each suite in a sharded run of every test (--shard without --affected) */
+let shardShare: Map<string, Unit[]> | undefined;
 
 /** --reporter R[=FILE]: reporters, and whether one writes to stdout (the run's own summary then goes to stderr) */
 function openReporters(specs: string[]): { onCase(c: TestCase): void; end(summary?: { wallMs?: number }): void; stdout: boolean } {
@@ -878,7 +893,10 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult) {
   mark('coverage: the selection before the run');
   map.history = observe(map.history ?? emptyHistory(), observationsOf(before, ran));
   const wholeUnits = new Set(result.batches.flatMap((b) => b.batch.units.filter((u) => !u.tests).map((u) => `${u.suite}:${u.path}`)));
-  const wholeSuites = new Set(st.config.suites.filter((s) => (st.units.get(s.name) ?? []).length > 0 && st.units.get(s.name)!.every((u) => wholeUnits.has(`${s.name}:${u.path}`))).map((s) => s.name));
+  // a sharded run of every test: the machines run each suite whole between them, on the same code, so
+  // this machine's share of a suite stands for the suite (its inventory: src/affected.ts, recordRun)
+  const unitsOf = (s: SuiteSpec) => (shardShare?.get(s.name)?.length ? shardShare.get(s.name)! : (st.units.get(s.name) ?? []));
+  const wholeSuites = new Set(st.config.suites.filter((s) => unitsOf(s).length > 0 && unitsOf(s).every((u) => wholeUnits.has(`${s.name}:${u.path}`))).map((s) => s.name));
   recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites });
   mark('coverage: into the map');
   writeFileSync(mapPath(), JSON.stringify(map));
@@ -1112,6 +1130,36 @@ async function main() {
     return;
   }
 
+  if (cmd === 'state') {
+    // the machines of a sharded run, each with its own copy of the state: their learning into this one
+    if (positionals[1] !== 'merge' || positionals.length < 3) throw new Error('state: expected `state merge DIR ...` (each a .proctor/<config>/ of a machine that started from this state)');
+    const dirs = positionals.slice(2);
+    for (const d of dirs) if (!existsSync(d)) throw new Error(`state merge: no ${d}`);
+    const json = <T>(f: string, empty: T): T => (existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as T) : empty);
+    const noHistory: HistoryData = { units: {}, overhead: {}, services: {} };
+    mkdirSync(stateDir, { recursive: true });
+    const hPath = join(stateDir, 'history.json');
+    const h = mergeHistory(json(hPath, noHistory), dirs.map((d) => json(join(d, 'history.json'), noHistory)));
+    writeFileSync(hPath, JSON.stringify(h, null, 2) + '\n');
+    const m = mergeMaps(loadMap(mapPath()), dirs.map((d) => loadMap(join(d, 'coverage-map.json'))));
+    writeFileSync(mapPath(), JSON.stringify(m));
+    // the discovery's cache, when this state has none (a machine discovered every suite)
+    for (const f of ['units.json', 'units.keys.json']) {
+      const from = dirs.map((d) => join(d, f)).find((x) => existsSync(x));
+      if (!existsSync(join(stateDir, f)) && from) writeFileSync(join(stateDir, f), readFileSync(from));
+    }
+    const dbs = dirs.map((d) => join(d, 'results.db')).filter((f) => existsSync(f));
+    let verdicts = 0;
+    if (dbs.length) {
+      const db = new ResultDb(dbPath());
+      verdicts = db.merge(dbs).verdicts;
+      storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
+      db.close();
+    }
+    console.error(`merged ${dirs.length} states into ${stateDir}: ${Object.keys(h.units).length} units in the history, ${m.entries.length} tests in the coverage map, ${verdicts} verdicts into the results database`);
+    return;
+  }
+
   if (cmd === 'discover') {
     const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
     const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
@@ -1198,6 +1246,7 @@ async function main() {
       const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : shardSplit(st, n, pool, shardBy());
       if (split.n !== n) throw new Error(`--shard-plan has ${split.n} shards, --shard says ${n}`);
       const mine = new Map(Object.entries(split.shards[i - 1]));
+      if (!flags.affected) shardShare = mine;
       console.error(`shard ${i}/${n} of split ${split.digest}: ${[...mine].map(([s, us]) => `${s} ${us.length}`).join(', ') || 'nothing'} (estimated work ${(split.workMs[i - 1] / 1000).toFixed(1)}s)`);
       config = { ...st.config, suites: st.config.suites.filter((s) => mine.get(s.name)?.length) };
       if (!config.suites.length) {

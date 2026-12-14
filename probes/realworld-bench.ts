@@ -28,7 +28,7 @@ const config = join(root, 'proctor.realworld.json');
 const nocov = derivedConfig(root, 'proctor.realworld-nocov', { nocov: true });
 
 const ci = join(root, 'fixtures/realworld/scripts/ci.mjs');
-const proctor = (cfg: string, ...args: string[]) => [process.execPath, join(root, 'bin/proctor.mjs'), 'run', '--config', cfg, '--quiet', ...args];
+const proctor = (cfg: string, ...args: string[]) => [process.execPath, join(root, 'bin/ppr.mjs'), 'run', '--config', cfg, '--quiet', ...args];
 const VARIANTS: Record<string, string[]> = {
   'native-seq': [process.execPath, ci],
   'native-par': [process.execPath, ci, '--parallel'],

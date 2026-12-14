@@ -1094,13 +1094,13 @@ proctor はランナーを外から起動するので、ランナーを直接走
 | node-work | 1620ms | 1244ms | 1690ms（+70） | 1661ms（+40、+2%） | 1300ms |
 | vitest-work | 2487ms | 1958ms | 2595ms（+108） | 2504ms（+17、+1%） | 2040ms |
 
-`proctor parallel` の列は `bin/proctor.mjs` から起動したもの、`（src/cli.ts）` の列は TypeScript のまま起動したもの。生データは `results/bench-native-2026-12-10.{json,md}` にある。
+`proctor parallel` の列は `bin/ppr.mjs` から起動したもの、`（src/cli.ts）` の列は TypeScript のまま起動したもの。生データは `results/bench-native-2026-12-10.{json,md}` にある。
 
 手を入れる前の最初の測定では、`proctor parallel` の上乗せは +142ms（node-tiny）、+151ms（vitest-tiny）、+210ms（node-work）、+211ms（vitest-work）だった（5 回の中央値）。
 
 `PROCTOR_PROFILE=1` を付けると、proctor は段ごとの時刻を stderr に出す（`src/profile.ts`）。node-tiny の 1 回を、手を入れる前と後で分けた。
 
-| 段 | 前 | 後（`bin/proctor.mjs`） |
+| 段 | 前 | 後（`bin/ppr.mjs`） |
 |---|---:|---:|
 | node の起動 | 13〜15ms | 12〜15ms |
 | モジュールの読み込み（起動からの時刻） | 87〜97ms | 30〜37ms |
@@ -1110,7 +1110,7 @@ proctor はランナーを外から起動するので、ランナーを直接走
 
 効いたもの:
 
-- **TypeScript を毎回読み込まない**。`node src/cli.ts` では、起動のたびに Node が 21 個のモジュールの型を取り除く。これに約 55ms かかっていた。`bin/proctor.mjs` は、`src/` を oxc-transform で JS にした `dist/` を読み込み、Node のコンパイルキャッシュ（`.proctor/compile-cache`）も使う。ビルドは `scripts/build.mjs` が受け持ち、起動のたびにソースの更新時刻を見て、変わったファイルだけを変換し直す（21 ファイル全部でも 35ms）。古い `dist/` が走ることはない。素の `node -e 0` は 16ms で、proctor の `report` コマンドは 102ms から 37ms になった。`node src/cli.ts` は前のまま使える。Node 22 のコンパイルキャッシュは、型を取り除いた結果をキャッシュしないので、TypeScript のままでは速くならなかった（100ms → 103ms）
+- **TypeScript を毎回読み込まない**。`node src/cli.ts` では、起動のたびに Node が 21 個のモジュールの型を取り除く。これに約 55ms かかっていた。`bin/ppr.mjs` は、`src/` を oxc-transform で JS にした `dist/` を読み込み、Node のコンパイルキャッシュ（`.proctor/compile-cache`）も使う。ビルドは `scripts/build.mjs` が受け持ち、起動のたびにソースの更新時刻を見て、変わったファイルだけを変換し直す（21 ファイル全部でも 35ms）。古い `dist/` が走ることはない。素の `node -e 0` は 16ms で、proctor の `report` コマンドは 102ms から 37ms になった。`node src/cli.ts` は前のまま使える。Node 22 のコンパイルキャッシュは、型を取り除いた結果をキャッシュしないので、TypeScript のままでは速くならなかった（100ms → 103ms）
 - **読み込みのたびに子プロセスを起動しない**。cpu.ts はクロック周波数（CLK_TCK）を、モジュールを読んだ時点で `getconf` を起動して取っていた。約 10ms かかる。いまは、使うときに一度だけ `/proc/self/auxv`（AT_CLKTCK）から読む。services.ts の `node:http` と `node:net` も、サービスを起動するときに読むようにした
 - **学習しない実行では CPU を測らない**。CPU を測るには、ランナーを shell の下で起動して終了後に cutime を読み、/proc を 200ms ごとに読む。直接の実行と比べて、shell のぶんが約 20ms、/proc の読み取りが 1 回 1.5〜2.7ms かかる。学習に使わないなら要らない。`--measure-cpu` を付ければ測る。CPU を読む probe（`affected-mutants`、`sweep-k`）には付けた
 
@@ -1137,7 +1137,7 @@ proctor はランナーを外から起動するので、ランナーを直接走
 限界:
 
 - 1 台の、空いた 4 コアで測った。ランナーの起動から終了までの時間は、1 回ごとに 50ms ほどぶれる。差の小さい行（vitest-work の +17ms）は誤差に近い
-- `bin/proctor.mjs` は、ソースの更新時刻で古さを判断する。時計が戻ったり、ファイルの時刻を変えずにソースを書き換えたりすると、古い `dist/` を使う
+- `bin/ppr.mjs` は、ソースの更新時刻で古さを判断する。時計が戻ったり、ファイルの時刻を変えずにソースを書き換えたりすると、古い `dist/` を使う
 - 学習する実行（既定）では、CPU の測定のぶんの約 20ms が今も残る
 
 ## 17. リトライとシャードを proctor が持つ: Playwright、cargo test、pytest（2026-12-10）
@@ -1190,11 +1190,11 @@ Playwright の自前のリトライとも比べた（`probes/pw-retry/run.sh`）
 
 **シャード**（`src/shard.ts`）
 
-- `proctor shards N` が分け方を表にする。
-- `proctor run --shard i/n` は i 番目だけを流す。
+- `ppr shards N` が分け方を表にする。
+- `ppr run --shard i/n` は i 番目だけを流す。
   - どの機械も、同じ履歴から同じ分け方を計算し、その digest を出す。
-  - `proctor shards N --out FILE` で書いた分け方を、`--shard-plan FILE` で読むこともできる。
-- `proctor merge RUN_DIR...` は、シャードの実行を 1 つにまとめて、判定、reporter、終了コードを出す。結果の DB は `proctor db merge` でまとめる（18）。
+  - `ppr shards N --out FILE` で書いた分け方を、`--shard-plan FILE` で読むこともできる。
+- `ppr merge RUN_DIR...` は、シャードの実行を 1 つにまとめて、判定、reporter、終了コードを出す。結果の DB は `ppr db merge` でまとめる（18）。
 - 分け方は `--shard-by` で選ぶ。
   - count: suite ごとに件数で等分する（Playwright の `--shard`）。
   - work: 学習した時間で LPT。unit を長い順に、足したときに最も軽くなるシャードへ置く。suite の固定費（ランナーの起動とサービス）は、そのシャードにまだその suite がないときだけ足す。起動の重い suite は少ないシャードにまとまり、unit の長い suite は広がる。`"splittable": false` の suite は丸ごと 1 つのシャードへ置く。
@@ -1266,8 +1266,8 @@ Google の取り組みと Chromium の LUCI（ResultDB、LUCI Analysis）をま�
 - sources は、suite のディレクトリのファイルの digest。git の blob hash を使い、変更中のファイルと追跡していないファイルは中身の hash を使う。同じコードで通ったか落ちたかを見分けるのに使う。カバレッジのある suite では、21 からテストが触るファイルだけの digest にした。
 - 実行のたびに記録する。
   - 置き場所の既定は `.proctor/<config>/results.db`。`--db` で変え、`--no-record` で止める。
-  - シャードの DB は `proctor db merge` でまとめる。
-- `proctor flaky` が表を出す（`--json` も）。
+  - シャードの DB は `ppr db merge` でまとめる。
+- `ppr flaky` が表を出す（`--json` も）。
 
 **検知と隔離**（`src/flaky.ts`）
 
@@ -1393,7 +1393,7 @@ LUCI の事前分布は、率が 0 か 1 に近いほうに寄る。そのため
 - 確率の上限は、通ったことのあるコードでの試行から取る（Wilson の片側 95%）。
   - 知っている理由で落ちた試行: そのテストの失敗率の上限。直近 30 判定の試行から取る。古いコードでは flaky でなかったかもしれないからだ。
   - 新しい理由で落ちた試行: 新しい理由が出る率の上限。知っているクラスタはどれも一度は新しかったので、履歴の全体の「クラスタの数 ÷ 試行の数」から取る。
-- note のある判定は flaky の証拠にしない。壊れたテストを「flaky だから」と隔離し続けないためだ。`proctor flaky` は、見張りが見つけた故障を別に並べる。
+- note のある判定は flaky の証拠にしない。壊れたテストを「flaky だから」と隔離し続けないためだ。`ppr flaky` は、見張りが見つけた故障を別に並べる。
 - `--no-watch` で前の動き（いつも免除）に戻る。
 
 最初は、新しい理由の試行も失敗率の上限で数えていた。proctor.flaky.json を 6 回流したら、web の menu（p = 0.25）が隔離に入った。そこで Sencha を Matcha に変えて流すと、6 試行とも落ちた。それでも、9 試行のうち 4 回落ちた履歴からは失敗率の上限が 70% になり、p = 0.11 で判断できなかった。新しい理由を出る率で抑えるように変えて、もう一度流した。前の実行の 6 試行と合わせて 7 試行、うち 4 試行が新しい理由で、p = 6.8e-3 になり故障とした。
@@ -2673,7 +2673,7 @@ digest は、コードと、map がそのテストについて知っているこ
   2. そのテストの過去のラベルを、新しい順に最大 8 つ見る。それぞれ、そのラベルを付けた実行のコードの digest を、今の map で計算し直す。
   3. 今の digest と同じになる、いちばん新しい過去のラベルを使う。なければ今の digest を使う。
 - コードが同じなら、map が学んでも、過去のラベルがそのまま残る。ラベルは「テストが届くコードの名前」で、カバレッジが学んだことで付け替えない。
-- `--no-relabel` で切れる。DB のマージ（`proctor db merge`）は、コードの記録も運ぶ。
+- `--no-relabel` で切れる。DB のマージ（`ppr db merge`）は、コードの記録も運ぶ。
 
 **結果**（55 回のシミュレーションの quarantine の腕と quarantine-norelabel の腕）
 
@@ -2774,8 +2774,8 @@ flaky なテストを隔離しても、なぜ落ちるのかは分からない�
 **記録と表示**
 
 - 実行のあと、flaky の証拠があるか隔離中のテストについて、リトライを含む各試行のカバレッジを DB に入れる（`spectra`、`line_keys`。`src/cli.ts` の `recordSpectra`）。その実行で初めて flake したテストも入る。
-- `proctor flaky` は、各テストの原因の行を、今のファイルの行の番号で出す。行の番号は、ブロックと中身で今のファイルから探す。`--json` でも出す。
-- `proctor db merge` は、これらの表も運ぶ。
+- `ppr flaky` は、各テストの原因の行を、今のファイルの行の番号で出す。行の番号は、ブロックと中身で今のファイルから探す。`--json` でも出す。
+- `ppr db merge` は、これらの表も運ぶ。
 
 ```
 cause lines (Ochiai, the lines failing attempts ran more than passing ones):
@@ -3130,7 +3130,7 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
   - フックは、開いているテストの下にないテストが始まったときと、終わったテストが最後に始まったテストでないときに、これに気づく。
   - そのファイルは、ファイルのカバレッジ（名前なし）にする。
 - node-each は、ケースを読むのに parseAll（`src/results.ts`）を使う。.ts を読むと、node は型を外す仕組みを読み込むので、約 50ms かかる。
-  - `dist/results.js` が `src/results.ts` より新しければ、そちらを使う。`bin/proctor.mjs` は、流すたびに dist を作り直す。
+  - `dist/results.js` が `src/results.ts` より新しければ、そちらを使う。`bin/ppr.mjs` は、流すたびに dist を作り直す。
 
 **確かめたこと**
 
@@ -3234,7 +3234,7 @@ proctor-opt は proctor-par より遅い。原因は分かったが、直して�
   - 壊す変更は、税率、並び順、1 ページの件数、為替、配送料、契約のフィールド名、カタログのタイトルを変える。
   - 壊す変更は、どれも実際にテストを落とす。
 - 最初に、カバレッジつきのフルランで map を作る（main の CI にあたる）。そのあと、コミットごとに 2 つを流す。
-  - affected: `proctor run --affected`（fail-first、カバレッジあり）。map を次のコミットのために更新する。
+  - affected: `ppr run --affected`（fail-first、カバレッジあり）。map を次のコミットのために更新する。
   - full: 全部のテスト（カバレッジなし、別の状態）。full で全部の試行が落ちたテストを、正解とする。
 - コミットごとに、流したテストの数、時間（起動から終了まで。サービスとビルドを含む）、最初の失敗までの時間、見落としを数えた。
 

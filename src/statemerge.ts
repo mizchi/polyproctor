@@ -1,0 +1,114 @@
+// The states of a sharded run, put back together. Every machine of a sharded run (src/shard.ts)
+// starts from the same state, the base (.proctor/<config>/ as the CI restored it), learns from its
+// own units and leaves its own history.json, coverage-map.json and results.db. `ppr state merge
+// DIR ...` merges them into the base, so the next run's machines start from what all of them
+// learned, and split the same way.
+//
+// A three-way merge against the base, record by record:
+//   - a record that one state changed (added, or removed) is taken from it;
+//   - one that several changed: a counter that only grows by observations (the co-failure sums, the
+//     risk tallies) takes the base plus each state's increase; any other record is taken from the
+//     state with the most observations (n, or the length of obs). A suite split over the machines
+//     learned its launch cost on each of them, and the larger sample stands until a run learns again;
+//   - coverage map entries are records keyed by their test; one that several recorded keeps the
+//     latest (at). The snapshots are the union, pruned to those an entry or the inventory refers to.
+//
+// The base must be the state the machines started from: a record that a later run changed in the
+// base, and that a machine left as it was, would otherwise read as changed by the machine.
+
+import { isDeepStrictEqual } from 'node:util';
+import type { CoverageMap, MapEntry } from './affected.ts';
+import type { HistoryData } from './history.ts';
+import type { RiskHistory } from './risk.ts';
+
+type Table<T> = Record<string, T>;
+type Pick<T> = (changed: T[], base: T | undefined) => T;
+
+/** observations behind a record: its n, the length of its obs, or those of the records inside it */
+export function observationsOf(v: unknown): number {
+  if (!v || typeof v !== 'object') return 0;
+  const o = v as Record<string, unknown>;
+  if (typeof o.n === 'number') return o.n;
+  if (Array.isArray(o.obs)) return o.obs.length;
+  return Object.values(o).reduce<number>((a, x) => a + observationsOf(x), 0);
+}
+
+/** the changed record with the most observations; the last state's on a tie */
+export const mostObserved = <T>(changed: T[]): T => changed.reduce((best, v) => (observationsOf(v) >= observationsOf(best) ? v : best));
+
+/** counters: the base plus each state's increase, numeric field by field (never below 0) */
+export function counterSum<T>(changed: T[], base: T | undefined): T {
+  const b = (base ?? {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...b };
+  for (const c of changed as Record<string, unknown>[])
+    for (const [k, v] of Object.entries(c)) {
+      if (typeof v !== 'number') {
+        out[k] ??= v;
+        continue;
+      }
+      const was = typeof b[k] === 'number' ? (b[k] as number) : 0;
+      out[k] = Math.max(0, ((out[k] as number | undefined) ?? was) + v - was);
+    }
+  return out as T;
+}
+
+/**
+ * Three-way merge of tables: a key that no state changed keeps the base's record; one that some
+ * changed takes theirs (pick, when several did); one that every state that changed it removed goes.
+ */
+export function merge3<T>(base: Table<T> | undefined, states: (Table<T> | undefined)[], pick: Pick<T> = mostObserved): Table<T> {
+  const b = base ?? {};
+  const out: Table<T> = { ...b };
+  const keys = new Set(states.flatMap((s) => Object.keys(s ?? {})).concat(Object.keys(b)));
+  for (const k of keys) {
+    const changed = states.filter((s) => !isDeepStrictEqual((s ?? {})[k], b[k])).map((s) => (s ?? {})[k]);
+    if (!changed.length) continue;
+    const kept = changed.filter((v): v is T => v !== undefined);
+    if (!kept.length) delete out[k];
+    else out[k] = kept.length === 1 ? kept[0] : pick(kept, b[k]);
+  }
+  return out;
+}
+
+/** The machines' history.json files into the base's. */
+export function mergeHistory(base: HistoryData, states: HistoryData[]): HistoryData {
+  const out = { ...base } as Record<string, unknown>;
+  const fields = new Set([...Object.keys(base), ...states.flatMap((s) => Object.keys(s))]);
+  for (const f of fields) {
+    const b = (base as unknown as Record<string, unknown>)[f];
+    const ss = states.map((s) => (s as unknown as Record<string, unknown>)[f]);
+    if (f === 'coFail') {
+      // sums of the estimate over runs: every machine adds its own
+      const changed = ss.filter((s) => s !== undefined && !isDeepStrictEqual(s, b));
+      if (changed.length) out[f] = counterSum(changed, b);
+    } else if (f === 'failShares') {
+      // shares without a count: the mean of those that changed
+      out[f] = merge3(b as Table<number>, ss as Table<number>[], (vs) => vs.reduce((a, x) => a + x, 0) / vs.length);
+    } else out[f] = merge3(b as Table<unknown>, ss as Table<unknown>[]);
+  }
+  return out as unknown as HistoryData;
+}
+
+const entryKey = (e: MapEntry) => `${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
+const latest = (vs: MapEntry[]) => vs.reduce((a, e) => (e.at >= a.at ? e : a));
+
+function mergeRisk(base: RiskHistory | undefined, states: (RiskHistory | undefined)[]): RiskHistory | undefined {
+  if (!base && states.every((s) => !s)) return undefined;
+  const fields = ['kinds', 'tests', 'idle', 'files', 'lines'] as const;
+  return Object.fromEntries(fields.map((f) => [f, merge3(base?.[f] as Table<{ n: number; f: number }>, states.map((s) => s?.[f] as Table<{ n: number; f: number }>), counterSum)])) as unknown as RiskHistory;
+}
+
+/** The machines' coverage-map.json files into the base's. */
+export function mergeMaps(base: CoverageMap, states: CoverageMap[]): CoverageMap {
+  const table = (m: CoverageMap) => Object.fromEntries(m.entries.map((e) => [entryKey(e), e]));
+  const merged = merge3(table(base), states.map(table), latest);
+  // the base's order, then what the machines added
+  const order = [...new Set([...base.entries.map(entryKey), ...states.flatMap((s) => s.entries.map(entryKey))])];
+  const entries = order.flatMap((k) => (merged[k] ? [merged[k]] : []));
+  const inventory = merge3(base.inventory, states.map((s) => s.inventory), (vs) => vs[vs.length - 1]);
+  const history = mergeRisk(base.history, states.map((s) => s.history));
+  const all = Object.assign({}, base.snapshots, ...states.map((s) => s.snapshots)) as Record<string, string>;
+  const used = new Set([...entries.flatMap((e) => [...Object.values(e.files).map((f) => f.hash), ...(e.unitHash ? [e.unitHash] : [])]), ...Object.values(inventory).flatMap((m) => Object.values(m))]);
+  const snapshots = Object.fromEntries(Object.entries(all).filter(([h]) => used.has(h)));
+  return { version: 1, snapshots, entries, inventory, ...(history ? { history } : {}) };
+}

@@ -1,0 +1,5 @@
+.proctor/
+.proctor-out/
+test-results/
+node_modules/
+junit.xml

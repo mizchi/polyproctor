@@ -50,18 +50,20 @@ node src/cli.ts report unit=tap:a.tap py=junit:b.xml go=go-json:c.jsonl --report
 node src/cli.ts exec --format tap -- node --test --test-reporter=./src/node-test-reporter.mjs test/graph.test.ts  # 任意のコマンドの出力を読みながら報告
 node fixtures/bench/gen.mjs                     # node:test と vitest のベンチの fixture を作る（16）
 node probes/bench-native.ts --reps 10           # proctor と、node --test・vitest run を直接走らせたときを比べる（16。--only node-tiny で選ぶ）
-PROCTOR_PROFILE=1 node bin/proctor.mjs run --config proctor.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
-node bin/proctor.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
-node bin/proctor.mjs run --config proctor.generic.json --retries 2  # 落ちたテストだけを、2 回まで新しいプロセスで流し直す（17）
-node bin/proctor.mjs shards 3 --config proctor.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
-node bin/proctor.mjs run --config proctor.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
-node bin/proctor.mjs merge .proctor/proctor.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
+PROCTOR_PROFILE=1 node bin/ppr.mjs run --config proctor.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
+node bin/ppr.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
+node bin/ppr.mjs run --config proctor.generic.json --retries 2  # 落ちたテストだけを、2 回まで新しいプロセスで流し直す（17）
+node bin/ppr.mjs shards 3 --config proctor.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
+node bin/ppr.mjs run --config proctor.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
+node bin/ppr.mjs merge .proctor/proctor.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
 node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17）
 probes/pw-retry/run.sh                                   # Playwright の自前のリトライと、別のプロセスでの流し直しの時間（17）
-node bin/proctor.mjs run --config proctor.flaky.json             # 結果を .proctor/proctor.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--no-relabel、--db FILE、--no-record）
-node bin/proctor.mjs flaky --config proctor.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ、原因の行（35。--json）
-node bin/proctor.mjs db merge <シャードの results.db> ... --config proctor.flaky.json  # シャードの DB や、並んで走った実行の DB をまとめる。二重に使った見張りの番号と取り分を、借りの行で返す（24）
-node bin/proctor.mjs db lanes --config proctor.flaky.json        # CI の実行のうち、どれがどれと同時に走ったかと、学んだレーンの数（25）
+node bin/ppr.mjs run --config proctor.flaky.json             # 結果を .proctor/proctor.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--no-relabel、--db FILE、--no-record）
+node bin/ppr.mjs flaky --config proctor.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ、原因の行（35。--json）
+node bin/ppr.mjs db merge <シャードの results.db> ... --config proctor.flaky.json  # シャードの DB や、並んで走った実行の DB をまとめる。二重に使った見張りの番号と取り分を、借りの行で返す（24）
+node bin/ppr.mjs state merge <各機械の .proctor/> ...                 # シャードの各機械の状態（履歴、カバレッジ map、結果の DB）を、出発点だったこの状態にまとめる（examples/large）
+node bin/ppr.mjs run --state <DIR> --shard 1/3                     # 状態を DIR に置いて流す（1 台をその機械の写しで。examples/large/scripts/simulate-ci.mjs）
+node bin/ppr.mjs db lanes --config proctor.flaky.json        # CI の実行のうち、どれがどれと同時に走ったかと、学んだレーンの数（25）
 node probes/flaky-sim.ts --tag watch                     # fixtures/flaky を変えながら 55 回流し、検知、隔離、見張りを正解と比べる（18、19。--arms quarantine,quarantine-suite,retries で腕を選ぶ、--eval-only で前の DB を評価し直す、21。quarantine-bonferroni の腕は 22。quarantine-norelabel の腕は 33。原因の行の順位も出す、35）
 node probes/sources-replay.ts                            # ファイルを 1 つずつ変えたことにして、テストごとの sources が変わるテストの割合を数える（21。--edits で実際の編集、28〜30）
 node probes/affected-langs.ts --reps 2                   # fixtures/flaky の 7 つの suite に変異を入れ、選択の見落としと fail-first の順序を数える（34、テストのファイルの変異は 36）

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// proctor, fast start: the CLI from dist/ (src/ as JS, built by scripts/build.mjs with oxc-transform), with
+// ppr (the proctor CLI), fast start: the CLI from dist/ (src/ as JS, built by scripts/build.mjs with oxc-transform), with
 // Node's compile cache in .proctor/compile-cache. `node src/cli.ts` runs the same CLI, but Node strips the
 // types of every module at each start (about 55ms of 100ms); this rebuilds what changed and runs JS.
 

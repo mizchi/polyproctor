@@ -4,7 +4,7 @@
 import type { CoverageFormat } from './coverage.ts';
 import type { Format } from './results.ts';
 
-/** Where a suite's batches leave their coverage (src/coverage.ts), for `proctor coverage`. */
+/** Where a suite's batches leave their coverage (src/coverage.ts), for `ppr coverage`. */
 export interface CoverageSpec {
   format: CoverageFormat;
   /** a directory (v8) or a file, relative to the batch's directory (the {out} of a command) */
@@ -33,7 +33,10 @@ export type AdapterName = 'vitest' | 'playwright' | 'e2e' | 'pytest' | 'go' | 'c
  * adapter 'command': any runner in any language, told how to run it and which format its results
  * come in (src/results.ts). Templates: {units} as a whole argument becomes the batch's units, one
  * argument each (appended when no argument is {units}); {workers}, {out} (the batch's directory),
- * {cwd} and {root} (this project) expand inside any argument, report path or env value.
+ * {cwd}, {root} (the project: the config's directory) and {ppr} (proctor's own directory, for its helpers:
+ * src/node-each.mjs, src/go-tap.mjs, the reporters, the pytest plugin) expand inside any argument, report
+ * path or env value. The command finds its runner as an npm script does: node_modules/.bin from the suite's
+ * directory up, then proctor's own, are in front of PATH.
  */
 export interface CommandSpec {
   /** an argument with {grep} is there only when the batch runs some of its units' tests: a regex of their names */

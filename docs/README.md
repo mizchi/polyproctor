@@ -1,6 +1,6 @@
 # docs
 
-polyproctor（CLI は proctor。言語に依存しないテストオーケストレーター）の文書。proctor が何をするものかは [README](../README.ja.md)（[English](../README.md)）にある。経緯、表、生データへの道筋は [results.md](results.md) の各節（§1〜§44）にある。概念と最適化の文書は、それを横に読むための索引だ。
+polyproctor（コマンドは ppr。言語に依存しないテストオーケストレーター）の文書。proctor が何をするものかは [README](../README.ja.md)（[English](../README.md)）にある。経緯、表、生データへの道筋は [results.md](results.md) の各節（§1〜§44）にある。概念と最適化の文書は、それを横に読むための索引だ。
 
 | 文書 | 中身 |
 |---|---|

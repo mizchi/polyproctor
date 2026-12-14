@@ -1,0 +1,10 @@
+{
+  "currency": "JPY",
+  "items": [
+    { "sku": "bento-salmon", "name": "Salmon bento", "price": 980, "station": "grill", "prepMinutes": 12, "allergens": ["fish"] },
+    { "sku": "bento-tofu", "name": "Tofu bento", "price": 860, "station": "wok", "prepMinutes": 9, "allergens": ["soy"] },
+    { "sku": "onigiri-ume", "name": "Ume onigiri", "price": 180, "station": "cold", "prepMinutes": 2, "allergens": [] },
+    { "sku": "miso-soup", "name": "Miso soup", "price": 150, "station": "soup", "prepMinutes": 3, "allergens": ["soy"] },
+    { "sku": "matcha-pudding", "name": "Matcha pudding", "price": 320, "station": "cold", "prepMinutes": 1, "allergens": ["milk", "egg"] }
+  ]
+}

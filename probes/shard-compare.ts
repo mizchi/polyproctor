@@ -20,7 +20,7 @@ const NS = a.n!.split(',').map(Number);
 const REPS = Number(a.reps);
 const BY = ['count', 'work', 'bound'] as const;
 const date = new Date().toISOString().slice(0, 10);
-const proctor = (args: string[]) => spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), ...args, '--config', config], { cwd: root, encoding: 'utf8', timeout: 600_000 });
+const proctor = (args: string[]) => spawnSync(process.execPath, [join(root, 'bin/ppr.mjs'), ...args, '--config', config], { cwd: root, encoding: 'utf8', timeout: 600_000 });
 
 for (let k = 1; k <= Number(a.learn); k++) {
   const t0 = performance.now();
@@ -28,7 +28,7 @@ for (let k = 1; k <= Number(a.learn); k++) {
   console.error(`learn ${k}: ${((performance.now() - t0) / 1000).toFixed(2)}s exit ${p.status}`);
 }
 
-// the plans: per n and split, each shard's planned makespan (from `proctor shards`)
+// the plans: per n and split, each shard's planned makespan (from `ppr shards`)
 const planned: Record<string, number[]> = {};
 for (const n of NS) {
   const out = proctor(['shards', String(n)]).stdout;

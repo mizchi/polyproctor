@@ -28,9 +28,9 @@ interface Variant {
 }
 /** the test files, as proctor passes them */
 const nodeFiles = () => Array.from({ length: 40 }, (_, i) => `tests/f${String(i + 1).padStart(2, '0')}.test.mjs`);
-// proctor as TypeScript (node strips the types at every start) and from bin/proctor.mjs (dist/, built with oxc-transform)
+// proctor as TypeScript (node strips the types at every start) and from bin/ppr.mjs (dist/, built with oxc-transform)
 const proctorTs = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'src/cli.ts'), 'run', '--config', join(root, 'proctor.bench.json'), '--only', suite, '--quiet', ...args];
-const proctor = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'bin/proctor.mjs'), 'run', '--config', join(root, 'proctor.bench.json'), '--only', suite, '--quiet', ...args];
+const proctor = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'bin/ppr.mjs'), 'run', '--config', join(root, 'proctor.bench.json'), '--only', suite, '--quiet', ...args];
 const PAR = ['--strategy', 'parallel', '--no-learn', '--no-record'];
 
 const SCENARIOS: Record<string, Variant[]> = Object.fromEntries(
@@ -103,7 +103,7 @@ writeFileSync(`${out}.json`, JSON.stringify({ reps: REPS, warmup: WARMUP, worker
 const md = [
   `# proctor against node --test and vitest run (${date})`,
   '',
-  `fixtures/bench: 40 files of 10 tests (tiny: empty tests; work: each test spins 400k iterations). ${K} workers unless the label says otherwise; proctor optimized plans for the machine's 4 cores. proctor parallel runs the same command as the runner row (one batch of ${K} workers); (src/cli.ts) is proctor started as TypeScript, the others start from bin/proctor.mjs. Median of ${REPS} runs [p25, p75] after ${WARMUP} warm-up rounds, variants taking turns. Wall time of the whole command.`,
+  `fixtures/bench: 40 files of 10 tests (tiny: empty tests; work: each test spins 400k iterations). ${K} workers unless the label says otherwise; proctor optimized plans for the machine's 4 cores. proctor parallel runs the same command as the runner row (one batch of ${K} workers); (src/cli.ts) is proctor started as TypeScript, the others start from bin/ppr.mjs. Median of ${REPS} runs [p25, p75] after ${WARMUP} warm-up rounds, variants taking turns. Wall time of the whole command.`,
   '',
   '| scenario | variant | median | [p25, p75] | vs the runner |',
   '|---|---|---:|---|---:|',

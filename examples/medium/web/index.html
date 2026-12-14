@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>lunchbox</title>
+  </head>
+  <body>
+    <h1>lunchbox</h1>
+    <label><input type="checkbox" data-allergy="soy" /> no soy</label>
+    <label><input type="checkbox" data-allergy="fish" /> no fish</label>
+    <ul data-testid="menu" data-state="loading"></ul>
+    <label>Postcode <input name="postcode" value="150-0001" /></label>
+    <button data-testid="quote">Quote</button>
+    <dl data-testid="summary" hidden>
+      <dt>Subtotal</dt><dd data-testid="subtotal"></dd>
+      <dt>Set discount</dt><dd data-testid="discount"></dd>
+      <dt>Delivery</dt><dd data-testid="delivery"></dd>
+      <dt>Total</dt><dd data-testid="total"></dd>
+    </dl>
+    <p role="alert" data-testid="error" hidden></p>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

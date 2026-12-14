@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A prototype of a language-agnostic test orchestrator. The CLI is `proctor`.
+A prototype of a language-agnostic test orchestrator. The CLI command is `ppr`.
 
 The detailed documents under [docs/](docs/README.md), [notes/](notes/) and [reports/](reports/) are in Japanese.
 
@@ -57,8 +57,8 @@ What proctor does not do:
 
 ## What happens in one run
 
-The flow of `node bin/proctor.mjs run --config proctor.realworld.json --affected`.
-State lives under `.proctor/`, one directory per config (`.proctor/proctor.realworld/` for `proctor.realworld.json`).
+The flow of `node bin/ppr.mjs run --config proctor.realworld.json --affected`.
+State lives in `.proctor/` beside the config, one directory per config (`.proctor/proctor.realworld/` for `proctor.realworld.json`; `--state DIR` puts it elsewhere).
 
 1. **discover**: list each suite's units (`adapters.ts`). A unit is a test file; in Go, a package.
 2. **select**: choose the tests that reach the blocks changed since the last run (`affected.ts`). Each choice carries its reason.
@@ -113,32 +113,57 @@ PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
 - Some fixtures need pytest, Go, Python 3 or cargo (Rust).
 
 ```bash
-node bin/proctor.mjs plan --config proctor.config.json --strategy optimized   # plan, lower bound, Gantt chart (no run)
+node bin/ppr.mjs plan --config proctor.config.json --strategy optimized   # plan, lower bound, Gantt chart (no run)
 ```
 
 ```bash
-node bin/proctor.mjs run --config proctor.config.json                         # run and learn
+node bin/ppr.mjs run --config proctor.config.json                         # run and learn
 ```
 
 ```bash
-node bin/proctor.mjs affected --config proctor.realworld.json                 # the tests the changes since the last run touch, and why
+node bin/ppr.mjs affected --config proctor.realworld.json                 # the tests the changes since the last run touch, and why
 ```
 
 ```bash
-node bin/proctor.mjs run --config proctor.realworld.json --affected           # run only those, likeliest to fail first
+node bin/ppr.mjs run --config proctor.realworld.json --affected           # run only those, likeliest to fail first
 ```
 
 ```bash
-node bin/proctor.mjs flaky --config proctor.flaky.json                        # flaky tests, quarantine, change points, cause lines
+node bin/ppr.mjs flaky --config proctor.flaky.json                        # flaky tests, quarantine, change points, cause lines
 ```
 
 ```bash
 npm test && npm run typecheck && npm run lint
 ```
 
-- `bin/proctor.mjs` starts fast from `dist/`, which is `src/` compiled to JS. `node src/cli.ts` runs the same CLI.
+- `bin/ppr.mjs` starts fast from `dist/`, which is `src/` compiled to JS. `node src/cli.ts` runs the same CLI.
 - [docs/commands.md](docs/commands.md) lists the commands used in the experiments.
   - It includes the probe, bench, replay and simulation commands.
+
+## Using it in a project
+
+```bash
+npm install --save-dev github:mizchi/polyproctor
+```
+
+```bash
+npx ppr run --affected
+```
+
+- The project is the directory of the config (`proctor.config.json` in the current directory by default).
+- Runners are found the way npm scripts find them: `node_modules/.bin` from the suite's `cwd` upward, then ppr's own.
+- In a command, `{root}` is the project and `{ppr}` is ppr's package (its reporters and plugins).
+- Keep `.proctor/` between CI runs (actions/cache). With `--shard`, merge the machines' states afterwards with `ppr state merge`.
+
+## Examples
+
+[examples/](examples/README.md) has three projects that use ppr. Each has its sources, tests, config, a GitHub Actions workflow, and the results of running it.
+
+| | What | Tests | Shows |
+|---|---|---:|---|
+| [small](examples/small/README.md) | a tip calculator: node:test and Playwright | 13 | the smallest config, coverage from both, `--affected` |
+| [medium](examples/medium/README.md) | a lunch-order app: TypeScript, Go, Python and Playwright | 26 | a contract file every language reads, a started stack, the watch on PRs |
+| [large](examples/large/README.md) | a generated monorepo: 24 packages, 6 services, 8 Go packages, 3 apps | 686 | 4 machines, a shared sandbox, `state merge`, a flaky test |
 
 ## Config
 
@@ -156,7 +181,7 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
       "defaultWorkers": 2,
       "retries": 2,
       "command": {
-        "run": ["node", "{root}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--", "{units}"],
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--", "{units}"],
         "discover": { "glob": "tests/**/*.test.ts" },
         "format": "tap"
       },
@@ -172,7 +197,7 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
 | `services` | Things to start and share: `browser` (Playwright's ws and CDP), `static`, `command` (a regex to wait for, and values to pass on in env) |
 | `resources` | Shared resources with a capacity (an API rate limit, devices, ...), counted `per-worker` or `per-batch` |
 | `suites[].adapter` | `command` (any runner), or a dedicated adapter (`vitest`, `playwright`, `e2e`, `pytest`, `go`, `cargo`) |
-| `suites[].command` | The launch command, with `{units}`, `{workers}`, `{out}` and `{grep}` filled in; also how to find units, the result format, and how to select tests |
+| `suites[].command` | The launch command, with `{units}`, `{workers}`, `{out}`, `{grep}`, `{cwd}`, `{root}` (the config's directory) and `{ppr}` (ppr's package) filled in; also how to find units, the result format, and how to select tests |
 | `suites[].coverage` | The coverage format and location. `perTest`: per test. `role`: unit or e2e. `inputs`: globs of inputs that coverage does not show (data, config) |
 | `suites[].services` | Services to wait for |
 | `suites[].resources` | Resources it uses |
@@ -189,11 +214,11 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
 
 ```
 src/              proctor itself (the files in the tables above). Runner-specific code is only adapters.ts, and the reporters and plugins that sit next to the runners
-bin/proctor.mjs   the fast entry point
+bin/ppr.mjs       the fast entry point
 test/             unit tests (node --test)
 fixtures/         samples for each runner. realworld/ is a polyglot bookshop (Rust, Go, TypeScript, Python, Playwright)
 probes/           scripts that check things: benches, replays, mutations, simulations
-examples/         simulations of practical cases (one machine, several machines, goals other than the makespan)
+examples/         projects that use ppr (small, medium, large), and simulations of practical cases
 results/          raw data and tables of the experiments
 docs/             the model, concepts, optimizations, the watch, the experiment record, commands, files
 notes/            Playwright and e2e features, a pattern catalog, work on flaky tests

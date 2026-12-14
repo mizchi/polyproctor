@@ -36,7 +36,7 @@ const hook = new URL('./node-each-hook.mjs', import.meta.url).href;
 const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? '--test-isolation=none' : '--experimental-test-isolation=none';
 const work = cov ? mkdtempSync(join(tmpdir(), 'proctor-node-each-')) : undefined;
 // the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
-// as bin/proctor.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
+// as bin/ppr.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
 const parseAll = cov ? await (async () => {
   const js = fileURLToPath(new URL('../dist/results.js', import.meta.url));
   const ts = fileURLToPath(new URL('./results.ts', import.meta.url));

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>tipjar</title>
+  </head>
+  <body>
+    <h1>tipjar</h1>
+    <form id="bill">
+      <label>Bill <input name="bill" value="0.00" inputmode="decimal" /></label>
+      <label>Tip % <input name="percent" value="15" inputmode="numeric" /></label>
+      <label>People <input name="people" value="2" inputmode="numeric" /></label>
+      <label><input type="checkbox" name="round" /> round the tip up to 1.00</label>
+    </form>
+    <p>Tip <output data-testid="tip">0.00</output>, total <output data-testid="total">0.00</output></p>
+    <ul data-testid="shares"></ul>
+    <p role="alert" data-testid="error" hidden></p>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

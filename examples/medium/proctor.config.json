@@ -1,0 +1,84 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    {
+      "name": "stack",
+      "kind": "command",
+      "command": ["node", "scripts/stack.mjs"],
+      "ready": "stack ready at (?<url>http://\\S+)",
+      "exports": { "PROCTOR_BASE_URL": "{url}" }
+    }
+  ],
+  "suites": [
+    {
+      "name": "api",
+      "adapter": "command",
+      "cwd": "api",
+      "defaultWorkers": 2,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
+        "discover": { "glob": "test/**/*.test.ts" },
+        "format": "tap"
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit", "inputs": ["**", "!**/*.md", "../contracts/menu.json"] }
+    },
+    {
+      "name": "delivery",
+      "adapter": "command",
+      "cwd": "delivery",
+      "maxWorkers": 4,
+      "defaultWorkers": 2,
+      "splittable": false,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{ppr}/src/go-tap.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "discover": { "glob": "**/*_test.go" },
+        "format": "tap",
+        "perUnitOverheadPriorMs": 300
+      },
+      "coverage": { "format": "go", "path": "coverage", "role": "unit", "inputs": ["go.mod", "**/*.go"] }
+    },
+    {
+      "name": "kitchen",
+      "adapter": "command",
+      "cwd": "kitchen",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "retries": 2,
+      "command": {
+        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "{units}"],
+        "discover": { "glob": "tests/test_*.py" },
+        "format": "tap",
+        "env": { "PYTHONPATH": "{ppr}/src:src", "PROCTOR_COVERAGE": "{out}/coverage.lcov" },
+        "select": { "arg": "{file}::{name}", "join": "::" }
+      },
+      "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit", "inputs": ["**", "!**/*.md", "../contracts/menu.json"] }
+    },
+    {
+      "name": "e2e",
+      "adapter": "command",
+      "cwd": ".",
+      "services": ["browser", "stack"],
+      "defaultWorkers": 2,
+      "retries": 2,
+      "testTimeoutMs": 30000,
+      "parallelTests": true,
+      "command": {
+        "run": ["playwright", "test", "--reporter={ppr}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": "e2e/*.spec.js" },
+        "format": "tap",
+        "env": { "PROCTOR_COVERAGE_DIR": "{out}/coverage" }
+      },
+      "coverage": {
+        "format": "v8",
+        "path": "coverage",
+        "webRoot": "web",
+        "include": ["web/**"],
+        "role": "e2e",
+        "inputs": ["playwright.config.js", "e2e/**", "web/**", "scripts/stack.mjs", "contracts/menu.json", "api/src/**", "delivery/go.mod", "delivery/**/*.go", "!delivery/**/*_test.go"]
+      }
+    }
+  ]
+}

@@ -1,15 +1,37 @@
 {
   "name": "polyproctor",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "A polyglot test orchestrator: selects, schedules, retries and judges the tests of any runner",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "files": [
+    "bin",
+    "src",
+    "scripts/build.mjs",
+    "README.md",
+    "README.ja.md"
+  ],
+  "dependencies": {
+    "oxc-parser": "^0.161.0",
+    "oxc-transform": "^0.162.0"
+  },
+  "peerDependencies": {
+    "playwright-core": ">=1.40"
+  },
+  "peerDependenciesMeta": {
+    "playwright-core": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@e2e-dev/core": "^0.26.1",
     "@e2e-dev/web": "^0.17.2",
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "e2e": "^0.26.1",
-    "oxc-parser": "^0.161.0",
-    "oxc-transform": "^0.162.0",
     "oxlint": "^1.97.0",
     "tsrs": "^7.1.0-rc.2",
     "typescript": "^7.0.2",
@@ -21,7 +43,7 @@
     "typecheck:tsc": "tsc -p .",
     "lint": "oxlint src test probes scripts bin",
     "build": "node scripts/build.mjs",
-    "proctor": "node bin/proctor.mjs",
+    "ppr": "node bin/ppr.mjs",
     "discover": "node src/cli.ts discover",
     "plan": "node src/cli.ts plan",
     "run": "node src/cli.ts run",
@@ -29,6 +51,6 @@
     "bench": "node src/cli.ts bench"
   },
   "bin": {
-    "proctor": "bin/proctor.mjs"
+    "ppr": "bin/ppr.mjs"
   }
 }

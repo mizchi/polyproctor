@@ -152,7 +152,7 @@ else try {
     apply(r);
     for (const arm of ARM_LIST) {
       const t0 = performance.now();
-      const p = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'run', '--config', config, '--quiet', '--db', dbOf(arm), ...ARMS[arm]], { cwd: root, encoding: 'utf8', timeout: 300_000 });
+      const p = spawnSync(process.execPath, [join(root, 'bin/ppr.mjs'), 'run', '--config', config, '--quiet', '--db', dbOf(arm), ...ARMS[arm]], { cwd: root, encoding: 'utf8', timeout: 300_000 });
       const wallMs = Math.round(performance.now() - t0);
       runs.push({ run: r, arm, code: p.status, wallMs });
       const lines = `${p.stdout}\n${p.stderr}`.split('\n');

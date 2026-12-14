@@ -2,7 +2,7 @@
 // by count. Playwright's --shard=i/n cuts the test list into n equal counts (whole files unless
 // fullyParallel); a shard that gets the slow files is the run's tail. Here every machine computes
 // the same split from the same history (deterministic: ties go by id), or reads it from a file that
-// `proctor shards` wrote, and runs only its part with its own planner.
+// `ppr shards` wrote, and runs only its part with its own planner.
 //
 // The split is LPT on work: units by estimated time, longest first, each to the shard where it adds
 // the least: its time, plus the suite's fixed cost (the runner's start-up and its services) when the

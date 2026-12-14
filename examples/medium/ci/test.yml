@@ -1,0 +1,90 @@
+# .github/workflows/test.yml of the medium project: four languages, one machine per run.
+#   pull request: the tests the change reaches (--affected), the riskiest first; quarantined flaky tests
+#                 do not fail it, but the watch still catches one that really broke
+#   push to main: every test; the state (times, coverage map, results database) main's runs share
+#   weekly:       the flaky tests report, in the run's summary
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
+
+# main's runs one at a time: each saves the state the next one starts from
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest # 4 cores: "cores" in proctor.config.json (a larger runner: raise both)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: delivery/go.mod
+          cache: false # no dependencies, no go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - run: pip install pytest
+      - run: npx playwright install --with-deps chromium
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: .proctor
+          key: ppr-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ppr-${{ github.ref }}-
+            ppr-refs/heads/main-
+
+      # pull requests run on copies of main's results database, several at once: each takes a lane of
+      # the watch's false alarm budget (from GITHUB_RUN_NUMBER), spent over 90-day periods
+      - name: test (pull request)
+        if: github.event_name == 'pull_request'
+        run: npx ppr run --affected --watch-lane auto --watch-period 90d --reporter junit=junit.xml --reporter ctrf=ctrf.json
+      - name: test (main)
+        if: github.event_name == 'push'
+        run: npx ppr run --watch-period 90d --reporter junit=junit.xml --reporter ctrf=ctrf.json
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .proctor
+          key: ppr-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            junit.xml
+            ctrf.json
+            .proctor/runs/*/trace.json
+
+  flaky-report:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache/restore@v4
+        with:
+          path: .proctor
+          key: ppr-refs/heads/main-none
+          restore-keys: ppr-refs/heads/main-
+      # flaky tests with their evidence, quarantine, changepoints and the lines that cause them
+      - run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          npx ppr flaky >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

@@ -8,7 +8,7 @@
       "cwd": "fixtures/bench/node-tiny",
       "defaultWorkers": 3,
       "command": {
-        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
+        "run": ["node", "--test", "--test-reporter={ppr}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
         "discover": { "glob": "tests/*.test.mjs" },
         "format": "tap"
       }
@@ -19,7 +19,7 @@
       "cwd": "fixtures/bench/node-work",
       "defaultWorkers": 3,
       "command": {
-        "run": ["node", "--test", "--test-reporter={root}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
+        "run": ["node", "--test", "--test-reporter={ppr}/src/node-test-reporter.mjs", "--test-concurrency={workers}", "{units}"],
         "discover": { "glob": "tests/*.test.mjs" },
         "format": "tap"
       }

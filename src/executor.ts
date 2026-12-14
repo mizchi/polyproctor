@@ -20,7 +20,7 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Adapter, UnitResult } from './adapters.ts';
 import { grepOf } from './affected.ts';
-import { unitOfCase } from './adapters.ts';
+import { pathFor, unitOfCase } from './adapters.ts';
 import type { Triage } from './verdict.ts';
 import { caseKey, verdictsOf } from './verdict.ts';
 import type { BatchCpu, CpuSample, Share } from './cpu.ts';
@@ -336,7 +336,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const tests = some ? b.units.flatMap((u) => u.tests!.map((name) => ({ file: u.path, name }))) : undefined;
     const inv = adapter.invocation(cwd, b.units.map((u) => u.path), b.workers, outDir, grep, tests);
     const spanId = newSpanId();
-    const env = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}), TRACEPARENT: traceparent(traceId, spanId) };
+    const env0 = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}) };
+    // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
+    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId) };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
     const statFile = join(o.runDir, 'batches', `${b.id}.cpu-stat`);
     const argv = sampler ? wrapForCpu(inv.argv, statFile) : inv.argv;

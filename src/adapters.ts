@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, readdirSync } from 'node:fs';
-import { isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
@@ -94,7 +94,26 @@ export interface Adapter {
   outDirInCwd?: boolean;
 }
 
-const bin = (root: string, name: string) => join(root, 'node_modules', '.bin', name);
+/** proctor's own directory, {ppr} in a command: its helpers (src/node-each.mjs, src/go-tap.mjs, the reporters and plugins) */
+export const PKG = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+
+/** The node_modules/.bin directories from dir up to /, then proctor's own: where a suite's command finds its runner, as in npm scripts. */
+export function binDirs(dir: string): string[] {
+  const out: string[] = [];
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    const b = join(d, 'node_modules', '.bin');
+    if (existsSync(b)) out.push(b);
+    if (dirname(d) === d) break;
+  }
+  const own = join(PKG, 'node_modules', '.bin');
+  return out.includes(own) || !existsSync(own) ? out : [...out, own];
+}
+
+/** PATH with the .bin directories of binDirs(dir) in front */
+export const pathFor = (dir: string, path = process.env.PATH ?? '') => [...binDirs(dir), ...(path ? [path] : [])].join(delimiter);
+
+/** a runner's executable: the nearest node_modules/.bin that has it, from the project root up, then proctor's own */
+const bin = (root: string, name: string) => binDirs(root).map((d) => join(d, name)).find((f) => existsSync(f)) ?? join(root, 'node_modules', '.bin', name);
 /** a path the runner reports, relative to the suite's cwd like the units */
 const relTo = (cwd: string) => (p: string) => (isAbsolute(p) ? relative(cwd, p) : p);
 
@@ -290,7 +309,7 @@ export function unitOfCase(file: string | undefined, units: string[]): string | 
 }
 
 export function commandAdapter(spec: CommandSpec, root: string): Adapter {
-  const vars = (cwd: string, k = 1, out = '') => ({ root, cwd, workers: String(k), out });
+  const vars = (cwd: string, k = 1, out = '') => ({ root, ppr: PKG, cwd, workers: String(k), out });
   const reportFile = (cwd: string, out: string) => (spec.report ? resolve(cwd, expand(spec.report, vars(cwd, 1, out))) : undefined);
   const read = (cwd: string, out: string, stdout: string, suite: string) => {
     const f = reportFile(cwd, out);

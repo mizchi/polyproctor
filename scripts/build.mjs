@@ -1,5 +1,5 @@
 // src/*.ts -> dist/*.js with oxc-transform (types removed, ./x.ts imports rewritten to ./x.js, a source
-// map beside each file). Only the files whose source changed are transformed again: bin/proctor.mjs calls
+// map beside each file). Only the files whose source changed are transformed again: bin/ppr.mjs calls
 // build() before every run, so a stale dist/ never runs.
 //
 //   node scripts/build.mjs [--check]     build (or with --check, exit 1 when dist/ is stale)

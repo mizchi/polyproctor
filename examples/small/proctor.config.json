@@ -1,0 +1,39 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    { "name": "site", "kind": "static", "dir": "." }
+  ],
+  "suites": [
+    {
+      "name": "unit",
+      "adapter": "command",
+      "cwd": ".",
+      "defaultWorkers": 2,
+      "retries": 1,
+      "command": {
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
+        "discover": { "glob": "test/**/*.test.js" },
+        "format": "tap"
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit", "inputs": ["src/**", "test/**", "package.json"] }
+    },
+    {
+      "name": "e2e",
+      "adapter": "command",
+      "cwd": ".",
+      "services": ["browser", "site"],
+      "defaultWorkers": 2,
+      "retries": 2,
+      "testTimeoutMs": 30000,
+      "parallelTests": true,
+      "command": {
+        "run": ["playwright", "test", "--reporter={ppr}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": "e2e/*.spec.js" },
+        "format": "tap",
+        "env": { "PROCTOR_COVERAGE_DIR": "{out}/coverage" }
+      },
+      "coverage": { "format": "v8", "path": "coverage", "webRoot": ".", "include": ["src/**", "web/**"], "role": "e2e", "inputs": ["playwright.config.js", "e2e/**", "web/**", "src/**"] }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "tipjar",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "ppr run",
+    "test:changed": "ppr run --affected",
+    "flaky": "ppr flaky"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "polyproctor": "github:mizchi/polyproctor"
+  }
+}

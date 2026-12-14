@@ -1,9 +1,9 @@
-// The bookshop's history replayed (fixtures/realworld): a CI that runs `proctor run --affected` on each
+// The bookshop's history replayed (fixtures/realworld): a CI that runs `ppr run --affected` on each
 // commit, against one that runs every test.
 //
 // The base: a full run with coverage records the map, as CI on the main branch would. Then per commit
 // of probes/realworld-history.ts, its edits on top of those before it:
-//   affected  proctor run --affected (fail-first), with coverage, recording the map for the next commit
+//   affected  ppr run --affected (fail-first), with coverage, recording the map for the next commit
 //   full      every test, without coverage (a CI that does not select needs none), recording nothing
 //             (its own state: .proctor/proctor.realworld-full): the truth, the tests that fail every attempt
 // and per commit: the tests each ran, its wall time (spawn to exit, services and builds in it), the
@@ -109,7 +109,7 @@ const key = (v: Verdict) => [v.suite, v.file ?? '', ...v.name].join(' > ');
 const lastKeys = new WeakMap<Run, Set<string>>();
 function proctor(cfg: string, db: string, args: string[]): Run {
   const t0 = performance.now();
-  const p = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'run', '--config', cfg, '--quiet', '--no-quarantine', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 1_500_000, maxBuffer: 64 << 20 });
+  const p = spawnSync(process.execPath, [join(root, 'bin/ppr.mjs'), 'run', '--config', cfg, '--quiet', '--no-quarantine', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 1_500_000, maxBuffer: 64 << 20 });
   const ms = performance.now() - t0;
   const out = `${p.stdout}\n${p.stderr}`;
   const runDir = /trace: (.+)\/trace\.json/.exec(out)?.[1];
@@ -137,7 +137,7 @@ function proctor(cfg: string, db: string, args: string[]): Run {
   return r;
 }
 function why(): string {
-  const p = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'affected', '--config', affectedCfg], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 64 << 20 });
+  const p = spawnSync(process.execPath, [join(root, 'bin/ppr.mjs'), 'affected', '--config', affectedCfg], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 64 << 20 });
   return `${p.stdout}`.split('\n').filter((l) => /whole|changed|:/.test(l)).slice(0, 40).join('\n');
 }
 
@@ -214,7 +214,7 @@ const median = (xs: (number | undefined)[]) => {
 const md = [
   `# The bookshop's history replayed (${date})`,
   '',
-  `${rows.length} commits on fixtures/realworld; per commit \`proctor run --affected\` (with coverage, recording the map) and a full run (every test, without coverage); wall time from spawn to exit.`,
+  `${rows.length} commits on fixtures/realworld; per commit \`ppr run --affected\` (with coverage, recording the map) and a full run (every test, without coverage); wall time from spawn to exit.`,
   '',
   `base: affected's recording run ${s(base?.affected.ms)} (${base?.affected.tests} tests), full ${s(base?.full.ms)}.`,
   '',

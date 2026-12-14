@@ -146,4 +146,4 @@ Chromium の ResultDB と LUCI Analysis にならった（`notes/flaky-tests.md`
 ## 11. 道具（§16）
 
 - 型チェックは tsrs、lint は oxlint、JS への変換は oxc-transform（`scripts/build.mjs`）。
-- `bin/proctor.mjs` は、変換した `dist/` を Node のコンパイルキャッシュつきで読む。TypeScript の型の除去（約 55ms）を毎回しない。
+- `bin/ppr.mjs` は、変換した `dist/` を Node のコンパイルキャッシュつきで読む。TypeScript の型の除去（約 55ms）を毎回しない。

@@ -12,7 +12,7 @@
       "defaultWorkers": 2,
       "retries": 2,
       "command": {
-        "run": ["node", "{root}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
         "discover": { "glob": "tests/*.test.mjs" },
         "format": "tap"
       },
@@ -29,7 +29,7 @@
         "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "{units}"],
         "discover": { "glob": "tests/test_*.py" },
         "format": "tap",
-        "env": { "PYTHONPATH": "{root}/src", "PROCTOR_COVERAGE": "{out}/coverage.lcov" },
+        "env": { "PYTHONPATH": "{ppr}/src", "PROCTOR_COVERAGE": "{out}/coverage.lcov" },
         "select": { "arg": "{file}::{name}", "join": "::" }
       },
       "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit" }
@@ -43,7 +43,7 @@
       "defaultWorkers": 2,
       "retries": 2,
       "command": {
-        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={ppr}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
         "discover": { "glob": "e2e/*.spec.ts" },
         "format": "tap",
         "env": { "PROCTOR_COVERAGE_DIR": "{out}/coverage" },
@@ -60,7 +60,7 @@
       "splittable": false,
       "retries": 2,
       "command": {
-        "run": ["node", "{root}/src/moon-tap.mjs", "--target=native", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "run": ["node", "{ppr}/src/moon-tap.mjs", "--target=native", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
         "discover": { "glob": "src/*_test.mbt" },
         "format": "tap",
         "perUnitOverheadPriorMs": 200
@@ -94,7 +94,7 @@
       "splittable": false,
       "retries": 2,
       "command": {
-        "run": ["node", "{root}/src/go-tap.mjs", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "run": ["node", "{ppr}/src/go-tap.mjs", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
         "discover": { "glob": "*_test.go" },
         "format": "tap",
         "perUnitOverheadPriorMs": 300

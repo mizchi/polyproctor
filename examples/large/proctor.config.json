@@ -1,0 +1,90 @@
+{
+  "cores": 4,
+  "services": [
+    { "name": "browser", "kind": "browser" },
+    { "name": "apps", "kind": "static", "dir": "apps" }
+  ],
+  "resources": [{ "name": "payments-sandbox", "capacity": 1 }],
+  "suites": [
+    {
+      "name": "ts",
+      "adapter": "command",
+      "cwd": ".",
+      "defaultWorkers": 4,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
+        "discover": { "glob": "packages/*/test/**/*.test.ts" },
+        "format": "tap"
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["packages/*/src/**"], "role": "unit", "inputs": ["packages/**", "!**/*.md"] }
+    },
+    {
+      "name": "py",
+      "adapter": "command",
+      "cwd": "services",
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "retries": 2,
+      "command": {
+        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "{units}"],
+        "discover": { "glob": "*/tests/test_*.py" },
+        "format": "tap",
+        "env": { "PYTHONPATH": "{ppr}/src", "PROCTOR_COVERAGE": "{out}/coverage.lcov" },
+        "select": { "arg": "{file}::{name}", "join": "::" }
+      },
+      "coverage": { "format": "lcov", "path": "coverage.lcov", "role": "unit", "inputs": ["**", "!**/*.md"] }
+    },
+    {
+      "name": "go",
+      "adapter": "command",
+      "cwd": "go",
+      "maxWorkers": 4,
+      "defaultWorkers": 2,
+      "splittable": false,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{ppr}/src/go-tap.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
+        "discover": { "glob": "**/*_test.go" },
+        "format": "tap",
+        "perUnitOverheadPriorMs": 300
+      },
+      "coverage": { "format": "go", "path": "coverage", "role": "unit", "inputs": ["go.mod", "**/*.go"] }
+    },
+    {
+      "name": "e2e",
+      "adapter": "command",
+      "cwd": ".",
+      "services": ["browser", "apps"],
+      "defaultWorkers": 2,
+      "retries": 2,
+      "testTimeoutMs": 30000,
+      "parallelTests": true,
+      "command": {
+        "run": ["playwright", "test", "--reporter={ppr}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": ["e2e/storefront/*.spec.js", "e2e/admin/*.spec.js"] },
+        "format": "tap",
+        "env": { "PROCTOR_COVERAGE_DIR": "{out}/coverage" }
+      },
+      "coverage": { "format": "v8", "path": "coverage", "webRoot": "apps", "include": ["apps/**"], "role": "e2e", "inputs": ["playwright.config.js", "e2e/cov.js", "e2e/storefront/**", "e2e/admin/**", "apps/storefront/**", "apps/admin/**"] }
+    },
+    {
+      "name": "e2e-payments",
+      "adapter": "command",
+      "cwd": ".",
+      "services": ["browser", "apps"],
+      "resources": { "payments-sandbox": "per-worker" },
+      "maxWorkers": 1,
+      "defaultWorkers": 1,
+      "retries": 1,
+      "testTimeoutMs": 30000,
+      "command": {
+        "run": ["playwright", "test", "--reporter={ppr}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
+        "discover": { "glob": "e2e/payments/*.spec.js" },
+        "format": "tap",
+        "env": { "PROCTOR_COVERAGE_DIR": "{out}/coverage" }
+      },
+      "coverage": { "format": "v8", "path": "coverage", "webRoot": "apps", "include": ["apps/**"], "role": "e2e", "inputs": ["playwright.config.js", "e2e/cov.js", "e2e/payments/**", "apps/payments/**"] }
+    }
+  ]
+}

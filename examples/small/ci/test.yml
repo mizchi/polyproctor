@@ -1,0 +1,44 @@
+# .github/workflows/test.yml of the small project: one job on one machine.
+#   push to main: every test; what ppr learns (times, the coverage map, the results database) is saved
+#   pull request: only the tests the change reaches (--affected), the riskiest first
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest # 4 cores: "cores" in proctor.config.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      # ppr's state: this branch's latest, else main's
+      - uses: actions/cache/restore@v4
+        with:
+          path: .proctor
+          key: ppr-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ppr-${{ github.ref }}-
+            ppr-refs/heads/main-
+
+      - name: test
+        run: npx ppr run ${{ github.event_name == 'pull_request' && '--affected' || '' }} --reporter junit=junit.xml
+
+      # saved when the tests fail too: the results database keeps the failures (flaky tests are found from them)
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .proctor
+          key: ppr-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit
+          path: junit.xml

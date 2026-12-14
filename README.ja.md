@@ -2,7 +2,7 @@
 
 [English](README.md) | 日本語
 
-言語に依存しないテストオーケストレーターの試作。CLI は `proctor`。
+言語に依存しないテストオーケストレーターの試作。CLI のコマンドは `ppr`。
 
 ## proctor は何か
 
@@ -55,8 +55,8 @@ proctor がしないこと:
 
 ## 1 回の実行で起きること
 
-`node bin/proctor.mjs run --config proctor.realworld.json --affected` の流れ。
-状態は `.proctor/` の下に、構成ごとに分けて置く（`proctor.realworld.json` なら `.proctor/proctor.realworld/`）。
+`node bin/ppr.mjs run --config proctor.realworld.json --affected` の流れ。
+状態は構成の横の `.proctor/` に、構成ごとに分けて置く（`proctor.realworld.json` なら `.proctor/proctor.realworld/`。`--state DIR` でほかの場所に）。
 
 1. **discover**: suite ごとに unit を列挙する（`adapters.ts`）。unit はテストのファイルで、Go ならパッケージ。
 2. **select**: 前回の実行から変わったブロックに届くテストを選ぶ（`affected.ts`）。結果は選んだ理由つき。
@@ -111,32 +111,57 @@ PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
 - fixture によっては pytest、Go、Python 3、cargo（Rust）が要る。
 
 ```bash
-node bin/proctor.mjs plan --config proctor.config.json --strategy optimized   # 計画、下界、ガントチャート（実行しない）
+node bin/ppr.mjs plan --config proctor.config.json --strategy optimized   # 計画、下界、ガントチャート（実行しない）
 ```
 
 ```bash
-node bin/proctor.mjs run --config proctor.config.json                         # 実行して学ぶ
+node bin/ppr.mjs run --config proctor.config.json                         # 実行して学ぶ
 ```
 
 ```bash
-node bin/proctor.mjs affected --config proctor.realworld.json                 # 前回からの変更が触れるテストと、その理由
+node bin/ppr.mjs affected --config proctor.realworld.json                 # 前回からの変更が触れるテストと、その理由
 ```
 
 ```bash
-node bin/proctor.mjs run --config proctor.realworld.json --affected           # それだけを、落ちそうな順で流す
+node bin/ppr.mjs run --config proctor.realworld.json --affected           # それだけを、落ちそうな順で流す
 ```
 
 ```bash
-node bin/proctor.mjs flaky --config proctor.flaky.json                        # flaky なテスト、隔離、変化点、原因の行
+node bin/ppr.mjs flaky --config proctor.flaky.json                        # flaky なテスト、隔離、変化点、原因の行
 ```
 
 ```bash
 npm test && npm run typecheck && npm run lint
 ```
 
-- `bin/proctor.mjs` は、`src/` を JS にした `dist/` から速く起動する。`node src/cli.ts` でも同じ CLI が動く。
+- `bin/ppr.mjs` は、`src/` を JS にした `dist/` から速く起動する。`node src/cli.ts` でも同じ CLI が動く。
 - 実験で使ったコマンドの一覧は [docs/commands.md](docs/commands.md) にある。
   - probe、ベンチ、再生、シミュレーションのコマンドも含む。
+
+## プロジェクトで使う
+
+```bash
+npm install --save-dev github:mizchi/polyproctor
+```
+
+```bash
+npx ppr run --affected
+```
+
+- プロジェクトは構成のあるディレクトリ（既定は今のディレクトリの `proctor.config.json`）。
+- ランナーは npm scripts と同じように探す: suite の `cwd` から上へ `node_modules/.bin`、最後に ppr 自身のもの。
+- コマンドの中の `{root}` はプロジェクト、`{ppr}` は ppr のパッケージ（その reporter や plugin）。
+- `.proctor/` は CI の実行の間で残す（actions/cache）。`--shard` なら、あとで各機械の状態を `ppr state merge` でまとめる。
+
+## 例
+
+[examples/](examples/README.ja.md) に、ppr を使う 3 つのプロジェクトがある。それぞれにソース、テスト、構成、GitHub Actions のワークフロー、動かした結果がある。
+
+| | 何か | テスト | 見せるもの |
+|---|---|---:|---|
+| [small](examples/small/README.ja.md) | チップの計算機: node:test と Playwright | 13 | いちばん小さい構成、両方からのカバレッジ、`--affected` |
+| [medium](examples/medium/README.ja.md) | 弁当の注文: TypeScript、Go、Python、Playwright | 26 | どの言語も読む契約のファイル、起動するスタック、PR での見張り |
+| [large](examples/large/README.ja.md) | 生成したモノレポ: 24 パッケージ、6 サービス、Go の 8 パッケージ、3 アプリ | 686 | 4 台、共有のサンドボックス、`state merge`、flaky なテスト |
 
 ## 構成
 
@@ -154,7 +179,7 @@ npm test && npm run typecheck && npm run lint
       "defaultWorkers": 2,
       "retries": 2,
       "command": {
-        "run": ["node", "{root}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--", "{units}"],
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--", "{units}"],
         "discover": { "glob": "tests/**/*.test.ts" },
         "format": "tap"
       },
@@ -170,7 +195,7 @@ npm test && npm run typecheck && npm run lint
 | `services` | 起動して共有するもの: `browser`（Playwright の ws と CDP）、`static`、`command`（起動を待つ正規表現と、env に流す値） |
 | `resources` | 容量つきの共有資源（API のレート制限、端末など）。`per-worker` か `per-batch` で数える |
 | `suites[].adapter` | `command`（どのランナーでも）か、専用のアダプタ（`vitest`、`playwright`、`e2e`、`pytest`、`go`、`cargo`） |
-| `suites[].command` | 起動のコマンドを書く。`{units}`、`{workers}`、`{out}`、`{grep}` を埋める。ほかに unit の見つけ方、結果の形式、テストの選び方 |
+| `suites[].command` | 起動のコマンドを書く。`{units}`、`{workers}`、`{out}`、`{grep}`、`{cwd}`、`{root}`（構成のディレクトリ）、`{ppr}`（ppr のパッケージ）を埋める。ほかに unit の見つけ方、結果の形式、テストの選び方 |
 | `suites[].coverage` | カバレッジの形式と場所。`perTest`: テストごとに取る。`role`: unit か e2e か。`inputs`: カバレッジに出ない入力（データ、設定）の glob |
 | `suites[].services` | 起動を待つサービス |
 | `suites[].resources` | 使う資源 |
@@ -187,11 +212,11 @@ npm test && npm run typecheck && npm run lint
 
 ```
 src/          proctor 本体（上の表のファイル）。ランナー固有のコードは adapters.ts と、ランナーの横に置く reporter や plugin だけ
-bin/proctor.mjs   速く起動する入口
+bin/ppr.mjs   速く起動する入口
 test/         単体テスト（node --test）
 fixtures/     各ランナーのサンプル。realworld/ は多言語の本屋（Rust、Go、TypeScript、Python、Playwright）
 probes/       確かめるためのスクリプト: ベンチ、再生、変異、シミュレーション
-examples/     実践例のシミュレーション（1 台、複数台、makespan 以外の目的）
+examples/     ppr を使うプロジェクト（small、medium、large）と、実践例のシミュレーション
 results/      実験の生データと表
 docs/         モデル、概念、最適化、見張り、実験の記録、コマンド、ファイル
 notes/        Playwright と e2e の機能、パターン集、flaky なテストの取り組み

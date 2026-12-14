@@ -86,7 +86,7 @@ const suites = config.suites.filter((s) => SUITES.includes(s.name));
 for (const m of MUTANTS) if (readFileSync(join(root, m.file), 'utf8').split(m.from).length !== 2) throw new Error(`${m.id}: "${m.from}" is not in ${m.file} once`);
 
 function cli(args: string[]): { runDir: string; out: string } {
-  const r = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'run', '--config', configPath, '--quiet', '--no-learn', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 600_000 });
+  const r = spawnSync(process.execPath, [join(root, 'bin/ppr.mjs'), 'run', '--config', configPath, '--quiet', '--no-learn', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 600_000 });
   const out = `${r.stdout}\n${r.stderr}`;
   const m = /trace: (.+)\/trace\.json/.exec(out);
   return { runDir: m ? m[1] : '', out };
