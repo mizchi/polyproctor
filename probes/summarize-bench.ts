@@ -1,4 +1,4 @@
-// Markdown tables from a bench JSON: node probes/summarize-bench.ts .pts/bench-*.json
+// Markdown tables from a bench JSON: node probes/summarize-bench.ts .proctor/bench-*.json
 import { readFileSync } from 'node:fs';
 
 const file = process.argv[2];

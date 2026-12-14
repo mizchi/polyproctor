@@ -8,7 +8,7 @@
 //   ctrf    CTRF JSON (ctrf.io), the cross-language JSON report
 //   list    a line per case with its status and time, and a summary
 //
-// pts retries failed tests itself (src/executor.ts), so a test can come several times, once per
+// proctor retries failed tests itself (src/executor.ts), so a test can come several times, once per
 // attempt (TestCase.attempt). The streaming reporters print every attempt; the reports and the
 // summaries have one entry per test with its verdict (src/verdict.ts): flaky when it failed, then
 // passed. JUnit writes the earlier failures of a flaky test as <flakyFailure>, and of one that failed
@@ -153,7 +153,7 @@ export function toJunit(cs0: TestCase[], summary: { wallMs?: number } = {}): str
   const cs = finalCases(cs0);
   const n = counts(cs);
   const total = cs.reduce((a, c) => a + (c.ms ?? 0), 0);
-  const out = ['<?xml version="1.0" encoding="UTF-8"?>', `<testsuites name="pts" tests="${cs.length}" failures="${n.failed}" errors="0" skipped="${n.skipped + n.todo}" time="${sec(summary.wallMs ?? total)}">`];
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>', `<testsuites name="proctor" tests="${cs.length}" failures="${n.failed}" errors="0" skipped="${n.skipped + n.todo}" time="${sec(summary.wallMs ?? total)}">`];
   for (const [suite, files] of grouped(cs))
     for (const [file, cases] of files) {
       const m = counts(cases);
@@ -190,7 +190,7 @@ export function toCtrf(cs0: TestCase[], summary: { wallMs?: number } = {}): stri
         reportFormat: 'CTRF',
         specVersion: '0.0.0',
         results: {
-          tool: { name: 'pts' },
+          tool: { name: 'proctor' },
           summary: { tests: cs.length, passed: n.passed + n.flaky, failed: n.failed, skipped: n.skipped, pending: 0, other: n.todo, start, stop },
           tests: cs.map((c) => ({
             name: c.name[c.name.length - 1],

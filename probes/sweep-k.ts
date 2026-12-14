@@ -5,7 +5,7 @@
 //   node probes/sweep-k.ts [reps=2] [kMax=4]        run, then summarize
 //   node probes/sweep-k.ts --summarize <run dir>...  summarize recorded runs
 //
-// Does not learn (--no-learn). Writes .pts/sweep-k-<time>.json with the summary.
+// Does not learn (--no-learn). Writes .proctor/sweep-k-<time>.json with the summary.
 //
 // Columns: "raw" is the reported unit time against the same unit at k = 1;
 // "corrected" is the same after the executor's contention correction (unit time
@@ -29,18 +29,18 @@ if (process.argv[2] === '--summarize') dirs = process.argv.slice(3);
 else {
   const reps = Number(process.argv[2] ?? 2);
   const kMax = Number(process.argv[3] ?? 4);
-  const base = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8'));
-  const tmp = mkdtempSync(join(tmpdir(), 'pts-sweep-'));
+  const base = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8'));
+  const tmp = mkdtempSync(join(tmpdir(), 'proctor-sweep-'));
   dirs = [];
   for (let rep = 0; rep < reps; rep++)
     for (let k = 1; k <= kMax; k++) {
       const cfg = { ...base, suites: base.suites.map((s: any) => ({ ...s, defaultWorkers: Math.min(k, s.maxWorkers ?? k) })) };
       const file = join(tmp, `k${k}.json`);
       writeFileSync(file, JSON.stringify(cfg));
-      const before = new Set(readdirSync(join(root, '.pts/runs')));
+      const before = new Set(readdirSync(join(root, '.proctor/runs')));
       execFileSync('node', [join(root, 'src/cli.ts'), 'run', '--strategy', 'sequential', '--no-learn', '--measure-cpu', '--quiet', '--config', file], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
-      const d = readdirSync(join(root, '.pts/runs')).find((x) => !before.has(x))!;
-      dirs.push(join(root, '.pts/runs', d));
+      const d = readdirSync(join(root, '.proctor/runs')).find((x) => !before.has(x))!;
+      dirs.push(join(root, '.proctor/runs', d));
       console.error(`rep ${rep} k=${k}: ${d}`);
     }
 }
@@ -96,6 +96,6 @@ for (const s of suites) {
 }
 const cold = rows.filter((r) => r.cold);
 if (cold.length) console.log(`\ncold batches left out: ${cold.map((r) => `${r.suite} k=${r.k}`).join(', ')}`);
-const file = join(root, '.pts', `sweep-k-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+const file = join(root, '.proctor', `sweep-k-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 writeFileSync(file, JSON.stringify({ dirs, rows, summary: out }, null, 2));
 console.error(`written ${file}`);

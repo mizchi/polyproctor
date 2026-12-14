@@ -16,11 +16,11 @@ import type { Config, Unit } from '../src/model.ts';
 import type { TestCase } from '../src/results.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const configPath = join(root, 'pts.generic.json');
+const configPath = join(root, 'proctor.generic.json');
 const config = JSON.parse(readFileSync(configPath, 'utf8')) as Config;
 const SUITES = ['node-test', 'shop-e2e'];
 const suites = config.suites.filter((s) => SUITES.includes(s.name));
-const state = join(root, '.pts/pts.generic');
+const state = join(root, '.proctor/proctor.generic');
 const mapFile = join(state, 'coverage-map.json');
 const shop = join(root, 'fixtures/shop');
 

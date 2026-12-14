@@ -70,7 +70,7 @@ export class ModelHistory extends History {
   partners: (suite: string) => string[] = () => [];
   private usl = new Map<string, { key: string; a: number; b: number }>();
 
-  constructor(opts: ModelOptions = {}, path = '/nonexistent/pts-history.json') {
+  constructor(opts: ModelOptions = {}, path = '/nonexistent/proctor-history.json') {
     super(path);
     this.opts = { units: opts.units ?? 'linear', stretch: opts.stretch ?? 'interpolate', interference: opts.interference ?? 'presence' };
   }
@@ -120,12 +120,12 @@ export class ModelHistory extends History {
     if (this.opts.stretch !== 'usl') return super.stretchAt(suite, n);
     const st = this.data.stretch?.[suite];
     if (!st) return 1;
-    const pts = Object.entries(st.f).map(([x, v]) => [Number(x), v.f] as const);
-    if (pts.length < 1) return 1;
-    const key = JSON.stringify([st.anchor, pts]);
+    const points = Object.entries(st.f).map(([x, v]) => [Number(x), v.f] as const);
+    if (points.length < 1) return 1;
+    const key = JSON.stringify([st.anchor, points]);
     let fit = this.usl.get(suite);
     if (!fit || fit.key !== key) {
-      fit = { key, ...fitUsl(st.anchor, pts) };
+      fit = { key, ...fitUsl(st.anchor, points) };
       this.usl.set(suite, fit);
     }
     const U = (x: number) => 1 + fit!.a * (x - 1) + fit!.b * x * (x - 1);
@@ -217,10 +217,10 @@ export class ModelHistory extends History {
 }
 
 /** USL through the anchor: least squares for a, b >= 0 in f_i U(anchor) = U(n_i). */
-export function fitUsl(anchor: number, pts: (readonly [number, number])[]): { a: number; b: number } {
+export function fitUsl(anchor: number, points: (readonly [number, number])[]): { a: number; b: number } {
   // f U(n0) - U(n) = 0  ->  a [f (n0 - 1) - (n - 1)] + b [f n0 (n0 - 1) - n (n - 1)] = 1 - f
-  const X = pts.map(([n, f]) => [f * (anchor - 1) - (n - 1), f * anchor * (anchor - 1) - n * (n - 1)]);
-  const y = pts.map(([, f]) => 1 - f);
+  const X = points.map(([n, f]) => [f * (anchor - 1) - (n - 1), f * anchor * (anchor - 1) - n * (n - 1)]);
+  const y = points.map(([, f]) => 1 - f);
   const [a, b] = nnls(X, y);
   return { a, b };
 }

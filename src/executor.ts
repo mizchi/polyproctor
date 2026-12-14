@@ -142,7 +142,7 @@ export interface ExecOptions {
    * there (src/history.ts, stretch), and mixing k would undo that.
    */
   learnAloneShare?: boolean;
-  /** Extra env for every child, e.g. PTS_CHROMIUM for suites that launch their own browser. */
+  /** Extra env for every child, e.g. PROCTOR_CHROMIUM for suites that launch their own browser. */
   env: Record<string, string>;
   log: (line: string) => void;
   /** measure CPU per batch through /proc (default: when available) */
@@ -150,7 +150,7 @@ export interface ExecOptions {
   /** each test case as it completes: while the runner writes it when its results are a stream, else at the batch's end */
   onCase?: (c: TestCase, batch: Batch) => void;
   /**
-   * How many times pts reruns what failed in a batch of the suite (default: the suite's "retries", else 0).
+   * How many times proctor reruns what failed in a batch of the suite (default: the suite's "retries", else 0).
    * A retry is a new process with only the failed tests (the units' tests, through the adapter's
    * grep; an adapter that cannot select reruns their files), or the whole batch when it failed
    * without a failed test (a crash). It holds the batch's cores, and nothing learns from it.
@@ -328,7 +328,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const svc = await Promise.all((s.services ?? []).map((n) => running.get(n)!));
     const adapter = o.adapters.get(s.name)!;
     const cwd = join(o.root, s.cwd);
-    const outDir = adapter.outDirInCwd ? join(cwd, '.pts-out', o.runId, b.id) : join(o.runDir, 'batches', b.id);
+    const outDir = adapter.outDirInCwd ? join(cwd, '.proctor-out', o.runId, b.id) : join(o.runDir, 'batches', b.id);
     mkdirSync(outDir, { recursive: true });
     // only some tests: when every unit of the batch says which (a unit that runs whole runs the rest too)
     const some = b.units.every((u) => u.tests?.length);

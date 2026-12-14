@@ -3,4 +3,4 @@ shipping/.bin/
 test-results/
 __pycache__/
 .pytest_cache/
-.pts-out/
+.proctor-out/

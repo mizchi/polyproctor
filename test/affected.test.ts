@@ -127,7 +127,7 @@ test('touches: an import or re-export, for every test that loaded the module', (
 
 // a project: two sources, two test files, a page no coverage names
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'pts-aff-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-aff-'));
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 't'));
   writeFileSync(join(root, 'src/a.mjs'), SRC);
@@ -252,7 +252,7 @@ test('grep: test names as one escaped alternation; the command drops a {grep} ar
 });
 
 test('select: not JS, a const no coverage counts selects the tests whose code names it', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-aff-rs-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-aff-rs-'));
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'tests'));
   const lib = 'pub const RESTOCK: u32 = 10;\npub const OTHER: u32 = 5;\n\npub fn restock(s: u32) -> u32 {\n    s + RESTOCK\n}\n\npub fn take(s: u32) -> u32 {\n    s - 1\n}\n';
@@ -290,7 +290,7 @@ test('select: not JS, a const no coverage counts selects the tests whose code na
 });
 
 test('select: a test file whose blocks are read, coverage per test: only the tests whose own blocks changed', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-aff-unit-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-aff-unit-'));
   mkdirSync(join(root, 'src'));
   const lib = `/// How many items a restock adds.
 pub const RESTOCK: u32 = 10;
@@ -362,7 +362,7 @@ mod tests {
 });
 
 test('affected: inputs reach beside the suite with .., and !glob leaves files out', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-inputs-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-inputs-'));
   try {
     for (const f of ['app/src/a.go', 'app/src/a_test.go', 'app/go.mod', 'contracts/quotes/x.json', 'contracts/notes.md', 'other/b.go']) {
       mkdirSync(join(root, f, '..'), { recursive: true });
@@ -377,7 +377,7 @@ test('affected: inputs reach beside the suite with .., and !glob leaves files ou
 });
 
 test('affected: an input whose comments alone changed runs nothing; its code, or a file of unknown comments, the suite whole', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-inputs-code-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-inputs-code-'));
   try {
     const files: Record<string, string> = {
       'src/a.mjs': 'export const a = () => 1;\n',
@@ -422,7 +422,7 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
 });
 
 test('affected: a file a test read touches that test when it changes, whole; it is no input for the suite', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-reads-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-reads-'));
   try {
     const files: Record<string, string> = {
       'src/a.mjs': 'export const a = () => 1;\n',

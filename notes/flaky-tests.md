@@ -1,6 +1,6 @@
 # flaky テストについて Google（と Chromium の LUCI）がしていること
 
-pts の結果 DB・flaky の検知・隔離（[docs/results.md](../docs/results.md) の §18、§19）の下調べ。2026-12-10 に一次資料を読んで、要点を書き出した。数字はどれも出典のまま。Google Testing Blog の 2 本は WebFetch で本文が取れなかったため、HTML を落として本文を抜き出して読んだ。
+proctor の結果 DB・flaky の検知・隔離（[docs/results.md](../docs/results.md) の §18、§19）の下調べ。2026-12-10 に一次資料を読んで、要点を書き出した。数字はどれも出典のまま。Google Testing Blog の 2 本は WebFetch で本文が取れなかったため、HTML を落として本文を抜き出して読んだ。
 
 ## Google の記事と論文
 
@@ -73,7 +73,7 @@ pts の結果 DB・flaky の検知・隔離（[docs/results.md](../docs/results.
   - 式は元の論文で確かめていない（ACM の PDF が 403 だった）。二次資料によれば、flipRate = 連続する結果が入れ替わった回数 / (n−1) で、同じ版の実行ごとに出して指数移動平均でならす。 https://arxiv.org/pdf/2302.09330
 - Meta の PFS（2020）は Stan のベイズモデルで「同じ版で成功しえたのに失敗する確率」を見積もる。ふだんの CI の結果だけを使い、再実行を足さない。 https://engineering.fb.com/2020/12/10/developer-tools/probabilistic-flakiness/
 
-## pts に持ち込むもの（ここからは推測と設計）
+## proctor に持ち込むもの（ここからは推測と設計）
 
 1. 試行ごとに 1 行持つ（invocation、テスト、variant、試行番号、状態、時間、失敗理由）。verdict は v2 の規則で導く。
 2. 「同じコード」はテストごとに決める。テストが触った行の中身とテストファイル自身のハッシュを使う（カバレッジの地図がある suite）。地図がない suite は、追跡されたファイル全体のハッシュを使う。Google の「同じ CL」より細かい。

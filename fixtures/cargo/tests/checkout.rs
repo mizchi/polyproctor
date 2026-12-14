@@ -1,4 +1,4 @@
-use pts_cargo_fixture::{coupon, spin, total};
+use proctor_cargo_fixture::{coupon, spin, total};
 
 #[test]
 fn checkout_with_coupon() {
@@ -13,16 +13,16 @@ fn checkout_bulk() {
     assert_eq!(total(100, 20), 1800);
 }
 
-/// Passes, unless PTS_FAIL_ONCE names a file that does not exist yet: then it creates it and fails,
-/// so that the next attempt passes (a flaky test on demand, for pts's retries).
+/// Passes, unless PROCTOR_FAIL_ONCE names a file that does not exist yet: then it creates it and fails,
+/// so that the next attempt passes (a flaky test on demand, for proctor's retries).
 #[test]
 fn checkout_fails_once_on_demand() {
-    if let Ok(marker) = std::env::var("PTS_FAIL_ONCE") {
+    if let Ok(marker) = std::env::var("PROCTOR_FAIL_ONCE") {
         let path = std::path::Path::new(&marker).join("cargo-checkout");
         if !path.exists() {
             std::fs::create_dir_all(&marker).unwrap();
             std::fs::write(&path, "").unwrap();
-            panic!("first attempt fails (PTS_FAIL_ONCE)");
+            panic!("first attempt fails (PROCTOR_FAIL_ONCE)");
         }
     }
 }

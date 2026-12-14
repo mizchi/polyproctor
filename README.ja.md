@@ -1,0 +1,273 @@
+# polyproctor
+
+[English](README.md) | 日本語
+
+言語に依存しないテストオーケストレーターの試作。CLI は `proctor`。
+
+## proctor は何か
+
+多言語のリポジトリには、言語ごとのテストランナー（vitest、Playwright Test、node:test、pytest、go test、cargo test、moon test など）が並ぶ。
+CI はふつう、それを `a && b && c` で順に流すか、全部同時に起動する。
+どのテストを流すか、どこでリトライするか、flaky なテストをどう扱うかは、ランナーごとにばらばらになる。
+
+proctor は、そのランナーの **外側** に立つ。
+
+- テストを走らせるのは、これまでどおりランナー。
+- proctor が決めるのは次のこと:
+  - どのテストを流すか
+  - どの順で、何回の起動に分け、いくつのワーカーで流すか
+  - 落ちたテストをどこまで流し直すか
+- ランナーの出力は 1 つのモデルで読み、1 つの判定と 1 つの結果の DB にまとめる。
+
+ランナーとの契約は、Bazel の Test Encyclopedia と同じく小さい。
+
+- コマンドを起動し、終了コードと結果の形式を読む。
+  - 形式: TAP、JUnit / xUnit、go test2json、CTRF、各ランナーの JSON。
+  - カバレッジ: V8、LCOV、go、istanbul、LLVM。
+- 構成に `command` と形式を書けば、どのランナーも動かせる（[results.md](docs/results.md) の §13）。
+
+proctor は、テストの実行を次の問いに分けて、それぞれに答える。
+
+| 問い | proctor の答え | 主なファイル | 記録 |
+|---|---|---|---|
+| 何を流すか | 前回から変わったコードのブロックに届くテストだけ。テストごとのカバレッジを、そのときのファイルの中身と一緒に覚え（coverage-map）、カバレッジの外の入力は `inputs` の glob で見る | `affected.ts`, `blocks.ts`, `coverage.ts` | §14, §28, §34, §36, §42 |
+| どれが落ちそうか | 変わった行、ファイル、テストが、前にどのテストを壊したかの履歴から、unit が落ちる確率（risk）を見積もる | `risk.ts` | §15, §38 |
+| どう並べるか | suite を moldable job とみなし、suite ごとの batch の数とワーカー数、優先度、投入上限を、シミュレータの上で探す。目的は makespan。fail-first なら、判定までの時間と、落ちるときも含めた終了時間の期待値 | `planner.ts`, `graph.ts`, `search.ts` | §1, §12, §15, §43, §44 |
+| どう流すか | コア予算と資源の容量を守って batch を起動する。ブラウザや dev server はサービスとして 1 回だけ起動し、ランナーどうしで共有する。落ちたテストだけを新しいプロセスで流し直す | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42 |
+| どう判定するか | 試行をまとめて、passed / failed / flaky / skipped / exonerated を判定する（ResultDB v2）。同じコードで通って落ちたテストを flaky として隔離し、隔離中も見張る。flaky の原因の行も出す | `verdict.ts`, `resultdb.ts`, `flaky.ts`, `causes.ts` | §17〜§27, §35, §37 |
+| 次にどう生かすか | 実行ごとに、次のものを学ぶ。`f(n)` は同時ワーカー数による伸び | `history.ts`, `cpu.ts` | §2, §5〜§11, §43, §44 |
+
+「次にどう生かすか」で学ぶものは次のとおり。
+
+- unit の時間
+- 起動のコスト
+- CPU 重み
+- 同時ワーカー数による伸び
+- 干渉
+- 落ちるときの時間
+- 一緒に落ちる度合い
+
+proctor がしないこと:
+
+- テストを書く仕組み（アサーション、fixture、ブラウザの操作）は持たない。ランナーのものを使う。
+- ビルドの依存グラフ（Bazel のような）は持たない。テストの入力は、カバレッジと `inputs` で見る。
+- 複数台への分配では、分け方を出して、その 1 台分を流す（`shards`、`--shard`）。機械の手配はしない。
+
+## 1 回の実行で起きること
+
+`node bin/proctor.mjs run --config proctor.realworld.json --affected` の流れ。
+状態は `.proctor/` の下に、構成ごとに分けて置く（`proctor.realworld.json` なら `.proctor/proctor.realworld/`）。
+
+1. **discover**: suite ごとに unit を列挙する（`adapters.ts`）。unit はテストのファイルで、Go ならパッケージ。
+2. **select**: 前回の実行から変わったブロックに届くテストを選ぶ（`affected.ts`）。結果は選んだ理由つき。
+   - 読むもの: `coverage-map.json`
+3. **risk**: 選んだ unit が落ちる確率を見積もる（`risk.ts`）。
+4. **plan**: batch の形と順序を決め、シミュレーションで見積もる（`planner.ts`）。
+   - 出すもの: makespan、下界、判定までの時間 E[V]、終了時間 E[T]
+5. **execute**: 計画を順に実行する（`executor.ts`）。
+   - サービスを起動し、batch を投入上限まで起動する。
+   - 落ちたテストを、流し直す価値がある間だけ流し直す（`retry.ts`）。
+6. **record**: 結果を記録する。
+   - 時間と落ち方を `history.json` に書く。
+   - カバレッジを `coverage-map.json` に書く。
+   - 試行を `results.db` に書く。
+   - 実行の記録を `runs/<id>/` に書く: `trace.json` は Perfetto で開ける。
+7. **judge**: 判定を出す（`verdict.ts`、`flaky.ts`）。
+   - 試行を 1 つの判定にまとめる。
+   - 隔離中のテストを免除するか、見張りで落とすかを決める。
+   - 結果を reporter（TAP、JUnit、dot、list）に書く。
+   - 終了コードを返す。
+
+## 計画の考え方
+
+モデルの定義は [docs/model.md](docs/model.md) にある（E[T] は「落ちるときの終わり」）。
+
+- batch の時間は `T = a + LPT_k({d_u·f(n) + b})` で表す。
+  - `a`: 起動の固定コスト
+  - `b`: unit ごとの隔離コスト
+  - `d_u`: unit の時間
+  - `f(n)`: 同じ suite のワーカーが n 個同時に走るときの伸び
+- batch はコアを需要（忙しいワーカー × CPU 重み）だけ使う。
+  - シミュレータは投入上限まで batch を起動し、コアを processor sharing で分ける。
+- 目的は makespan。
+  - 面積、最長の suite、資源の 3 つの下界との差（gap）で、スケジューリングで縮む問題かどうかを見る。
+- fail-first では、落ちそうなテストを先に流す。比べるのは次の 2 つの和。
+  - **E[V]**: 最初の失敗が分かるまでの時間の期待値
+  - **E[T]**: 落ちるときも含めた終了時間の期待値
+- E[T] の場合分け（§43、§44）:
+  - 落ちそうな unit が落ちる場合を分ける。混ぜ方は、一緒に落ちる度合い ρ で決める。
+    - 一緒に落ちる場合: 危ない順に落ちる。
+    - 別々に落ちる場合: それぞれが独立に落ちる。
+  - 落ちる unit は、落ちるテストの時間（タイムアウトまで）と、そのリトライの時間をとる。
+  - 場合ごとに、計画の順序のまま再シミュレーションする。後ろの batch への遅れも数える。
+
+## 動かし方
+
+```bash
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
+```
+
+- Chromium は `$PROCTOR_CHROMIUM` を使い、なければ `/opt/pw-browsers/chromium-*/chrome-linux64/chrome` を使う。
+- fixture によっては pytest、Go、Python 3、cargo（Rust）が要る。
+
+```bash
+node bin/proctor.mjs plan --config proctor.config.json --strategy optimized   # 計画、下界、ガントチャート（実行しない）
+```
+
+```bash
+node bin/proctor.mjs run --config proctor.config.json                         # 実行して学ぶ
+```
+
+```bash
+node bin/proctor.mjs affected --config proctor.realworld.json                 # 前回からの変更が触れるテストと、その理由
+```
+
+```bash
+node bin/proctor.mjs run --config proctor.realworld.json --affected           # それだけを、落ちそうな順で流す
+```
+
+```bash
+node bin/proctor.mjs flaky --config proctor.flaky.json                        # flaky なテスト、隔離、変化点、原因の行
+```
+
+```bash
+npm test && npm run typecheck && npm run lint
+```
+
+- `bin/proctor.mjs` は、`src/` を JS にした `dist/` から速く起動する。`node src/cli.ts` でも同じ CLI が動く。
+- 実験で使ったコマンドの一覧は [docs/commands.md](docs/commands.md) にある。
+  - probe、ベンチ、再生、シミュレーションのコマンドも含む。
+
+## 構成
+
+構成は JSON で書く（`src/model.ts` の `Config`）。例は `proctor.realworld.json`。
+
+```json
+{
+  "cores": 4,
+  "services": [{ "name": "browser", "kind": "browser" }],
+  "suites": [
+    {
+      "name": "api",
+      "adapter": "command",
+      "cwd": "fixtures/realworld/api",
+      "defaultWorkers": 2,
+      "retries": 2,
+      "command": {
+        "run": ["node", "{root}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--", "{units}"],
+        "discover": { "glob": "tests/**/*.test.ts" },
+        "format": "tap"
+      },
+      "coverage": { "format": "v8", "path": "coverage", "include": ["src/**"], "role": "unit", "inputs": ["**", "!**/*.md"] }
+    }
+  ]
+}
+```
+
+| 項目 | 意味 |
+|---|---|
+| `cores` | 使ってよいコアの数 |
+| `services` | 起動して共有するもの: `browser`（Playwright の ws と CDP）、`static`、`command`（起動を待つ正規表現と、env に流す値） |
+| `resources` | 容量つきの共有資源（API のレート制限、端末など）。`per-worker` か `per-batch` で数える |
+| `suites[].adapter` | `command`（どのランナーでも）か、専用のアダプタ（`vitest`、`playwright`、`e2e`、`pytest`、`go`、`cargo`） |
+| `suites[].command` | 起動のコマンドを書く。`{units}`、`{workers}`、`{out}`、`{grep}` を埋める。ほかに unit の見つけ方、結果の形式、テストの選び方 |
+| `suites[].coverage` | カバレッジの形式と場所。`perTest`: テストごとに取る。`role`: unit か e2e か。`inputs`: カバレッジに出ない入力（データ、設定）の glob |
+| `suites[].services` | 起動を待つサービス |
+| `suites[].resources` | 使う資源 |
+| `suites[].maxWorkers`、`defaultWorkers` | ワーカー数の上限と、ランナーの既定 |
+| `suites[].splittable` | 複数の起動に分けてよいか |
+| `suites[].retries` | 落ちたテストを流し直す回数の上限。ランナーの自前のリトライは切る |
+| `suites[].testTimeoutMs` | テストのタイムアウト。落ちるときの時間の事前分布になる |
+| `suites[].parallelTests` | 1 つのファイルのテストをワーカーに散らすか（Playwright の fullyParallel） |
+| `suites[].env` | 起動に渡す env |
+
+## ディレクトリ
+
+ファイルごとの役割は [docs/files.md](docs/files.md) にある。
+
+```
+src/          proctor 本体（上の表のファイル）。ランナー固有のコードは adapters.ts と、ランナーの横に置く reporter や plugin だけ
+bin/proctor.mjs   速く起動する入口
+test/         単体テスト（node --test）
+fixtures/     各ランナーのサンプル。realworld/ は多言語の本屋（Rust、Go、TypeScript、Python、Playwright）
+probes/       確かめるためのスクリプト: ベンチ、再生、変異、シミュレーション
+examples/     実践例のシミュレーション（1 台、複数台、makespan 以外の目的）
+results/      実験の生データと表
+docs/         モデル、概念、最適化、見張り、実験の記録、コマンド、ファイル
+notes/        Playwright と e2e の機能、パターン集、flaky なテストの取り組み
+reports/      汎用の依存グラフ solver に向けた調査報告（research_notes/ はその観点ごとのメモ）
+proctor.*.json    構成: config（4 コア、5 suite）、generic（command アダプタだけ）、bench、flaky（7 つのランナー）、realworld（本屋）
+```
+
+## 分かったこと
+
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§44）。主なもの:
+
+- **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
+  - スケジューラが効くのは次の 3 つ:
+    - 分けられないランナーを分ける
+    - rigid な仕事を過剰投入から守る
+    - 下界との差で、問題の種類を判定する
+  - 測る側（記録と再生、診断）がいちばん役に立った。
+- **見積もりは、測った実行待ち、単独の観測、suite の同時ワーカー数で学ぶと ±数% に入る**（§6〜§11）。
+  - いちばん危なかったのはコールドスタートの観測。
+- **選択は、行の中の文字の範囲、import の行、ブロックまで見たカバレッジで、見落としなしに効く**（§14、§28、§34、§36）。
+  - 本屋の 26 のコミットでは、流したテストは全部の 10%、時間は 51%（§42）。
+  - 効かなかったのは、カバレッジの外にあるもの。コメント、データ、ヘルパーの追加、タイムアウトのリトライで、それぞれ直した。
+- **落ちるときの時間も計画に入れる**（§43、§44）。
+  - 30s のタイムアウトが k=1 の batch に直列に並ぶと、通るときの計画では見えない。
+  - 落ちるときの時間と、一緒に落ちる度合いと、リトライを期待終了時間に入れた。
+- **ランナーを外から起動しても、上乗せは 1〜7%**（§16）。
+  - 大半は TypeScript の読み込みだった。oxc 系の道具で JS にして縮めた。
+- **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
+  - 「同じコード」は、テストが走らせたコードのブロックで見る。
+- **隔離中のテストの見張りの誤報は、4 つの順に抑える**（§19〜§27）。
+  - 実行の中では Bonferroni で抑える。
+  - 実行の列では e-LOND で抑える。
+  - 運用の期間で α を配る。
+  - 並んで走る実行はレーンで分ける。レーンは CI の番号から自動で割り当てる。
+- **flaky の原因の行は、落ちた試行と通った試行のカバレッジを比べると出る**（§35、§37、§39、§40）。
+  - 比べ方は Ochiai。
+  - 1 行の分岐は、走った部分で分ける。
+  - 同点は失敗のスタックで分ける。
+  - タイミングの故障では何も出ない。
+
+## 限界と次の一歩
+
+- 測ったのは 1 台の機械だけ。複数台では、OS の共有が効かず段取りが重いので、この枠組みがもっと効くはずだ。複数台への分割（CI shard）は、1 台に見立てて分け方を比べただけ（§17）。
+- fail-first の段の重みは、fixture によって効き目が逆になった（§38）。実際の変更の列で確かめていない。
+- 落ちたところが原因でもある行（py の raise）を、症状の行と見分けられない。
+- 期待終了時間の場合分けは、一緒に落ちる度合いを 1 つの数 ρ で持つ（§44）。unit の組ごとの相関は持たない。
+- 次にやるなら:
+  - cargo test の原因の行を LLVM の領域で行の中まで数える。
+  - ランナーのプロセスを残したまま流し直す。
+  - 実行をまたいでドライバを常駐させるかを決める。
+- 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
+
+## 文書の地図
+
+| 文書 | 中身 |
+|---|---|
+| [docs/README.md](docs/README.md) | docs の索引と読む順 |
+| [docs/concepts.md](docs/concepts.md) | 入れた概念を層ごとに |
+| [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
+| [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
+| [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§44）。行った順。数字、表、生データへの道筋 |
+| [docs/commands.md](docs/commands.md) | コマンドの一覧 |
+| [docs/files.md](docs/files.md) | ファイルの地図 |
+| [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |
+| [notes/patterns.md](notes/patterns.md) | 症状ごとの打ち手、既存ツールの対応する機能、実践例のシミュレーション |
+| [notes/flaky-tests.md](notes/flaky-tests.md) | Google と LUCI の flaky テストへの取り組み（出典つき） |
+| [reports/](<reports/多言語テスト 依存グラフ solver 調査.md>) | 汎用の依存グラフ solver に向けた先行実装と研究の調査、設計の提案 |
+
+参考にした前例:
+
+- Bazel の Test Encyclopedia
+- Buck2 の外部テストランナー（TPX）
+- CTest の `COST`
+- Nx の Atomizer
+- Knapsack Pro
+- Shopify の ci-queue
+- vitest-pool-fastforks、VMVM
+- Google と Chromium の LUCI（ResultDB、flaky の隔離）

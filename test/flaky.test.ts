@@ -125,7 +125,7 @@ test('the quarantine replay uses only what was known then: a failure counts once
 });
 
 test('databases from shards merge, with their verdicts in order after the existing ones', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-db-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-db-'));
   const a = new ResultDb(join(dir, 'a.db'));
   const b = new ResultDb(join(dir, 'b.db'));
   record(a, 'a1', { x: ['passed'] }, 'S1');
@@ -430,7 +430,7 @@ test('an undecided watch goes on in the next run on its code, with its slot and 
     ],
   );
   // a shard's database (a copy of this one's, after r3): its own slots, and the end of a watch that went on there
-  const dir = mkdtempSync(join(tmpdir(), 'pts-watches-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-watches-'));
   try {
     const other = new ResultDb(join(dir, 'shard.db'));
     other.recordWatches('r3', 'lond', [{ ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'undecided' }]);
@@ -673,7 +673,7 @@ test('a merge finds what runs at once spent twice and pays it back: another watc
 });
 
 test('the database merges copies of itself that ran at once: lanes take no slot twice, without them a merge moves the watch and records the debts', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-lanes-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-lanes-'));
   try {
     const base = { variantHash: 'v', kind: 'code', alpha: 1e-3, alarms: 0, skip: 1, outcome: 'undecided' as const };
     const copy = (name: string, f: (db: ResultDb) => void) => {
@@ -725,18 +725,18 @@ test('the database merges copies of itself that ran at once: lanes take no slot 
   }
 });
 
-test("a CI run's number, job and attempt come from its environment: PTS_ first, then the CI services'", () => {
+test("a CI run's number, job and attempt come from its environment: PROCTOR_ first, then the CI services'", () => {
   assert.equal(ciRunOf({}), undefined);
   assert.equal(ciRunOf({ GITHUB_RUN_NUMBER: '0' }), undefined);
   assert.deepEqual(ciRunOf({ GITHUB_RUN_NUMBER: '57', GITHUB_RUN_ATTEMPT: '1' }), { run: 57, from: 'GITHUB_RUN_NUMBER' });
   assert.deepEqual(ciRunOf({ GITHUB_RUN_NUMBER: '57', GITHUB_RUN_ATTEMPT: '2' }), { run: 57, from: 'GITHUB_RUN_NUMBER', attempt: 2 });
-  assert.deepEqual(ciRunOf({ PTS_RUN_NUMBER: '9', GITHUB_RUN_NUMBER: '57' }), { run: 9, from: 'PTS_RUN_NUMBER' });
+  assert.deepEqual(ciRunOf({ PROCTOR_RUN_NUMBER: '9', GITHUB_RUN_NUMBER: '57' }), { run: 9, from: 'PROCTOR_RUN_NUMBER' });
   // GitLab counts jobs from 1, CircleCI and Buildkite from 0; a run of one job has none
   assert.deepEqual(ciRunOf({ CI_PIPELINE_IID: '3', CI_NODE_INDEX: '2', CI_NODE_TOTAL: '3' }), { run: 3, from: 'CI_PIPELINE_IID', job: { index: 2, total: 3 } });
   assert.deepEqual(ciRunOf({ CIRCLE_BUILD_NUM: '8', CIRCLE_NODE_INDEX: '0', CIRCLE_NODE_TOTAL: '2' }), { run: 8, from: 'CIRCLE_BUILD_NUM', job: { index: 1, total: 2 } });
   assert.deepEqual(ciRunOf({ BUILDKITE_BUILD_NUMBER: '8', BUILDKITE_PARALLEL_JOB: '0', BUILDKITE_PARALLEL_JOB_COUNT: '1' }), { run: 8, from: 'BUILDKITE_BUILD_NUMBER' });
-  // PTS_JOB_INDEX from 0, as GitHub's strategy.job-index
-  assert.deepEqual(ciRunOf({ PTS_RUN_NUMBER: '4', PTS_JOB_INDEX: '1', PTS_JOB_TOTAL: '2' })?.job, { index: 2, total: 2 });
+  // PROCTOR_JOB_INDEX from 0, as GitHub's strategy.job-index
+  assert.deepEqual(ciRunOf({ PROCTOR_RUN_NUMBER: '4', PROCTOR_JOB_INDEX: '1', PROCTOR_JOB_TOTAL: '2' })?.job, { index: 2, total: 2 });
 });
 
 test('lanes from the run sequence: W is the fewest lanes under which runs at once (an earlier run not in the copy, in the database now) would not share one', () => {
@@ -783,7 +783,7 @@ test("a CI run's lane: (n - 1) mod W + 1, times its jobs; the runs of its lane i
 });
 
 test("the database keeps a CI run's number, lane and what its copy did not have, and merges a database from before them", () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-ci-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-ci-'));
   try {
     // a database from before them: its invocations without the columns
     const before = new ResultDb(join(dir, 'old.db'));

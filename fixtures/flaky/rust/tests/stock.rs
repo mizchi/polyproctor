@@ -1,4 +1,4 @@
-use pts_flaky_fixture::{concurrent_take, restock};
+use proctor_flaky_fixture::{concurrent_take, restock};
 
 #[test]
 fn stock_survives_concurrent_updates() {

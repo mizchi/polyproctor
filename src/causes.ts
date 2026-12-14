@@ -109,7 +109,7 @@ function loadedAsTests(text: string, file: string, ls: Set<number>): boolean {
 }
 
 /**
- * a line that runs only when its file is loaded: a top-level import (Python, JS). pytest_pts gives
+ * a line that runs only when its file is loaded: a top-level import (Python, JS). pytest_proctor gives
  * every test the lines that ran on import but the def lines, so of a file of test functions only its
  * imports are left
  */

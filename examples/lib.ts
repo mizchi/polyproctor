@@ -41,10 +41,10 @@ export type SuiteDef = Omit<SuiteSpec, 'adapter' | 'cwd'> & { units: number[]; o
 /**
  * Which demand model the examples use: 'busy' (a batch asks for its average busy
  * workers x w, the model the bench of 2026-12-08 validated) or 'workers' (k cores,
- * the model the first version of these tables used). PTS_EXAMPLE_DEMAND=workers
+ * the model the first version of these tables used). PROCTOR_EXAMPLE_DEMAND=workers
  * reproduces the old tables.
  */
-export const demandModel = (process.env.PTS_EXAMPLE_DEMAND ?? 'busy') as 'busy' | 'workers';
+export const demandModel = (process.env.PROCTOR_EXAMPLE_DEMAND ?? 'busy') as 'busy' | 'workers';
 
 export function context(cores: number, suites: SuiteDef[], services: Record<string, number> = {}, resources: Config['resources'] = []): PlanContext {
   const config: Config = {

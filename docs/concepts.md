@@ -1,10 +1,10 @@
 # 概念
 
-この実験（pts）で使った考え方を、層ごとにまとめる。数字と経緯は [results.md](results.md) の各節にあり、ここでは節の番号（§n）で指す。どの最適化が何をどれだけ変えたかは [optimizations.md](optimizations.md) に、隔離中のテストの見張りの統計は [watch.md](watch.md) にまとめた。
+この実験（proctor）で使った考え方を、層ごとにまとめる。数字と経緯は [results.md](results.md) の各節にあり、ここでは節の番号（§n）で指す。どの最適化が何をどれだけ変えたかは [optimizations.md](optimizations.md) に、隔離中のテストの見張りの統計は [watch.md](watch.md) にまとめた。
 
 ## 1. 全体像
 
-pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`、node:test、pytest、go test、cargo test）をアダプタで束ねるオーケストレーターだ。ランナーの中身は変えず、外から次のことをする。
+proctor は、既存のテストランナー（vitest、Playwright Test、npm `e2e`、node:test、pytest、go test、cargo test）をアダプタで束ねるオーケストレーターだ。ランナーの中身は変えず、外から次のことをする。
 
 | 層 | すること | 主なファイル |
 |---|---|---|
@@ -13,7 +13,7 @@ pts は、既存のテストランナー（vitest、Playwright Test、npm `e2e`�
 | 実行 | 計画をオンラインに実行し、ブラウザなどのドライバを持って共有する | `src/executor.ts`、`src/services.ts` |
 | 結果 | どのランナーの出力も 1 つのモデルで読み、書き出す | `src/results.ts`、`src/reporters.ts`、`src/adapters.ts` |
 | 選択と順序 | 変わった行に触れるテストだけを、落ちそうな順に流す | `src/coverage.ts`、`src/affected.ts`、`src/risk.ts`、`src/node-each-hook.mjs` |
-| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/retry.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts`、`src/causes.ts`、`src/pytest_pts.py`、`src/moon-tap.mjs`、`src/go-tap.mjs`、`src/cargo-each.mjs` |
+| 信頼性 | 流し直し、シャード、結果の DB、flaky の検知と隔離、隔離中のテストの見張り | `src/verdict.ts`、`src/retry.ts`、`src/shard.ts`、`src/resultdb.ts`、`src/flaky.ts`、`src/sources.ts`、`src/blocks.ts`、`src/causes.ts`、`src/pytest_proctor.py`、`src/moon-tap.mjs`、`src/go-tap.mjs`、`src/cargo-each.mjs` |
 
 ## 2. スケジューリングのモデル（[model.md](model.md)、§1）
 
@@ -146,4 +146,4 @@ Chromium の ResultDB と LUCI Analysis にならった（`notes/flaky-tests.md`
 ## 11. 道具（§16）
 
 - 型チェックは tsrs、lint は oxlint、JS への変換は oxc-transform（`scripts/build.mjs`）。
-- `bin/pts.mjs` は、変換した `dist/` を Node のコンパイルキャッシュつきで読む。TypeScript の型の除去（約 55ms）を毎回しない。
+- `bin/proctor.mjs` は、変換した `dist/` を Node のコンパイルキャッシュつきで読む。TypeScript の型の除去（約 55ms）を毎回しない。

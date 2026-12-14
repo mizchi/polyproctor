@@ -19,7 +19,7 @@ import { libtestBinaryTimes, parseAll, parseE2eJson, parseJunit, parsePlaywright
 const run = promisify(execFile);
 
 /** directories no discovery looks in: dependencies, build output, caches, reports */
-const SKIPPED_DIRS = new Set(['node_modules', '.git', '.pts', '.pts-out', 'test-results', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.e2e', 'coverage', 'target', '_build', '.mooncakes']);
+const SKIPPED_DIRS = new Set(['node_modules', '.git', '.proctor', '.proctor-out', 'test-results', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.e2e', 'coverage', 'target', '_build', '.mooncakes']);
 /** files whose text can change what a runner discovers (a target, a test path, a test dir) */
 const MANIFESTS = /^(Cargo\.toml|go\.mod|package\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|conftest\.py|dune|dune-project|moon\.(pkg|mod)\.json|(playwright|vitest|e2e)\.config\.[cm]?[jt]s)$/;
 
@@ -141,7 +141,7 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
         },
         invocation(cwd, units, k, out) {
           return {
-            // pts retries (src/executor.ts) and shards (src/shard.ts) itself: Playwright's retries stay off
+            // proctor retries (src/executor.ts) and shards (src/shard.ts) itself: Playwright's retries stay off
             argv: [bin(root, 'playwright'), 'test', '--reporter=json', '--retries=0', `--workers=${k}`, ...units],
             env: { PLAYWRIGHT_JSON_OUTPUT_FILE: join(out, 'playwright.json') },
           };
@@ -347,7 +347,7 @@ export const exists = existsSync;
  * layout (cargo metadata, no build). A batch is one cargo test over its binaries, cargo's stderr on
  * stdout so that the stream says which binary runs (src/results.ts, libtest), with
  * --test-threads=k; selected tests go as libtest filters with --exact. cargo runs the binaries one
- * after another, so k is the threads inside one binary; pts gets more by running several batches.
+ * after another, so k is the threads inside one binary; proctor gets more by running several batches.
  * With coverage in the llvm format, it builds with -C instrument-coverage into a target directory
  * of its own (target/llvm-cov, so that the plain build stays) and each binary writes its profile
  * into the batch's coverage path (src/coverage.ts, readLlvm). With coverage.perTest, each test runs

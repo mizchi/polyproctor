@@ -1,6 +1,6 @@
-// The same tests for node:test and vitest, to compare pts with the runners themselves.
+// The same tests for node:test and vitest, to compare proctor with the runners themselves.
 //   node fixtures/bench/gen.mjs
-// tiny: FILES files of TESTS tests that do nothing (the runners' and pts' fixed costs)
+// tiny: FILES files of TESTS tests that do nothing (the runners' and proctor' fixed costs)
 // work: the same, each test spinning a fixed number of iterations (about WORK_MS ms of CPU here)
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

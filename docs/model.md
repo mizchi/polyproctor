@@ -120,8 +120,8 @@ fail-first の計画は、判定までの時間の期待値 E[V] と、終了時
 | 渡す env | 誰が読むか | 効果 |
 |---|---|---|
 | `PW_TEST_CONNECT_WS_ENDPOINT` | `@playwright/test`（組み込み） | ワーカースコープの `browser` fixture が launch せずに connect する。**ユーザーの設定は変えなくてよい** |
-| `PTS_CDP_ENDPOINT` | npm `e2e` の設定（`web({ connect: { cdpEndpoint } })` の1行） | e2e のワーカーが CDP で接続し、試行ごとに独立コンテキストを作る |
-| `PTS_BASE_URL` | 両方の設定 | `static` サービス（サンプルアプリ）の URL |
+| `PROCTOR_CDP_ENDPOINT` | npm `e2e` の設定（`web({ connect: { cdpEndpoint } })` の1行） | e2e のワーカーが CDP で接続し、試行ごとに独立コンテキストを作る |
+| `PROCTOR_BASE_URL` | 両方の設定 | `static` サービス（サンプルアプリ）の URL |
 
 `command` サービスは任意のコマンドを起動し、stdout/stderr の正規表現の名前付きグループを env に流す（Playwright 1.57 の `webServer.wait` と同じ考え方）。エミュレータや dev server 用。
 

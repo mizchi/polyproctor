@@ -7,7 +7,7 @@ import { CO_FAIL_DECAY, CO_FAIL_PRIOR, History, fitInterference } from '../src/h
 import type { Unit } from '../src/model.ts';
 
 test('a weight observed under contention moves the estimate less', () => {
-  const h = new History(join(tmpdir(), `pts-history-test-${process.pid}.json`));
+  const h = new History(join(tmpdir(), `proctor-history-test-${process.pid}.json`));
   h.observeWeight('s', 1.0);
   h.observeWeight('s', 2.0); // full confidence: EWMA with weight 0.5
   assert.equal(h.data.weights!.s.w, 1.5);
@@ -17,7 +17,7 @@ test('a weight observed under contention moves the estimate less', () => {
 });
 
 test('a cold observation fills a gap but does not overwrite warm values; the first warm one replaces cold ones', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const u = { suite: 's', path: 'a.test.ts' };
   h.observeUnit(u, 3000, false, true); // cold, nothing known: learned
   assert.equal(h.data.units['s:a.test.ts'].ms, 3000);
@@ -39,7 +39,7 @@ test('a cold observation fills a gap but does not overwrite warm values; the fir
 });
 
 test('the share a suite gets alone is an EWMA per variant, unknown until observed', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   assert.equal(h.aloneShare('go'), undefined);
   h.observeAloneShare('go', 0.8);
   h.observeAloneShare('go', 0.9);
@@ -47,7 +47,7 @@ test('the share a suite gets alone is an EWMA per variant, unknown until observe
 });
 
 test('a share alone learned from a batch that ran alone outranks one from a crowded run', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   h.observeAloneShare('vitest', 0.8); // crowded: fills the gap
   assert.equal(h.aloneShare('vitest', true), undefined);
   h.observeAloneShare('vitest', 0.96, true); // the first solo observation replaces it
@@ -60,7 +60,7 @@ test('a share alone learned from a batch that ran alone outranks one from a crow
 });
 
 test('units are stored at the anchor k; a run at another k teaches the stretch f(k) from known units', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const at = (ms: number[]) => ms.map((ms, i) => ({ path: `u${i}`, ms, failed: false }));
   h.observeUnits('e2e', 2, at([1000, 2000, 3000])); // first k seen: the anchor
   assert.equal(h.data.stretch!.e2e.anchor, 2);
@@ -78,7 +78,7 @@ test('units are stored at the anchor k; a run at another k teaches the stretch f
 });
 
 test('a cold run teaches a stretch only where no warm one is known, and its units only fill gaps', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const at = (ms: number[]) => ms.map((ms, i) => ({ path: `u${i}`, ms, failed: false }));
   h.observeUnits('s', 1, at([1000, 1000, 1000]));
   h.observeUnits('s', 3, at([1200, 1200, 1200]));
@@ -93,7 +93,7 @@ test('a cold run teaches a stretch only where no warm one is known, and its unit
 });
 
 test('units marked as not teaching the stretch are stored but leave f(k) alone', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   h.observeUnits('s', 2, [{ path: 'a', ms: 1000, failed: false }]);
   h.observeUnits('s', 4, [{ path: 'a', ms: 3000, failed: false, stretch: false }]);
   assert.equal(h.stretchAt('s', 4), 1);
@@ -101,7 +101,7 @@ test('units marked as not teaching the stretch are stored but leave f(k) alone',
 });
 
 test('a stretch learned from batches that ran alone outranks one from crowded runs', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const at = (ms: number[]) => ms.map((ms, i) => ({ path: `u${i}`, ms, failed: false }));
   h.observeUnits('e2e', 2, at([1000, 1000, 1000]), false, true); // the anchor, alone
   h.observeUnits('e2e', 1, at([700, 700, 700])); // crowded, nothing known at n=1: fills the gap
@@ -122,7 +122,7 @@ test('a stretch learned from batches that ran alone outranks one from crowded ru
 });
 
 test('the solo durations are learned from warm batches that ran alone only', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const at = (ms: number[]) => ms.map((ms, i) => ({ path: `u${i}`, ms, failed: false }));
   h.observeUnits('s', 2, at([1000, 2000]), false, true); // alone, at the anchor
   assert.equal(h.data.units['s:u0'].solo, 1000);
@@ -152,7 +152,7 @@ test('the interference is fitted in log space through the origin, never below 1'
   close(drop.a, Math.sqrt(1.2 * 1.3));
   assert.equal(drop.b, 1);
 
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   assert.equal(h.interferenceAt('playwright', { e2e: 1 }), 1); // nothing seen
   h.observeInterference('playwright', { e2e: 0 }, 1.5); // nothing beside it: says nothing
   assert.equal(h.data.interference, undefined);
@@ -163,7 +163,7 @@ test('the interference is fitted in log space through the origin, never below 1'
 });
 
 test("a batch's rate alone is kept by variant and k, interpolated between the k seen", () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   assert.equal(h.selfRateAt('e2e', 4), 1); // nothing seen
   h.observeSelfRate('e2e', 2, 1);
   h.observeSelfRate('e2e', 4, 0.8);
@@ -176,7 +176,7 @@ test("a batch's rate alone is kept by variant and k, interpolated between the k 
 });
 
 test('a failing run does not move a passing time; failing tests are learned apart, per unit and per suite', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const u = { suite: 'e2e', path: 'cart.spec.ts' };
   h.observeUnit(u, 9000, true); // failed, nothing known: its only time
   assert.equal(h.data.units['e2e:cart.spec.ts'].ms, 9000);
@@ -205,7 +205,7 @@ test('a failing run does not move a passing time; failing tests are learned apar
 });
 
 test('the failing case of a unit: every test failing, as long as its failing tests took, shrunk toward the timeout', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   const names = (n: number) => Array.from({ length: n }, (_, i) => ({ suite: 'e2e', file: 'cart.spec.ts', name: [`t${i}`] }));
   h.observeUnit({ suite: 'e2e', path: 'cart.spec.ts' }, 2000, false);
   h.observeUnit({ suite: 'e2e', path: 'book.spec.ts' }, 900, false);
@@ -242,7 +242,7 @@ test('the failing case of a unit: every test failing, as long as its failing tes
 });
 
 test('how units fail together: rho from the runs in which risky units failed, toward the prior', () => {
-  const h = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   assert.equal(h.coFailure(), CO_FAIL_PRIOR);
   // nothing failed, or one risky unit only: nothing to learn
   h.observeCoFailure([{ risk: 0.1, failed: false }, { risk: 0.1, failed: false }]);
@@ -255,7 +255,7 @@ test('how units fail together: rho from the runs in which risky units failed, to
   h.observeCoFailure([true, false, false].map((failed) => ({ risk: 0.1, failed })));
   assert.ok(Math.abs(h.coFailure() - (5.4 * CO_FAIL_DECAY - 0.2 + 0.5) / (5.4 * CO_FAIL_DECAY + 1.8 + 1)) < 1e-12);
   // a risky unit that fails says little of a less risky one (it would fail with it p_v / p_u of the time either way)
-  const g = new History(join(mkdtempSync(join(tmpdir(), 'pts-h-')), 'h.json'));
+  const g = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
   g.observeCoFailure([{ risk: 0.9, failed: true }, { risk: 0.03, failed: false }]);
   assert.ok(Math.abs(g.coFailure() - (-0.03 + 0.5) / (0.03 / 0.9 - 0.03 + 1)) < 1e-12);
   assert.equal(g.estimates({ cores: 1, services: [], suites: [] }, (s) => s, () => 0).coFailure, g.coFailure());

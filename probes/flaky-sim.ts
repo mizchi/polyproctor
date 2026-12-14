@@ -2,8 +2,8 @@
 // soon, and does the quarantine keep flakes from failing runs without hiding a real break, even of
 // a quarantined test (the watch)?
 //
-// N runs of pts.flaky.json (node:test, pytest, cargo test, Playwright, moon test, an OCaml harness
-// and go test, pts retrying every failed test up to twice), with a schedule of changes to the fixtures:
+// N runs of proctor.flaky.json (node:test, pytest, cargo test, Playwright, moon test, an OCaml harness
+// and go test, proctor retrying every failed test up to twice), with a schedule of changes to the fixtures:
 //   run K      a stale-price cache goes into py/shop.py lookup() (flakiness a change brings in)
 //   run F      node's debounce deadline goes from 12ms to 30ms (the fix of a flaky test)
 //   runs Q..   node's reserveUnderLoad loses the last item every time for B runs: the flaky cart test,
@@ -15,7 +15,7 @@
 //   runs W..   the web menu's Sencha is renamed for B runs: the flaky menu test, quarantined, breaks
 //              for real, with a new failure
 // The arms (--arms, these three by default) run in turn on each state of the code, each with its own results DB:
-//   quarantine           pts's default: a quarantined test's failure is excused, unless the watch
+//   quarantine           proctor's default: a quarantined test's failure is excused, unless the watch
 //                        sees a break (new code or a new reason, and too many failures in a row)
 //   quarantine-suite     the same with --sources-by suite: "the same code" is the suite's files, not
 //                        the code the test touches (src/sources.ts)
@@ -30,7 +30,7 @@
 //   retries              --no-quarantine: every failure is retried, a failure after the retries fails the run
 // Then, offline on the retries arm, three detectors with the same quarantine policy: evidence from
 // retries only (FLAKY verdicts), from first attempts across runs on the same code only (like Meta's
-// PFS: no retries needed), and both (pts).
+// PFS: no retries needed), and both (proctor).
 //
 //   node probes/flaky-sim.ts [--runs 55] [--K 15] [--F 25] [--Q 30] [--M 35] [--H 42] [--W 46] [--B 5]
 //     [--arms quarantine,quarantine-suite,retries] [--tag watch] [--eval-only]: writes results/flaky-sim-<date>[-<tag>].{json,md}; the fixtures are put back at the end
@@ -72,8 +72,8 @@ const H = Number(a.H);
 const W = Number(a.W);
 const B = Number(a.B);
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const config = join(root, 'pts.flaky.json');
-const out = join(root, '.pts/flaky-sim');
+const config = join(root, 'proctor.flaky.json');
+const out = join(root, '.proctor/flaky-sim');
 const date = new Date().toISOString().slice(0, 10);
 
 interface Change {
@@ -152,7 +152,7 @@ else try {
     apply(r);
     for (const arm of ARM_LIST) {
       const t0 = performance.now();
-      const p = spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), 'run', '--config', config, '--quiet', '--db', dbOf(arm), ...ARMS[arm]], { cwd: root, encoding: 'utf8', timeout: 300_000 });
+      const p = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'run', '--config', config, '--quiet', '--db', dbOf(arm), ...ARMS[arm]], { cwd: root, encoding: 'utf8', timeout: 300_000 });
       const wallMs = Math.round(performance.now() - t0);
       runs.push({ run: r, arm, code: p.status, wallMs });
       const lines = `${p.stdout}\n${p.stderr}`.split('\n');
@@ -361,10 +361,10 @@ const detections: Detection[] = [];
 for (const policy of [DEFAULT_POLICY, { ...DEFAULT_POLICY, activate: 3 }]) {
   detections.push(detect('retries only', R.verdicts.map((v) => ({ ...v, sources: null })), countsR, policy, seqRunR));
   detections.push(detect('first attempts across runs', R.firstAttempts, countsR, policy, seqRunR));
-  detections.push(detect('both (pts)', R.verdicts, countsR, policy, seqRunR));
+  detections.push(detect('both (proctor)', R.verdicts, countsR, policy, seqRunR));
   for (const o of others) {
     detections.push(detect(`first attempts across runs, ${o.label} digest`, R.firstAttempts.map(o.to), countsR, policy, seqRunR));
-    detections.push(detect(`both (pts), ${o.label} digest`, R.verdicts.map(o.to), countsR, policy, seqRunR));
+    detections.push(detect(`both (proctor), ${o.label} digest`, R.verdicts.map(o.to), countsR, policy, seqRunR));
   }
 }
 summary.detections = detections;

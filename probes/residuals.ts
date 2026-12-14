@@ -21,7 +21,7 @@ import { replay, unitsOfPlans } from '../src/replay.ts';
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const args = process.argv.slice(2);
 const jsonOut = args.includes('--json') ? args.splice(args.indexOf('--json'), 2)[1] : undefined;
-const config = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8')) as Config;
+const config = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8')) as Config;
 const prior = (s: string) => adapterFor(config.suites.find((x) => x.name === s)!.adapter, root).perUnitOverheadPriorMs;
 const median = (xs: number[]) => {
   if (!xs.length) return NaN;
@@ -50,7 +50,7 @@ for (const dir of args) {
   const bench = dir.split('/').filter(Boolean).pop()!;
   const names = readdirSync(dir).filter((d) => !d.includes('-driver-') && existsSync(join(dir, d, 'plan.json')) && existsSync(join(dir, d, 'result.json'))).sort();
   const runs = loadRuns(dir, names);
-  const h = relearn(new History('/nonexistent/pts-history.json'), runs, config, root);
+  const h = relearn(new History('/nonexistent/proctor-history.json'), runs, config, root);
   const ctx: PlanContext = { config, units: unitsOfPlans(runs.map((r) => r.plan)), est: h.estimates(config, (s) => s, prior), demand: 'busy' };
   for (const r of runs.filter((x) => x.plan.strategy === 'optimized' && !x.dir.includes('learn'))) {
     const rep = replay(ctx, r.plan);

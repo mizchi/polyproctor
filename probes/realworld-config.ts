@@ -1,4 +1,4 @@
-// The bookshop's config (pts.realworld.json) in the shapes the realworld probes run it in.
+// The bookshop's config (proctor.realworld.json) in the shapes the realworld probes run it in.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ export function withoutCoverage(config: Config): Config {
             command: {
               ...x.command,
               run: x.command.run.filter((a) => !a.startsWith('--coverage=')),
-              ...(x.command.env ? { env: Object.fromEntries(Object.entries(x.command.env).filter(([k]) => !k.startsWith('PTS_COVERAGE'))) } : {}),
+              ...(x.command.env ? { env: Object.fromEntries(Object.entries(x.command.env).filter(([k]) => !k.startsWith('PROCTOR_COVERAGE'))) } : {}),
             },
           }
         : {}),
@@ -24,11 +24,11 @@ export function withoutCoverage(config: Config): Config {
   };
 }
 
-/** pts.realworld.json written to .pts/<name>.json (its state then goes to .pts/<name>), less its coverage with nocov */
+/** proctor.realworld.json written to .proctor/<name>.json (its state then goes to .proctor/<name>), less its coverage with nocov */
 export function derivedConfig(root: string, name: string, o: { nocov?: boolean } = {}): string {
-  const config = JSON.parse(readFileSync(join(root, 'pts.realworld.json'), 'utf8')) as Config;
-  const path = join(root, '.pts', `${name}.json`);
-  mkdirSync(join(root, '.pts'), { recursive: true });
+  const config = JSON.parse(readFileSync(join(root, 'proctor.realworld.json'), 'utf8')) as Config;
+  const path = join(root, '.proctor', `${name}.json`);
+  mkdirSync(join(root, '.proctor'), { recursive: true });
   writeFileSync(path, JSON.stringify(o.nocov ? withoutCoverage(config) : config, null, 2));
   return path;
 }

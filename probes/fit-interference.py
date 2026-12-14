@@ -12,13 +12,13 @@ import numpy as np
 runs=sorted(d for d in glob.glob(sys.argv[1]+'/*') if '-driver-' not in d and os.path.exists(d+'/result.json'))
 h=json.load(open(sys.argv[2]))
 SU=['vitest','playwright','e2e','pytest','go']
-def interp(pts,n):
-    pts=sorted(pts)
-    if n<=pts[0][0]: return pts[0][1]
-    for i in range(1,len(pts)):
-        if n<=pts[i][0]:
-            (n0,f0),(n1,f1)=pts[i-1],pts[i]; return f0+(f1-f0)*(n-n0)/(n1-n0)
-    return pts[-1][1]
+def interp(points,n):
+    points=sorted(points)
+    if n<=points[0][0]: return points[0][1]
+    for i in range(1,len(points)):
+        if n<=points[i][0]:
+            (n0,f0),(n1,f1)=points[i-1],points[i]; return f0+(f1-f0)*(n-n0)/(n1-n0)
+    return points[-1][1]
 def f(s,n):
     st=h['stretch'][s]; return interp([(st['anchor'],1)]+[(int(k),v['f']) for k,v in st['f'].items()],n)
 def cw(bs,i):

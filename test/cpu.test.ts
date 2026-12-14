@@ -18,7 +18,7 @@ test('stat fields survive a command name with spaces and parentheses', () => {
 });
 
 test('the wrapper passes the exit code through and measures the CPU of the whole tree', { skip: !procAvailable }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-cpu-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-cpu-test-'));
   const stat = join(dir, 'x.stat');
   // a grandchild burns CPU for ~300ms of wall time, then the runner exits with 3
   const burn = `const end = Date.now() + 300; while (Date.now() < end);`;

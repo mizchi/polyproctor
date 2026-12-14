@@ -57,7 +57,7 @@ test('causes: keys by block and text, closers left out', () => {
   assert.deepEqual(with2(new Map([[file, new Set([7])]])), [`${file}:stock - a`]);
   assert.deepEqual(with2(new Map([[file, new Set([7, 16])]])), []);
   assert.deepEqual(with2(new Map([['tests/test_shop.py', new Set([1, 3, 4])]])), []);
-  // a file of test functions: pytest_pts leaves it only the imports that ran on load (not the def
+  // a file of test functions: pytest_proctor leaves it only the imports that ran on load (not the def
   // lines); those still say the process loaded it
   const net = 'from shop import fetch_catalog\n\n\ndef test_fetches_the_catalog():\n    assert fetch_catalog() == ["cup"]\n';
   assert.deepEqual(lineKeysOf(new Map([['tests/test_net.py', new Set([1])]]), () => net, undefined, ['tests/test_net.py']), []);
@@ -280,7 +280,7 @@ test('causes: a key finds its line after an edit moves it, not a line of the sam
 });
 
 test('causes: the results DB keeps the spectra, and a merge carries them', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-causes-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-causes-'));
   try {
     const db = new ResultDb(join(dir, 'shard.sqlite'));
     const failing = [...ran(5, 6, 7), { file, block: 'pub fn concurrent_take', text: 'stock - a', at: 0 }];

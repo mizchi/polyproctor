@@ -30,7 +30,7 @@ const calibrate = {
     return Number(execFileSync('python3', ['-c', code]).toString().trim());
   },
   go() {
-    const dir = mkdtempSync(join(tmpdir(), 'pts-cal-'));
+    const dir = mkdtempSync(join(tmpdir(), 'proctor-cal-'));
     writeFileSync(join(dir, 'main.go'), 'package main\nimport ("fmt";"math";"time")\nfunc main(){n:=0;x:=0.0;t:=time.Now()\nfor time.Since(t)<400*time.Millisecond{for i:=0;i<10000;i++{x+=math.Sqrt(x+float64(i))};n+=10000}\nfmt.Println(int(float64(n)/float64(time.Since(t).Milliseconds())), x>0)}\n');
     const out = execFileSync('go', ['run', 'main.go'], { cwd: dir, env: { ...process.env, GOFLAGS: '' } }).toString().trim().split(' ')[0];
     rmSync(dir, { recursive: true, force: true });
@@ -41,10 +41,10 @@ const ITERS = { js: calibrate.js(), py: calibrate.py(), go: calibrate.go() };
 
 const burnJs = `// Fixed amount of CPU work, calibrated by gen.mjs: ${ITERS.js} iterations ~ 1ms on the
 // machine that generated it. Under contention it takes longer, like real work.
-// PTS_BURN_SCALE=0 removes the work, leaving only the runner and driver overhead.
+// PROCTOR_BURN_SCALE=0 removes the work, leaving only the runner and driver overhead.
 export function burn(ms) {
   let x = 1;
-  const n = ms * ${ITERS.js} * Number(process.env.PTS_BURN_SCALE ?? 1);
+  const n = ms * ${ITERS.js} * Number(process.env.PROCTOR_BURN_SCALE ?? 1);
   for (let i = 0; i < n; i++) x += Math.sqrt(x + i);
   return x;
 }
@@ -115,7 +115,7 @@ import os
 
 # Fixed amount of CPU work, calibrated by gen.mjs: ${ITERS.py} iterations ~ 1ms.
 ITERS_PER_MS = ${ITERS.py}
-SCALE = float(os.environ.get("PTS_BURN_SCALE", "1"))
+SCALE = float(os.environ.get("PROCTOR_BURN_SCALE", "1"))
 
 
 def burn(ms):
@@ -140,7 +140,7 @@ def test_mod${pad(i)}():
 
 // ---- go (packages are the unit; go test -p controls package parallelism)
 rmSync(join(root, 'go/pkg'), { recursive: true, force: true });
-write('go/go.mod', 'module example.com/ptsfixture\n\ngo 1.24\n');
+write('go/go.mod', 'module example.com/proctorfixture\n\ngo 1.24\n');
 plan.go.forEach((ms, i) => {
   write(`go/pkg/p${pad(i)}/p_test.go`, `package p${pad(i)}
 
@@ -153,7 +153,7 @@ import (
 
 // Fixed amount of CPU work, calibrated by gen.mjs: ${ITERS.go} iterations ~ 1ms.
 func burn(ms int) float64 {
-	scale, err := strconv.ParseFloat(os.Getenv("PTS_BURN_SCALE"), 64)
+	scale, err := strconv.ParseFloat(os.Getenv("PROCTOR_BURN_SCALE"), 64)
 	if err != nil {
 		scale = 1
 	}

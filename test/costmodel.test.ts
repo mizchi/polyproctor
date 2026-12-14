@@ -17,8 +17,8 @@ test('nnls: solves an exact system, and clamps a coefficient that wants to be ne
 
 test('fitUsl recovers a and b of a USL curve through the anchor', () => {
   const U = (n: number) => 1 + 0.1 * (n - 1) + 0.02 * n * (n - 1);
-  const pts = [1, 2, 3, 4].map((n) => [n, U(n) / U(2)] as const);
-  const { a, b } = fitUsl(2, pts);
+  const points = [1, 2, 3, 4].map((n) => [n, U(n) / U(2)] as const);
+  const { a, b } = fitUsl(2, points);
   assert.ok(Math.abs(a - 0.1) < 1e-4, `a ${a}`);
   assert.ok(Math.abs(b - 0.02) < 1e-4, `b ${b}`);
 });

@@ -4,7 +4,7 @@
 import type { CoverageFormat } from './coverage.ts';
 import type { Format } from './results.ts';
 
-/** Where a suite's batches leave their coverage (src/coverage.ts), for `pts coverage`. */
+/** Where a suite's batches leave their coverage (src/coverage.ts), for `proctor coverage`. */
 export interface CoverageSpec {
   format: CoverageFormat;
   /** a directory (v8) or a file, relative to the batch's directory (the {out} of a command) */
@@ -60,7 +60,7 @@ export interface CommandSpec {
 export interface ServiceSpec {
   name: string;
   kind: 'browser' | 'static' | 'command';
-  /** browser: Chromium binary. Falls back to $PTS_CHROMIUM. */
+  /** browser: Chromium binary. Falls back to $PROCTOR_CHROMIUM. */
   executablePath?: string;
   /** static: directory to serve. */
   dir?: string;
@@ -97,9 +97,9 @@ export interface SuiteSpec {
   /** What the runner does when nobody tells it how many workers to use. */
   defaultWorkers?: number;
   /**
-   * How many times pts reruns a failed test (src/executor.ts, retryOf): in a new process with only
+   * How many times proctor reruns a failed test (src/executor.ts, retryOf): in a new process with only
    * the failed tests. The runner's own retries stay off (Playwright --retries=0), so that every
-   * attempt is a result pts sees and keeps (src/verdict.ts). Default 0.
+   * attempt is a result proctor sees and keeps (src/verdict.ts). Default 0.
    */
   retries?: number;
   /**

@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs';
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const args = process.argv.slice(2);
 const jsonOut = args.includes('--json') ? args.splice(args.indexOf('--json'), 2)[1] : undefined;
-const config = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8')) as Config;
+const config = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8')) as Config;
 const prior = (s: string) => adapterFor(config.suites.find((x) => x.name === s)!.adapter, root).perUnitOverheadPriorMs;
 
 const variants: [string, ModelOptions][] = [

@@ -51,7 +51,7 @@ async function step(name) {
     stack.on('exit', () => resolve(undefined));
   });
   if (!url) return { name, code: 1, ms: performance.now() - t0, out: log };
-  const r = await run(name, s.cmd, s.cwd, { PTS_BASE_URL: url });
+  const r = await run(name, s.cmd, s.cwd, { PROCTOR_BASE_URL: url });
   stack.kill('SIGTERM');
   await new Promise((r) => stack.on('exit', r));
   return { ...r, ms: performance.now() - t0 };

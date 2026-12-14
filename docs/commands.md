@@ -7,21 +7,21 @@
 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
 ```
 
-Chromium は `$PTS_CHROMIUM`、なければ `/opt/pw-browsers/chromium-*/chrome-linux64/chrome` を使う。
+Chromium は `$PROCTOR_CHROMIUM`、なければ `/opt/pw-browsers/chromium-*/chrome-linux64/chrome` を使う。
 pytest、Go、Python 3、cargo（Rust）が必要。
 
 ```bash
-node src/cli.ts discover                        # unit を列挙して .pts/units.json に保存
+node src/cli.ts discover                        # unit を列挙して .proctor/units.json に保存
 node src/cli.ts plan --strategy optimized       # 計画と下界、ガントチャート（実行しない）
-node src/cli.ts run --strategy optimized        # 実行して履歴を更新。.pts/runs/<id>/trace.json を出す
+node src/cli.ts run --strategy optimized        # 実行して履歴を更新。.proctor/runs/<id>/trace.json を出す
 node src/cli.ts analyze                         # suite ごとの a, b とオーバーヘッドの割合、学んだ f(n)
 node src/cli.ts calibrate                       # 全 suite を既定の k で、次に k = 1〜C で単独に走らせて学ぶ（--ks 1,2,4 で k を選ぶ）
 node src/cli.ts bench --reps 3                  # results.md の §1 の実験（戦略の比較）
 node src/cli.ts plan --search full              # 広い探索で計画する（--search-margin 0 で、モデルの上での最良をそのまま取る）
 node src/cli.ts bench-search --reps 5           # 座標降下、広い探索、最初のモデル、parallel を交互に走らせる（12）
-node probes/summarize-bench.ts .pts/bench-*.json  # ベンチの表
+node probes/summarize-bench.ts .proctor/bench-*.json  # ベンチの表
 node probes/probe-cpu.ts                        # CPU の測り方の確認（ビジーループとスリープ）
-node probes/compare-corrections.ts .pts/runs    # 混雑の補正の候補を、sequential の実行（単独）と比べる
+node probes/compare-corrections.ts .proctor/runs    # 混雑の補正の候補を、sequential の実行（単独）と比べる
 tar xzf results/runs-2026-12-08-measured-correction.tar.gz -C /tmp && node probes/compare-corrections.ts /tmp/runs-2026-12-08-measured-correction
 node probes/sweep-k.ts 2 4                      # suite ごとに k を 1〜4 に変えて、単独で走らせる（f の正解）
 node probes/stretch-by-rate.ts <較正の実行> <実行>...  # 補正後の unit の時間を、較正の実行と比べる（k、進行率ごと）
@@ -38,30 +38,30 @@ node probes/search-compare.ts /tmp/runs-2026-12-08-self-rate-n results/history-2
 node probes/costmodel-replay.ts /tmp/runs-2026-12-08-self-rate-n results/history-2026-12-08-self-rate-n.json # 見積もりのモデルの変種で学び直して再生する、Monte Carlo
 node probes/residuals.ts /tmp/runs-2026-12-08-self-rate-n                                                  # 再生の誤差を、batch、混み具合、suite に分ける
 node src/cli.ts run --reporter dot --reporter junit=out.xml  # ケースを来たそばから dot で、終わったら JUnit で書く（13）
-node src/cli.ts run --config pts.generic.json --only node-test,shop-e2e  # command アダプターの構成。--only で suite を選ぶ
-node src/cli.ts coverage --config pts.generic.json  # 最後の実行のカバレッジを比べる（--run <実行> で選ぶ）。coverage.json と LCOV を書く
+node src/cli.ts run --config proctor.generic.json --only node-test,shop-e2e  # command アダプターの構成。--only で suite を選ぶ
+node src/cli.ts coverage --config proctor.generic.json  # 最後の実行のカバレッジを比べる（--run <実行> で選ぶ）。coverage.json と LCOV を書く
 node src/cli.ts coverage unit=lcov:a.lcov e2e=v8:dir --web-root . --include 'src/**'  # ほかのツールのカバレッジから
-node src/cli.ts affected --config pts.generic.json       # 前回からの変更が触れるテストと、その理由（14）
-node src/cli.ts run --config pts.generic.json --affected # それだけを流す。カバレッジのある suite の実行は、毎回 coverage-map を更新する（--no-record で止める）
+node src/cli.ts affected --config proctor.generic.json       # 前回からの変更が触れるテストと、その理由（14）
+node src/cli.ts run --config proctor.generic.json --affected # それだけを流す。カバレッジのある suite の実行は、毎回 coverage-map を更新する（--no-record で止める）
 node probes/affected-mutants.ts                          # shop に変異を 1 つずつ入れ、選択の見落としと、全部流したときとの時間を比べる（14）
-node src/cli.ts run --config pts.generic.json --affected --order makespan  # --affected は既定で落ちそうなテストを先に流す（fail-first）。makespan で終わりを早くする順に（15）
+node src/cli.ts run --config proctor.generic.json --affected --order makespan  # --affected は既定で落ちそうなテストを先に流す（fail-first）。makespan で終わりを早くする順に（15）
 node probes/fail-first-mutants.ts                        # 変異の正解を取り、順序ごとの最初の失敗までの時間と、実際の実行を比べる（15。--truth <前の結果の json> で正解を使い回す、--cores 1）
 node src/cli.ts report unit=tap:a.tap py=junit:b.xml go=go-json:c.jsonl --reporter list  # 複数のランナーの結果を 1 つの報告に
 node src/cli.ts exec --format tap -- node --test --test-reporter=./src/node-test-reporter.mjs test/graph.test.ts  # 任意のコマンドの出力を読みながら報告
 node fixtures/bench/gen.mjs                     # node:test と vitest のベンチの fixture を作る（16）
-node probes/bench-native.ts --reps 10           # pts と、node --test・vitest run を直接走らせたときを比べる（16。--only node-tiny で選ぶ）
-PTS_PROFILE=1 node bin/pts.mjs run --config pts.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
-node bin/pts.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
-node bin/pts.mjs run --config pts.generic.json --retries 2  # 落ちたテストだけを、2 回まで新しいプロセスで流し直す（17）
-node bin/pts.mjs shards 3 --config pts.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
-node bin/pts.mjs run --config pts.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
-node bin/pts.mjs merge .pts/pts.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
+node probes/bench-native.ts --reps 10           # proctor と、node --test・vitest run を直接走らせたときを比べる（16。--only node-tiny で選ぶ）
+PROCTOR_PROFILE=1 node bin/proctor.mjs run --config proctor.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
+node bin/proctor.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
+node bin/proctor.mjs run --config proctor.generic.json --retries 2  # 落ちたテストだけを、2 回まで新しいプロセスで流し直す（17）
+node bin/proctor.mjs shards 3 --config proctor.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
+node bin/proctor.mjs run --config proctor.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
+node bin/proctor.mjs merge .proctor/proctor.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
 node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17）
 probes/pw-retry/run.sh                                   # Playwright の自前のリトライと、別のプロセスでの流し直しの時間（17）
-node bin/pts.mjs run --config pts.flaky.json             # 結果を .pts/pts.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--no-relabel、--db FILE、--no-record）
-node bin/pts.mjs flaky --config pts.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ、原因の行（35。--json）
-node bin/pts.mjs db merge <シャードの results.db> ... --config pts.flaky.json  # シャードの DB や、並んで走った実行の DB をまとめる。二重に使った見張りの番号と取り分を、借りの行で返す（24）
-node bin/pts.mjs db lanes --config pts.flaky.json        # CI の実行のうち、どれがどれと同時に走ったかと、学んだレーンの数（25）
+node bin/proctor.mjs run --config proctor.flaky.json             # 結果を .proctor/proctor.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--no-relabel、--db FILE、--no-record）
+node bin/proctor.mjs flaky --config proctor.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ、原因の行（35。--json）
+node bin/proctor.mjs db merge <シャードの results.db> ... --config proctor.flaky.json  # シャードの DB や、並んで走った実行の DB をまとめる。二重に使った見張りの番号と取り分を、借りの行で返す（24）
+node bin/proctor.mjs db lanes --config proctor.flaky.json        # CI の実行のうち、どれがどれと同時に走ったかと、学んだレーンの数（25）
 node probes/flaky-sim.ts --tag watch                     # fixtures/flaky を変えながら 55 回流し、検知、隔離、見張りを正解と比べる（18、19。--arms quarantine,quarantine-suite,retries で腕を選ぶ、--eval-only で前の DB を評価し直す、21。quarantine-bonferroni の腕は 22。quarantine-norelabel の腕は 33。原因の行の順位も出す、35）
 node probes/sources-replay.ts                            # ファイルを 1 つずつ変えたことにして、テストごとの sources が変わるテストの割合を数える（21。--edits で実際の編集、28〜30）
 node probes/affected-langs.ts --reps 2                   # fixtures/flaky の 7 つの suite に変異を入れ、選択の見落としと fail-first の順序を数える（34、テストのファイルの変異は 36）

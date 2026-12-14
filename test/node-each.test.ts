@@ -11,7 +11,7 @@ import { parseAll } from '../src/results.ts';
 const each = fileURLToPath(new URL('../src/node-each.mjs', import.meta.url));
 
 function project() {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-node-each-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-node-each-'));
   mkdirSync(join(dir, 'src'));
   writeFileSync(join(dir, 'src', 'lib.mjs'), ['export function one() {', '  return 1;', '}', 'export function two() {', '  return 2;', '}', 'export function three() {', '  return 3;', '}', ''].join('\n'));
   writeFileSync(join(dir, 'a.test.mjs'), [

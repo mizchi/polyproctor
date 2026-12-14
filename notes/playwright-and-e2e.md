@@ -56,7 +56,7 @@ web は Playwright（`playwright-core` 1.65.1）、モバイルは iOS/Android �
 
 ### エージェント型 E2E を OR のモデルに入れると
 
-- **資源制約**: モデル API のレート制限や同時接続数は、ワーカー単位で消費する容量つき資源になる。`pts.config.json` の `resources` と suite 側の `"resources": { "model-api": "per-worker" }` で表せる。プランナーは k をその容量で頭打ちにする（`test/planner.test.ts` の 'a per-worker resource caps concurrency across suites'）
+- **資源制約**: モデル API のレート制限や同時接続数は、ワーカー単位で消費する容量つき資源になる。`proctor.config.json` の `resources` と suite 側の `"resources": { "model-api": "per-worker" }` で表せる。プランナーは k をその容量で頭打ちにする（`test/planner.test.ts` の 'a per-worker resource caps concurrency across suites'）
 - **コスト目的**: 時間だけでなく $ も最小化したい。キャッシュに当たる unit を先に回し、当たらない unit は予算の範囲で選ぶ（ナップサック）
 - **ばらつき**: エージェントのステップは所要時間のばらつきが大きい。平均ではなく p90 で見積もり、長いものを先に流す
 - **リトライ**: エージェントは非決定的なので、リトライは別ワーカーで行い（ci-queue と同じ）、末尾に溜めない

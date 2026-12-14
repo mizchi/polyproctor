@@ -1,6 +1,6 @@
 # 結果: 実験の記録（§1〜§44）
 
-pts の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
+proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
 
 ## これまでの流れ
@@ -18,8 +18,8 @@ Playwright 1.6x と npm `e2e` について確かめた機能は [notes/playwrigh
 テストの結果とカバレッジも言語から外した（結果の 13）。どのランナーの出力（TAP、JUnit / xUnit、go test2json、CTRF、各ランナーの JSON）も 1 つのモデルで読み、TAP、JUnit、dot などで書き出す。コマンドと形式を書くだけで、どのランナーでも動かせる。node:test と Playwright のカバレッジを行と文字の範囲で比べ、ユニットテストに寄せる候補、消す候補を出す。
 そのカバレッジをプランナーに入れ、前回から変わった行に触れるテストだけを流せるようにした（結果の 14）。テストのファイルの変更でも、変わったブロックに届くテストだけを選ぶ（36）。
 さらに、変わった行がこれまでにどのテストを壊したかを覚え、落ちそうなテストを先に流せるようにした（結果の 15）。その段ごとの重みは、オフラインで比べた（38）。
-node:test と vitest をそのまま走らせたときと比べ、pts の上乗せを 1〜7% まで縮めた。型チェック、lint、JS への変換は oxc 系の道具（tsrs、oxlint、oxc-transform）にした（結果の 16）。
-リトライとシャードを Playwright から pts に移し、どのランナーでも同じ規則で流し直し、学習した時間で機械に配るようにした。cargo test と pytest も、テスト 1 件ごとに読み、選んで流せるようにした（結果の 17）。
+node:test と vitest をそのまま走らせたときと比べ、proctor の上乗せを 1〜7% まで縮めた。型チェック、lint、JS への変換は oxc 系の道具（tsrs、oxlint、oxc-transform）にした（結果の 16）。
+リトライとシャードを Playwright から proctor に移し、どのランナーでも同じ規則で流し直し、学習した時間で機械に配るようにした。cargo test と pytest も、テスト 1 件ごとに読み、選んで流せるようにした（結果の 17）。
 Google と Chromium の LUCI にならって、試行ごとの結果を DB に溜め、同じコードで通ったか落ちたかで flaky なテストを見つけて隔離する。変化点で、壊した変更も探す（結果の 18）。
 隔離中のテストも見張り、新しいコードや新しい理由で落ち続けたら、免除せずに実行を落とす（結果の 19）。見張りの誤報は、隔離中のテストの数で割って実行あたりに抑える（結果の 20）。
 「同じコード」は、テストが触るファイル（カバレッジ）だけで見るようにした。関係のないファイルの変更では、flaky の証拠が途切れず、見張りも流し直さない（結果の 21）。さらに、その中でテストが走らせたコードのブロックだけを見る。コメント、呼ばない関数、同じファイルのほかのテストの変更は、新しいコードにしない（結果の 28）。py、rust、web のカバレッジも取り、MoonBit と OCaml の suite を足して、5 つの言語で同じように見る（結果の 29）。ブロックはクラスのメソッドや describe の中のテストまで分け（30）、Go も足した（31）。カバレッジが学んでもコードが同じなら、過去のラベルを引き継ぐ（33）。flaky なテストには、落ちた試行だけが走らせた行を原因の行として出す（35）。1 行の分岐は、bisect の点で行の中の部分に分けて数える（37）。
@@ -788,7 +788,7 @@ TAP の親テストは、子の後に名前と場所が来る。そのため、�
 }
 ```
 
-`pts.generic.json` では、node:test、Playwright、vitest、pytest、go をすべてこのアダプターだけで動かす。
+`proctor.generic.json` では、node:test、Playwright、vitest、pytest、go をすべてこのアダプターだけで動かす。
 5 つのランナー、120 件を、計画どおり並べて流れた。
 vitest、pytest、go を単独で走らせ、専用のアダプターと比べた（`results/adapters-2026-12-10.md`）。unit の時間の和の比は 1.01、1.03、0.99、unit ごとの中央値は 1.00〜1.01 だった。
 ケースの時間の和には、ファイルの読み込みなど、テストの外で使う時間が入らない。
@@ -862,7 +862,7 @@ e2e が新しく通るのは、ページの配線（app.mjs）と、ユニット
 テストごとに何を実行したかを覚えておき、前回からの変更がそれに触れるテストだけを流す（test impact analysis）。
 仕組みは `src/affected.ts` にある。
 
-**記録**: カバレッジのある suite を流すたびに、テストごとの記録を `.pts/<構成>/coverage-map.json` に残す。
+**記録**: カバレッジのある suite を流すたびに、テストごとの記録を `.proctor/<構成>/coverage-map.json` に残す。
 記録するのは、実行した行と V8 の文字の範囲、それと各ファイルのその時の中身（スナップショット）だ。
 node:test はファイルごと、Playwright はテスト 1 件ごとに記録する。
 選んだテストだけを流した実行では、流したテストの記録だけを置き換える。
@@ -888,8 +888,8 @@ batch の unit が全部テストを持つときは、command アダプターが
 一部のテストだけを流した unit の時間は、unit の時間ではないので学習しない。
 
 ```bash
-node src/cli.ts affected --config pts.generic.json
-node src/cli.ts run --config pts.generic.json --affected
+node src/cli.ts affected --config proctor.generic.json
+node src/cli.ts run --config proctor.generic.json --affected
 ```
 
 **評価**: `probes/affected-mutants.ts` で、fixtures/shop に変異を 1 つずつ入れた。
@@ -996,11 +996,11 @@ optimized は、E[V] が小さい計画を選ぶ。同じなら、メイクス�
 実行の最後に、最初の失敗が分かった時刻と、計画の E[V] を出す。
 
 ```bash
-node src/cli.ts run --config pts.generic.json --affected                   # fail-first
-node src/cli.ts run --config pts.generic.json --affected --order makespan  # 終わりを早くする（14 まで）
+node src/cli.ts run --config proctor.generic.json --affected                   # fail-first
+node src/cli.ts run --config proctor.generic.json --affected --order makespan  # 終わりを早くする（14 まで）
 ```
 
-**e2e の結果を流す**: 14 までの pts.generic の shop-e2e は、Playwright の JUnit を、実行が終わってから読んでいた。
+**e2e の結果を流す**: 14 までの proctor.generic の shop-e2e は、Playwright の JUnit を、実行が終わってから読んでいた。
 これでは、e2e の失敗は batch が終わるまで分からない。
 `src/playwright-tap-reporter.mjs` は、テストが終わるたびに TAP 14 を書く Playwright の reporter だ。
 ワーカーをまたいでテストはどの順でも終わるので、各テストを、describe を subtest にした 1 つのブロックとして書く。
@@ -1075,32 +1075,32 @@ shop-e2e はこれを使うようにした。e2e の失敗も、そのテスト�
 
 ## 16. node:test や vitest をそのまま走らせたときと比べる（2026-12-10）
 
-pts はランナーを外から起動するので、ランナーを直接走らせるより遅くなる。どれだけ遅いかを測り、その差を縮めた。
+proctor はランナーを外から起動するので、ランナーを直接走らせるより遅くなる。どれだけ遅いかを測り、その差を縮めた。
 
 ベンチの fixture は `fixtures/bench/`（`node fixtures/bench/gen.mjs` で作る）。40 ファイルにテストが 10 件ずつある。node:test 用と vitest 用があり、それぞれに 2 種類ある。
 
-- tiny：中身のないテスト。ランナーと pts の固定費だけが見える。
+- tiny：中身のないテスト。ランナーと proctor の固定費だけが見える。
 - work：1 件ごとに 40 万回のループを回す。
 
-構成は `pts.bench.json` にある。node は command アダプター、vitest は専用のアダプターで動かす。`node probes/bench-native.ts` で測る。行を交互に 2 回のウォームアップの後 10 回ずつ走らせ、コマンド全体の経過時間の中央値を取った。4 コアで測った。
+構成は `proctor.bench.json` にある。node は command アダプター、vitest は専用のアダプターで動かす。`node probes/bench-native.ts` で測る。行を交互に 2 回のウォームアップの後 10 回ずつ走らせ、コマンド全体の経過時間の中央値を取った。4 コアで測った。
 
-- `pts parallel`：ランナーの行と同じ 1 回の起動（3 ワーカー）を pts から走らせる。これと直接の実行との差が、pts のオーバーヘッド。
-- `pts optimized`：既定の動き。4 コアに合わせて計画し、学習もする。比べる相手は、ランナーを 4 ワーカーで直接走らせた行。
+- `proctor parallel`：ランナーの行と同じ 1 回の起動（3 ワーカー）を proctor から走らせる。これと直接の実行との差が、proctor のオーバーヘッド。
+- `proctor optimized`：既定の動き。4 コアに合わせて計画し、学習もする。比べる相手は、ランナーを 4 ワーカーで直接走らせた行。
 
-| fixture | 直接（3 ワーカー） | 直接（4 ワーカー） | pts parallel（`src/cli.ts`） | pts parallel | pts optimized |
+| fixture | 直接（3 ワーカー） | 直接（4 ワーカー） | proctor parallel（`src/cli.ts`） | proctor parallel | proctor optimized |
 |---|---:|---:|---:|---:|---:|
 | node-tiny | 626ms | 542ms | 714ms（+88） | 668ms（+42、+7%） | 594ms |
 | vitest-tiny | 1474ms | 1257ms | 1640ms（+166） | 1541ms（+67、+5%） | 1297ms |
 | node-work | 1620ms | 1244ms | 1690ms（+70） | 1661ms（+40、+2%） | 1300ms |
 | vitest-work | 2487ms | 1958ms | 2595ms（+108） | 2504ms（+17、+1%） | 2040ms |
 
-`pts parallel` の列は `bin/pts.mjs` から起動したもの、`（src/cli.ts）` の列は TypeScript のまま起動したもの。生データは `results/bench-native-2026-12-10.{json,md}` にある。
+`proctor parallel` の列は `bin/proctor.mjs` から起動したもの、`（src/cli.ts）` の列は TypeScript のまま起動したもの。生データは `results/bench-native-2026-12-10.{json,md}` にある。
 
-手を入れる前の最初の測定では、`pts parallel` の上乗せは +142ms（node-tiny）、+151ms（vitest-tiny）、+210ms（node-work）、+211ms（vitest-work）だった（5 回の中央値）。
+手を入れる前の最初の測定では、`proctor parallel` の上乗せは +142ms（node-tiny）、+151ms（vitest-tiny）、+210ms（node-work）、+211ms（vitest-work）だった（5 回の中央値）。
 
-`PTS_PROFILE=1` を付けると、pts は段ごとの時刻を stderr に出す（`src/profile.ts`）。node-tiny の 1 回を、手を入れる前と後で分けた。
+`PROCTOR_PROFILE=1` を付けると、proctor は段ごとの時刻を stderr に出す（`src/profile.ts`）。node-tiny の 1 回を、手を入れる前と後で分けた。
 
-| 段 | 前 | 後（`bin/pts.mjs`） |
+| 段 | 前 | 後（`bin/proctor.mjs`） |
 |---|---:|---:|
 | node の起動 | 13〜15ms | 12〜15ms |
 | モジュールの読み込み（起動からの時刻） | 87〜97ms | 30〜37ms |
@@ -1110,7 +1110,7 @@ pts はランナーを外から起動するので、ランナーを直接走ら�
 
 効いたもの:
 
-- **TypeScript を毎回読み込まない**。`node src/cli.ts` では、起動のたびに Node が 21 個のモジュールの型を取り除く。これに約 55ms かかっていた。`bin/pts.mjs` は、`src/` を oxc-transform で JS にした `dist/` を読み込み、Node のコンパイルキャッシュ（`.pts/compile-cache`）も使う。ビルドは `scripts/build.mjs` が受け持ち、起動のたびにソースの更新時刻を見て、変わったファイルだけを変換し直す（21 ファイル全部でも 35ms）。古い `dist/` が走ることはない。素の `node -e 0` は 16ms で、pts の `report` コマンドは 102ms から 37ms になった。`node src/cli.ts` は前のまま使える。Node 22 のコンパイルキャッシュは、型を取り除いた結果をキャッシュしないので、TypeScript のままでは速くならなかった（100ms → 103ms）
+- **TypeScript を毎回読み込まない**。`node src/cli.ts` では、起動のたびに Node が 21 個のモジュールの型を取り除く。これに約 55ms かかっていた。`bin/proctor.mjs` は、`src/` を oxc-transform で JS にした `dist/` を読み込み、Node のコンパイルキャッシュ（`.proctor/compile-cache`）も使う。ビルドは `scripts/build.mjs` が受け持ち、起動のたびにソースの更新時刻を見て、変わったファイルだけを変換し直す（21 ファイル全部でも 35ms）。古い `dist/` が走ることはない。素の `node -e 0` は 16ms で、proctor の `report` コマンドは 102ms から 37ms になった。`node src/cli.ts` は前のまま使える。Node 22 のコンパイルキャッシュは、型を取り除いた結果をキャッシュしないので、TypeScript のままでは速くならなかった（100ms → 103ms）
 - **読み込みのたびに子プロセスを起動しない**。cpu.ts はクロック周波数（CLK_TCK）を、モジュールを読んだ時点で `getconf` を起動して取っていた。約 10ms かかる。いまは、使うときに一度だけ `/proc/self/auxv`（AT_CLKTCK）から読む。services.ts の `node:http` と `node:net` も、サービスを起動するときに読むようにした
 - **学習しない実行では CPU を測らない**。CPU を測るには、ランナーを shell の下で起動して終了後に cutime を読み、/proc を 200ms ごとに読む。直接の実行と比べて、shell のぶんが約 20ms、/proc の読み取りが 1 回 1.5〜2.7ms かかる。学習に使わないなら要らない。`--measure-cpu` を付ければ測る。CPU を読む probe（`affected-mutants`、`sweep-k`）には付けた
 
@@ -1118,11 +1118,11 @@ pts はランナーを外から起動するので、ランナーを直接走ら�
 
 - run が使わないモジュール（探索、再生、カバレッジ、affected、risk）を遅延読み込みにすること。JS にしてからは、全部読んでも run に要るものだけでも 33〜34ms で、差がなかった
 - 結果の書き出しを減らすこと。trace と otlp を含めて 3〜6ms しかない
-- pts の node:test reporter（場所を付けた TAP）。既定の reporter より遅くはなかった（−16ms、誤差の内）
+- proctor の node:test reporter（場所を付けた TAP）。既定の reporter より遅くはなかった（−16ms、誤差の内）
 
 残る差は 17〜67ms。そのうち約 20ms は、素の Node より多いモジュールの評価にかかる（JS とコンパイルキャッシュでも 37ms 対 16ms）。残りは計画、結果の読み取りと書き出し、プロセスの終了にかかる。vitest-tiny の +67ms のぶれが大きいのは、vitest 自身が 40 ファイルぶんの fork を立てるからで、直接の実行も p25〜p75 で 60ms 以上ぶれる。
 
-`pts optimized` は、直接の 4 ワーカーより 40〜82ms 遅い。学習するので、CPU を測って履歴を保存する。それでも、ランナーの既定の 3 ワーカーで直接走らせるより 5〜20% 速い。これは pts が速いからではなく、4 コアを使い切る形を選んだからだ。同じワーカー数で直接走らせれば、直接のほうが速い。
+`proctor optimized` は、直接の 4 ワーカーより 40〜82ms 遅い。学習するので、CPU を測って履歴を保存する。それでも、ランナーの既定の 3 ワーカーで直接走らせるより 5〜20% 速い。これは proctor が速いからではなく、4 コアを使い切る形を選んだからだ。同じワーカー数で直接走らせれば、直接のほうが速い。
 
 開発の道具も oxc 系に寄せた。
 
@@ -1137,12 +1137,12 @@ pts はランナーを外から起動するので、ランナーを直接走ら�
 限界:
 
 - 1 台の、空いた 4 コアで測った。ランナーの起動から終了までの時間は、1 回ごとに 50ms ほどぶれる。差の小さい行（vitest-work の +17ms）は誤差に近い
-- `bin/pts.mjs` は、ソースの更新時刻で古さを判断する。時計が戻ったり、ファイルの時刻を変えずにソースを書き換えたりすると、古い `dist/` を使う
+- `bin/proctor.mjs` は、ソースの更新時刻で古さを判断する。時計が戻ったり、ファイルの時刻を変えずにソースを書き換えたりすると、古い `dist/` を使う
 - 学習する実行（既定）では、CPU の測定のぶんの約 20ms が今も残る
 
-## 17. リトライとシャードを pts が持つ: Playwright、cargo test、pytest（2026-12-10）
+## 17. リトライとシャードを proctor が持つ: Playwright、cargo test、pytest（2026-12-10）
 
-Playwright Test は、リトライ（`retries`）とシャード（`--shard i/n`）を自分で持っている。どちらもランナーの中で閉じている。ほかのランナーと一緒に流すと、どのテストが flaky だったかを pts は知らず、どの機械に何を配るかも決められない。そこで、両方を pts に移した。Playwright は `--retries=0` で起動し、シャードも pts が配る。同じ仕組みは node:test、vitest、pytest、cargo test でも使える。
+Playwright Test は、リトライ（`retries`）とシャード（`--shard i/n`）を自分で持っている。どちらもランナーの中で閉じている。ほかのランナーと一緒に流すと、どのテストが flaky だったかを proctor は知らず、どの機械に何を配るかも決められない。そこで、両方を proctor に移した。Playwright は `--retries=0` で起動し、シャードも proctor が配る。同じ仕組みは node:test、vitest、pytest、cargo test でも使える。
 
 **リトライ**（`src/executor.ts`、`src/verdict.ts`）
 
@@ -1184,23 +1184,23 @@ Playwright の自前のリトライとも比べた（`probes/pw-retry/run.sh`）
 
 - 全部通る: 1.26s
 - Playwright の `--retries=1`: 1.73s（+0.46s）
-- 落ちた 1 件を別のプロセスで流し直す（pts のやり方）: 2.82s（+1.55s）。うち流し直しのプロセスが 1.04s
+- 落ちた 1 件を別のプロセスで流し直す（proctor のやり方）: 2.82s（+1.55s）。うち流し直しのプロセスが 1.04s
 
-生データは `results/pw-retry-2026-12-10.txt`。Playwright の中で流し直すほうが 1 回あたり 1s 安い。それでも pts が持つのは、ランナーをまたいで同じ規則で判定し、記録し、隔離する（18）ためだ。pts から流すときは、ブラウザをサービスとして持つ（`PW_TEST_CONNECT_WS_ENDPOINT`）。そのため、流し直しはブラウザを起動し直さない。
+生データは `results/pw-retry-2026-12-10.txt`。Playwright の中で流し直すほうが 1 回あたり 1s 安い。それでも proctor が持つのは、ランナーをまたいで同じ規則で判定し、記録し、隔離する（18）ためだ。proctor から流すときは、ブラウザをサービスとして持つ（`PW_TEST_CONNECT_WS_ENDPOINT`）。そのため、流し直しはブラウザを起動し直さない。
 
 **シャード**（`src/shard.ts`）
 
-- `pts shards N` が分け方を表にする。
-- `pts run --shard i/n` は i 番目だけを流す。
+- `proctor shards N` が分け方を表にする。
+- `proctor run --shard i/n` は i 番目だけを流す。
   - どの機械も、同じ履歴から同じ分け方を計算し、その digest を出す。
-  - `pts shards N --out FILE` で書いた分け方を、`--shard-plan FILE` で読むこともできる。
-- `pts merge RUN_DIR...` は、シャードの実行を 1 つにまとめて、判定、reporter、終了コードを出す。結果の DB は `pts db merge` でまとめる（18）。
+  - `proctor shards N --out FILE` で書いた分け方を、`--shard-plan FILE` で読むこともできる。
+- `proctor merge RUN_DIR...` は、シャードの実行を 1 つにまとめて、判定、reporter、終了コードを出す。結果の DB は `proctor db merge` でまとめる（18）。
 - 分け方は `--shard-by` で選ぶ。
   - count: suite ごとに件数で等分する（Playwright の `--shard`）。
   - work: 学習した時間で LPT。unit を長い順に、足したときに最も軽くなるシャードへ置く。suite の固定費（ランナーの起動とサービス）は、そのシャードにまだその suite がないときだけ足す。起動の重い suite は少ないシャードにまとまり、unit の長い suite は広がる。`"splittable": false` の suite は丸ごと 1 つのシャードへ置く。
   - bound（既定）: work から始める。下界（プランナーの下界: 面積、サービスを含む最長の suite、資源）が最大のシャードから unit を 1 つ動かし、最大の下界が下がるかぎり繰り返す。仕事の合計は機械の上の時間とは違う。ブラウザを待つ suite があれば、そのシャードは中身が少なくても起動がクリティカルパスに乗る。suite の unit はワーカーに広がる。
 
-`probes/shard-compare.ts` で、pts.generic.json（6 suite、74 unit）を 3 通りに分け、実際に流した。シャードは 1 つずつこの機械（4 コア）で単独に流し、別々の機械に見立てた。シャードに分けた実行の時間は、いちばん遅いシャードの時間。学習も記録もしないので、どの回も同じ分け方になる。3 回の中央値を取った。
+`probes/shard-compare.ts` で、proctor.generic.json（6 suite、74 unit）を 3 通りに分け、実際に流した。シャードは 1 つずつこの機械（4 コア）で単独に流し、別々の機械に見立てた。シャードに分けた実行の時間は、いちばん遅いシャードの時間。学習も記録もしないので、どの回も同じ分け方になる。3 回の中央値を取った。
 
 先に学習する実行を 3 回流した（1 台で 9.5〜10.5s）。
 
@@ -1230,12 +1230,12 @@ Playwright の自前のリトライとも比べた（`probes/pw-retry/run.sh`）
   - `cargo metadata` で target を見つけ、unit にする。`src/lib.rs` は `--lib`、`tests/x.rs` は `--test x`、bin も入れる。
   - 起動は `cargo test --no-fail-fast <target> -- --test-threads=k`。
   - libtest の出力はストリームで読む: `test x ... ok`、失敗の panic のメッセージ、target の区切りになる `Running` 行。unit の時間は "finished in" から取る。
-  - fixtures/cargo の 11 件（1 件は ignored）を読めた。`PTS_FAIL_ONCE` で 1 回だけ落ちるテストは、そのテストだけを `--exact` で流し直し、flaky と判定された。
-- **pytest**（`src/pytest_pts.py`）
+  - fixtures/cargo の 11 件（1 件は ignored）を読めた。`PROCTOR_FAIL_ONCE` で 1 回だけ落ちるテストは、そのテストだけを `--exact` で流し直し、flaky と判定された。
+- **pytest**（`src/pytest_proctor.py`）
   - pytest の plugin が、テストが終わるたびに TAP 14 を書く。
     - クラスは `# Subtest:` にする。
     - YAML には、時間、場所、最初の `E ` の行、スタックを入れる。
-  - `-p no:terminal -p pytest_pts` で読み込む。
+  - `-p no:terminal -p pytest_proctor` で読み込む。
   - 流し直すテストは node ID（`file::Class::name`）で選ぶ。
 - **Playwright**: 15 の TAP reporter のまま、`--retries=0 --grep={grep}` を付ける。
 
@@ -1265,9 +1265,9 @@ Google の取り組みと Chromium の LUCI（ResultDB、LUCI Analysis）をま�
 - variant は ResultDB と同じく key:value の組で、ランナー、OS、CPU を入れる。variant_hash はその sha256 の先頭。
 - sources は、suite のディレクトリのファイルの digest。git の blob hash を使い、変更中のファイルと追跡していないファイルは中身の hash を使う。同じコードで通ったか落ちたかを見分けるのに使う。カバレッジのある suite では、21 からテストが触るファイルだけの digest にした。
 - 実行のたびに記録する。
-  - 置き場所の既定は `.pts/<config>/results.db`。`--db` で変え、`--no-record` で止める。
-  - シャードの DB は `pts db merge` でまとめる。
-- `pts flaky` が表を出す（`--json` も）。
+  - 置き場所の既定は `.proctor/<config>/results.db`。`--db` で変え、`--no-record` で止める。
+  - シャードの DB は `proctor db merge` でまとめる。
+- `proctor flaky` が表を出す（`--json` も）。
 
 **検知と隔離**（`src/flaky.ts`）
 
@@ -1302,7 +1302,7 @@ fixtures/flaky に、4 つのランナーで 27 件のテストを置いた。
   - 外部サービスのタイムアウト: 0.1
   - ボタンが出るのが遅いことがある Playwright: 0.25
 
-pts.flaky.json の構成（全 suite でリトライ 2 回）を 50 回流した。途中で fixture を次のように変えた。
+proctor.flaky.json の構成（全 suite でリトライ 2 回）を 50 回流した。途中で fixture を次のように変えた。
 
 - 15 回目から: py の `lookup()` に、30% の確率で古い値を返すキャッシュを入れる。変更で入る flaky で、2 件が落ちるようになる。
 - 25 回目から: node のタイミング競合を直す（締め切りを 12ms から 30ms に）。
@@ -1310,7 +1310,7 @@ pts.flaky.json の構成（全 suite でリトライ 2 回）を 50 回流した
 
 コードの同じ状態ごとに、2 つの腕を交互に流した。DB は腕ごとに分けた。
 
-- quarantine: pts の既定。
+- quarantine: proctor の既定。
 - retries: `--no-quarantine`。リトライだけで、隔離しない。
 
 結果は `results/flaky-sim-2026-12-10.{json,md}` にある。壊した 5 回の外の 45 回で数えた。これは見張り（19）を足す前の probe で取った。
@@ -1336,10 +1336,10 @@ pts.flaky.json の構成（全 suite でリトライ 2 回）を 50 回流した
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | リトライだけ | 2 | 16 | 12 | 12 | 11 | 3 | 4 | 7 | 1.00 | 1.00 |
 | 同じコードでの 1 回目どうし | 2 | 16 | 12 | 12 | 9 | 3 | 4 | 7 | 1.00 | 1.00 |
-| 両方（pts） | 2 | 16 | 12 | 12 | 9 | 3 | 4 | 7 | 1.00 | 1.00 |
+| 両方（proctor） | 2 | 16 | 12 | 12 | 9 | 3 | 4 | 7 | 1.00 | 1.00 |
 | リトライだけ | 3 | 29 | 15 | - | 17 | 4 | 9 | 16 | 0.86 | 1.00 |
 | 同じコードでの 1 回目どうし | 3 | 29 | 15 | - | 11 | 4 | 9 | 16 | 0.86 | 1.00 |
-| 両方（pts） | 3 | 29 | 15 | - | 11 | 4 | 9 | 16 | 0.86 | 1.00 |
+| 両方（proctor） | 3 | 29 | 15 | - | 11 | 4 | 9 | 16 | 0.86 | 1.00 |
 
 lookup と totals は、15 回目から数えた。
 
@@ -1393,10 +1393,10 @@ LUCI の事前分布は、率が 0 か 1 に近いほうに寄る。そのため
 - 確率の上限は、通ったことのあるコードでの試行から取る（Wilson の片側 95%）。
   - 知っている理由で落ちた試行: そのテストの失敗率の上限。直近 30 判定の試行から取る。古いコードでは flaky でなかったかもしれないからだ。
   - 新しい理由で落ちた試行: 新しい理由が出る率の上限。知っているクラスタはどれも一度は新しかったので、履歴の全体の「クラスタの数 ÷ 試行の数」から取る。
-- note のある判定は flaky の証拠にしない。壊れたテストを「flaky だから」と隔離し続けないためだ。`pts flaky` は、見張りが見つけた故障を別に並べる。
+- note のある判定は flaky の証拠にしない。壊れたテストを「flaky だから」と隔離し続けないためだ。`proctor flaky` は、見張りが見つけた故障を別に並べる。
 - `--no-watch` で前の動き（いつも免除）に戻る。
 
-最初は、新しい理由の試行も失敗率の上限で数えていた。pts.flaky.json を 6 回流したら、web の menu（p = 0.25）が隔離に入った。そこで Sencha を Matcha に変えて流すと、6 試行とも落ちた。それでも、9 試行のうち 4 回落ちた履歴からは失敗率の上限が 70% になり、p = 0.11 で判断できなかった。新しい理由を出る率で抑えるように変えて、もう一度流した。前の実行の 6 試行と合わせて 7 試行、うち 4 試行が新しい理由で、p = 6.8e-3 になり故障とした。
+最初は、新しい理由の試行も失敗率の上限で数えていた。proctor.flaky.json を 6 回流したら、web の menu（p = 0.25）が隔離に入った。そこで Sencha を Matcha に変えて流すと、6 試行とも落ちた。それでも、9 試行のうち 4 回落ちた履歴からは失敗率の上限が 70% になり、p = 0.11 で判断できなかった。新しい理由を出る率で抑えるように変えて、もう一度流した。前の実行の 6 試行と合わせて 7 試行、うち 4 試行が新しい理由で、p = 6.8e-3 になり故障とした。
 
 **実験**（`probes/flaky-sim.ts --tag watch`）
 
@@ -1409,7 +1409,7 @@ LUCI の事前分布は、率が 0 か 1 に近いほうに寄る。そのため
 
 腕は 3 つで、コードの同じ状態ごとに順に流した。
 
-- quarantine: pts の既定（見張りつき）
+- quarantine: proctor の既定（見張りつき）
 - quarantine-nowatch: `--no-watch`
 - retries: `--no-quarantine`
 
@@ -1546,7 +1546,7 @@ LUCI の事前分布は、率が 0 か 1 に近いほうに寄る。そのため
 - digest は実行の始めに、その前の map から作る。
 - 変更中のファイルと追跡していないファイルの hash も、git と同じ式（`blob <長さ>\0` と中身の sha1）にした。commit しても digest は変わらない。
 - `--sources-by suite` で前の digest に戻る。
-- pts.flaky.json の node:test で、カバレッジを取るようにした（`NODE_V8_COVERAGE`）。
+- proctor.flaky.json の node:test で、カバレッジを取るようにした（`NODE_V8_COVERAGE`）。
 
 **1 つのファイルの変更が、何件のテストにとって新しいコードになるか**（`probes/sources-replay.ts`）
 
@@ -1554,9 +1554,9 @@ suite の cwd の下のファイルを 1 つずつ変えたことにして（blo
 
 | 構成 | suite | テスト | ファイル（うち入力） | 変わるテストの割合（入力のファイルの平均） | 全部のテストが変わるファイル |
 |---|---|---:|---:|---:|---:|
-| pts.generic.json | node-test | 12 | 18（11） | 24% | 0 |
-| pts.generic.json | shop-e2e | 5 | 18（12） | 83% | 9 |
-| pts.flaky.json | flaky-node | 12 | 5（5） | 40% | 0 |
+| proctor.generic.json | node-test | 12 | 18（11） | 24% | 0 |
+| proctor.generic.json | shop-e2e | 5 | 18（12） | 83% | 9 |
+| proctor.flaky.json | flaky-node | 12 | 5（5） | 40% | 0 |
 
 - node-test では、よく効いた。ユニットテストのファイルは、それぞれ一部のモジュールしか読まないからだ。price.mjs の変更は 12 件のうち 7 件、format.mjs の変更は 2 件だけが新しいコードになる。入力の外のファイル（e2e/ と app.mjs）は、どのテストも変えない。14 の選択と同じ扱いだ。
 - shop-e2e では、ほとんど効かなかった。どのテストもページ全体（app.mjs と src/ の全部）を読み込むからだ。spec のファイルを変えたときだけ、そのファイルのテストに絞れる。cov.ts、index.html、playwright.config.ts はどのカバレッジにも出ないので、共有のファイルとして全部のテストを変える。
@@ -2001,18 +2001,18 @@ suite の cwd の下のファイルを 1 つずつ変えたことにして（blo
 **CLI**
 
 - `--watch-lane auto`: 番号からレーンを決め、W は DB から学ぶ。`--watch-lane auto/W`: W を固定する。
-- 番号は、`PTS_RUN_NUMBER`、`GITHUB_RUN_NUMBER`、`CI_PIPELINE_IID`（GitLab）、`BUILDKITE_BUILD_NUMBER`、`CIRCLE_BUILD_NUM`、`BUILD_NUMBER`（Jenkins）の順に探す。
-- ジョブは、`PTS_JOB_INDEX`/`PTS_JOB_TOTAL`（0 から）、`CI_NODE_INDEX`/`CI_NODE_TOTAL`（GitLab の parallel、1 から）、`CIRCLE_NODE_INDEX`/`CIRCLE_NODE_TOTAL`、`BUILDKITE_PARALLEL_JOB`/`BUILDKITE_PARALLEL_JOB_COUNT`（0 から）の順に探す。GitHub Actions の matrix には環境変数がないので、`PTS_JOB_INDEX: ${{ strategy.job-index }}` と `PTS_JOB_TOTAL: ${{ strategy.job-total }}` を渡す。
+- 番号は、`PROCTOR_RUN_NUMBER`、`GITHUB_RUN_NUMBER`、`CI_PIPELINE_IID`（GitLab）、`BUILDKITE_BUILD_NUMBER`、`CIRCLE_BUILD_NUM`、`BUILD_NUMBER`（Jenkins）の順に探す。
+- ジョブは、`PROCTOR_JOB_INDEX`/`PROCTOR_JOB_TOTAL`（0 から）、`CI_NODE_INDEX`/`CI_NODE_TOTAL`（GitLab の parallel、1 から）、`CIRCLE_NODE_INDEX`/`CIRCLE_NODE_TOTAL`、`BUILDKITE_PARALLEL_JOB`/`BUILDKITE_PARALLEL_JOB_COUNT`（0 から）の順に探す。GitHub Actions の matrix には環境変数がないので、`PROCTOR_JOB_INDEX: ${{ strategy.job-index }}` と `PROCTOR_JOB_TOTAL: ${{ strategy.job-total }}` を渡す。
 - 番号がなければ（手元の実行）、レーンは 1/1 だ。
 - `auto` でなくても、CI の実行は番号、ジョブ、レーン、`unseen` を invocations に記録する。あとで `auto` にしたときに、学ぶ履歴がある。
   - 古い DB は列を足して読む。`db merge` は列を名前で写すので、古い DB もまとめられる。
 - 実行の始めに 1 行出す。自分のレーンの前の実行が DB になければ、それも書く（同時に走っているかもしれない）。
-  - 例: `watch lane 2/2: run 108 (PTS_RUN_NUMBER), 2 lanes (learned: of the last 5 runs, 2 ran at once with an earlier one, 0 would share a lane with it); run 106 of its lane is not in the database (it may run at once: db merge pays back what both spend)`
+  - 例: `watch lane 2/2: run 108 (PROCTOR_RUN_NUMBER), 2 lanes (learned: of the last 5 runs, 2 ran at once with an earlier one, 0 would share a lane with it); run 106 of its lane is not in the database (it may run at once: db merge pays back what both spend)`
 - `db lanes`: 直近の実行と、それぞれが同時に走った実行、W ごとの「同時に走った実行とレーンを共有する実行」の数を出す（`--json` も）。
 
 **CLI で確かめる**
 
-24 と同じ DB の写し（それまでの実行は 55 回、`watches` は空）で cart を壊し、`PTS_RUN_NUMBER` をつけて流した。
+24 と同じ DB の写し（それまでの実行は 55 回、`watches` は空）で cart を壊し、`PROCTOR_RUN_NUMBER` をつけて流した。
 
 - 101 と 102 を、同じ写しから同時に流した。
   - DB に CI の実行がまだないので、どちらもレーン 1/1 だ。どちらも watch #1 を取った。
@@ -2096,7 +2096,7 @@ lond、壊れる割合 0.02:
 
 限界:
 
-- `GITHUB_RUN_NUMBER` はワークフローごとの番号だ。DB を共有するワークフローが複数あると、番号が重なる。`PTS_RUN_NUMBER` で 1 つの列にするか、DB を分ける。
+- `GITHUB_RUN_NUMBER` はワークフローごとの番号だ。DB を共有するワークフローが複数あると、番号が重なる。`PROCTOR_RUN_NUMBER` で 1 つの列にするか、DB を分ける。
 - 再実行（`GITHUB_RUN_ATTEMPT` > 1）は、元の番号のレーンを使う。そのあとの同じレーンの実行と同時に走りうるが、学習には入らない（写しにある元の実行と区別しない）。修復が返す。
 - 学ぶのは過去の並び方だ。急に混むと、最初の数ラウンドは W が足りず、修復に頼る。期間ありでは、上のとおり、しばらく取り分が 0 になる。
 - 同時に走る写しどうしが、別の W を学ぶことがある（写しの中身が違うため）。W の違うレーンは、同じ番号を取りうる。修復が返す。
@@ -2132,7 +2132,7 @@ lond の水準は α·γ(t)·(D+1) で、D はそれより前の警報の数だ�
 - 101 と 102 が同時に見つけたコード A の故障（#1、#2）
 - 105 と 106 が同時に見つけたコード B の故障（#10、#11）
 
-cart のコードを 3 回目に変え、`PTS_RUN_NUMBER=110 --watch-lane auto` で流した（レーン 2/2）。
+cart のコードを 3 回目に変え、`PROCTOR_RUN_NUMBER=110 --watch-lane auto` で流した（レーン 2/2）。
 
 - 見張りは #12 で、注は「LOND: 0.01 × γ(12) × 3, 2 breaks alarmed before it」だった。水準は 1.0e-4。
 - 行で数えると × 5 で、1.7e-4 になる。
@@ -2216,7 +2216,7 @@ lond、壊れる割合 0.02、α = 0.01:
   - `3mo`、`1y`: カレンダーの月（UTC）の期間
   - 数だけを渡すと、前と同じく実行の回数だ。
 - 起点は `--watch-period-from` で決める。既定は 1970-01-01 で、`3mo` は暦の四半期（1、4、7、10 月から）、`1y` は暦年になる。
-- 実行がどの期間にいるかは、実行の時刻で決める。時刻は、実行を始めたときだ。リプレイやテストのために、`PTS_NOW`（ISO の時刻か ms）でも渡せる。
+- 実行がどの期間にいるかは、実行の時刻で決める。時刻は、実行を始めたときだ。リプレイやテストのために、`PROCTOR_NOW`（ISO の時刻か ms）でも渡せる。
 - 期間の α は、経った時間で貯まる。始まりに 10%、残りは終わりまで時間に比例して貯まる。
 - 見張りは、貯まってまだ使っていない分の半分を取る（23 と同じ）。
   - レーン（24）はその 1/L、シャードは 1/n を持つ。
@@ -2239,9 +2239,9 @@ lond、壊れる割合 0.02、α = 0.01:
 
 **CLI で確かめる**
 
-25 の DB の写しで、cart のテストを壊したコードを 4 回流した（`--watch-period 3mo`）。毎回コードを変え、`PTS_NOW` で時刻を変えた。
+25 の DB の写しで、cart のテストを壊したコードを 4 回流した（`--watch-period 3mo`）。毎回コードを変え、`PROCTOR_NOW` で時刻を変えた。
 
-| 回 | `PTS_NOW` | 出た 1 行（期間、経った割合、貯まった分、使った分） | 見張りの水準 | 結果 |
+| 回 | `PROCTOR_NOW` | 出た 1 行（期間、経った割合、貯まった分、使った分） | 見張りの水準 | 結果 |
 |---|---|---|---|---|
 | 1 | 2026-12-11 | 2026-10-01〜2027-01-01、77%、0.795、0 | 0.01 × 0.40 × 1 = 4.0e-3 | 6 試行で落とした |
 | 2 | 2026-12-11 01:00 | 同じ期間、77%、0.795、0.397 | 0.01 × 0.20 × 2 = 4.0e-3（D = 1） | 6 試行で落とした |
@@ -2250,7 +2250,7 @@ lond、壊れる割合 0.02、α = 0.01:
 
 - 4 回目は、時計が遅れた実行だ。期間の 1 を超えないかわりに、故障を見逃した。
 - `--watch-period 90d --watch-period-from 2026-01-01` では、期間は 2026-09-28〜2026-12-27 になった。`1y` をレーン 2/3 で流すと、貯まった分の 1/3（0.316）を持った。
-- 長さの書き方の誤り（`2.5mo`、`30m`）、実行の回数の期間と起点の組み合わせ、日付でない起点や `PTS_NOW` は、エラーにした。
+- 長さの書き方の誤り（`2.5mo`、`30m`）、実行の回数の期間と起点の組み合わせ、日付でない起点や `PROCTOR_NOW` は、エラーにした。
 
 **モンテカルロ**（`probes/watch-online-mc.ts --calendar steady,growth,lumpy --breaks 0.02 --reps 200 --tag calendar`）
 
@@ -2444,7 +2444,7 @@ suite の入力の中の JS/TS のファイルに、4 種類の編集をした�
 
 | suite | ランナー | 単位 | 取り方 | 形式 |
 |---|---|---|---|---|
-| flaky-py | pytest | テストごと | `src/pytest_pts.py` が coverage.py を、テストごとの context で動かす。LCOV を `TN:<node id>` で書く | lcov |
+| flaky-py | pytest | テストごと | `src/pytest_proctor.py` が coverage.py を、テストごとの context で動かす。LCOV を `TN:<node id>` で書く | lcov |
 | flaky-rust | cargo test | テストのバイナリごと | cargo アダプターが `-C instrument-coverage` で `target/llvm-cov` に組む。各バイナリが profile を書く | llvm |
 | flaky-web | Playwright | テストごと | ページのスクリプトを `menu.mjs` に出す。Chromium の V8 カバレッジを、テストごとに書く（shop の `e2e/cov.ts` の写し） | v8 |
 | flaky-moonbit | moon test | テストごと | `src/moon-tap.mjs` が 1 件ずつ `moon test FILE -i N --enable-coverage` で流し、`moon coverage report -f coveralls` を書く | coveralls |
@@ -2498,7 +2498,7 @@ Rust の const や struct、MoonBit の const、OCaml の型には、どのカ�
   - OCaml: `type`、`exception`、`external`、値がリテラルの `let`
 - テストが走らせたブロックには当てない。カバレッジが走ったと言っているからだ。
 
-**実際の編集のリプレイ**（`probes/sources-replay.ts --config pts.flaky.json --edits --tag langs`）
+**実際の編集のリプレイ**（`probes/sources-replay.ts --config proctor.flaky.json --edits --tag langs`）
 
 28 と同じ 4 種類の編集を、各言語の書き方でした。結果は `results/sources-replay-2026-12-11-lines-langs.{json,md}` にある。MoonBit の import は `moon.pkg` に書くので、試していない。割合は、ファイル全体 → 行の粒度で書く。
 
@@ -2561,7 +2561,7 @@ Rust の const や struct、MoonBit の const、OCaml の型には、どのカ�
 - OCaml のリテラルの `let` を名前で入れるのは、効果のある `let` には bisect の点がある、という前提だ。
 - 走ったブロックがタイミングで変わるテスト（web の 2 件）は、初めて走った実行で一度だけ digest が変わる。和（28）と同じ代価だ。
 - bisect の `.coverage` は bisect_ppx 2.x の中の形式だ。llvm は Linux の ELF（build id）だけだ。
-- OCaml の fixture は、opam の switch `default` の bisect_ppx を使う（`run.sh`）。MoonBit は `~/.moon/bin/moon` を使う（`PTS_MOON`）。
+- OCaml の fixture は、opam の switch `default` の bisect_ppx を使う（`run.sh`）。MoonBit は `~/.moon/bin/moon` を使う（`PROCTOR_MOON`）。
 
 ## 30. ブロックを、クラスのメソッドや describe の中のテストまで分ける（2026-12-11）
 
@@ -2580,7 +2580,7 @@ Rust の const や struct、MoonBit の const、OCaml の型には、どのカ�
 - JS のメソッドは関数の宣言として扱う。足したメソッドは、呼ぶまで何も走らせないからだ。足したフィールドは構築のときに走るので、新しいコードになる。
 - ほかのテストのブロックは、タイトルの列で見る。`describe 'cart' > test 'adds'` は、名前が `cart > adds` のテストのものだ。別の `describe` の同じ名前のテストは、ほかのテストになる。ほかのテストのブロックの子も、ほかのテストのものだ。
 - Rust の `#[cfg(test)]` のブロック（とその子）は、結合テストのバイナリでは組まれない。そこで、結合テスト（`tests/`、`benches/`、`examples/`）の digest から外す。29 の限界の 1 つだった。
-- pytest の import のときの行から、クラスの中のメソッドのヘッダも除く（`src/pytest_pts.py`）。29 では、クラスが読み込むテストの全部に入っていた。
+- pytest の import のときの行から、クラスの中のメソッドのヘッダも除く（`src/pytest_proctor.py`）。29 では、クラスが読み込むテストの全部に入っていた。
 
 **古い map**
 
@@ -2588,7 +2588,7 @@ Rust の const や struct、MoonBit の const、OCaml の型には、どのカ�
 - 版のない map の unrun は、新しいブロックのうち、いちばん外側の祖先が古い unrun にあるものに写す。28 の `blocks` を持つ JS の map も同じだ。
 - 版が違う map の unrun は、次の記録で積を取らない。その実行の unrun で置き換える。
 
-**実際の編集のリプレイ**（`probes/sources-replay.ts --edits --tag members`、`--config pts.flaky.json --edits --tag members-langs`）
+**実際の編集のリプレイ**（`probes/sources-replay.ts --edits --tag members`、`--config proctor.flaky.json --edits --tag members-langs`）
 
 28、29 と同じ 4 種類の編集をした。結果は `results/sources-replay-2026-12-11-lines-members.{json,md}` にある。変わったのはコードの変更だけで、コメント、呼ばない関数、import は 28、29 と同じだった。メンバーがブロックになったので、コードの変更の数（ブロックごとに 1 つ）が増えた。
 
@@ -2642,7 +2642,7 @@ flaky の fixture に Go の suite（`fixtures/flaky/go`、flaky-go）を足し�
 **流し方**（`src/cargo-each.mjs`）
 
 1. `cargo test --no-run --message-format=json-render-diagnostics` で、テストのバイナリと、その source を知る。
-2. バイナリごとに `--list --format terse` でテストを並べる。pts の `--exact` の選び方（17）があれば、そのテストだけにする。
+2. バイナリごとに `--list --format terse` でテストを並べる。proctor の `--exact` の選び方（17）があれば、そのテストだけにする。
 3. 1 件ずつ `<バイナリ> --exact NAME --test-threads=1` で流す。`LLVM_PROFILE_FILE` を `DIR/NNNN/%m-%p.profraw` にし、横に `test.json` を置く。K 件ずつ並べる。
 4. 出力は cargo test の形のままにする（バイナリごとの `Running` の行と、各テストの libtest の出力）。cargo アダプターの解析をそのまま使える。
 
@@ -2673,7 +2673,7 @@ digest は、コードと、map がそのテストについて知っているこ
   2. そのテストの過去のラベルを、新しい順に最大 8 つ見る。それぞれ、そのラベルを付けた実行のコードの digest を、今の map で計算し直す。
   3. 今の digest と同じになる、いちばん新しい過去のラベルを使う。なければ今の digest を使う。
 - コードが同じなら、map が学んでも、過去のラベルがそのまま残る。ラベルは「テストが届くコードの名前」で、カバレッジが学んだことで付け替えない。
-- `--no-relabel` で切れる。DB のマージ（`pts db merge`）は、コードの記録も運ぶ。
+- `--no-relabel` で切れる。DB のマージ（`proctor db merge`）は、コードの記録も運ぶ。
 
 **結果**（55 回のシミュレーションの quarantine の腕と quarantine-norelabel の腕）
 
@@ -2774,8 +2774,8 @@ flaky なテストを隔離しても、なぜ落ちるのかは分からない�
 **記録と表示**
 
 - 実行のあと、flaky の証拠があるか隔離中のテストについて、リトライを含む各試行のカバレッジを DB に入れる（`spectra`、`line_keys`。`src/cli.ts` の `recordSpectra`）。その実行で初めて flake したテストも入る。
-- `pts flaky` は、各テストの原因の行を、今のファイルの行の番号で出す。行の番号は、ブロックと中身で今のファイルから探す。`--json` でも出す。
-- `pts db merge` は、これらの表も運ぶ。
+- `proctor flaky` は、各テストの原因の行を、今のファイルの行の番号で出す。行の番号は、ブロックと中身で今のファイルから探す。`--json` でも出す。
+- `proctor db merge` は、これらの表も運ぶ。
 
 ```
 cause lines (Ochiai, the lines failing attempts ran more than passing ones):
@@ -3070,7 +3070,7 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
 1 回目（872fd1a）で、スタックとは別の問題が 1 つ出た。py の test_looks_up_a_price の 2 位に、`from shop import fetch_catalog`（tests/test_net.py、0.54、落ちた 11/11、通った 27/36）が出た。
 
 - 35 で 2 位に出たのと同じ行だ。39 の「ほかのテストのファイルは、テストとして読み込んだときだけ除く」が、この行を除いていなかった。
-- pytest_pts は、import のときに走った行から def の行（関数の頭）を除いて、全部のテストに渡す（29）。test_net.py は、上の段に関数しかない。そのため、import の行だけが残り、テストの宣言の行は 1 つも残らない。
+- pytest_proctor は、import のときに走った行から def の行（関数の頭）を除いて、全部のテストに渡す（29）。test_net.py は、上の段に関数しかない。そのため、import の行だけが残り、テストの宣言の行は 1 つも残らない。
 - 39 の 2 回では、この行は床より下だった。39 で「どちらの回でも出なかった」と書いたのは、規則が効いたからではなかった。
 - **直したこと**: ほかのテストの unit の、上の段の import の行（Python の `import`、`from … import`、JS の `import`）が走ったときも、そのプロセスがファイルを読み込んだとみなして除く（`causes.ts` の `IMPORT`）。2d3534b。
 
@@ -3130,7 +3130,7 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
   - フックは、開いているテストの下にないテストが始まったときと、終わったテストが最後に始まったテストでないときに、これに気づく。
   - そのファイルは、ファイルのカバレッジ（名前なし）にする。
 - node-each は、ケースを読むのに parseAll（`src/results.ts`）を使う。.ts を読むと、node は型を外す仕組みを読み込むので、約 50ms かかる。
-  - `dist/results.js` が `src/results.ts` より新しければ、そちらを使う。`bin/pts.mjs` は、流すたびに dist を作り直す。
+  - `dist/results.js` が `src/results.ts` より新しければ、そちらを使う。`bin/proctor.mjs` は、流すたびに dist を作り直す。
 
 **確かめたこと**
 
@@ -3182,7 +3182,7 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
 
 ## 42. 多言語の実際のプロジェクト（本屋）で測る（2026-12-14）
 
-これまでの fixture は、言語ごとに分かれた小さなものだった。実際のプロジェクトに近いものとして、本屋のモノレポ `fixtures/realworld/` を作った。その上で、pts の時間と選択を測った。測ったのは 2 つだ。全部を流す時間と、実際の変更の列を再生したときの選択だ。
+これまでの fixture は、言語ごとに分かれた小さなものだった。実際のプロジェクトに近いものとして、本屋のモノレポ `fixtures/realworld/` を作った。その上で、proctor の時間と選択を測った。測ったのは 2 つだ。全部を流す時間と、実際の変更の列を再生したときの選択だ。
 
 **本屋**（162 ファイル、データを含めて約 1.7 万行）
 
@@ -3197,8 +3197,8 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
 | contracts | JSON、JSONL、Markdown | カタログ、注文のスキーマ、見積もりの例、価格の規則。各言語のテストが読む | – |
 
 - 合わせて 303 件、46 ファイルのテストがある。
-- pts を使わない CI の書き方として、`scripts/ci.mjs` を置いた。各部品のテストのコマンドを、順に流すか（native-seq）、全部同時に流す（native-par）。
-- pts の構成は `pts.realworld.json` だ。5 つの suite で、テストごとのカバレッジを取る。どの suite もリトライは 2 回。
+- proctor を使わない CI の書き方として、`scripts/ci.mjs` を置いた。各部品のテストのコマンドを、順に流すか（native-seq）、全部同時に流す（native-par）。
+- proctor の構成は `proctor.realworld.json` だ。5 つの suite で、テストごとのカバレッジを取る。どの suite もリトライは 2 回。
 
 **1. 全部を流す時間**（`probes/realworld-bench.ts`、4 コア、ウォームアップ 1 回のあと 5 回の中央値）
 
@@ -3206,9 +3206,9 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
 |---|---:|---:|
 | native-seq（順に） | 9.2s | 8.9s |
 | native-par（全部同時） | 6.4s | 6.1s（5 回のうち 1 回、flaky で落ちた） |
-| pts-par（parallel、カバレッジなし） | 7.1s | 6.4s |
-| pts-opt（optimized、カバレッジなし） | 7.7s | 6.8s |
-| pts-opt-cov（optimized、テストごとのカバレッジ） | 11.2s（2 回落ちた） | 9.1s（0 回） |
+| proctor-par（parallel、カバレッジなし） | 7.1s | 6.4s |
+| proctor-opt（optimized、カバレッジなし） | 7.7s | 6.8s |
+| proctor-opt-cov（optimized、テストごとのカバレッジ） | 11.2s（2 回落ちた） | 9.1s（0 回） |
 
 最初の測定で、遅いところが 2 つ見つかった。
 
@@ -3218,11 +3218,11 @@ flaky-node を直接流して確かめた（落ちた試行 1 回）。スタッ
   - shipping の suite は、k=3 で 6.5s から 1.7s になった。テストごとの coverprofile が触るブロックは、前と同じだった。
 - pytest のテストごとのカバレッジは、coverage.py の dynamic context を使っていて重かった。
   - Python 3.12 からの `sys.monitoring` の LINE イベントで取るようにした。一度走った行は、そのテストの間は止める。
-  - coverage.py と同じ LCOV になることを、テスト（`test/pytest-pts.test.ts`）で確かめた。`PTS_COVERAGE_TRACER=coverage.py` で前の方法に戻せる。
+  - coverage.py と同じ LCOV になることを、テスト（`test/pytest-proctor.test.ts`）で確かめた。`PROCTOR_COVERAGE_TRACER=coverage.py` で前の方法に戻せる。
 
-pts-par は native-par より 0.3s 遅いだけだ。カバレッジを取る pts-opt-cov は 9.1s で、native-seq とほぼ同じになった。
+proctor-par は native-par より 0.3s 遅いだけだ。カバレッジを取る proctor-opt-cov は 9.1s で、native-seq とほぼ同じになった。
 
-pts-opt は pts-par より遅い。原因は分かったが、直していない（限界の 1 つ目）。
+proctor-opt は proctor-par より遅い。原因は分かったが、直していない（限界の 1 つ目）。
 
 - optimized の計画は、api を k=1 の 3 つに、analytics を k=1 の 2 つに分け、e2e に k=4 を渡す。
 - CPU が埋まった機械では、スタックの起動（約 1.1s）のあとの e2e がクリティカルパスになる。
@@ -3234,7 +3234,7 @@ pts-opt は pts-par より遅い。原因は分かったが、直していない
   - 壊す変更は、税率、並び順、1 ページの件数、為替、配送料、契約のフィールド名、カタログのタイトルを変える。
   - 壊す変更は、どれも実際にテストを落とす。
 - 最初に、カバレッジつきのフルランで map を作る（main の CI にあたる）。そのあと、コミットごとに 2 つを流す。
-  - affected: `pts run --affected`（fail-first、カバレッジあり）。map を次のコミットのために更新する。
+  - affected: `proctor run --affected`（fail-first、カバレッジあり）。map を次のコミットのために更新する。
   - full: 全部のテスト（カバレッジなし、別の状態）。full で全部の試行が落ちたテストを、正解とする。
 - コミットごとに、流したテストの数、時間（起動から終了まで。サービスとビルドを含む）、最初の失敗までの時間、見落としを数えた。
 
@@ -3262,8 +3262,8 @@ pts-opt は pts-par より遅い。原因は分かったが、直していない
    - `--red-cost off` で、前のとおり suite のリトライを全部使う。
 3. **データの JSON を変えると、テストを多く選んでいた**。c13（catalog.json のタイトル）で 205 件を選んだ。
    - catalog.json はどのテストのカバレッジにも出ないので、それを入力に持つ suite を全部流していた。
-   - テストが読んだファイルを記録するようにした。node は fs のフック（`src/node-each-hook.mjs`）で、Python は audit hook の open（`src/pytest_pts.py`）で取る。
-   - 読んだファイルはカバレッジの `reads` に入れる（LCOV では pts の拡張の `RD:` の行）。map には、読んだファイルとして入る。
+   - テストが読んだファイルを記録するようにした。node は fs のフック（`src/node-each-hook.mjs`）で、Python は audit hook の open（`src/pytest_proctor.py`）で取る。
+   - 読んだファイルはカバレッジの `reads` に入れる（LCOV では proctor の拡張の `RD:` の行）。map には、読んだファイルとして入る。
    - そのファイルが変わると、読んだテストだけを流す。書いたファイル、import したコード、site-packages、node_modules は記録しない。
    - c13 は 63 件になった。
 4. **fixture の誤り**。c05（クリスマスイブを休みにする機能）で 5 件が落ち、そのあとのコミットでも落ち続けた。
@@ -3302,7 +3302,7 @@ pts-opt は pts-par より遅い。原因は分かったが、直していない
   - そのうち 3 件が、30s のタイムアウトで落ちた（5.4 + 30.1 × 3 + 5.3 = 101s）。通るときは、ファイル全体で約 2s だ。
   - リトライの規則は、30s の 3 件の流し直しを止めた（full なら 2 回ずつ流す）。それでも、1 回目が直列なので遅い。
   - 落ちるときの時間（タイムアウト）を計画に入れれば直せるかもしれない。ただし、壊す確率 b は e2e で 3% ほどなので、期待値ではほとんど変わらない。
-- pts-opt は pts-par より遅い（1 の終わり）。
+- proctor-opt は proctor-par より遅い（1 の終わり）。
 - e2e のカバレッジはブラウザ側だけだ。サーバー側（api、pricing、shipping）のコードと、そこで読むファイルは、テストごとにならない。そのため、サーバー側の変更で e2e は全部流れる（c03、c05、c19、c21、c25）。
 - Go と Rust では、テストが読むファイルを記録していない。golden のファイル（contracts/quotes）は、入力の規則で扱う。
 - 1 台の 4 コアの機械で、1 つの履歴を測った。コミットは手で書いたもので、壊す変更の割合は実際の CI より高い。
@@ -3341,7 +3341,7 @@ pts-opt は pts-par より遅い。原因は分かったが、直していない
   - fail-first では、E[V] + E[T] で比べ、次に終わり、面積の順に比べる。
   - makespan の順でも、risk のある unit があれば E[T] で比べる。
   - risk のない計画は、これまでと同じだ。
-- 構成に `testTimeoutMs` と `parallelTests` を足した。`pts.realworld.json` の rw-e2e は 30000 と true だ。
+- 構成に `testTimeoutMs` と `parallelTests` を足した。`proctor.realworld.json` の rw-e2e は 30000 と true だ。
 - 計画の要約に「expected end」を、実行の要約に「end: 実際（expected 期待）」を出す。
 - 再生の probe に `--no-full` を足した。affected だけを流すので、確かめるのが速い。
 
@@ -3527,7 +3527,7 @@ pts-opt は pts-par より遅い。原因は分かったが、直していない
 - **結果とカバレッジは、形式をそろえれば言語に依らず扱える**（13）。7 つの結果の形式と 4 つのカバレッジの形式を 1 つのモデルで読むと、5 つのランナーを command アダプターだけで動かせた。unit の時間は専用のアダプターと ±3% で合った。node:test と Playwright のカバレッジを比べると、e2e が全行を実行するユニットテストのうち 2 つは、行の中の分岐を自分だけが実行していた。行だけで比べると、消すべきでないテストを消すことになる。この例で時間が減るのは e2e の側だった。ユニットテストを全部残しても、コードを 1 つも失わずに e2e の 56% を外せた
 - **変わった行に触れるテストだけを流すと、壊れたテストを見落とさずに、CPU を 3 分の 1 減らせた**（14）。shop の 21 個の変異で、見落としは 0、選んだのは延べ 39% だった。効いたのは、行の中の文字の範囲（負の税率の throw を通る 1 件だけを選ぶ）と、import の行の扱いだ。import の行は V8 がコードに数えないので、最初の規則では、ないモジュールの import で壊れた e2e 5 件を全部見落とすところだった。経過が減るのは e2e が丸ごと外れるときだけで（2s から 0.1s）、1 件でも選ぶと起動の固定費が残る
 - **落ちそうなテストを先に並べるには、行の粒度の履歴が要る。ただし、この shop では実際の実行は速くならなかった**（15）。同じ行が前に同じテストを壊していれば、leave-one-out で、最初の失敗までの時間は短い順の 0.184 から 0.098 になった（e2e だけでは 0.530 から 0.300。oracle は 0.079 と 0.205）。テストやファイルの粒度の履歴は、短い順より悪いことが多かった。どこを変えたかを見ないからだ。ただし、行が効く変異の族は最初の結果を見てから足したもので、最初の 37 個では行の履歴は何も足さなかった。実際の実行では、4 コアだと全部が同時に始まり、1 コアだと Playwright がファイルを名前順に並べるので、順序を変える余地がほとんどなかった。前に出すための batch は起動を 1 回増やすので、プランナーは選ばなかった。e2e の失敗を分かった時点で知らせるように、Playwright の結果を TAP で流すようにした
-- **ランナーを外から起動しても、上乗せは小さくできる**（16）。node:test と vitest を同じ形で走らせると、pts の上乗せは最初 +140〜210ms あった。いまは +17〜67ms（1〜7%）になった。大半は TypeScript の読み込み（型の除去で約 55ms）と、読み込みのたびに起動していた `getconf` だった。どちらも pts の仕事ではない。計画や結果の書き出しは、合わせても 10ms 前後だった。学習する既定の動きは、4 コアを使い切る形を選ぶので、ランナーを既定の 3 ワーカーで直接走らせるより 5〜20% 速い
+- **ランナーを外から起動しても、上乗せは小さくできる**（16）。node:test と vitest を同じ形で走らせると、proctor の上乗せは最初 +140〜210ms あった。いまは +17〜67ms（1〜7%）になった。大半は TypeScript の読み込み（型の除去で約 55ms）と、読み込みのたびに起動していた `getconf` だった。どちらも proctor の仕事ではない。計画や結果の書き出しは、合わせても 10ms 前後だった。学習する既定の動きは、4 コアを使い切る形を選ぶので、ランナーを既定の 3 ワーカーで直接走らせるより 5〜20% 速い
 - **リトライとシャードは、ランナーの外に出すと、どのランナーでも同じ規則で扱える。ただし、Playwright の流し直しは高くつく**（17）。落ちたテストだけを、アダプターごとの選び方（名前の正規表現、pytest の node ID、cargo の `--exact`）で流し直す。判定は ResultDB v2 の 5 つにした。Playwright を別のプロセスで流し直すと、1 回 1.0〜1.2s かかった。自前のリトライより 1s 高い。学習した時間でシャードに配ると、件数で等分するより 13〜22% 速かった。件数の等分では、どの suite でも余りが 1 台目に行く。下界での局所探索は、学習の前（事前分布だけ）にだけ効いた（4〜5%）
 - **flaky なテストは、同じコードで通ったか落ちたかを溜めれば、リトライなしでも見つけられる**（18）。4 つのランナーの 27 件のうち、既知の率で落ちる 7 件を、誤検知なしで全部見つけた。本当に壊した 2 件は隔離しなかった。証拠を 2 つで隔離すると、45 回のうち落ちた実行は、リトライなしの 32〜40 回、リトライ 2 回の 4 回から、2 回になった。流し直しも 97 回から 40 回に減った。見つけるまでの回数は落ちる率でほぼ決まり、率 0.5 で 3 回、0.1〜0.15 で 4〜16 回かかった。同じコードでの 1 回目どうしの証拠は、リトライの証拠と同じか、それより速かった。LUCI の変化点は、壊れた区間の始まりを 3 回目に見つけた。一方、flaky さの増減や短い故障の終わりは、50 回では見えなかった。出たテストが、出る前の証拠ですぐ入り直す誤りは、実験で見つけて直した
 - **隔離中のテストも、新しいコードか新しい理由で落ち続けたら落とす**（19）。見張りがないと、隔離中の 2 件を壊した 10 回は全部通った。見張りをつけると、どちらも壊れた最初の実行で落とし、誤報は 0、壊した区間の外の時間は変わらなかった。変化点では、もともと落ちるテストの短い故障は見えなかった。オフラインで 10 万回ずつ繰り返すと、関係のない変更 1 回あたりの誤報は 0〜3.0e-3 で、どれも α = 0.01 より少なかった。新しい理由の故障は 2 試行で、同じ理由の故障は 3〜20 試行で落とした。最初は flaky の率を履歴の全体から取っていて、変更で入った flake の率が薄まり、誤報が α を超えた。直近 30 判定から取るように直した

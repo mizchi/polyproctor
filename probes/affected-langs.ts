@@ -3,7 +3,7 @@
 // each with coverage per test; node's through src/node-each.mjs), does the selection miss a test a change breaks,
 // and does fail-first find the failure sooner?
 //
-// 1. a full run of pts.flaky.json records the coverage map (a database of its own, nothing learned);
+// 1. a full run of proctor.flaky.json records the coverage map (a database of its own, nothing learned);
 // 2. per mutant (a small edit of a fixture's code: a const, a function's body, a comment; or of a
 //    test file: a test's body), the selection the map makes, with the rules for blocks no coverage
 //    measures (consts, types) and for a test file by its blocks, and before them, and the tests it breaks: those that fail every attempt in each of --reps runs of the
@@ -30,11 +30,11 @@ import { emptyHistory, observe, riskOf, testKey } from '../src/risk.ts';
 const { values: flags } = parseArgs({ options: { reps: { type: 'string', default: '2' }, suites: { type: 'string' } } });
 const REPS = Number(flags.reps);
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const configPath = join(root, 'pts.flaky.json');
+const configPath = join(root, 'proctor.flaky.json');
 const config = JSON.parse(readFileSync(configPath, 'utf8')) as Config;
-const state = join(root, '.pts/pts.flaky');
+const state = join(root, '.proctor/proctor.flaky');
 const mapFile = join(state, 'coverage-map.json');
-const tmp = mkdtempSync(join(tmpdir(), 'pts-affected-langs-'));
+const tmp = mkdtempSync(join(tmpdir(), 'proctor-affected-langs-'));
 const db = join(tmp, 'results.db');
 
 interface Mutant {
@@ -86,7 +86,7 @@ const suites = config.suites.filter((s) => SUITES.includes(s.name));
 for (const m of MUTANTS) if (readFileSync(join(root, m.file), 'utf8').split(m.from).length !== 2) throw new Error(`${m.id}: "${m.from}" is not in ${m.file} once`);
 
 function cli(args: string[]): { runDir: string; out: string } {
-  const r = spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), 'run', '--config', configPath, '--quiet', '--no-learn', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 600_000 });
+  const r = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'run', '--config', configPath, '--quiet', '--no-learn', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 600_000 });
   const out = `${r.stdout}\n${r.stderr}`;
   const m = /trace: (.+)\/trace\.json/.exec(out);
   return { runDir: m ? m[1] : '', out };

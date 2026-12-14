@@ -18,7 +18,7 @@ import { planSearch } from '../src/search.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const [dir, historyPath] = process.argv.slice(2);
-const config = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8')) as Config;
+const config = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8')) as Config;
 const history = new History(historyPath);
 const est = history.estimates(config, (s) => s, (s) => adapterFor(config.suites.find((x) => x.name === s)!.adapter, root).perUnitOverheadPriorMs);
 const plans = readdirSync(dir).filter((d) => !d.includes('-driver-') && existsSync(join(dir, d, 'plan.json'))).map((d) => JSON.parse(readFileSync(join(dir, d, 'plan.json'), 'utf8')) as RecordedPlan);

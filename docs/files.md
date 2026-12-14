@@ -27,11 +27,11 @@ src/
   cpu.ts        /proc から CPU を測る: batch のプロセスツリーの CPU 時間、実行待ち（schedstat）、I/O の詰まり（PSI）
   report.ts     ASCII ガントチャート, Chrome trace（Perfetto で開ける）
   cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage
-  profile.ts    PTS_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
+  profile.ts    PROCTOR_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
   verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）
   retry.ts      流し直す価値: 落ちた試行のあとで flake である確率と、赤の費用と、次の試行の時間で、流し直すかを決める（42）。壊れた unit が何回流し直されるかを、計画のために数える（44）
   shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
-  pytest_pts.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PTS_COVERAGE で、テストごとの LCOV も書く（29）。行は sys.monitoring で取り、テストが読んだファイルも書く（42）
+  pytest_proctor.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PROCTOR_COVERAGE で、テストごとの LCOV も書く（29）。行は sys.monitoring で取り、テストが読んだファイルも書く（42）
   moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）
   go-tap.mjs    go test のバイナリを 1 回組み、TAP 14 を書く。カバレッジを取るときはテストを 1 件ずつ並べて流し、テストごとの coverprofile を書く（31）。取らないときはパッケージごとに 1 プロセス（42）
   cargo-each.mjs  cargo test のテストを 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）
@@ -42,7 +42,7 @@ src/
   flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）
   sources.ts    テストごとの sources: そのテストが触るファイル（coverage-map）、テストのファイル、どのテストのカバレッジにも出ない入力の digest（21）。JS/TS は、走らせたブロックと import だけを、コメントを除いて使う（28）。py、rust、MoonBit、OCaml も同じ。const や型は、名前が出てくるときだけ使う（29）。過去のラベルを、そのコードが今の map で同じ digest になる限り引き継ぐ（33）
   blocks.ts     ファイルの先頭の文（ブロック）、その id と、コメントを除いた中身。テストが走らせたブロックと、ほかのテストのブロック（28）。JS/TS、Python、Rust、MoonBit、OCaml の表（29）。入れ物のメンバー（30）。Go（31）
-bin/pts.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
+bin/proctor.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
 scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）
 fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 7 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP、go test）の 36 件で、10 件が既知の率で落ちる（正解は truth.json、18、29、31。原因の行も、35）。realworld/ は本屋のモノレポ（Rust、Go、TypeScript、Python、Playwright と共有の contracts/、42）
 probes/         ブラウザ共有や CPU の測り方などを確かめた使い捨てのスクリプト、ベンチの集計、混雑の補正の比較
@@ -52,9 +52,9 @@ docs/           この実験の概念（concepts.md）、入れた最適化と�
 reports/        汎用の依存グラフ solver に向けた先行実装・研究の調査報告
 research_notes/ その調査の観点ごとのメモ（出典つき）
 test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知、テストごとの sources とブロックの単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ
-pts.config.json サンプルの構成（4コア、5 suite、2 service）
-pts.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .pts/pts.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
-pts.bench.json  fixtures/bench を pts から走らせる構成（16）
-pts.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright、moon test、OCaml、go test で流す構成。全 suite でリトライ 2 回（18）。node:test はカバレッジも取る（21）。ほかの 5 つも取る（29）。go はテストごと（31）、cargo もテストごと（32）
-pts.realworld.json  fixtures/realworld の 5 つの suite（cargo、go-tap、node-each、pytest、Playwright と、e2e のスタック）。カバレッジをテストごとに取る（42）。e2e はテストのタイムアウト 30s と、ファイルの中のテストを並べて流すこと（43）
+proctor.config.json サンプルの構成（4コア、5 suite、2 service）
+proctor.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .proctor/proctor.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
+proctor.bench.json  fixtures/bench を proctor から走らせる構成（16）
+proctor.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright、moon test、OCaml、go test で流す構成。全 suite でリトライ 2 回（18）。node:test はカバレッジも取る（21）。ほかの 5 つも取る（29）。go はテストごと（31）、cargo もテストごと（32）
+proctor.realworld.json  fixtures/realworld の 5 つの suite（cargo、go-tap、node-each、pytest、Playwright と、e2e のスタック）。カバレッジをテストごとに取る（42）。e2e はテストのタイムアウト 30s と、ファイルの中のテストを並べて流すこと（43）
 ```

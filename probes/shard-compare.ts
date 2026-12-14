@@ -1,11 +1,11 @@
 // Shards split three ways, run for real: an equal count of units per suite (Playwright's --shard),
-// LPT on learned work, and that refined on the shards' lower bounds (pts's default). Each shard runs
+// LPT on learned work, and that refined on the shards' lower bounds (proctor's default). Each shard runs
 // alone on this machine, one after the other, as if on its own machine; the sharded run takes as
 // long as its slowest shard. First --learn full runs that learn (the splits need learned times: on
 // the priors alone every unit of a suite costs the same); then no learning and no recording, so
 // every rep splits the same way.
 //
-//   node probes/shard-compare.ts [--config pts.generic.json] [--n 2,3,4] [--reps 3] [--learn 3]
+//   node probes/shard-compare.ts [--config proctor.generic.json] [--n 2,3,4] [--reps 3] [--learn 3]
 //     writes results/shard-compare-<date>.{json,md}
 
 import { spawnSync } from 'node:child_process';
@@ -13,25 +13,25 @@ import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const { values: a } = parseArgs({ options: { config: { type: 'string', default: 'pts.generic.json' }, n: { type: 'string', default: '2,3,4' }, reps: { type: 'string', default: '3' }, learn: { type: 'string', default: '3' } } });
+const { values: a } = parseArgs({ options: { config: { type: 'string', default: 'proctor.generic.json' }, n: { type: 'string', default: '2,3,4' }, reps: { type: 'string', default: '3' }, learn: { type: 'string', default: '3' } } });
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const config = join(root, a.config!);
 const NS = a.n!.split(',').map(Number);
 const REPS = Number(a.reps);
 const BY = ['count', 'work', 'bound'] as const;
 const date = new Date().toISOString().slice(0, 10);
-const pts = (args: string[]) => spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), ...args, '--config', config], { cwd: root, encoding: 'utf8', timeout: 600_000 });
+const proctor = (args: string[]) => spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), ...args, '--config', config], { cwd: root, encoding: 'utf8', timeout: 600_000 });
 
 for (let k = 1; k <= Number(a.learn); k++) {
   const t0 = performance.now();
-  const p = pts(['run', '--no-record', '--quiet']);
+  const p = proctor(['run', '--no-record', '--quiet']);
   console.error(`learn ${k}: ${((performance.now() - t0) / 1000).toFixed(2)}s exit ${p.status}`);
 }
 
-// the plans: per n and split, each shard's planned makespan (from `pts shards`)
+// the plans: per n and split, each shard's planned makespan (from `proctor shards`)
 const planned: Record<string, number[]> = {};
 for (const n of NS) {
-  const out = pts(['shards', String(n)]).stdout;
+  const out = proctor(['shards', String(n)]).stdout;
   for (const line of out.split('\n')) {
     const m = /^\| (\d+)\/\d+ \| (.*) \|$/.exec(line);
     if (!m) continue;
@@ -46,7 +46,7 @@ for (let rep = 1; rep <= REPS; rep++)
     for (const by of BY)
       for (let i = 1; i <= n; i++) {
         const t0 = performance.now();
-        const p = pts(['run', '--shard', `${i}/${n}`, '--shard-by', by, '--no-learn', '--no-record', '--quiet']);
+        const p = proctor(['run', '--shard', `${i}/${n}`, '--shard-by', by, '--no-learn', '--no-record', '--quiet']);
         const wallMs = Math.round(performance.now() - t0);
         const digest = /of split ([0-9a-f]+)/.exec(p.stderr)?.[1];
         rows.push({ n, by, rep, shard: i, wallMs, code: p.status, ...(digest ? { digest } : {}) });

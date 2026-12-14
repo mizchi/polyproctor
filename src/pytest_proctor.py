@@ -1,6 +1,6 @@
-"""pytest plugin for pts: TAP 14 on stdout, one test point as soon as each test ends.
+"""pytest plugin for proctor: TAP 14 on stdout, one test point as soon as each test ends.
 
-    PYTHONPATH=<pts>/src python3 -m pytest -p no:terminal -p pytest_pts tests/
+    PYTHONPATH=<proctor>/src python3 -m pytest -p no:terminal -p pytest_proctor tests/
 
 pytest's JUnit XML is written when the session ends, so the orchestrator would learn of a failure
 only then; this writes each test when its teardown is done, with what src/results.ts reads from
@@ -10,19 +10,19 @@ report (xunit1). Setup, call and teardown add up to one point: it fails if one o
 is skipped if setup or call skipped. The terminal reporter is off (-p no:terminal): its dots would
 land in the stream.
 
-With PTS_COVERAGE=<file>: the lines each test runs, as LCOV with a record per test (TN: its node id)
+With PROCTOR_COVERAGE=<file>: the lines each test runs, as LCOV with a record per test (TN: its node id)
 in that file (src/coverage.ts, lcov). On Python 3.12+ they come from sys.monitoring: a LINE event
 per line and context, disabled once seen until the context changes (about half the cost of
-coverage.py's tracer); before 3.12, or with PTS_COVERAGE_TRACER=coverage.py, from coverage.py's
+coverage.py's tracer); before 3.12, or with PROCTOR_COVERAGE_TRACER=coverage.py, from coverage.py's
 dynamic contexts. Both give the same records. Coverage starts when the plugin loads, before
 conftest.py, and each test's setup, call and teardown run in a context of its own; what runs on
 import (no test's) goes to every test, but the headers of the functions at the top of each file and
 of the methods of its classes (their decorators and def line): those run for every test whether it
 calls the function or not. The statements coverage.py finds in a file are its DA lines.
-PTS_COVERAGE_SOURCE: the directory to measure (default the cwd). The files a test opens for reading
+PROCTOR_COVERAGE_SOURCE: the directory to measure (default the cwd). The files a test opens for reading
 (an audit hook on open: data, fixtures; not Python code, not the interpreter's or an installed
 package's) are RD: lines of
-its record, absolute paths (a pts extension of LCOV: src/coverage.ts); those opened on import go to
+its record, absolute paths (a proctor extension of LCOV: src/coverage.ts); those opened on import go to
 every test.
 """
 
@@ -60,7 +60,7 @@ class _Monitor:
         self.contexts = {}
         self.current = self.contexts.setdefault("", {})
         self.tool = next(t for t in (m.COVERAGE_ID, 3, 4, 5) if m.get_tool(t) is None)
-        m.use_tool_id(self.tool, "pts")
+        m.use_tool_id(self.tool, "proctor")
         self._disable = m.DISABLE
         self._on = True
         m.register_callback(self.tool, m.events.LINE, self._line)
@@ -139,12 +139,12 @@ def _audit(event, args):
         pass
 
 
-if os.environ.get("PTS_COVERAGE"):
+if os.environ.get("PROCTOR_COVERAGE"):
     # the interpreter's own files are no test's data
     _prefixes = tuple({os.path.join(p, "") for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)})
     sys.addaudithook(_audit)
-    _source = os.environ.get("PTS_COVERAGE_SOURCE") or os.getcwd()
-    if hasattr(sys, "monitoring") and not os.environ.get("PTS_COVERAGE_TRACER") == "coverage.py":
+    _source = os.environ.get("PROCTOR_COVERAGE_SOURCE") or os.getcwd()
+    if hasattr(sys, "monitoring") and not os.environ.get("PROCTOR_COVERAGE_TRACER") == "coverage.py":
         _mon = _Monitor(_source)
     else:
         import coverage
@@ -296,4 +296,4 @@ def pytest_runtest_logreport(report):
 def pytest_sessionfinish(session, exitstatus):
     _emit([f"1..{_count}"])
     if _cov is not None or _mon is not None:
-        _write_coverage(os.environ["PTS_COVERAGE"])
+        _write_coverage(os.environ["PROCTOR_COVERAGE"])

@@ -2,7 +2,7 @@
 //   node examples/single-machine.ts
 // The durations are assumptions written next to each case, not measurements.
 // A batch asks for its average busy workers x the suite's cores per busy worker
-// (1 unless the case says otherwise); PTS_EXAMPLE_DEMAND=workers uses the old
+// (1 unless the case says otherwise); PROCTOR_EXAMPLE_DEMAND=workers uses the old
 // model (k cores per batch). A service startup is pure waiting (no CPU), see
 // notes/patterns.md for what that leaves out.
 

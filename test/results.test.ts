@@ -188,7 +188,7 @@ test('node:test TAP: files from the locations around a case; a failed hook is a 
 });
 
 test('node:test with src/node-test-reporter.mjs: every case has its file', () => {
-  const cs = parseAll('tap', data('node-test.pts.tap'), 'unit', repo);
+  const cs = parseAll('tap', data('node-test.proctor.tap'), 'unit', repo);
   assert.deepEqual(rows(cs), [...NODE_CASES, 'passed test/cart.test.mjs top level', 'failed test/hook.test.mjs with a failing hook > never runs', 'failed test/hook.test.mjs with a failing hook']);
   assert.ok(cs.every((c) => c.ms !== undefined));
 });

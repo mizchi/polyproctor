@@ -1,14 +1,14 @@
-// pts on the bookshop (fixtures/realworld: Rust, Go, TypeScript, Python, Playwright), against its CI
+// proctor on the bookshop (fixtures/realworld: Rust, Go, TypeScript, Python, Playwright), against its CI
 // as a team would write it without an orchestrator (fixtures/realworld/scripts/ci.mjs): every
 // component's own test command one after another, or all at once. The variants take turns, REPS
-// rounds after WARMUP rounds (which warm the build caches and teach pts the times); each run's wall
+// rounds after WARMUP rounds (which warm the build caches and teach proctor the times); each run's wall
 // time is from spawn to exit of the whole command.
 //
 //   native-seq     ci.mjs                    cargo test; go test; node --test; pytest; stack + playwright
 //   native-par     ci.mjs --parallel         all five at once
-//   pts-par        pts, strategy parallel, without coverage (pts.realworld.json less its coverage)
-//   pts-opt        pts, strategy optimized (learned), without coverage
-//   pts-opt-cov    pts, optimized, with coverage per test (what --affected needs), recording the map
+//   proctor-par        proctor, strategy parallel, without coverage (proctor.realworld.json less its coverage)
+//   proctor-opt        proctor, strategy optimized (learned), without coverage
+//   proctor-opt-cov    proctor, optimized, with coverage per test (what --affected needs), recording the map
 //
 //   node probes/realworld-bench.ts [--reps 5] [--warmup 1] [--variants a,b] [--tag x]
 //
@@ -24,17 +24,17 @@ const { values: flags } = parseArgs({ options: { reps: { type: 'string', default
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const date = new Date().toISOString().slice(0, 10);
 
-const config = join(root, 'pts.realworld.json');
-const nocov = derivedConfig(root, 'pts.realworld-nocov', { nocov: true });
+const config = join(root, 'proctor.realworld.json');
+const nocov = derivedConfig(root, 'proctor.realworld-nocov', { nocov: true });
 
 const ci = join(root, 'fixtures/realworld/scripts/ci.mjs');
-const pts = (cfg: string, ...args: string[]) => [process.execPath, join(root, 'bin/pts.mjs'), 'run', '--config', cfg, '--quiet', ...args];
+const proctor = (cfg: string, ...args: string[]) => [process.execPath, join(root, 'bin/proctor.mjs'), 'run', '--config', cfg, '--quiet', ...args];
 const VARIANTS: Record<string, string[]> = {
   'native-seq': [process.execPath, ci],
   'native-par': [process.execPath, ci, '--parallel'],
-  'pts-par': pts(nocov, '--strategy', 'parallel', '--no-learn', '--no-record', '--no-quarantine'),
-  'pts-opt': pts(nocov, '--strategy', 'optimized', '--no-record', '--no-quarantine'),
-  'pts-opt-cov': pts(config, '--strategy', 'optimized', '--no-quarantine'),
+  'proctor-par': proctor(nocov, '--strategy', 'parallel', '--no-learn', '--no-record', '--no-quarantine'),
+  'proctor-opt': proctor(nocov, '--strategy', 'optimized', '--no-record', '--no-quarantine'),
+  'proctor-opt-cov': proctor(config, '--strategy', 'optimized', '--no-quarantine'),
 };
 const names = flags.variants ? flags.variants.split(',') : Object.keys(VARIANTS);
 for (const n of names) if (!VARIANTS[n]) throw new Error(`no variant ${n} (${Object.keys(VARIANTS).join(', ')})`);
@@ -79,7 +79,7 @@ const base = `results/realworld-bench-${date}${flags.tag ? `-${flags.tag}` : ''}
 writeFileSync(join(root, `${base}.json`), `${JSON.stringify({ date, reps: REPS, warmup: WARMUP, summary, stepStats, runs }, null, 2)}\n`);
 const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 const md = [
-  `# pts on the bookshop (${date})`,
+  `# proctor on the bookshop (${date})`,
   '',
   `fixtures/realworld (Rust, Go, TypeScript, Python, Playwright), ${REPS} rounds after ${WARMUP} warmup, the variants in turn; wall time of the whole command.`,
   '',

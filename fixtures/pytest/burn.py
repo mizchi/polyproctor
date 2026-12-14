@@ -3,7 +3,7 @@ import os
 
 # Fixed amount of CPU work, calibrated by gen.mjs: 14743 iterations ~ 1ms.
 ITERS_PER_MS = 14743
-SCALE = float(os.environ.get("PTS_BURN_SCALE", "1"))
+SCALE = float(os.environ.get("PROCTOR_BURN_SCALE", "1"))
 
 
 def burn(ms):

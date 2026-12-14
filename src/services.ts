@@ -4,8 +4,8 @@
 //
 //   browser -> PW_TEST_CONNECT_WS_ENDPOINT  (@playwright/test reads it natively:
 //                                            workers connect instead of launching)
-//              PTS_CDP_ENDPOINT             (npm e2e: web({ connect: { cdpEndpoint } }))
-//   static  -> PTS_BASE_URL
+//              PROCTOR_CDP_ENDPOINT             (npm e2e: web({ connect: { cdpEndpoint } }))
+//   static  -> PROCTOR_BASE_URL
 //   command -> whatever `exports` says, filled from named groups of `ready`
 //              (same idea as Playwright's webServer.wait named groups)
 
@@ -54,7 +54,7 @@ export async function startService(spec: ServiceSpec, root: string): Promise<Run
   if (spec.kind === 'browser') {
     const { chromium } = await import('playwright-core');
     const cdpPort = await freePort();
-    const executablePath = spec.executablePath ?? process.env.PTS_CHROMIUM;
+    const executablePath = spec.executablePath ?? process.env.PROCTOR_CHROMIUM;
     // One Chromium, two protocols: the Playwright server endpoint for @playwright/test
     // and a CDP port for engines that attach over CDP (npm e2e's web engine).
     const server = await chromium.launchServer({
@@ -71,7 +71,7 @@ export async function startService(spec: ServiceSpec, root: string): Promise<Run
       }
     }
     if (!cdp) throw new Error(`browser service: CDP port ${cdpPort} never answered`);
-    return done({ PW_TEST_CONNECT_WS_ENDPOINT: server.wsEndpoint(), PTS_CDP_ENDPOINT: cdp }, () => server.close(), server.process().pid);
+    return done({ PW_TEST_CONNECT_WS_ENDPOINT: server.wsEndpoint(), PROCTOR_CDP_ENDPOINT: cdp }, () => server.close(), server.process().pid);
   }
 
   if (spec.kind === 'static') {
@@ -89,7 +89,7 @@ export async function startService(spec: ServiceSpec, root: string): Promise<Run
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const { port } = server.address() as AddressInfo;
-    return done({ PTS_BASE_URL: `http://127.0.0.1:${port}` }, () => new Promise((r) => server.close(() => r())));
+    return done({ PROCTOR_BASE_URL: `http://127.0.0.1:${port}` }, () => new Promise((r) => server.close(() => r())));
   }
 
   // generic command

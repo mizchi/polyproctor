@@ -70,7 +70,7 @@ test('risk: counts decay, so a line that stopped breaking things cools down', ()
 });
 
 test('selection: each pick says why and which old lines it ran; the history learns from the run', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-risk-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-risk-'));
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 't'));
   const SRC = ['export function f(x) {', '  if (x > 0) return 1;', '  return 2;', '}', ''].join('\n');
@@ -100,7 +100,7 @@ test('selection: each pick says why and which old lines it ran; the history lear
 });
 
 test('carry: a recorded change moves each changed line\'s history to its new text', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-carry-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-carry-'));
   mkdirSync(join(root, 'src'));
   const before = ['export function tax(a, r) {', '  return Math.floor(a * r);', '}', ''].join('\n');
   const after = ['export function tax(a, r) {', '  // rounded down', '  return Math.floor(r * a);', '}', ''].join('\n');

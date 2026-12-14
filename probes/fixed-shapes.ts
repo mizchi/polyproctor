@@ -4,7 +4,7 @@
 //   node probes/fixed-shapes.ts [reps=3] '<label>|<shapes>|<admit>' ...
 //   e.g. 'rigid k=4|vitest=1x3,playwright=1x4,e2e=1x3,pytest=1x1,go=1x4|1'
 //
-// Does not learn (--no-learn). Interleaves the plans. Writes .pts/fixed-shapes-<time>.json.
+// Does not learn (--no-learn). Interleaves the plans. Writes .proctor/fixed-shapes-<time>.json.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,9 +23,9 @@ const med = (xs: number[]) => {
 const rows: { label: string; rep: number; dir: string; wallMs: number; estMs: number; estFlatMs: number; ok: boolean }[] = [];
 for (let rep = 0; rep < reps; rep++)
   for (const p of plans) {
-    const before = new Set(readdirSync(join(root, '.pts/runs')));
+    const before = new Set(readdirSync(join(root, '.proctor/runs')));
     execFileSync('node', [join(root, 'src/cli.ts'), 'run', '--strategy', 'optimized', '--shapes', p.shapes, '--admit', p.admit, '--no-learn', '--quiet'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
-    const d = join(root, '.pts/runs', readdirSync(join(root, '.pts/runs')).find((x) => !before.has(x))!);
+    const d = join(root, '.proctor/runs', readdirSync(join(root, '.proctor/runs')).find((x) => !before.has(x))!);
     const plan = JSON.parse(readFileSync(join(d, 'plan.json'), 'utf8'));
     const r = JSON.parse(readFileSync(join(d, 'result.json'), 'utf8'));
     rows.push({ label: p.label, rep, dir: d, wallMs: r.wallMs, estMs: plan.estMakespanMs, estFlatMs: plan.estFlatMs, ok: r.ok });
@@ -41,6 +41,6 @@ for (const p of plans) {
   const f = med(rs.map((r) => r.estFlatMs));
   console.log(`| ${p.label} | ${p.shapes}, ${p.admit}C | ${s(a)} | ${rs.map((r) => s(r.wallMs)).join(' / ')} | ${s(e)} | ${err(e, a)} | ${s(f)} | ${err(f, a)} |`);
 }
-const file = join(root, '.pts', `fixed-shapes-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+const file = join(root, '.proctor', `fixed-shapes-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 writeFileSync(file, JSON.stringify({ plans, rows }, null, 2));
 console.error(`written ${file}`);

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// TAP 14 for MoonBit's moon test, a test at a time, for the command adapter (pts.flaky.json):
+// TAP 14 for MoonBit's moon test, a test at a time, for the command adapter (proctor.flaky.json):
 //
 //   node src/moon-tap.mjs [--target native] [--grep RE] [--coverage DIR] [FILE...]
 //
 // Run in a module's root. The tests are moon test --outline's (in the files given, or all), those
-// whose name the regex matches (pts's {grep}); each runs alone (moon test FILE -i INDEX) with its
+// whose name the regex matches (proctor's {grep}); each runs alone (moon test FILE -i INDEX) with its
 // failure from --test-failure-json. A test point per test as it ends: duration_ms, location, error.
 // With --coverage, each test runs with --enable-coverage after moon coverage clean, and its report
 // (moon coverage report -f coveralls) goes to DIR with the test it belongs to, `test: { file, name }`
@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const { values: a, positionals } = parseArgs({ allowPositionals: true, options: { target: { type: 'string', default: 'native' }, grep: { type: 'string' }, coverage: { type: 'string' } } });
-const moon = process.env.PTS_MOON ?? (existsSync(join(homedir(), '.moon/bin/moon')) ? join(homedir(), '.moon/bin/moon') : 'moon');
+const moon = process.env.PROCTOR_MOON ?? (existsSync(join(homedir(), '.moon/bin/moon')) ? join(homedir(), '.moon/bin/moon') : 'moon');
 const run = (args) => spawnSync(moon, args, { encoding: 'utf8', maxBuffer: 64 << 20 });
 const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
 

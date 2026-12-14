@@ -1,4 +1,4 @@
-//! A small library for pts's cargo adapter: unit tests in the library, integration tests in tests/.
+//! A small library for proctor's cargo adapter: unit tests in the library, integration tests in tests/.
 //! `spin` stands in for real work, so that the test binaries take measurable time.
 
 /// Burns CPU for about `iters` steps and returns something the optimizer cannot drop.

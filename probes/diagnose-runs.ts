@@ -22,7 +22,7 @@ const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const args = process.argv.slice(2);
 const [dir, historyPath] = args;
 const opt = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-const config = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8')) as Config;
+const config = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8')) as Config;
 const history = new History(historyPath);
 const est = history.estimates(config, (s) => s, (s) => adapterFor(config.suites.find((x) => x.name === s)!.adapter, root).perUnitOverheadPriorMs);
 const dirs = readdirSync(dir).filter((d) => !d.includes('-driver-') && existsSync(join(dir, d, 'plan.json')) && existsSync(join(dir, d, 'result.json'))).sort();

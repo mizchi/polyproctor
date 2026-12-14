@@ -11,7 +11,7 @@ import { testSourcesOf } from '../src/sources.ts';
 
 /** a suite n: two test files, each loading its module and a shared one, and a data file no coverage names */
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'pts-sources-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-sources-'));
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);

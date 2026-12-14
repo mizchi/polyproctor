@@ -1,4 +1,4 @@
-use pts_cargo_fixture::spin;
+use proctor_cargo_fixture::spin;
 
 #[test]
 fn slow_one() {

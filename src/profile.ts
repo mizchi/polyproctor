@@ -1,9 +1,9 @@
-// PTS_PROFILE=1: where a run of pts spends its time, to stderr when it ends. Each mark is the
+// PROCTOR_PROFILE=1: where a run of proctor spends its time, to stderr when it ends. Each mark is the
 // time since the process started (performance.now(): node's own start-up is before the first).
 
 import { performance } from 'node:perf_hooks';
 
-const on = !!process.env.PTS_PROFILE;
+const on = !!process.env.PROCTOR_PROFILE;
 const marks: { label: string; ms: number }[] = [];
 
 export const profiling = on;

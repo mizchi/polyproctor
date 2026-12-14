@@ -1,11 +1,11 @@
-// The bookshop's history replayed (fixtures/realworld): a CI that runs `pts run --affected` on each
+// The bookshop's history replayed (fixtures/realworld): a CI that runs `proctor run --affected` on each
 // commit, against one that runs every test.
 //
 // The base: a full run with coverage records the map, as CI on the main branch would. Then per commit
 // of probes/realworld-history.ts, its edits on top of those before it:
-//   affected  pts run --affected (fail-first), with coverage, recording the map for the next commit
+//   affected  proctor run --affected (fail-first), with coverage, recording the map for the next commit
 //   full      every test, without coverage (a CI that does not select needs none), recording nothing
-//             (its own state: .pts/pts.realworld-full): the truth, the tests that fail every attempt
+//             (its own state: .proctor/proctor.realworld-full): the truth, the tests that fail every attempt
 // and per commit: the tests each ran, its wall time (spawn to exit, services and builds in it), the
 // time to its first failure, what affected misses: a test full fails that affected left out (a miss
 // of the selection), or ran and saw pass (a flaky failure in full, or one in affected's order).
@@ -36,10 +36,10 @@ const [lo, hi] = flags.commits ? flags.commits.split('-').map(Number) : [1, HIST
 const commits = HISTORY.slice(lo - 1, (hi ?? lo));
 
 // a CI's state of its own, fresh: the map, the learned times, the results database
-const affectedCfg = derivedConfig(root, 'pts.realworld-replay');
-const fullCfg = derivedConfig(root, 'pts.realworld-full', { nocov: true });
-for (const d of ['pts.realworld-replay', 'pts.realworld-full']) rmSync(join(root, '.pts', d), { recursive: true, force: true });
-const tmp = mkdtempSync(join(tmpdir(), 'pts-realworld-replay-'));
+const affectedCfg = derivedConfig(root, 'proctor.realworld-replay');
+const fullCfg = derivedConfig(root, 'proctor.realworld-full', { nocov: true });
+for (const d of ['proctor.realworld-replay', 'proctor.realworld-full']) rmSync(join(root, '.proctor', d), { recursive: true, force: true });
+const tmp = mkdtempSync(join(tmpdir(), 'proctor-realworld-replay-'));
 const dbA = join(tmp, 'affected.db');
 const dbF = join(tmp, 'full.db');
 
@@ -107,9 +107,9 @@ interface Run {
 const key = (v: Verdict) => [v.suite, v.file ?? '', ...v.name].join(' > ');
 /** every test a run ran (kept out of the results) */
 const lastKeys = new WeakMap<Run, Set<string>>();
-function pts(cfg: string, db: string, args: string[]): Run {
+function proctor(cfg: string, db: string, args: string[]): Run {
   const t0 = performance.now();
-  const p = spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), 'run', '--config', cfg, '--quiet', '--no-quarantine', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 1_500_000, maxBuffer: 64 << 20 });
+  const p = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'run', '--config', cfg, '--quiet', '--no-quarantine', '--db', db, ...args], { cwd: root, encoding: 'utf8', timeout: 1_500_000, maxBuffer: 64 << 20 });
   const ms = performance.now() - t0;
   const out = `${p.stdout}\n${p.stderr}`;
   const runDir = /trace: (.+)\/trace\.json/.exec(out)?.[1];
@@ -137,7 +137,7 @@ function pts(cfg: string, db: string, args: string[]): Run {
   return r;
 }
 function why(): string {
-  const p = spawnSync(process.execPath, [join(root, 'bin/pts.mjs'), 'affected', '--config', affectedCfg], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 64 << 20 });
+  const p = spawnSync(process.execPath, [join(root, 'bin/proctor.mjs'), 'affected', '--config', affectedCfg], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 64 << 20 });
   return `${p.stdout}`.split('\n').filter((l) => /whole|changed|:/.test(l)).slice(0, 40).join('\n');
 }
 
@@ -162,14 +162,14 @@ let base: { affected: Run; full: Run } | undefined;
 const s = (ms: number | undefined) => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)}s`);
 try {
   // the base: CI on the main branch records the map; full learns its times on it too
-  const fullRun = (): Run => (flags['no-full'] ? { ms: 0, code: 0, tests: 0, suites: [], failed: [], flaky: [] } : pts(fullCfg, dbF, ['--no-record']));
-  base = { affected: pts(affectedCfg, dbA, []), full: fullRun() };
+  const fullRun = (): Run => (flags['no-full'] ? { ms: 0, code: 0, tests: 0, suites: [], failed: [], flaky: [] } : proctor(fullCfg, dbF, ['--no-record']));
+  base = { affected: proctor(affectedCfg, dbA, []), full: fullRun() };
   console.error(`base: affected's recording run ${s(base.affected.ms)} (${base.affected.tests} tests, failed ${base.affected.failed.length}), full ${s(base.full.ms)} (${base.full.tests} tests, failed ${base.full.failed.length})`);
   for (const c of HISTORY.slice(0, lo - 1)) for (const e of c.edits) apply(e);
   for (const c of commits) {
     for (const e of c.edits) apply(e);
     const w = why();
-    const affected = pts(affectedCfg, dbA, ['--affected', ...more]);
+    const affected = proctor(affectedCfg, dbA, ['--affected', ...more]);
     const full = fullRun();
     const aFailed = new Set(affected.failed);
     const aRan = lastKeys.get(affected)!;
@@ -214,7 +214,7 @@ const median = (xs: (number | undefined)[]) => {
 const md = [
   `# The bookshop's history replayed (${date})`,
   '',
-  `${rows.length} commits on fixtures/realworld; per commit \`pts run --affected\` (with coverage, recording the map) and a full run (every test, without coverage); wall time from spawn to exit.`,
+  `${rows.length} commits on fixtures/realworld; per commit \`proctor run --affected\` (with coverage, recording the map) and a full run (every test, without coverage); wall time from spawn to exit.`,
   '',
   `base: affected's recording run ${s(base?.affected.ms)} (${base?.affected.tests} tests), full ${s(base?.full.ms)}.`,
   '',

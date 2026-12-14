@@ -7,7 +7,7 @@
 // (those of its recent runs) whose digest changes are counted. Nothing runs; the map and recent runs of the config must be there. Files outside
 // the suite's coverage.inputs change no test's digest here, as in affected selection (14).
 //
-//   node probes/sources-replay.ts [--config pts.generic.json --config pts.flaky.json]
+//   node probes/sources-replay.ts [--config proctor.generic.json --config proctor.flaky.json]
 //     writes results/sources-replay-<date>.{json,md}
 //
 // --edits: real edits to each file whose blocks are read (JS/TS, Python, Rust, MoonBit, OCaml) instead
@@ -26,7 +26,7 @@ import { fileBlobs } from '../src/resultdb.ts';
 import { testSourcesOf } from '../src/sources.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const { values: a } = parseArgs({ options: { config: { type: 'string', multiple: true, default: ['pts.generic.json', 'pts.flaky.json'] }, edits: { type: 'boolean', default: false }, tag: { type: 'string', default: '' } } });
+const { values: a } = parseArgs({ options: { config: { type: 'string', multiple: true, default: ['proctor.generic.json', 'proctor.flaky.json'] }, edits: { type: 'boolean', default: false }, tag: { type: 'string', default: '' } } });
 const date = new Date().toISOString().slice(0, 10);
 
 interface Row {
@@ -99,7 +99,7 @@ const rows: Row[] = [];
 const editRows: EditRow[] = [];
 for (const cfg of a.config!) {
   const config = JSON.parse(readFileSync(join(root, cfg), 'utf8')) as { suites: SuiteSpec[] };
-  const state = join(root, '.pts', basename(cfg, '.json'));
+  const state = join(root, '.proctor', basename(cfg, '.json'));
   const map = loadMap(join(state, 'coverage-map.json'));
   const unitsFile = join(state, 'units.json');
   const units = new Map<string, string[]>(existsSync(unitsFile) ? Object.entries(JSON.parse(readFileSync(unitsFile, 'utf8')) as Record<string, { path: string }[]>).map(([s, us]) => [s, us.map((u) => u.path)]) : []);

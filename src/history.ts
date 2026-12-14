@@ -271,17 +271,17 @@ function solveLeastSquares(X: number[][], y: number[]): number[] {
 }
 
 /** Linear between the points, flat beyond them. */
-function interpolate(pts: (readonly [number, number])[], n: number): number {
-  pts = [...pts].sort((a, b) => a[0] - b[0]);
-  if (n <= pts[0][0]) return pts[0][1];
-  for (let i = 1; i < pts.length; i++) {
-    const [n1, f1] = pts[i];
+function interpolate(points: (readonly [number, number])[], n: number): number {
+  points = [...points].sort((a, b) => a[0] - b[0]);
+  if (n <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [n1, f1] = points[i];
     if (n <= n1) {
-      const [n0, f0] = pts[i - 1];
+      const [n0, f0] = points[i - 1];
       return f0 + ((f1 - f0) * (n - n0)) / (n1 - n0);
     }
   }
-  return pts[pts.length - 1][1];
+  return points[points.length - 1][1];
 }
 
 /**
@@ -496,8 +496,8 @@ export class History {
   }
   /** The variant's rate alone at k: linear between the k seen, flat beyond them, 1 if none. */
   selfRateAt(variant: string, k: number): number {
-    const pts = Object.entries(this.data.selfRates?.[variant] ?? {}).map(([x, v]) => [Number(x), v.r] as const);
-    return pts.length ? interpolate(pts, k) : 1;
+    const points = Object.entries(this.data.selfRates?.[variant] ?? {}).map(([x, v]) => [Number(x), v.r] as const);
+    return points.length ? interpolate(points, k) : 1;
   }
   observeService(name: string, ms: number, cold = false) {
     this.ewma(this.data.services, name, ms, false, cold);

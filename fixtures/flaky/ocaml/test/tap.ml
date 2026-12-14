@@ -3,7 +3,7 @@
      test_stock.exe [--unit=FILE] [--test=NAME ...]
 
    runs the tests named (all by default) one after another, each in a child of its own, and prints
-   a test point as each ends (duration_ms, location, error). With PTS_COVERAGE_DIR set, a test's
+   a test point as each ends (duration_ms, location, error). With PROCTOR_COVERAGE_DIR set, a test's
    child writes its bisect_ppx counts to DIR/<n>/ (BISECT_FILE) beside test.json, the test it
    belongs to (src/coverage.ts, bisect). *)
 
@@ -44,7 +44,7 @@ let run () =
   List.iteri
     (fun i (name, f) ->
       let n = i + 1 in
-      let dir = Option.map (fun d -> Filename.concat d (Printf.sprintf "%04d" n)) (Sys.getenv_opt "PTS_COVERAGE_DIR") in
+      let dir = Option.map (fun d -> Filename.concat d (Printf.sprintf "%04d" n)) (Sys.getenv_opt "PROCTOR_COVERAGE_DIR") in
       Option.iter
         (fun d ->
           mkdir_p d;

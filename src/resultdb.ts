@@ -1,7 +1,7 @@
 // The results database: every attempt of every test of every run, in SQLite (node:sqlite), after the
 // data model of Chromium's ResultDB (notes/flaky-tests.md):
 //
-//   invocations   a run of pts (or one shard of it): when, what config, which shard, the sources;
+//   invocations   a run of proctor (or one shard of it): when, what config, which shard, the sources;
 //                 in CI the run's number in its sequence, its job, its lane and the runs before it
 //                 its copy of the database did not have (src/flaky.ts, ciLaneOf)
 //   tests         a test's identity: test_id (suite, file, names) and its variant (key-value pairs,

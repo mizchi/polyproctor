@@ -111,7 +111,7 @@ test("a block's digest keeps through comments, re-indents and the blocks a test 
 
 /** a suite n with a module of three functions and two test files: one calls total, one all three */
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-'));
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);
@@ -461,7 +461,7 @@ let () = test "even" (fun () -> assert (even 2))
 });
 
 test('Rust: a const no block the test reaches names is not its; one that a const it reaches names is', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-rs-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-rs-'));
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);
@@ -637,7 +637,7 @@ let () = test "takes" (fun () -> assert (Stock.take 1 = 0))
 });
 
 test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-bv-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-bv-'));
   mkdirSync(join(root, 'n/src'), { recursive: true });
   mkdirSync(join(root, 'n/tests'), { recursive: true });
   const src = 'export class Cart {\n  total() {\n    return 1;\n  }\n  clear() {\n    return 0;\n  }\n}\n\nexport class Other {\n  run() {\n    return 2;\n  }\n}\n';
@@ -659,7 +659,7 @@ test('a map from before members were blocks: what is in a block it did not run i
 });
 
 test('Rust: an integration test does not reach the unit tests of the crate it tests', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pts-blocks-cfg-'));
+  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-cfg-'));
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);

@@ -72,11 +72,11 @@ export function toOtlp(r: RunResult, plan: Plan, o: OtlpOptions): object {
   };
   span({
     spanId: root,
-    name: `pts ${r.strategy}`,
+    name: `proctor ${r.strategy}`,
     startTimeUnixNano: ns(epoch, 0),
     endTimeUnixNano: ns(epoch, r.wallMs),
     attributes: attrs({
-      'cicd.pipeline.name': 'pts', 'cicd.pipeline.run.id': o.runId, 'sched.strategy': r.strategy, 'sched.cores': r.cores,
+      'cicd.pipeline.name': 'proctor', 'cicd.pipeline.run.id': o.runId, 'sched.strategy': r.strategy, 'sched.cores': r.cores,
       'sched.admit_cap': Number.isFinite(plan.admitCores) ? plan.admitCores : undefined, 'sched.predicted_duration_ms': plan.estMakespanMs, 'sched.lower_bound_ms': plan.lowerBound.ms,
     }),
     status: { code: r.ok ? STATUS_OK : STATUS_ERROR },
@@ -119,8 +119,8 @@ export function toOtlp(r: RunResult, plan: Plan, o: OtlpOptions): object {
   }
   return {
     resourceSpans: [{
-      resource: { attributes: attrs({ 'service.name': 'polyglot-test-scheduler' }) },
-      scopeSpans: [{ scope: { name: 'pts', version: '0' }, spans }],
+      resource: { attributes: attrs({ 'service.name': 'polyproctor' }) },
+      scopeSpans: [{ scope: { name: 'proctor', version: '0' }, spans }],
     }],
   };
 }

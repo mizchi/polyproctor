@@ -8,7 +8,7 @@
 //   lcov      LCOV tracefiles (c8, nyc, coverage.py `coverage lcov`, node --test-reporter=lcov,
 //             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test,
 //             with its unit when it starts with one (TN:tests/test_shop.py::TestCart::test_adds, as
-//             src/pytest_pts.py writes it)
+//             src/pytest_proctor.py writes it)
 //   go        go test -coverprofile: blocks of statements, one profile per package, or a directory
 //             of them, one per test (src/go-tap.mjs)
 //   istanbul  coverage-final.json (vitest/jest with the istanbul or v8 provider): statements
@@ -81,7 +81,7 @@ export interface Coverage {
   pieces?: Map<string, Piece[]>;
   /**
    * Files it read that are not code it ran (data, fixtures, a config), relative to the project root:
-   * the V8 files' reads (src/node-each-hook.mjs), LCOV's RD: lines (src/pytest_pts.py). A change to
+   * the V8 files' reads (src/node-each-hook.mjs), LCOV's RD: lines (src/pytest_proctor.py). A change to
    * one touches the test as a whole (src/affected.ts).
    */
   reads?: Set<string>;
@@ -454,7 +454,7 @@ export function readLcov(text: string, o: ReadOptions): Coverage[] {
     const line = raw.trim();
     if (line.startsWith('TN:')) tn = line.slice(3);
     else if (line.startsWith('RD:')) {
-      // a pts extension: a file the test read (src/pytest_pts.py)
+      // a proctor extension: a file the test read (src/pytest_proctor.py)
       const t = testOf(tn);
       const key = `${t.unit}\0${t.name.join('\0')}`;
       const cov = byTest.get(key) ?? { suite: o.suite, ...t, lines: new Map(), executable: new Map() };
@@ -688,7 +688,7 @@ export function elfBuildId(file: string): string | undefined {
 
 /** llvm-profdata and llvm-cov: rustup's llvm-tools (rustc's LLVM) when there, else those on PATH */
 function llvmTool(name: string): string {
-  const env = process.env[`PTS_${name.toUpperCase().replace(/-/g, '_')}`];
+  const env = process.env[`PROCTOR_${name.toUpperCase().replace(/-/g, '_')}`];
   if (env) return env;
   for (const tc of globSync('toolchains/*/lib/rustlib/*/bin', { cwd: join(process.env.RUSTUP_HOME ?? join(homedir(), '.rustup')) })) {
     const p = join(process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'), tc, name);

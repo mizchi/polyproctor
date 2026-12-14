@@ -1,4 +1,4 @@
-// The e2e tests' fixture (a copy of fixtures/shop/e2e/cov.ts): with PTS_COVERAGE_DIR set, each
+// The e2e tests' fixture (a copy of fixtures/shop/e2e/cov.ts): with PROCTOR_COVERAGE_DIR set, each
 // test's JS coverage (V8, from Chromium) goes to a file there, with the test it belongs to, in the
 // shape NODE_V8_COVERAGE writes.
 import { test as base } from '@playwright/test';
@@ -8,7 +8,7 @@ import { join, relative } from 'node:path';
 export const test = base.extend<{ coverage: void }>({
   coverage: [
     async ({ page }, use, info) => {
-      const dir = process.env.PTS_COVERAGE_DIR;
+      const dir = process.env.PROCTOR_COVERAGE_DIR;
       if (dir) await page.coverage.startJSCoverage({ resetOnNavigation: false });
       await use();
       if (!dir) return;

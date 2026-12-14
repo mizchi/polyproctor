@@ -9,7 +9,7 @@ import (
 
 // Fixed amount of CPU work, calibrated by gen.mjs: 162950 iterations ~ 1ms.
 func burn(ms int) float64 {
-	scale, err := strconv.ParseFloat(os.Getenv("PTS_BURN_SCALE"), 64)
+	scale, err := strconv.ParseFloat(os.Getenv("PROCTOR_BURN_SCALE"), 64)
 	if err != nil {
 		scale = 1
 	}

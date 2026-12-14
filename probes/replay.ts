@@ -24,7 +24,7 @@ const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const args = process.argv.slice(2);
 const [dir, historyPath] = args;
 const jsonOut = args.includes('--json') ? args[args.indexOf('--json') + 1] : undefined;
-const config = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8')) as Config;
+const config = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8')) as Config;
 const history = new History(historyPath);
 // a history from before the rate alone was learned: learn it from the bench's own solo batches, as resimulate.ts does
 if (!history.data.selfRates)

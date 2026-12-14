@@ -26,7 +26,7 @@ test('code lines: no blanks, comments, brackets or imports', () => {
 });
 
 test('v8: lines and code from a real V8, the innermost range that holds the line', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-v8-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-v8-'));
   const src = [
     'export function used(x) {', // 1 runs: called
     '  if (x > 0) {', // 2 runs: the if, though its block may not
@@ -68,7 +68,7 @@ test('jsPieceStarts: branches and bodies, and the lead of the lines that hold th
 });
 
 test('v8 pieces: the branch a test took on a line, from a real V8', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-v8-pieces-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-v8-pieces-'));
   const src = ['export function pick(c) {', '  const v = c ? "one" : "two";', '  if (!c) throw new Error(v);', '  return v;', '}', ''].join('\n');
   writeFileSync(join(dir, 'lib.mjs'), src);
   for (const c of ['true', 'false']) {
@@ -134,9 +134,9 @@ test('atoms: V8 code split at every boundary, lines where a format has none', ()
 });
 
 test('unit beside e2e on the shop: node:test V8 per file, Chromium V8 per test (recorded)', () => {
-  // test/data/coverage: what pts.generic.json's node-test and shop-e2e wrote for fixtures/shop,
+  // test/data/coverage: what proctor.generic.json's node-test and shop-e2e wrote for fixtures/shop,
   // its file URLs moved to /repo (put back here), its http URLs on port 4173
-  const tmp = mkdtempSync(join(tmpdir(), 'pts-cov-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'proctor-cov-'));
   const node = join(tmp, 'node');
   mkdirSync(node);
   for (const f of readdirSync(join(root, 'test/data/coverage/node')))
@@ -190,7 +190,7 @@ test('lcov: a TN that starts with a unit names the unit and the test (pytest nod
 });
 
 test('coveralls and bisect: a test per file or directory that names it; a line of bisect runs when a point on it ran', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-cov-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-cov-'));
   mkdirSync(join(dir, 'lib'));
   writeFileSync(join(dir, 'lib/stock.ml'), 'let restock_by = 10\n\nlet take s a b = if a > 0 then s - a else s - b\n');
   // coveralls: a count or null per line
@@ -235,7 +235,7 @@ test("llvm: a binary's build id, as llvm-profdata names a profile's binary", { s
 });
 
 test("llvm: a raw profile's binary ids, from its header (no llvm-profdata show)", () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-profraw-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-profraw-'));
   const id = 'e0f32d59c97a5f7e3b0ed261f8f5726a6bec9e73';
   const raw = (version: number, fields: number, ids: string[]) => {
     const idBytes = ids.map((x) => {
@@ -260,11 +260,11 @@ test("llvm: a raw profile's binary ids, from its header (no llvm-profdata show)"
 });
 
 test('go: a directory of profiles, a test per subdirectory that names it (src/go-tap.mjs)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-go-cov-'));
-  writeFileSync(join(dir, 'go.mod'), 'module pts/x\n');
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-go-cov-'));
+  writeFileSync(join(dir, 'go.mod'), 'module proctor/x\n');
   for (const [n, name, count] of [['0001', 'TestA', 1], ['0002', 'TestB', 0]] as const) {
     mkdirSync(join(dir, 'cov', n), { recursive: true });
-    writeFileSync(join(dir, 'cov', n, 'cover.out'), `mode: count\npts/x/a.go:3.20,5.2 1 ${count}\npts/x/a.go:7.14,9.2 1 1\n`);
+    writeFileSync(join(dir, 'cov', n, 'cover.out'), `mode: count\nproctor/x/a.go:3.20,5.2 1 ${count}\nproctor/x/a.go:7.14,9.2 1 1\n`);
     writeFileSync(join(dir, 'cov', n, 'test.json'), JSON.stringify({ file: 'a_test.go', name: [name] }));
   }
   const covs = readCoverage('go', join(dir, 'cov'), { root: dir, suite: 'g', cwd: dir });

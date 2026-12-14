@@ -12,7 +12,7 @@
 // with a reason it has not failed with, is retried until it passes (a flake) or its failures are too
 // many to be the flake (a break: then it fails the run like any test, with a note that says why).
 //
-// pts retries a failed test itself (src/executor.ts), in a new process that runs only the failed
+// proctor retries a failed test itself (src/executor.ts), in a new process that runs only the failed
 // tests, so one run can hold several attempts of a test; the runner's own retries are off.
 
 import type { Status, TestCase } from './results.ts';
@@ -39,7 +39,7 @@ export interface TestVerdict {
 /**
  * What becomes of a failed test in a run, given its attempts so far (attempt 0 first; the last one
  * failed): undefined, an ordinary failure (retried while its suite's retries last, then failed);
- * 'retry', run it again even past the suite's retries (a quarantined test that pts watches); or
+ * 'retry', run it again even past the suite's retries (a quarantined test that proctor watches); or
  * decided: excused (exonerate) or failed with a note (a quarantined test that broke for real).
  */
 export type Triage = (c: TestCase, attempts: TestCase[]) => 'retry' | { exonerate: string } | { fail: string } | undefined;

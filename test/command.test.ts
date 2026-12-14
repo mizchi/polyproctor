@@ -25,7 +25,7 @@ test('command: templates for units, workers and the batch directory', () => {
 });
 
 test('command: discovery by glob or command, cases to units', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-cmd-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-cmd-'));
   for (const f of ['a.test.mjs', 'b.test.mjs', 'c.txt']) writeFileSync(join(dir, f), '');
   assert.deepEqual(await commandAdapter({ run: ['r'], discover: { glob: '*.test.mjs' }, format: 'tap' }, root).discover(dir), ['a.test.mjs', 'b.test.mjs']);
   assert.deepEqual(await commandAdapter({ run: ['r'], discover: ['node', '-e', "console.log('y\\nx\\n\\nx')"], format: 'tap' }, root).discover(dir), ['x', 'y']);
@@ -53,7 +53,7 @@ test('command: discovery by glob or command, cases to units', async () => {
 });
 
 test('discovery keys: a glob by its files, a tree by its paths and manifests', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-key-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-key-'));
   mkdirSync(join(dir, 'tests'));
   mkdirSync(join(dir, 'target'));
   writeFileSync(join(dir, 'tests/a_test.go'), 'x');
@@ -79,7 +79,7 @@ test('discovery keys: a glob by its files, a tree by its paths and manifests', (
 });
 
 test('command: the executor reads a stream as it comes and reports each case before the batch ends', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-run-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-run-'));
   const config: Config = {
     cores: 2,
     services: [],

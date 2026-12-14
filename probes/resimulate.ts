@@ -16,7 +16,7 @@ import type { PlanContext, Priority, Shape } from '../src/planner.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const [dir, historyPath] = process.argv.slice(2);
-const config = JSON.parse(readFileSync(join(root, 'pts.config.json'), 'utf8')) as Config;
+const config = JSON.parse(readFileSync(join(root, 'proctor.config.json'), 'utf8')) as Config;
 const history = new History(historyPath);
 // a history from before the rate alone was learned: learn it from the bench's own solo batches, in
 // order, as the executor does (warm, measured, a second or more)

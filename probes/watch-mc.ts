@@ -15,7 +15,7 @@
 //    each episode) that one change touches all at once: the chance that the run fails by a false
 //    alarm of any of them, the attempts the watch adds, and how long a real break of one takes.
 //
-//   node probes/watch-mc.ts [--db .pts/flaky-sim/quarantine.db] [--episodes 100000] [--family-episodes 10000] [--seed 1]
+//   node probes/watch-mc.ts [--db .proctor/flaky-sim/quarantine.db] [--episodes 100000] [--family-episodes 10000] [--seed 1]
 //     writes results/watch-mc-<date>.{json,md}
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -29,7 +29,7 @@ import type { TestCase } from '../src/results.ts';
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const { values: a } = parseArgs({
   options: {
-    db: { type: 'string', default: join(root, '.pts/flaky-sim/quarantine.db') },
+    db: { type: 'string', default: join(root, '.proctor/flaky-sim/quarantine.db') },
     episodes: { type: 'string', default: '100000' },
     'family-episodes': { type: 'string', default: '10000' },
     seed: { type: 'string', default: '1' },

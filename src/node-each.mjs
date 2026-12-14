@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// node --test, for the command adapter with coverage per test (pts.flaky.json):
+// node --test, for the command adapter with coverage per test (proctor.flaky.json):
 //
 //   node src/node-each.mjs [--concurrency K] [--coverage DIR] [--grep RE] -- FILE...
 //
 // Run in the package's root. A unit is a test file. Each runs in a process of its own, and in that
 // process alone (test isolation none), K at a time; with --grep, the tests whose names (titles joined
-// by spaces) the regex matches (--test-name-pattern, pts's {grep}).
+// by spaces) the regex matches (--test-name-pattern, proctor's {grep}).
 //
 // What it prints is TAP 14 (src/node-test-reporter.mjs): each process's stream as it ends, the
 // header and the plan once. With --coverage, each process preloads src/node-each-hook.mjs, which
@@ -34,9 +34,9 @@ const reporter = fileURLToPath(new URL('./node-test-reporter.mjs', import.meta.u
 const hook = new URL('./node-each-hook.mjs', import.meta.url).href;
 // node 23 dropped the experimental prefix
 const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? '--test-isolation=none' : '--experimental-test-isolation=none';
-const work = cov ? mkdtempSync(join(tmpdir(), 'pts-node-each-')) : undefined;
+const work = cov ? mkdtempSync(join(tmpdir(), 'proctor-node-each-')) : undefined;
 // the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
-// as bin/pts.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
+// as bin/proctor.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
 const parseAll = cov ? await (async () => {
   const js = fileURLToPath(new URL('../dist/results.js', import.meta.url));
   const ts = fileURLToPath(new URL('./results.ts', import.meta.url));
@@ -72,7 +72,7 @@ async function run(file, i) {
   // not a child of a node --test this runs under (which would take its reporter over)
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
   const args = [...(log ? ['--import', hook] : []), '--test', isolation, `--test-reporter=${reporter}`, ...(a.grep ? [`--test-name-pattern=${a.grep}`] : []), file];
-  const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PTS_EACH_OUT: log } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PROCTOR_EACH_OUT: log } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   p.stdout.on('data', (d) => (out += d));
   const code = await new Promise((r) => p.on('close', r));

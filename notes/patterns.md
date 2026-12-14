@@ -1,6 +1,6 @@
 # テスト実行を速くするパターン集（実践例つき）
 
-試作（pts）で分かったことと、既存のツールがやっていることを、「どんな症状のときに何をするか」のパターンとして整理した。
+試作（proctor）で分かったことと、既存のツールがやっていることを、「どんな症状のときに何をするか」のパターンとして整理した。
 外部ツールの記述は、2026-12-07 時点の公式ドキュメントかソースで確かめたもの。
 
 確度の表記:
@@ -78,7 +78,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: xdist のない pytest、`go test` の 1 パッケージ、RSpec など、内部で並列化しないランナーが最長になる
 - **打ち手**: unit を m 個の batch に分けて、別々の起動として同時に流す。起動ごとに固定費 a がかかるので、m は a と作業量の比で決まる
-- **pts**: `"maxWorkers": 1` と書けば、プランナーが m を探す。`"splittable": false` なら分けない
+- **proctor**: `"maxWorkers": 1` と書けば、プランナーが m を探す。`"splittable": false` なら分けない
 - **世の中**: pytest-xdist（ランナーの内側で分ける）、CircleCI の `circleci tests split`、Knapsack Pro、Bazel の `shard_count`（`TEST_SHARD_INDEX` / `TEST_TOTAL_SHARDS` をテストに渡す）
 - **確度**: 実測。pytest は単独で 7.8s、3 つに分けて各 4〜5s。単体テストでは 8100ms が 2100ms（= 下界）になった
 
@@ -86,7 +86,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: 「全部同時」でも、途中からコアが余る。ランナーの既定ワーカー数は単独で走る前提で決まっている（Playwright と npm `e2e` はコア数の半分、`e2e` は CI では 1）
 - **打ち手**: suite ごとに k を決める。他の suite が終わった後の時間帯まで考えると、1 回の起動で大きい k にするより、後から始める batch に k を回すほうがよいことがある
-- **pts**: プランナーが (m, k) を座標降下で探す。投入上限（admit）も探す
+- **proctor**: プランナーが (m, k) を座標降下で探す。投入上限（admit）も探す
 - **世の中**: Bazel のテストタグ `cpu:n`（シャードごとに n コアを予約）と `--local_test_jobs`、CTest の `PROCESSORS`（テストが使うスロット数）と `--test-load`（CPU 負荷がしきい値を超えそうなら新しいテストを始めない、つまり投入制御）
 - **確度**: 模型（実践例 A1）
 
@@ -94,7 +94,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: serial なテスト群や、グローバルな状態を持つ suite がクリティカルパスにあり、全部同時に起動すると OS の時分割でそれが遅れる
 - **打ち手**: そのジョブにコアを先に渡し、他は残りのコアで流す（投入上限をコア数付近にする）
-- **pts**: `"splittable": false, "maxWorkers": 1`。探索で投入上限が選ばれる
+- **proctor**: `"splittable": false, "maxWorkers": 1`。探索で投入上限が選ばれる
 - **世の中**: CTest の `RUN_SERIAL`（他のテストと同時に走らせない）。Playwright の `-exclusive-` lock（1.65）
 - **確度**: テスト（rigid にすると 10.0s、全部同時だと 11.0s）。模型（実践例 E1）
 
@@ -102,7 +102,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: 下界が「最長 unit」で決まる。台数やコアを増やしても縮まない
 - **打ち手**: ファイルをテスト単位に割る。テスト単位にすると unit あたりの隔離費が増えるので、長いファイルだけ割る
-- **pts**: adapter の discover をテスト単位にする（未実装）。Playwright は `--test-list` で外から指定できる（1.56）
+- **proctor**: adapter の discover をテスト単位にする（未実装）。Playwright は `--test-list` で外から指定できる（1.56）
 - **世の中**: Nx の Atomizer（e2e をファイル単位のタスクに分解）、Playwright の `fullyParallel`（テストをグループの単位にする）、Smart Flank の `max-test-shards: -1`（テストごとに 1 シャード）
 - **確度**: 模型（複数台の 32 台の行。下界との差 +1% で、セットアップ + 最長ファイルで止まっている）
 
@@ -112,7 +112,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: E2E が dev server、`docker compose`、エミュレータの起動を待っている間、コアが空いている
 - **打ち手**: サービスを t=0 に起動し、それを使わない suite を先に流す。起動待ちが下界を決めているなら、並べ方では縮まらず、起動そのものを短くするしかない（D4）
-- **pts**: `services` に宣言する。プランナーは release time として扱う
+- **proctor**: `services` に宣言する。プランナーは release time として扱う
 - **世の中**: Playwright の `webServer`（`wait` で stdout の正規表現を待ち、名前付きグループを env に流す。1.57）
 - **確度**: 模型（実践例 A1、A2、C）
 
@@ -120,7 +120,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: 複数のランナー、複数の起動が、それぞれブラウザを起動している
 - **打ち手**: オーケストレーターが 1 つ起動して、接続先を env で配る
-- **pts**: `"kind": "browser"` のサービス。`chromium.launchServer()` を `--remote-debugging-port` 付きで起動し、Playwright Test には `PW_TEST_CONNECT_WS_ENDPOINT`、npm `e2e` には CDP の URL（`web({ connect: { cdpEndpoint } })`）を渡す
+- **proctor**: `"kind": "browser"` のサービス。`chromium.launchServer()` を `--remote-debugging-port` 付きで起動し、Playwright Test には `PW_TEST_CONNECT_WS_ENDPOINT`、npm `e2e` には CDP の URL（`web({ connect: { cdpEndpoint } })`）を渡す
 - **世の中**: Selenium Grid（ノードの `--max-sessions` が同時セッション数。既定はプロセッサ数）、ホスト型ブラウザの lease
 - **確度**: 実測。動くことは確かめた。この環境ではブラウザの起動が 0.1s しかなく、時間は縮まなかった。縮む量は「起動 − 接続」なので、それが起動 1 回の固定費（Playwright は約 2.2s）に比べて無視できない大きさのとき効く
 
@@ -151,7 +151,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: モデル API のレート制限、端末の台数、ホスト型ブラウザの契約上の同時セッション数。OS はこれを守ってくれない（429、端末の取り合い）
 - **打ち手**: 容量つきの資源として持ち、k と同時に走る batch の数を頭打ちにする。容量が下界を決めているなら、容量を買うかキャッシュで使う量を減らすしかない
-- **pts**:
+- **proctor**:
   ```json
   "resources": [{ "name": "model-api", "capacity": 3 }],
   "suites": [{ "name": "e2e", "resources": { "model-api": "per-worker" } }]
@@ -163,7 +163,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: 1 つのデータベースを全員が使うので、統合テストを 1 本ずつしか流せない
 - **打ち手**: 資源を複製する（テンプレートからワーカーごとに DB を作る、スキーマを分ける）。複製できれば、C1 の容量が増えたのと同じになる
-- **pts**: `"resources": { "postgres": "per-batch" }` と `capacity` = 用意できる DB の数
+- **proctor**: `"resources": { "postgres": "per-batch" }` と `capacity` = 用意できる DB の数
 - **世の中**: Rails の `parallelize(workers:)`（プロセスごとに `test-database-0`、`test-database-1` を作る）、pytest-django + xdist（ワーカーごとに `test_<name>_gw0` のような DB を作る）
 - **確度**: テスト（容量 1 で 4100ms、下界も 4100ms）。模型（実践例 B）
 
@@ -172,7 +172,7 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 - **症状**: suite を分割したら、ランナー内の排他（Playwright の `lock`、`-exclusive-`、npm `e2e` の serial グループ）が守られなくなった
 - **理由**: これらは 1 回の起動の中だけで効く（Playwright はテストグループの `group.locks` で管理している）
 - **打ち手**: その suite を分割しないか、lock をオーケストレーターの資源にする
-- **pts**: 容量 1 の資源（`per-batch`）か `"splittable": false` で表せる。lock を宣言から自動で読み取る仕組みは未実装
+- **proctor**: 容量 1 の資源（`per-batch`）か `"splittable": false` で表せる。lock を宣言から自動で読み取る仕組みは未実装
 - **世の中**: CTest の `RESOURCE_LOCK`（同じ lock 名のテストを同時に走らせない）
 
 ## M. 複数台（CI のシャード）
@@ -216,14 +216,14 @@ resource の項と、スロット数の資源による頭打ちは、このパ�
 
 - **症状**: エージェント型 E2E（npm `e2e` の `agent.act`）はモデルを呼ぶたびに費用がかかる。CI の機械時間にも費用がかかる
 - **打ち手**: キャッシュでリプレイできる unit を先に流し、モデルを呼ぶ unit は予算の範囲で選ぶ（ナップサック）。複数台なら、壁時計と機械時間のどちらを優先するかを決めて台数を選ぶ（M3）
-- **pts**: 未実装。`e2e --debug` がステップごとのトークンとコストを出すので、履歴に入れられる
+- **proctor**: 未実装。`e2e --debug` がステップごとのトークンとコストを出すので、履歴に入れられる
 
 ### O3. 末尾（tail）を短くする
 
 - **症状**: 最後に 1 つだけ長く走っている。リトライが最後に回されている
 - **打ち手**: ばらつきの大きい unit は平均ではなく p90 で見積もって先に流す。リトライは別のワーカーですぐ流す
 - **世の中**: Playwright の `retryStrategy: 'isolated'`（1.62）はリトライを最後に回して 1 つずつ流すので、末尾を伸ばす側に働く。ci-queue は別のワーカーで流し直す
-- **pts**: 未実装
+- **proctor**: 未実装
 
 ## R. 総作業量を減らす（スケジューリングの外）
 
@@ -262,7 +262,7 @@ node examples/objectives.ts       # G
 ### A–E: 1 台
 
 「全部同時」は、各ランナーを既定のワーカー数で同時に起動して OS に任せたもの。「最適化」は投入上限も探索したもの。
-batch の需要は「w × 平均の忙しいワーカー数」（E5）。w は A3 と D4 以外 1。`PTS_EXAMPLE_DEMAND=workers` で、需要を k とする最初のモデルの表になる（A3 と D4 は w を表せないので A1 と D2 と同じ数字になる）。
+batch の需要は「w × 平均の忙しいワーカー数」（E5）。w は A3 と D4 以外 1。`PROCTOR_EXAMPLE_DEMAND=workers` で、需要を k とする最初のモデルの表になる（A3 と D4 は w を表せないので A1 と D2 と同じ数字になる）。
 
 | 例 | 条件 | 順番に実行 | 全部同時 | 最適化 | 下界（binding） | 効いたパターン |
 |---|---|---:|---:|---:|---|---|

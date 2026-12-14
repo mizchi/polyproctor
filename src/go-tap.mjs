@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// TAP 14 for go test, for the command adapter (pts.flaky.json, pts.realworld.json):
+// TAP 14 for go test, for the command adapter (proctor.flaky.json, proctor.realworld.json):
 //
 //   node src/go-tap.mjs [--grep RE] [--coverage DIR] [--concurrency N] [FILE_test.go...]
 //
 // Run in a module's root. A unit is a test file: the Test functions it declares whose name the regex
-// matches (pts's {grep}). The packages' test binaries are built by one go test -c (with -cover
+// matches (proctor's {grep}). The packages' test binaries are built by one go test -c (with -cover
 // under --coverage), which builds them in parallel. Without --coverage each package's binary runs
 // its tests in one process (-test.run '^(A|B)$' -test.v), its result lines read back per test, as
 // go test runs them; with --coverage each test runs alone (-test.run '^Name$') and writes its
@@ -20,7 +20,7 @@ import { parseArgs } from 'node:util';
 
 const { values: a, positionals } = parseArgs({ allowPositionals: true, options: { grep: { type: 'string' }, coverage: { type: 'string' }, concurrency: { type: 'string' } } });
 const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
-const go = process.env.PTS_GO ?? 'go';
+const go = process.env.PROCTOR_GO ?? 'go';
 const N = Math.max(1, Number(a.concurrency) || 1);
 /** a process's status and output (stdout and stderr in one) */
 const run = (cmd, args, cwd) =>
@@ -48,7 +48,7 @@ for (const file of files) {
 
 // the packages' test binaries, by directory: one go test -c for all when their names do not collide
 // (it names each <last element of the path>.test), else one per package
-const bins = mkdtempSync(join(tmpdir(), 'pts-go-'));
+const bins = mkdtempSync(join(tmpdir(), 'proctor-go-'));
 const dirs = [...new Set(tests.map((t) => t.dir))];
 const built = new Map();
 const cover = a.coverage ? ['-cover', '-covermode=count', '-coverpkg=./...'] : [];

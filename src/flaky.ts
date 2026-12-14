@@ -2,7 +2,7 @@
 // Analysis look at them (notes/flaky-tests.md):
 //
 // - Evidence. A verdict is flaky evidence when the same code both passed and failed: a FLAKY verdict
-//   (it failed, then passed on pts's retry, in one run), or a failure (FAILED, EXONERATED) whose
+//   (it failed, then passed on proctor's retry, in one run), or a failure (FAILED, EXONERATED) whose
 //   sources digest has a pass elsewhere in the history (LUCI's flaky source verdict, across runs).
 //   A failure on code that never passed (a real break) is not evidence, however often it repeats.
 // - Quarantine, with hysteresis (LUCI's activation and deactivation thresholds): in when the last
@@ -569,11 +569,11 @@ export interface CiRun {
   attempt?: number;
 }
 
-/** the run numbers CI services set, in this order (PTS_RUN_NUMBER: one sequence over workflows that share a database) */
-export const RUN_NUMBERS = ['PTS_RUN_NUMBER', 'GITHUB_RUN_NUMBER', 'CI_PIPELINE_IID', 'BUILDKITE_BUILD_NUMBER', 'CIRCLE_BUILD_NUM', 'BUILD_NUMBER'];
-/** a run's parallel jobs: index, total, and what the index counts from (PTS_JOB_INDEX from 0, as GitHub's strategy.job-index) */
+/** the run numbers CI services set, in this order (PROCTOR_RUN_NUMBER: one sequence over workflows that share a database) */
+export const RUN_NUMBERS = ['PROCTOR_RUN_NUMBER', 'GITHUB_RUN_NUMBER', 'CI_PIPELINE_IID', 'BUILDKITE_BUILD_NUMBER', 'CIRCLE_BUILD_NUM', 'BUILD_NUMBER'];
+/** a run's parallel jobs: index, total, and what the index counts from (PROCTOR_JOB_INDEX from 0, as GitHub's strategy.job-index) */
 const JOBS: [string, string, number][] = [
-  ['PTS_JOB_INDEX', 'PTS_JOB_TOTAL', 0],
+  ['PROCTOR_JOB_INDEX', 'PROCTOR_JOB_TOTAL', 0],
   ['CI_NODE_INDEX', 'CI_NODE_TOTAL', 1],
   ['CIRCLE_NODE_INDEX', 'CIRCLE_NODE_TOTAL', 0],
   ['BUILDKITE_PARALLEL_JOB', 'BUILDKITE_PARALLEL_JOB_COUNT', 0],
@@ -592,7 +592,7 @@ export function ciRunOf(env: Record<string, string | undefined>): CiRun | undefi
     if (total > 1 && index - base + 1 >= 1 && index - base + 1 <= total) ci.job = { index: index - base + 1, total };
     break;
   }
-  const attempt = whole(env.PTS_RUN_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT);
+  const attempt = whole(env.PROCTOR_RUN_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT);
   if (attempt !== undefined && attempt > 1) ci.attempt = attempt;
   return ci;
 }

@@ -28,7 +28,7 @@
         "run": ["{root}/node_modules/.bin/playwright", "test", "--reporter={root}/src/playwright-tap-reporter.mjs", "--retries=0", "--workers={workers}", "--grep={grep}", "{units}"],
         "discover": { "glob": "e2e/*.spec.ts" },
         "format": "tap",
-        "env": { "PTS_COVERAGE_DIR": "{out}/coverage" },
+        "env": { "PROCTOR_COVERAGE_DIR": "{out}/coverage" },
         "perUnitOverheadPriorMs": 20
       },
       "coverage": { "format": "v8", "path": "coverage", "webRoot": ".", "include": ["src/**", "app.mjs"], "role": "e2e", "inputs": ["src/**", "e2e/**", "app.mjs", "index.html", "playwright.config.ts"] }
@@ -53,7 +53,7 @@
       "maxWorkers": 1,
       "defaultWorkers": 1,
       "command": {
-        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_pts", "{units}"],
+        "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "{units}"],
         "discover": { "glob": "tests/test_*.py" },
         "format": "tap",
         "env": { "PYTHONPATH": "{root}/src" },

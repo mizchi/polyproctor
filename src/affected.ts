@@ -1,7 +1,7 @@
 // Test selection by coverage (test impact analysis): run only the tests whose recorded coverage
 // touches what changed since they last ran.
 //
-// The map (.pts/<config>/coverage-map.json) keeps, for every test of a suite with coverage, what it
+// The map (.proctor/<config>/coverage-map.json) keeps, for every test of a suite with coverage, what it
 // ran (lines, and V8's characters of code) in which files, with a snapshot of each file as it was
 // when the test ran. A later run diffs each test's snapshots against the files as they are now, so
 // that each test is judged against the source it ran on, however many runs ago:
@@ -25,7 +25,7 @@
 //   - the suite runs whole when a file among its inputs changed that no test's coverage names (an
 //     HTML page, a JSON fixture, a config): nothing says which tests read it; but not when only its
 //     comments and blank lines changed, in a language whose comments are known (codeOnly); a file
-//     a test read (its coverage's reads: src/node-each-hook.mjs, src/pytest_pts.py) is no such input:
+//     a test read (its coverage's reads: src/node-each-hook.mjs, src/pytest_proctor.py) is no such input:
 //     a change to it touches the tests that read it, whole
 //
 // Comment-only edits run nothing. Coverage records what ran, so a change that would make a test
@@ -176,7 +176,7 @@ export function loadMap(path: string): CoverageMap {
 }
 
 const hashOf = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 16);
-const IGNORED = /(^|\/)(node_modules|\.git|\.pts|\.pts-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage|target|_build|\.mooncakes)(\/|$)/;
+const IGNORED = /(^|\/)(node_modules|\.git|\.proctor|\.proctor-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage|target|_build|\.mooncakes)(\/|$)/;
 
 /**
  * The files a suite may depend on beyond its coverage: its inputs globs (default all) from its cwd

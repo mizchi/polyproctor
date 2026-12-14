@@ -25,7 +25,7 @@ export interface TestCase {
   details?: string;
   /** what the case printed, when the format keeps it per case */
   output?: string;
-  /** set by pts on a retry's cases: 1 for the first retry (src/executor.ts) */
+  /** set by proctor on a retry's cases: 1 for the first retry (src/executor.ts) */
   attempt?: number;
 }
 

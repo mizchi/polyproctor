@@ -1,7 +1,7 @@
 node_modules/
-.pts/
+.proctor/
 fixtures/**/.e2e/
-fixtures/**/.pts-out/
+fixtures/**/.proctor-out/
 fixtures/**/test-results/
 fixtures/**/__pycache__/
 fixtures/**/.pytest_cache/

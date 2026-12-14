@@ -11,7 +11,7 @@ import { CpuSampler, readWrappedCpuMs, wrapForCpu } from '../src/cpu.ts';
 
 const t0 = performance.now();
 const now = () => performance.now() - t0;
-const dir = mkdtempSync(join(tmpdir(), 'pts-cpu-'));
+const dir = mkdtempSync(join(tmpdir(), 'proctor-cpu-'));
 const sampler = new CpuSampler(now);
 sampler.start();
 

@@ -10,7 +10,7 @@ const src = fileURLToPath(new URL('../src', import.meta.url));
 const python = spawnSync('python3', ['-c', 'import pytest, coverage']).status === 0;
 
 function project() {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-pytest-'));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
   mkdirSync(join(dir, 'pkg'));
   writeFileSync(join(dir, 'pkg', '__init__.py'), '');
   writeFileSync(join(dir, 'pkg', 'lib.py'), [
@@ -68,15 +68,15 @@ function records(text: string, dir: string) {
 
 function run(dir: string, tracer?: string) {
   const file = join(dir, `cov-${tracer ?? 'default'}.lcov`);
-  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_pts', 'test_lib.py'], {
+  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor', 'test_lib.py'], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, PYTHONPATH: src, PTS_COVERAGE: file, ...(tracer ? { PTS_COVERAGE_TRACER: tracer } : {}) },
+    env: { ...process.env, PYTHONPATH: src, PROCTOR_COVERAGE: file, ...(tracer ? { PROCTOR_COVERAGE_TRACER: tracer } : {}) },
   });
   return { r, lcov: records(readFileSync(file, 'utf8'), dir) };
 }
 
-test('pytest_pts: sys.monitoring gives the records coverage.py gives, a record per test', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+test('pytest_proctor: sys.monitoring gives the records coverage.py gives, a record per test', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
   const dir = project();
   const mon = run(dir);
   const cov = run(dir, 'coverage.py');
@@ -98,8 +98,8 @@ test('pytest_pts: sys.monitoring gives the records coverage.py gives, a record p
   assert.ok(!hit('test_lib.py::test_one', 'test_lib.py').includes(6));
 });
 
-test('pytest_pts: the files each test opens for reading are its RD: lines, those opened on import every test\'s', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pts-pytest-reads-'));
+test('pytest_proctor: the files each test opens for reading are its RD: lines, those opened on import every test\'s', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-reads-'));
   mkdirSync(join(dir, 'data'));
   writeFileSync(join(dir, 'data', 'conf.json'), '{}\n');
   writeFileSync(join(dir, 'data', 'books.json'), '[]\n');
@@ -119,7 +119,7 @@ test('pytest_pts: the files each test opens for reading are its RD: lines, those
     '',
   ].join('\n'));
   const file = join(dir, 'cov.lcov');
-  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_pts', 'test_reads.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONPATH: src, PTS_COVERAGE: file } });
+  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor', 'test_reads.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONPATH: src, PROCTOR_COVERAGE: file } });
   assert.equal(r.status, 0, r.stdout);
   const reads = new Map<string, string[]>();
   let tn = '';

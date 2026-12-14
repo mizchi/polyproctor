@@ -1,6 +1,6 @@
 // Preloaded (--import) by src/node-each.mjs into a node --test process (test isolation none, one test
 // file): V8's precise coverage from inside the process, taken between its tests. Taking it resets
-// V8's counters, so each take holds what ran since the one before. With PTS_EACH_OUT=<file>, it
+// V8's counters, so each take holds what ran since the one before. With PROCTOR_EACH_OUT=<file>, it
 // writes there, at exit, the takes in order (chunks):
 //
 //   import   before the first test: the file's load (its imports, its top level, its before hooks)
@@ -23,7 +23,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const out = process.env.PTS_EACH_OUT;
+const out = process.env.PROCTOR_EACH_OUT;
 if (out) {
   const s = new Session();
   s.connect();

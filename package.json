@@ -1,5 +1,5 @@
 {
-  "name": "polyglot-test-scheduler",
+  "name": "polyproctor",
   "private": true,
   "type": "module",
   "devDependencies": {
@@ -21,7 +21,7 @@
     "typecheck:tsc": "tsc -p .",
     "lint": "oxlint src test probes scripts bin",
     "build": "node scripts/build.mjs",
-    "pts": "node bin/pts.mjs",
+    "proctor": "node bin/proctor.mjs",
     "discover": "node src/cli.ts discover",
     "plan": "node src/cli.ts plan",
     "run": "node src/cli.ts run",
@@ -29,6 +29,6 @@
     "bench": "node src/cli.ts bench"
   },
   "bin": {
-    "pts": "bin/pts.mjs"
+    "proctor": "bin/proctor.mjs"
   }
 }

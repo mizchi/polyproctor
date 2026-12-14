@@ -1,5 +1,5 @@
-// pts against the runners themselves: the same tests (fixtures/bench, node fixtures/bench/gen.mjs)
-// run by node --test and vitest directly, and by pts (node src/cli.ts run --config pts.bench.json).
+// proctor against the runners themselves: the same tests (fixtures/bench, node fixtures/bench/gen.mjs)
+// run by node --test and vitest directly, and by proctor (node src/cli.ts run --config proctor.bench.json).
 // The variants of a scenario take turns, REPS rounds after WARMUP, and each run's wall time is
 // from spawn to exit of the whole command.
 //
@@ -26,11 +26,11 @@ interface Variant {
   argv: string[];
   env?: Record<string, string>;
 }
-/** the test files, as pts passes them */
+/** the test files, as proctor passes them */
 const nodeFiles = () => Array.from({ length: 40 }, (_, i) => `tests/f${String(i + 1).padStart(2, '0')}.test.mjs`);
-// pts as TypeScript (node strips the types at every start) and from bin/pts.mjs (dist/, built with oxc-transform)
-const ptsTs = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'src/cli.ts'), 'run', '--config', join(root, 'pts.bench.json'), '--only', suite, '--quiet', ...args];
-const pts = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'bin/pts.mjs'), 'run', '--config', join(root, 'pts.bench.json'), '--only', suite, '--quiet', ...args];
+// proctor as TypeScript (node strips the types at every start) and from bin/proctor.mjs (dist/, built with oxc-transform)
+const proctorTs = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'src/cli.ts'), 'run', '--config', join(root, 'proctor.bench.json'), '--only', suite, '--quiet', ...args];
+const proctor = (suite: string, ...args: string[]): string[] => [process.execPath, join(root, 'bin/proctor.mjs'), 'run', '--config', join(root, 'proctor.bench.json'), '--only', suite, '--quiet', ...args];
 const PAR = ['--strategy', 'parallel', '--no-learn', '--no-record'];
 
 const SCENARIOS: Record<string, Variant[]> = Object.fromEntries(
@@ -39,22 +39,22 @@ const SCENARIOS: Record<string, Variant[]> = Object.fromEntries(
       `node-${set}`,
       [
         { label: 'node --test', cwd: join(bench, `node-${set}`), argv: [process.execPath, '--test', `--test-concurrency=${K}`, ...nodeFiles()] },
-        { label: 'node --test, pts reporter', cwd: join(bench, `node-${set}`), argv: [process.execPath, '--test', `--test-reporter=${join(root, 'src/node-test-reporter.mjs')}`, `--test-concurrency=${K}`, ...nodeFiles()] },
+        { label: 'node --test, proctor reporter', cwd: join(bench, `node-${set}`), argv: [process.execPath, '--test', `--test-reporter=${join(root, 'src/node-test-reporter.mjs')}`, `--test-concurrency=${K}`, ...nodeFiles()] },
         { label: `node --test, ${K + 1} workers`, cwd: join(bench, `node-${set}`), argv: [process.execPath, '--test', `--test-concurrency=${K + 1}`, ...nodeFiles()] },
-        { label: 'pts parallel (src/cli.ts)', cwd: root, argv: ptsTs(`node-${set}`, ...PAR) },
-        { label: 'pts parallel', cwd: root, argv: pts(`node-${set}`, ...PAR) },
-        { label: 'pts optimized', cwd: root, argv: pts(`node-${set}`) },
+        { label: 'proctor parallel (src/cli.ts)', cwd: root, argv: proctorTs(`node-${set}`, ...PAR) },
+        { label: 'proctor parallel', cwd: root, argv: proctor(`node-${set}`, ...PAR) },
+        { label: 'proctor optimized', cwd: root, argv: proctor(`node-${set}`) },
       ],
     ],
     [
       `vitest-${set}`,
       [
         { label: 'vitest run', cwd: join(bench, `vitest-${set}`), argv: [vitest, 'run', `--maxWorkers=${K}`] },
-        { label: 'vitest run, json report', cwd: join(bench, `vitest-${set}`), argv: [vitest, 'run', `--maxWorkers=${K}`, '--reporter=json', '--outputFile=/tmp/pts-bench-vitest.json'] },
+        { label: 'vitest run, json report', cwd: join(bench, `vitest-${set}`), argv: [vitest, 'run', `--maxWorkers=${K}`, '--reporter=json', '--outputFile=/tmp/proctor-bench-vitest.json'] },
         { label: `vitest run, ${K + 1} workers`, cwd: join(bench, `vitest-${set}`), argv: [vitest, 'run', `--maxWorkers=${K + 1}`] },
-        { label: 'pts parallel (src/cli.ts)', cwd: root, argv: ptsTs(`vitest-${set}`, ...PAR) },
-        { label: 'pts parallel', cwd: root, argv: pts(`vitest-${set}`, ...PAR) },
-        { label: 'pts optimized', cwd: root, argv: pts(`vitest-${set}`) },
+        { label: 'proctor parallel (src/cli.ts)', cwd: root, argv: proctorTs(`vitest-${set}`, ...PAR) },
+        { label: 'proctor parallel', cwd: root, argv: proctor(`vitest-${set}`, ...PAR) },
+        { label: 'proctor optimized', cwd: root, argv: proctor(`vitest-${set}`) },
       ],
     ],
   ]),
@@ -101,9 +101,9 @@ const date = new Date().toISOString().slice(0, 10);
 const out = flags.out ?? join(root, `results/bench-native-${date}`);
 writeFileSync(`${out}.json`, JSON.stringify({ reps: REPS, warmup: WARMUP, workers: K, results }, null, 2));
 const md = [
-  `# pts against node --test and vitest run (${date})`,
+  `# proctor against node --test and vitest run (${date})`,
   '',
-  `fixtures/bench: 40 files of 10 tests (tiny: empty tests; work: each test spins 400k iterations). ${K} workers unless the label says otherwise; pts optimized plans for the machine's 4 cores. pts parallel runs the same command as the runner row (one batch of ${K} workers); (src/cli.ts) is pts started as TypeScript, the others start from bin/pts.mjs. Median of ${REPS} runs [p25, p75] after ${WARMUP} warm-up rounds, variants taking turns. Wall time of the whole command.`,
+  `fixtures/bench: 40 files of 10 tests (tiny: empty tests; work: each test spins 400k iterations). ${K} workers unless the label says otherwise; proctor optimized plans for the machine's 4 cores. proctor parallel runs the same command as the runner row (one batch of ${K} workers); (src/cli.ts) is proctor started as TypeScript, the others start from bin/proctor.mjs. Median of ${REPS} runs [p25, p75] after ${WARMUP} warm-up rounds, variants taking turns. Wall time of the whole command.`,
   '',
   '| scenario | variant | median | [p25, p75] | vs the runner |',
   '|---|---|---:|---|---:|',

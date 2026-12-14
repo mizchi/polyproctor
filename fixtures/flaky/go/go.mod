@@ -1,3 +1,3 @@
-module pts/flaky
+module proctor/flaky
 
 go 1.24

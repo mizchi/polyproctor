@@ -1,6 +1,6 @@
-// pts: polyglot test scheduler.
+// proctor (polyproctor): a polyglot test orchestrator.
 //
-//   node src/cli.ts discover                       list units per suite (cached in .pts/units.json)
+//   node src/cli.ts discover                       list units per suite (cached in .proctor/units.json)
 //   node src/cli.ts plan  [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M]
 //   node src/cli.ts run   [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M] [--no-learn]
 //   node src/cli.ts analyze                        bottleneck report from history
@@ -26,7 +26,7 @@
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
 //          (tap, junit, go-json, ctrf, vitest-json, playwright-json, e2e-json).
-// --config FILE: another config keeps its units and history in .pts/<its name>/
+// --config FILE: another config keeps its units and history in .proctor/<its name>/
 // --retries N: rerun what fails up to N times (default each suite's "retries", else 0), in a new process with only
 //          the failed tests; a test that fails, then passes, is flaky, and does not fail the run (src/verdict.ts)
 // --red-cost S|off: what a red run that a retry would have turned green costs, in seconds (default 600):
@@ -36,7 +36,7 @@
 // --shard-by count|work|bound: an equal count per suite, LPT on learned work, or that refined on the shards' lower bounds (default)
 // --shard i/n: run only shard i of n, split by learned cost (src/shard.ts); every machine with the same history
 //          splits the same way (the run prints the split's digest), or give --shard-plan FILE from `shards`
-// --db FILE: the results database (default .pts/<config>/results.db, src/resultdb.ts): every run that records
+// --db FILE: the results database (default .proctor/<config>/results.db, src/resultdb.ts): every run that records
 //          (no --no-record) adds its attempts, verdicts and exonerations, and the quarantine is worked out again
 // --no-quarantine: a quarantined test's failure fails the run (by default it is exonerated: src/flaky.ts)
 // --no-watch: a quarantined test's failure is always exonerated (by default one on code it has not
@@ -57,21 +57,21 @@
 // --watch-period N: with spend or lond, spend alpha over each period of N runs (the results database's
 //          runs, a sharded run once), not over all the watches to come: alpha holds for each period.
 //          A time instead: 24h, 90d, 12w (that long), 3mo, 1y (calendar months, UTC): alpha accrues by
-//          the time gone by, and the run's time says which period it is in (PTS_NOW, ISO or ms, for
+//          the time gone by, and the run's time says which period it is in (PROCTOR_NOW, ISO or ms, for
 //          a replay; else when it starts). --watch-period-from DATE: where the periods count from
 //          (default 1970-01-01: 3mo are the calendar quarters, 1y the years)
 // --watch-lane i/L: runs that may run at once (CI runs of pull requests on copies of the results
 //          database) each take another lane: lane i takes the slots i mod L, 1 / L of a period, and goes
 //          on only with its own watches; `db merge` pays back what runs at once spent twice anyway.
-//          auto: from the CI's run number (PTS_RUN_NUMBER, GITHUB_RUN_NUMBER, CI_PIPELINE_IID, ...),
+//          auto: from the CI's run number (PROCTOR_RUN_NUMBER, GITHUB_RUN_NUMBER, CI_PIPELINE_IID, ...),
 //          run n in lane (n - 1) mod W + 1 of W, W learned from which earlier runs each run's copy did
-//          not have (`db lanes`), times the run's parallel jobs (PTS_JOB_INDEX from 0/PTS_JOB_TOTAL,
+//          not have (`db lanes`), times the run's parallel jobs (PROCTOR_JOB_INDEX from 0/PROCTOR_JOB_TOTAL,
 //          CI_NODE_INDEX/CI_NODE_TOTAL, ...) without --shard; auto/W: W lanes. Every CI run records
 //          its number and what its copy did not have, auto or not
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
-//          every run of a suite with "coverage" records what its tests ran (.pts/<config>/coverage-map.json)
+//          every run of a suite with "coverage" records what its tests ran (.proctor/<config>/coverage-map.json)
 //          unless --no-record
 // --order makespan | fail-first: plan for the end, or for the first failure: the tests most likely to
 //          fail first (src/risk.ts learns how likely a test is to fail from the changed lines it ran),
@@ -154,7 +154,7 @@ import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffect
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const defaultConfig = join(root, 'pts.config.json');
+const defaultConfig = join(root, 'proctor.config.json');
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -222,7 +222,7 @@ function planOrder(): (typeof ORDERS)[number] {
 }
 
 // another config keeps its own units and history
-const stateDir = resolve(flags.config!) === defaultConfig ? join(root, '.pts') : join(root, '.pts', basename(flags.config!, '.json'));
+const stateDir = resolve(flags.config!) === defaultConfig ? join(root, '.proctor') : join(root, '.proctor', basename(flags.config!, '.json'));
 
 /** --reporter R[=FILE]: reporters, and whether one writes to stdout (the run's own summary then goes to stderr) */
 function openReporters(specs: string[]): { onCase(c: TestCase): void; end(summary?: { wallMs?: number }): void; stdout: boolean } {
@@ -255,7 +255,7 @@ type Search = 'descent' | 'full';
 const SEARCHES: Search[] = ['descent', 'full'];
 
 function findChromium(): string | undefined {
-  if (process.env.PTS_CHROMIUM) return process.env.PTS_CHROMIUM;
+  if (process.env.PROCTOR_CHROMIUM) return process.env.PROCTOR_CHROMIUM;
   const base = '/opt/pw-browsers';
   if (!existsSync(base)) return undefined;
   const dirs = readdirSync(base).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
@@ -326,7 +326,7 @@ async function discover(config: Config, adapters: Map<string, Adapter>, refresh:
   const cache = join(stateDir, 'units.json');
   const keysFile = join(stateDir, 'units.keys.json');
   // a suite's cached units stand while what its discovery reads is the same (a test file added in a
-  // commit is discovered, in a CI that keeps .pts between runs too); the others are discovered
+  // commit is discovered, in a CI that keeps .proctor between runs too); the others are discovered
   const cached = !refresh && existsSync(cache) ? (JSON.parse(readFileSync(cache, 'utf8')) as Record<string, Unit[]>) : {};
   const keys0 = !refresh && existsSync(keysFile) ? (JSON.parse(readFileSync(keysFile, 'utf8')) as Record<string, string>) : {};
   const keys = Object.fromEntries(config.suites.map((s) => [s.name, adapters.get(s.name)!.discoveryKey?.(join(root, s.cwd)) ?? treeKey(join(root, s.cwd))]));
@@ -424,7 +424,7 @@ async function runOnce(
     measureCpu: opts.learn || !!opts.learnAlone || !!opts.learnAloneShare || flags['measure-cpu'],
     ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
     ...(triage ? { triage } : {}),
-    env: st.chromium ? { PTS_CHROMIUM: st.chromium } : {},
+    env: st.chromium ? { PROCTOR_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
   });
@@ -535,12 +535,12 @@ function watchPeriodOf(): Pick<WatchPolicy, 'period' | 'span'> {
   return { span: { ms, origin } };
 }
 
-/** the run's time for its period of time: PTS_NOW (ISO, or ms), else when it started */
+/** the run's time for its period of time: PROCTOR_NOW (ISO, or ms), else when it started */
 function runTimeOf(started: number): number {
-  const now = process.env.PTS_NOW;
+  const now = process.env.PROCTOR_NOW;
   if (now === undefined || now === '') return started;
   const t = /^\d+$/.test(now) ? Number(now) : Date.parse(now);
-  if (!Number.isFinite(t)) throw new Error(`PTS_NOW must be an ISO time or ms since 1970, not ${now}`);
+  if (!Number.isFinite(t)) throw new Error(`PROCTOR_NOW must be an ISO time or ms since 1970, not ${now}`);
   return t;
 }
 
@@ -1431,10 +1431,10 @@ async function bench(st: Setup, reps: number) {
       gantts[v.label] = `${summarizePlan(plan)}\nactual ${(result.wallMs / 1000).toFixed(1)}s\n${runGantt(result)}`;
     }
   }
-  // Drivers: Playwright alone with the CPU work removed (PTS_BURN_SCALE=0), so what is
+  // Drivers: Playwright alone with the CPU work removed (PROCTOR_BURN_SCALE=0), so what is
   // left is runner + driver overhead. Shared browser service vs a browser per worker,
   // for one invocation with 4 workers and for 4 invocations with 1 worker each.
-  console.error('# 3. drivers (playwright only, PTS_BURN_SCALE=0)');
+  console.error('# 3. drivers (playwright only, PROCTOR_BURN_SCALE=0)');
   const shapes = [{ m: 1, k: 4 }, { m: 4, k: 1 }];
   for (let i = 0; i < reps + 2; i++) {
     for (const own of [false, true]) {
@@ -1450,7 +1450,7 @@ async function bench(st: Setup, reps: number) {
         mkdirSync(runDir, { recursive: true });
         const r = await execute({
           root, runId, runDir, config: only, plan, history: st2.history, adapters: st2.adapters, variant: st2.variant,
-          learn: false, env: { ...(st2.chromium ? { PTS_CHROMIUM: st2.chromium } : {}), PTS_BURN_SCALE: '0' }, log: () => {},
+          learn: false, env: { ...(st2.chromium ? { PROCTOR_CHROMIUM: st2.chromium } : {}), PROCTOR_BURN_SCALE: '0' }, log: () => {},
         });
         const span = Math.max(...r.batches.map((b) => b.endMs)) - Math.min(...r.batches.map((b) => b.startMs));
         const browser = r.services.find((x) => x.name === 'browser');
