@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { commandAdapter } from '../src/adapters.ts';
 import type { CoverageMap, MapFile } from '../src/affected.ts';
-import { codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
+import { codeHunks, codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
 import type { Coverage, Span } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 
@@ -87,12 +87,66 @@ test('touches: TS, a change to types alone is no code (type stripping erases it)
   };
   assert.equal(touches('c.ts', ran, ts, ed('  qty: number;', '  qty: number | bigint;')), undefined);
   assert.equal(touches('c.ts', ran, ts, ed('  sku: string;\n', '  sku: string;\n  note?: string;\n')), undefined);
-  // a type within a line of code: that line still (the lines of types are out, not the types in a line)
-  assert.deepEqual(touches('c.ts', ran, ts, ed('unit: number): number', 'unit: number): bigint')), [5]);
+  // a type within a line of code: no code either
+  assert.equal(touches('c.ts', ran, ts, ed('unit: number): number', 'unit: number): bigint')), undefined);
   assert.deepEqual(touches('c.ts', ran, ts, ed('l.qty * unit', 'l.qty * unit * 2')), [6]);
   assert.deepEqual(touches('c.ts', ran, ts, ed('(ls: Line[], unit: number)', '(ls: Line[], unit = 1)')), [5]);
   // as JS (the same text does not parse): by the lines, as before
   assert.deepEqual(touches('c.js', ran, ts, ed('  qty: number;', '  qty: number | bigint;')), [3]);
+});
+
+test('touches: TS, the types within a line of code are no code: annotations, type arguments, as, !, modifiers, implements', () => {
+  const ts = [
+    'export class Cart<T extends Item = Item> implements Totals {', // 1
+    '  private readonly lines: T[] = [];', // 2
+    '  constructor(public owner?: string) {}', // 3: a parameter property, code
+    '  add(line: T, n?: number): this {', // 4
+    '    this.lines.push({ ...line, qty: n ?? 1 } as T);', // 5
+    '    return this;', // 6
+    '  }',
+    '  total(): number { // the sum', // 8
+    '    return this.lines.reduce((s, l) => s + l.qty, 0)!;', // 9
+    '  }',
+    '}',
+  ].join('\n');
+  const ran: MapFile = { hash: '', lines: [1, 2, 3, 4, 5, 6, 8, 9] };
+  const ed = (a: string, b: string) => {
+    assert.ok(ts.includes(a), a);
+    return ts.replace(a, b);
+  };
+  for (const [a, b] of [
+    ['<T extends Item = Item>', '<T extends Item>'],
+    [' implements Totals', ' implements Totals, Named'],
+    [' implements Totals', ''],
+    ['export class', 'export abstract class'],
+    ['private readonly lines', 'protected lines'],
+    ['private readonly lines', 'lines'],
+    ['n?: number): this', 'n?: number | bigint): Cart<T>'],
+    ['n?: number', 'n: number'],
+    ['line: T,', 'line,'],
+    [' as T)', ' as unknown as T)'],
+    [' as T)', ')'],
+    ['total(): number {', 'total() {'],
+    ['0)!;', '0);'],
+    ['(s, l) =>', '(s: number, l: T): number =>'],
+    ['total(): number { // the sum', 'total(): bigint { // the total'],
+  ])
+    for (const f of [ran, { ...ran, spans: [[0, ts.length]] as Span[] }]) assert.equal(touches('c.ts', f, ts, ed(a, b)), undefined, `${a} -> ${b}`);
+  // its code: a parameter property, a value
+  assert.deepEqual(touches('c.ts', ran, ts, ed('public owner?', 'owner?')), [3]);
+  assert.deepEqual(touches('c.ts', ran, ts, ed('n ?? 1 } as T', 'n ?? 2 } as T')), [5]);
+  assert.deepEqual(touches('c.ts', ran, ts, ed('n?: number): this {', 'n = 1): this {')), [4]);
+  // decorators: tsc's emitDecoratorMetadata emits the types of the class's members, which run then
+  const svc = ['@Injectable()', 'export class Svc {', '  constructor(private repo: Repo) {}', '  find(id: string): Item { return this.repo.get(id); }', '}'].join('\n');
+  const at: MapFile = { hash: '', lines: [1, 2, 3, 4] };
+  assert.deepEqual(touches('s.ts', at, svc, svc.replace('repo: Repo', 'repo: OtherRepo')), [3]);
+  assert.deepEqual(touches('s.ts', at, svc, svc.replace('): Item {', '): Thing {')), [4]);
+  // a type test's types are what it tests; a file a test read, or an input, keeps them too (types false)
+  const td = ['import { expectTypeOf } from "vitest";', 'expectTypeOf(total).returns.toEqualTypeOf<number>();'].join('\n');
+  const td2 = td.replace('<number>', '<bigint>');
+  assert.equal(codeHunks('t.ts', td, td2).length, 0);
+  assert.equal(codeHunks('t.test-d.ts', td, td2).length, 1);
+  assert.equal(codeHunks('t.ts', td, td2, false).length, 1);
 });
 
 test('touches: a comment after code on its line is no code, nor one opened and closed in other hunks', () => {

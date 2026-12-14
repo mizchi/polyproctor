@@ -15,7 +15,9 @@
 // (`test 'reserves stock'`, `let () = test 'adds the fee'`) or, in JS, of a call whose first
 // argument is a literal (`app.get '/cart'`), and #2, #3 for the second and third block of the same
 // id. Its text is its lines without comments (Python's docstrings too) and blank lines, trimmed
-// (Python keeps its indentation, which is code): a comment or a re-indent changes no block. A digest
+// (Python keeps its indentation, which is code), and in TS without what type stripping erases (an
+// annotation, `as T`, private, an interface whole; not a decorated class's member types, which
+// emitDecoratorMetadata emits): a comment, a re-indent or a type changes no block. A digest
 // takes the texts of the blocks; the ids only say which. Comments and strings are src/comments.ts's,
 // exactly (oxc-parser for JS/TS, a scan of strings and comments for the others), and a comment a
 // tool reads (#!, //go:embed, #__PURE__) is code; a source that does not parse is read by the lines.
@@ -40,7 +42,7 @@
 // runs them all and cannot say so.
 
 import { createHash } from 'node:crypto';
-import { blankOut, type CommentSpan, lexOf } from './comments.ts';
+import { blankOut, type CommentSpan, cutOut, lexOf, TYPE_META, type TypeSpan } from './comments.ts';
 import { codeLines } from './coverage.ts';
 
 export interface Lang {
@@ -227,7 +229,7 @@ export interface Block {
   /** its lines, from 1, [from, to] */
   from: number;
   to: number;
-  /** its lines without comments and blank lines, trimmed (Python: indented) */
+  /** its lines without comments and blank lines, trimmed (Python: indented); TS: without types (cutOut), empty for an interface */
   text: string;
   /** its first line that is not a decorator or an attribute, trimmed */
   head: string;
@@ -240,7 +242,8 @@ export interface Block {
 /** The scheme of the ids, for a map's unrun (src/affected.ts): 2, members of containers are blocks. */
 export const BLOCKS_VERSION = 2;
 
-type Stripped = { text: string; indent?: number }[];
+/** text: the line without comments; code: and without TS's types (but those decorators may emit), the block's text */
+type Stripped = { text: string; indent?: number; code?: string }[];
 
 /**
  * Each line without comments, trimmed (or with its indent), and the column its code starts at, when
@@ -255,10 +258,12 @@ function strip(src: string, L: Lang, file: string): Stripped {
   const cs = lex.comments.filter((_, i) => !lex.kept[i]);
   const ks = lex.comments.filter((_, i) => lex.kept[i]);
   const ss = lex.strings;
+  // TS: what type stripping erases, out of a block's text: a change to a type only changes no block
+  const ts = (lex.types ?? []).filter((t) => !(t[2] & TYPE_META));
   const out: Stripped = [];
   const docs: CommentSpan[] = [];
   let last: string | undefined; // the last line of code (Python: a docstring follows a header, or opens the module)
-  let [ci, si, di, ki] = [0, 0, 0, 0];
+  let [ci, si, di, ki, ti] = [0, 0, 0, 0, 0];
   let s = 0;
   for (const line of src.split('\n')) {
     const e = s + line.length;
@@ -268,6 +273,7 @@ function strip(src: string, L: Lang, file: string): Stripped {
     while (si < ss.length && ss[si][1] <= s) si++;
     while (di < docs.length && docs[di][1] <= s) di++;
     while (ki < ks.length && ks[ki][1] <= s) ki++;
+    while (ti < ts.length && ts[ti][1] <= s) ti++;
     const inComment = ci < cs.length && cs[ci][0] <= p && p < cs[ci][1];
     const inString = (si < ss.length && ss[si][0] < p && p < ss[si][1]) || (di < docs.length && docs[di][0] < p);
     // a docstring: a triple-quoted string that opens a statement
@@ -283,10 +289,13 @@ function strip(src: string, L: Lang, file: string): Stripped {
     cut.sort((a, b) => a[0] - b[0]);
     const code = cut.length ? blankOut(line, cut) : line;
     const text = L.indent ? code.trimEnd() : code.trim();
+    const tcut: TypeSpan[] = [];
+    for (let k = ti; k < ts.length && ts[k][0] < e; k++) if (ts[k][1] > s) tcut.push([Math.max(ts[k][0], s) - s, Math.min(ts[k][1], e) - s, ts[k][2]]);
+    const typed = tcut.length ? cutOut(line, cut, tcut).trim() : undefined;
     // a line that is a comment a tool reads only (#!, a coding line) is no code a docstring follows
     if (text.trim() && !(ki < ks.length && ks[ki][0] <= p && ks[ki][1] >= e)) last = text.trim();
     const lead = t0 < line.length && !inComment && !inString && !doc;
-    out.push(text.trim() ? { text, ...(lead ? { indent: t0 } : {}) } : { text: '' });
+    out.push(text.trim() ? { text, ...(lead ? { indent: t0 } : {}), ...(typed !== undefined ? { code: typed } : {}) } : { text: '' });
     s = e + 1;
   }
   return out;
@@ -483,7 +492,7 @@ function readBlocks(src: string, L: Lang, file: string): { blocks: Block[]; owne
     }
     const inMember = new Set(members.flat());
     const own = ls.filter((l) => !inMember.has(l));
-    const texts = own.map((l) => lines[l - 1].text).filter((t) => t.trim());
+    const texts = own.map((l) => lines[l - 1].code ?? lines[l - 1].text).filter((t) => t.trim());
     const b: Block = {
       id: parent ? `${parent.id} > ${local}` : local,
       from: ls[0],
@@ -528,7 +537,7 @@ export function topIds(bs: Block[]): Map<string, string> {
 /** The digest of the blocks of a file but those in skip (what a test does not reach): their texts, in order. */
 export function codeDigest(src: string, file: string, skip?: Set<string>): string {
   const parts = blocksOf(src, file)
-    .filter((b) => !skip?.has(b.id))
+    .filter((b) => !skip?.has(b.id) && b.text)
     .map((b) => b.text);
   return createHash('sha256').update(parts.join('\n\u0000\n')).digest('hex').slice(0, 16);
 }

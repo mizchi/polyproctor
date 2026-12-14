@@ -837,3 +837,48 @@ test('comments and strings are lexed exactly: a // in a regex is code, a line in
   assert.deepEqual(ids(bad, 'u.js'), [['export function f', 1, 3], ['export const x', 4, 4]]);
   assert.ok(same(bad, bad.replace('// c', '// d'), 'u.js'));
 });
+
+test("TS: a block's text is without the types type stripping erases; the ids and heads keep them, as do a decorated class's", () => {
+  const src = [
+    'export interface Item {', // 1
+    '  qty: number;',
+    '}',
+    'export class Cart<T extends Item> implements Totals {', // 4
+    '  private readonly lines: T[] = [];', // 5
+    '  total(): number {', // 6
+    '    return this.lines.reduce((s, l) => s + l.qty, 0) as number;',
+    '  }',
+    '}',
+    'export function sum(a: number, b?: number): number {', // 10
+    '  return a + (b ?? 0);',
+    '}',
+  ].join('\n');
+  const bs = blocksOf(src, 'c.ts');
+  assert.deepEqual(
+    bs.map((b) => [b.id, b.text]),
+    [
+      ['export interface Item', ''],
+      ['export class Cart implements Totals', 'export class Cart {\n}'],
+      ['export class Cart implements Totals > private readonly lines', 'lines = [];'],
+      ['export class Cart implements Totals > total', 'total() {\nreturn this.lines.reduce((s, l) => s + l.qty, 0);\n}'],
+      ['export function sum', 'export function sum(a, b) {\nreturn a + (b ?? 0);\n}'],
+    ],
+  );
+  assert.equal(bs[1].head, 'export class Cart<T extends Item> implements Totals {');
+  const same = (a: string, b: string) => {
+    assert.ok(src.includes(a), a);
+    return codeDigest(src, 'c.ts') === codeDigest(src.replace(a, b), 'c.ts');
+  };
+  // types only: the same digest, an interface added or changed too
+  assert.ok(same('  qty: number;', '  qty: number | bigint;\n  sku?: string;'));
+  assert.ok(same('export interface Item {', 'export type Id = string;\nexport interface Item {'));
+  assert.ok(same('b?: number): number', 'b?: bigint): bigint'));
+  assert.ok(same('private readonly lines', 'protected lines'));
+  assert.ok(same(' as number;', ';'));
+  // code: another digest
+  assert.ok(!same('(b ?? 0)', '(b ?? 1)'));
+  assert.ok(!same('b?: number)', 'b = 0)'));
+  // a decorated class's member types may be emitted (emitDecoratorMetadata): they stay
+  const svc = ['@Injectable()', 'export class Svc {', '  constructor(private repo: Repo) {}', '}'].join('\n');
+  assert.notEqual(codeDigest(svc, 's.ts'), codeDigest(svc.replace(': Repo', ': OtherRepo'), 's.ts'));
+});

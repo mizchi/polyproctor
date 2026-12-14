@@ -1,0 +1,1442 @@
+{
+  "date": "2026-12-14",
+  "config": "proctor.realworld.json",
+  "module": "src/affected.ts at 421618e (before §49)",
+  "perFile": 12,
+  "staleFiles": 0,
+  "baseTests": 1,
+  "summary": {
+    ": T": {
+      "edits": 136,
+      "selecting": 136,
+      "tests": 5181,
+      "control": 5251
+    },
+    "!": {
+      "edits": 3,
+      "selecting": 3,
+      "tests": 70,
+      "control": 75
+    },
+    "<T>": {
+      "edits": 6,
+      "selecting": 6,
+      "tests": 298,
+      "control": 298
+    },
+    "as": {
+      "edits": 22,
+      "selecting": 22,
+      "tests": 1166,
+      "control": 1166
+    },
+    "readonly": {
+      "edits": 33,
+      "selecting": 33,
+      "tests": 1539,
+      "control": 1539
+    }
+  },
+  "rows": [
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 41,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 53,
+      "kind": "<T>",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/app.ts",
+      "line": 73,
+      "kind": "as",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 22,
+      "kind": ": T",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 28,
+      "kind": ": T",
+      "tests": 45,
+      "control": 45
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 43,
+      "kind": ": T",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 67,
+      "kind": "readonly",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 70,
+      "kind": ": T",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 79,
+      "kind": ": T",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 95,
+      "kind": ": T",
+      "tests": 23,
+      "control": 23
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 106,
+      "kind": ": T",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 115,
+      "kind": ": T",
+      "tests": 23,
+      "control": 23
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 134,
+      "kind": "readonly",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 137,
+      "kind": ": T",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/auth.ts",
+      "line": 145,
+      "kind": ": T",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 17,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 18,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 19,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 21,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 23,
+      "kind": ": T",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 31,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 36,
+      "kind": ": T",
+      "tests": 31,
+      "control": 31
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 47,
+      "kind": ": T",
+      "tests": 29,
+      "control": 29
+    },
+    {
+      "file": "fixtures/realworld/api/src/cache.ts",
+      "line": 51,
+      "kind": "as",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 39,
+      "kind": "readonly",
+      "tests": 52,
+      "control": 52
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 40,
+      "kind": "readonly",
+      "tests": 52,
+      "control": 52
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 41,
+      "kind": "readonly",
+      "tests": 52,
+      "control": 52
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 43,
+      "kind": ": T",
+      "tests": 52,
+      "control": 52
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 53,
+      "kind": ": T",
+      "tests": 39,
+      "control": 39
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 60,
+      "kind": ": T",
+      "tests": 38,
+      "control": 38
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 65,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 71,
+      "kind": ": T",
+      "tests": 19,
+      "control": 19
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 77,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 81,
+      "kind": ": T",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 85,
+      "kind": ": T",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/cart.ts",
+      "line": 102,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 9,
+      "kind": "as",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 13,
+      "kind": "as",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 73,
+      "kind": ": T",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 85,
+      "kind": "readonly",
+      "tests": 59,
+      "control": 59
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 86,
+      "kind": "readonly",
+      "tests": 59,
+      "control": 59
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 100,
+      "kind": ": T",
+      "tests": 41,
+      "control": 41
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 101,
+      "kind": ": T",
+      "tests": 41,
+      "control": 41
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 107,
+      "kind": "as",
+      "tests": 41,
+      "control": 41
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 117,
+      "kind": ": T",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 122,
+      "kind": "!",
+      "tests": 19,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 138,
+      "kind": "<T>",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/catalog.ts",
+      "line": 147,
+      "kind": "!",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 48,
+      "kind": ": T",
+      "tests": 43,
+      "control": 43
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 49,
+      "kind": ": T",
+      "tests": 43,
+      "control": 43
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 53,
+      "kind": ": T",
+      "tests": 43,
+      "control": 43
+    },
+    {
+      "file": "fixtures/realworld/api/src/config.ts",
+      "line": 60,
+      "kind": ": T",
+      "tests": 42,
+      "control": 42
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 8,
+      "kind": "as",
+      "tests": 96,
+      "control": 96
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 11,
+      "kind": "as",
+      "tests": 96,
+      "control": 96
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 14,
+      "kind": ": T",
+      "tests": 96,
+      "control": 96
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 17,
+      "kind": ": T",
+      "tests": 42,
+      "control": 42
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 34,
+      "kind": ": T",
+      "tests": 96,
+      "control": 96
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 45,
+      "kind": ": T",
+      "tests": 34,
+      "control": 34
+    },
+    {
+      "file": "fixtures/realworld/api/src/currency.ts",
+      "line": 57,
+      "kind": ": T",
+      "tests": 35,
+      "control": 35
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 97,
+      "kind": "readonly",
+      "tests": 60,
+      "control": 60
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 105,
+      "kind": ": T",
+      "tests": 60,
+      "control": 60
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 157,
+      "kind": ": T",
+      "tests": 42,
+      "control": 42
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 167,
+      "kind": ": T",
+      "tests": 21,
+      "control": 21
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 178,
+      "kind": ": T",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 188,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 206,
+      "kind": ": T",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 221,
+      "kind": "as",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 234,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 244,
+      "kind": ": T",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 257,
+      "kind": "as",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/db.ts",
+      "line": 260,
+      "kind": "as",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 14,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 15,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 16,
+      "kind": "readonly",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 18,
+      "kind": ": T",
+      "tests": 53,
+      "control": 53
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 36,
+      "kind": ": T",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 42,
+      "kind": ": T",
+      "tests": 22,
+      "control": 22
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 48,
+      "kind": ": T",
+      "tests": 21,
+      "control": 21
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 54,
+      "kind": "readonly",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 64,
+      "kind": ": T",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 70,
+      "kind": ": T",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 76,
+      "kind": ": T",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/errors.ts",
+      "line": 83,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 30,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    },
+    {
+      "file": "fixtures/realworld/api/src/export.ts",
+      "line": 49,
+      "kind": ": T",
+      "tests": 19,
+      "control": 19
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 11,
+      "kind": ": T",
+      "tests": 28,
+      "control": 28
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 18,
+      "kind": ": T",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 23,
+      "kind": ": T",
+      "tests": 21,
+      "control": 21
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 28,
+      "kind": ": T",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 33,
+      "kind": ": T",
+      "tests": 39,
+      "control": 39
+    },
+    {
+      "file": "fixtures/realworld/api/src/ids.ts",
+      "line": 37,
+      "kind": ": T",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/logger.ts",
+      "line": 19,
+      "kind": ": T",
+      "tests": 68,
+      "control": 68
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 22,
+      "kind": "as",
+      "tests": 50,
+      "control": 50
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 25,
+      "kind": ": T",
+      "tests": 50,
+      "control": 50
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 38,
+      "kind": "readonly",
+      "tests": 19,
+      "control": 19
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 41,
+      "kind": ": T",
+      "tests": 19,
+      "control": 19
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 93,
+      "kind": "readonly",
+      "tests": 47,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 95,
+      "kind": "readonly",
+      "tests": 47,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 98,
+      "kind": ": T",
+      "tests": 47,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 140,
+      "kind": "!",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 153,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 168,
+      "kind": ": T",
+      "tests": 19,
+      "control": 19
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 177,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/orders.ts",
+      "line": 189,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 44,
+      "kind": "as",
+      "tests": 63,
+      "control": 63
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 68,
+      "kind": ": T",
+      "tests": 63,
+      "control": 63
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 74,
+      "kind": ": T",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 143,
+      "kind": "readonly",
+      "tests": 54,
+      "control": 54
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 145,
+      "kind": "readonly",
+      "tests": 54,
+      "control": 54
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 153,
+      "kind": ": T",
+      "tests": 47,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 167,
+      "kind": ": T",
+      "tests": 47,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 182,
+      "kind": ": T",
+      "tests": 47,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 194,
+      "kind": ": T",
+      "tests": 18,
+      "control": 47
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 216,
+      "kind": ": T",
+      "tests": 19,
+      "control": 19
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 229,
+      "kind": "as",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/pricing-client.ts",
+      "line": 234,
+      "kind": "<T>",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 48,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 49,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 50,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 51,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 52,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 54,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 62,
+      "kind": ": T",
+      "tests": 26,
+      "control": 26
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 69,
+      "kind": ": T",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/quote.ts",
+      "line": 98,
+      "kind": ": T",
+      "tests": 18,
+      "control": 18
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 24,
+      "kind": ": T",
+      "tests": 32,
+      "control": 32
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 28,
+      "kind": ": T",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 33,
+      "kind": ": T",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 49,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 52,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 57,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 59,
+      "kind": "<T>",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 70,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 72,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/router.ts",
+      "line": 84,
+      "kind": ": T",
+      "tests": 21,
+      "control": 21
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 48,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 53,
+      "kind": ": T",
+      "tests": 29,
+      "control": 29
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 58,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 61,
+      "kind": ": T",
+      "tests": 28,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 62,
+      "kind": ": T",
+      "tests": 21,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/routes.ts",
+      "line": 63,
+      "kind": ": T",
+      "tests": 28,
+      "control": 28
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 39,
+      "kind": "<T>",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 43,
+      "kind": ": T",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 46,
+      "kind": ": T",
+      "tests": 74,
+      "control": 74
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 52,
+      "kind": ": T",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 56,
+      "kind": ": T",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 59,
+      "kind": ": T",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 105,
+      "kind": "as",
+      "tests": 122,
+      "control": 122
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 125,
+      "kind": ": T",
+      "tests": 72,
+      "control": 72
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 129,
+      "kind": ": T",
+      "tests": 74,
+      "control": 74
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 142,
+      "kind": ": T",
+      "tests": 72,
+      "control": 72
+    },
+    {
+      "file": "fixtures/realworld/api/src/schema.ts",
+      "line": 149,
+      "kind": ": T",
+      "tests": 23,
+      "control": 23
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 15,
+      "kind": ": T",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/seed.ts",
+      "line": 22,
+      "kind": ": T",
+      "tests": 42,
+      "control": 42
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 29,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 31,
+      "kind": ": T",
+      "tests": 30,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 42,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 46,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 54,
+      "kind": ": T",
+      "tests": 36,
+      "control": 36
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 55,
+      "kind": ": T",
+      "tests": 36,
+      "control": 36
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 70,
+      "kind": ": T",
+      "tests": 37,
+      "control": 37
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 85,
+      "kind": ": T",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 93,
+      "kind": ": T",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 95,
+      "kind": "as",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 105,
+      "kind": "as",
+      "tests": 17,
+      "control": 17
+    },
+    {
+      "file": "fixtures/realworld/api/src/server.ts",
+      "line": 109,
+      "kind": ": T",
+      "tests": 30,
+      "control": 30
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 17,
+      "kind": "as",
+      "tests": 68,
+      "control": 68
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 55,
+      "kind": ": T",
+      "tests": 68,
+      "control": 68
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 62,
+      "kind": ": T",
+      "tests": 68,
+      "control": 68
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 87,
+      "kind": "as",
+      "tests": 68,
+      "control": 68
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 122,
+      "kind": "readonly",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 124,
+      "kind": "readonly",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 125,
+      "kind": "readonly",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 127,
+      "kind": ": T",
+      "tests": 48,
+      "control": 48
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 145,
+      "kind": "as",
+      "tests": 21,
+      "control": 21
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 150,
+      "kind": ": T",
+      "tests": 25,
+      "control": 25
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 162,
+      "kind": "as",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/shipping-client.ts",
+      "line": 169,
+      "kind": "as",
+      "tests": 24,
+      "control": 24
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 14,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 29,
+      "kind": "readonly",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 31,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 35,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 64,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    },
+    {
+      "file": "fixtures/realworld/api/src/static-files.ts",
+      "line": 65,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 6,
+      "kind": ": T",
+      "tests": 81,
+      "control": 81
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 11,
+      "kind": ": T",
+      "tests": 31,
+      "control": 31
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 16,
+      "kind": ": T",
+      "tests": 40,
+      "control": 40
+    },
+    {
+      "file": "fixtures/realworld/api/src/time.ts",
+      "line": 21,
+      "kind": ": T",
+      "tests": 28,
+      "control": 28
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 26,
+      "kind": "readonly",
+      "tests": 38,
+      "control": 38
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 28,
+      "kind": "readonly",
+      "tests": 38,
+      "control": 38
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 36,
+      "kind": ": T",
+      "tests": 33,
+      "control": 33
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 44,
+      "kind": ": T",
+      "tests": 33,
+      "control": 33
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 50,
+      "kind": ": T",
+      "tests": 22,
+      "control": 22
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 72,
+      "kind": ": T",
+      "tests": 32,
+      "control": 32
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 89,
+      "kind": "<T>",
+      "tests": 33,
+      "control": 33
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 99,
+      "kind": "as",
+      "tests": 31,
+      "control": 31
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 111,
+      "kind": ": T",
+      "tests": 21,
+      "control": 21
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 131,
+      "kind": ": T",
+      "tests": 23,
+      "control": 23
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 164,
+      "kind": ": T",
+      "tests": 28,
+      "control": 28
+    },
+    {
+      "file": "fixtures/realworld/api/src/validate.ts",
+      "line": 177,
+      "kind": ": T",
+      "tests": 20,
+      "control": 20
+    }
+  ]
+}

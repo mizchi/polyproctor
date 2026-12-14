@@ -2,7 +2,9 @@
 // quote in a comment a string. JS/TS by its parser (oxc-parser, loaded when first asked); Python, Go,
 // Rust, MoonBit and OCaml by a scanner of their strings and comments (SCANS). For a change that edits
 // only comments, a trailing one included (src/affected.ts: codeHunks), and for the blocks of a file
-// and their text (src/blocks.ts): what a comment says runs nothing.
+// and their text (src/blocks.ts): what a comment says runs nothing. So with TS's types (lexOf's types,
+// from the AST): type stripping erases them, so a change to one alone runs nothing either, but where
+// emitDecoratorMetadata may emit them (TYPE_META).
 //
 // A comment that a tool reads (kept) is code to a change, not a comment: a directive (Go's //go:,
 // //line, //export, // +build; Python's #! and coding line; TS's /// <reference>, a //# sourceMappingURL),
@@ -250,14 +252,28 @@ type TsNode = { type?: string; start?: number; end?: number; declare?: boolean; 
 /** TS nodes that are types and nothing else, whole: no code runs from them */
 const TS_TYPE = /^TS(?:TypeAnnotation|TypeParameterDeclaration|TypeParameterInstantiation|InterfaceDeclaration|TypeAliasDeclaration|DeclareFunction|IndexSignature|Abstract\w+|ClassImplements)$/;
 
+/** a span of TS that type stripping erases: [start, end, flags] (TYPE_PRE, TYPE_META) */
+export type TypeSpan = [number, number, number];
+/** a word before what it qualifies (private, readonly, abstract, `<T>` in `<T>x`): the blanks after it go with it, not those before */
+export const TYPE_PRE = 1;
+/**
+ * in a class with decorators: tsc and swc with emitDecoratorMetadata emit the types of its members
+ * (design:type, design:paramtypes), so a change to one changes what runs; V8 still runs none of it
+ */
+export const TYPE_META = 2;
+const MODIFIER = /\b(?:public|private|protected|readonly|override)\b/g;
+const decorated = (n: TsNode) => !!(n.decorators as unknown[] | undefined)?.length;
+
 /**
  * TS: what type stripping erases (node --experimental-strip-types, a bundler), as spans: interfaces,
- * type aliases, annotations, type arguments and parameters, declare, overloads, abstract members,
- * `as` and `satisfies` with their type, `<T>x`, `!`, type-only imports and exports, a namespace of
- * types only. An enum, a parameter property, a namespace with values: code.
+ * type aliases, annotations (with the `?` or `!` before one), type arguments and parameters,
+ * declare, overloads, abstract members and classes, a member's accessibility, readonly and
+ * override, `implements` and its list, `as` and `satisfies` with their type, `<T>x`, `!`,
+ * type-only imports and exports, a namespace of types only. An enum, a parameter property, a
+ * namespace with values: code.
  */
-function tsTypes(program: unknown): CommentSpan[] {
-  const out: CommentSpan[] = [];
+function tsTypes(program: unknown, text: string): TypeSpan[] {
+  const out: TypeSpan[] = [];
   const typeOnly = (n: TsNode | undefined | null): boolean => {
     if (!n || typeof n.type !== 'string') return false;
     if (TS_TYPE.test(n.type) || n.declare === true) return true;
@@ -271,27 +287,53 @@ function tsTypes(program: unknown): CommentSpan[] {
     }
     return false;
   };
-  const walk = (n: unknown): void => {
+  // the words between from and to that match re
+  const words = (from: number, to: number, re: RegExp, flags: number) => {
+    for (const m of text.slice(from, to).matchAll(re)) out.push([from + m.index, from + m.index + m[0].length, flags]);
+  };
+  // after its decorators: where a class or a member starts
+  const after = (n: TsNode) => Math.max(n.start!, ...((n.decorators as TsNode[] | undefined) ?? []).map((d) => d.end!));
+  const walk = (n: unknown, meta: number): void => {
     if (Array.isArray(n)) {
-      for (const x of n) walk(x);
+      for (const x of n) walk(x, meta);
       return;
     }
     if (!n || typeof n !== 'object') return;
     const o = n as TsNode;
-    if (typeof o.start === 'number' && typeOnly(o)) {
-      out.push([o.start, o.end!]);
+    if (typeof o.start !== 'number') {
+      for (const k in o) if (k !== 'parent') walk(o[k], meta);
+      return;
+    }
+    if (typeOnly(o)) {
+      // a type annotation with its `?` or `!` (x?: T, y!: T), which go with it
+      let s = o.start;
+      if (o.type === 'TSTypeAnnotation') for (let j = s - 1; j >= 0 && /[\s?!]/.test(text[j]); j--) if (text[j] === '?' || text[j] === '!') s = j;
+      out.push([s, o.end!, o.type === 'TSTypeAnnotation' ? meta : 0]);
       return;
     }
     const e = o.expression as TsNode | undefined;
-    if ((o.type === 'TSAsExpression' || o.type === 'TSSatisfiesExpression' || o.type === 'TSNonNullExpression') && e) out.push([e.end!, o.end!]);
-    else if (o.type === 'TSTypeAssertion' && e) out.push([o.start!, e.start!]);
-    for (const k in o) {
-      const v = o[k];
-      if (k !== 'parent' && v && typeof v === 'object') walk(v);
-    }
+    if ((o.type === 'TSAsExpression' || o.type === 'TSSatisfiesExpression' || o.type === 'TSNonNullExpression') && e) out.push([e.end!, o.end!, 0]);
+    else if (o.type === 'TSTypeAssertion' && e) out.push([o.start, e.start!, TYPE_PRE]);
+    else if (o.type === 'ClassDeclaration' || o.type === 'ClassExpression') {
+      const body = o.body as { body: TsNode[]; start: number };
+      // decorators on the class, a member or a parameter: its types may be emitted (TYPE_META)
+      const params = (m: TsNode) => ((m.value as TsNode | undefined)?.params as TsNode[] | undefined) ?? [];
+      if (decorated(o) || body.body.some((m) => decorated(m) || params(m).some(decorated))) meta = TYPE_META;
+      if (o.abstract === true) words(after(o), (o.id as TsNode | undefined)?.start ?? body.start!, /\babstract\b/g, TYPE_PRE);
+      // implements and its list
+      const imp = (o.implements as TsNode[] | undefined) ?? [];
+      if (imp.length) {
+        const k = text.lastIndexOf('implements', imp[0].start!);
+        out.push([k >= o.start ? k : imp[0].start!, imp[imp.length - 1].end!, 0]);
+      }
+    } else if ((o.type === 'PropertyDefinition' || o.type === 'MethodDefinition' || o.type === 'AccessorProperty') && (o.accessibility || o.readonly || o.override))
+      words(after(o), (o.key as TsNode).start!, MODIFIER, TYPE_PRE);
+    // a function's body: what it declares is no member of the class around it
+    else if (o.type === 'BlockStatement') meta = 0;
+    for (const k in o) if (k !== 'parent') walk(o[k], meta);
   };
-  walk(program);
-  return out.sort((a, b) => a[0] - b[0]);
+  walk(program, 0);
+  return out.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
 }
 
 /** JS/TS: the import and re-export statements (`export … from`), which V8 counts no code in */
@@ -349,8 +391,8 @@ export interface Lexed {
   comments: CommentSpan[];
   kept: boolean[];
   strings: CommentSpan[];
-  /** TS: what type stripping erases (tsTypes) */
-  types?: CommentSpan[];
+  /** TS: what type stripping erases (tsTypes), sorted by start, the longest first: one may hold another */
+  types?: TypeSpan[];
   /** JS/TS: the import and re-export statements (moduleSpans) */
   modules?: CommentSpan[];
 }
@@ -372,7 +414,7 @@ export function lexOf(file: string, text: string): Lexed | undefined {
     const p = parseJs(file, text);
     if (!p.errors.length) {
       const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
-      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text), modules: moduleSpans(p.program), ...(/\.[cm]?tsx?$/.test(file) ? { types: tsTypes(p.program) } : {}) };
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text), modules: moduleSpans(p.program), ...(/\.[cm]?tsx?$/.test(file) ? { types: tsTypes(p.program, text) } : {}) };
     }
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];
@@ -395,24 +437,49 @@ export function commentSpans(file: string, text: string, all = false): CommentSp
 
 /**
  * Each line of a source with its comments out (each, with the blanks around it, one space; its line
- * breaks kept) and no trailing blanks; all: the ones a tool reads too; undefined where its comments
- * are not known (commentSpans).
+ * breaks kept) and no trailing blanks; all: the ones a tool reads too; types: and in TS what type
+ * stripping erases (cutOut), but the types decorators may emit (TYPE_META); undefined where its
+ * comments are not known (commentSpans).
  */
-export function codeByLine(file: string, text: string, all = false): string[] | undefined {
+export function codeByLine(file: string, text: string, all = false, types = false): string[] | undefined {
   const cs = commentSpans(file, text, all);
-  return cs && blankOut(text, cs).split('\n').map((l) => l.trimEnd());
+  if (!cs) return undefined;
+  const ts = types ? (lexOf(file, text)?.types ?? []).filter((t) => !(t[2] & TYPE_META)) : [];
+  return cutOut(text, cs, ts).split('\n').map((l) => l.trimEnd());
 }
 
 /** a text with these spans out, each with the blanks around it one space, its line breaks kept */
-export function blankOut(text: string, cs: CommentSpan[]): string {
+export const blankOut = (text: string, cs: CommentSpan[]): string => cutOut(text, cs);
+
+const word = (c: string | undefined) => c !== undefined && /[\w$]/.test(c);
+
+/**
+ * A text with its comments out (blankOut) and these types: each with the blanks on one side of it,
+ * after a word that comes first (TYPE_PRE: `private x`, `<T>x`), else before (`a: T`, `x as T`, `f<T>`),
+ * nothing in its place but a blank between two words, its line breaks kept. So `f(a)` and
+ * `f(a: string)`, `f() {` and `f(): void {`, `x = 1` and `private x = 1` are the same code. A span
+ * in one before it is in it. Spans as lexOf gives them, sorted by start.
+ */
+export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = []): string {
+  const spans: TypeSpan[] = ts.length ? [...cs.map(([a, b]): TypeSpan => [a, b, -1]), ...ts].sort((x, y) => x[0] - y[0] || y[1] - x[1]) : cs.map(([a, b]): TypeSpan => [a, b, -1]);
+  const blank = (i: number) => text[i] === ' ' || text[i] === '\t';
   let out = '';
   let at = 0;
-  for (const [a0, b0] of cs) {
-    // the blanks around it too: a comment put between two tokens, or taken out, is the same code
-    let [a, b] = [a0, b0];
-    while (a > at && (text[a - 1] === ' ' || text[a - 1] === '\t')) a--;
-    while (b < text.length && (text[b] === ' ' || text[b] === '\t')) b++;
-    out += `${text.slice(at, a)} ${'\n'.repeat(text.slice(a, b).split('\n').length - 1)}`;
+  for (const [a0, b0, f] of spans) {
+    if (b0 <= at) continue;
+    let [a, b] = [Math.max(a0, at), b0];
+    const nl = '\n'.repeat(text.slice(a, b).split('\n').length - 1);
+    if (f < 0) {
+      // a comment: the blanks around it too, as one: a comment put between two tokens, or taken out, is the same code
+      while (a > at && blank(a - 1)) a--;
+      while (b < text.length && blank(b)) b++;
+      out += `${text.slice(at, a)} ${nl}`;
+    } else {
+      if (f & TYPE_PRE) while (b < text.length && blank(b)) b++;
+      else while (a > at && blank(a - 1)) a--;
+      out += text.slice(at, a);
+      out += nl || (word(out[out.length - 1]) && word(text[b]) ? ' ' : '');
+    }
     at = b;
   }
   return out + text.slice(at);

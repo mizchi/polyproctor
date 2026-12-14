@@ -455,25 +455,35 @@ export function codeOnly(file: string, text: string): string | undefined {
   return out.join('\n');
 }
 
-/** the same code in both texts: only comments and blank lines differ (codeOnly, codeHunks) */
-function sameCode(file: string, was: string | undefined, now: string | undefined): boolean {
+/**
+ * the same code in both texts: only comments and blank lines differ (codeOnly, codeHunks), and with
+ * types, TS's types: what runs (a module, an input a suite's server runs) runs without them; a file a
+ * test read is text to it (types false)
+ */
+function sameCode(file: string, was: string | undefined, now: string | undefined, types = true): boolean {
   if (was === undefined || now === undefined) return false;
   const a = codeOnly(file, was);
-  return (a !== undefined && a === codeOnly(file, now)) || !codeHunks(file, was, now).length;
+  return (a !== undefined && a === codeOnly(file, now)) || !codeHunks(file, was, now, types).length;
 }
+
+/** a type test (vitest --typecheck, tsd): its types are what it tests */
+const TYPE_TEST = /\.(?:test|spec)-d\.[cm]?tsx?$/;
 
 /**
  * The hunks of a diff that change code: not one whose lines hold the same code with their comments
  * out (src/comments.ts: a comment edited, added or removed, after code on its line too, or a blank
- * line). A line the diff keeps whose code changed (a comment opened in one hunk and closed in
+ * line), and with types (the default) TS's types out: what type stripping erases, which runs nothing
+ * (a return type, an annotation, `as T`, `private`), but those decorators may emit (TYPE_META) and
+ * a type test's. A line the diff keeps whose code changed (a comment opened in one hunk and closed in
  * another, around it) is a hunk of its own, the line for itself. All the diff's hunks where the
  * comments are not known.
  */
-export function codeHunks(file: string, oldText: string, newText: string): Hunk[] {
+export function codeHunks(file: string, oldText: string, newText: string, types = true): Hunk[] {
   const hunks = diffLines(oldText, newText);
   if (!hunks.length) return hunks;
-  const oc = codeByLine(file, oldText);
-  const nc = oc && codeByLine(file, newText);
+  const t = types && !TYPE_TEST.test(file);
+  const oc = codeByLine(file, oldText, false, t);
+  const nc = oc && codeByLine(file, newText, false, t);
   if (!oc || !nc) return hunks;
   const code = (ls: string[], from: number, to: number) => ls.slice(from, to).filter((l) => l.trim()).join('\n');
   const out: Hunk[] = [];
@@ -791,9 +801,9 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           }
           const k = `${f}\0${mf.hash}\0${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
           const old = map.snapshots[mf.hash] ?? '';
-          // a file it read: whole
+          // a file it read: whole, with its types (its own test file, which the runner loads: what runs)
           if (mf.read) {
-            if (!sameCode(f, old, text)) {
+            if (!sameCode(f, old, text, f === unitFile)) {
               why.push(`${f} (read)`);
               reads++;
             }

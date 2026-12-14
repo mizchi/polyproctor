@@ -16,8 +16,8 @@ src/
   results.ts    テストケースのモデルと、TAP / go test2json（ストリーム）、JUnit / xUnit、CTRF、vitest・Playwright・e2e の JSON の読み込み（13）
   reporters.ts  ケースを TAP 14、JUnit XML、CTRF、dot、list で書き出す（13）
   coverage.ts   V8（node、Chromium）、LCOV、go、istanbul のカバレッジを行と文字の範囲にそろえ、重なり、集合被覆、ユニットと e2e の比較を出す（13）。coveralls（moon）、bisect_ppx の .coverage、LLVM の profile（Rust。build id でバイナリを探す）も読む（29）。go のテストごとの profile のディレクトリと、cargo のテストごとの profile も読む（31、32）。行の中の部分: bisect の点（37）、V8 は構文（oxc-parser）から（39）。JS/TS のコードの行（`codeLines`）は comments.ts の字句で決める（47）。TS の型と import の文は外す（48）
-  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）。コメントだけを変えた差分の塊は外す。行末のコメントも（45）。ランナーが読んだだけのファイル（テストのファイル自身）は、走らなかったブロックを持たない（46）
-  comments.ts   ソースのコメントの正確な位置。文字列の中の // や # はコメントにしない。JS/TS は oxc-parser、Python、Go、Rust、MoonBit、OCaml は文字列とコメントの走査。指示や pragma のように、道具が読むコメントはコードとみる（45）。複数行の文字列の位置も返し、blocks.ts が使う（46）。TS の型の除去が消す範囲と、import と re-export の文の範囲も AST から返し、coverage.ts が使う（48）
+  affected.ts   テストごとのカバレッジを、その時のファイルの中身と一緒に覚え（coverage-map）、変わった行に触れるテストを選ぶ（14）。JS/TS 以外では、テストが届くのにカバレッジが測らないブロック（const、型）への変更でも選ぶ（34）。コメントだけを変えた差分の塊は外す。行末のコメントも（45）。ランナーが読んだだけのファイル（テストのファイル自身）は、走らなかったブロックを持たない（46）。TS の型だけの変更の塊も外す。テストが読んだファイルは型を含めて比べる（49）
+  comments.ts   ソースのコメントの正確な位置。文字列の中の // や # はコメントにしない。JS/TS は oxc-parser、Python、Go、Rust、MoonBit、OCaml は文字列とコメントの走査。指示や pragma のように、道具が読むコメントはコードとみる（45）。複数行の文字列の位置も返し、blocks.ts が使う（46）。TS の型の除去が消す範囲と、import と re-export の文の範囲も AST から返し、coverage.ts が使う（48）。型を外したテキストの空白をそろえる（`cutOut`）。デコレーターのついたクラスの型には印をつける（49）
   risk.ts       テストがどれくらい落ちそうかを、変わった行、ファイル、テスト、理由ごとの履歴から見積もる（15）
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
   playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）
@@ -43,7 +43,7 @@ src/
   resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）。テストが走ったコードの記録（33）と、試行ごとの走った行（35）
   flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）
   sources.ts    テストごとの sources: そのテストが触るファイル（coverage-map）、テストのファイル、どのテストのカバレッジにも出ない入力の digest（21）。JS/TS は、走らせたブロックと import だけを、コメントを除いて使う（28）。py、rust、MoonBit、OCaml も同じ。const や型は、名前が出てくるときだけ使う（29）。過去のラベルを、そのコードが今の map で同じ digest になる限り引き継ぐ（33）
-  blocks.ts     ファイルの先頭の文（ブロック）、その id と、コメントを除いた中身。テストが走らせたブロックと、ほかのテストのブロック（28）。JS/TS、Python、Rust、MoonBit、OCaml の表（29）。入れ物のメンバー（30）。Go（31）。コメントと文字列は comments.ts の字句で読み、文字列やコメントの中で始まる行はブロックを始めない（46）
+  blocks.ts     ファイルの先頭の文（ブロック）、その id と、コメントを除いた中身。テストが走らせたブロックと、ほかのテストのブロック（28）。JS/TS、Python、Rust、MoonBit、OCaml の表（29）。入れ物のメンバー（30）。Go（31）。コメントと文字列は comments.ts の字句で読み、文字列やコメントの中で始まる行はブロックを始めない（46）。ブロックのテキストは TS の型を外して作る（49）
 bin/ppr.mjs     速く起動する入口: src/ を oxc-transform で JS にした dist/ を、Node のコンパイルキャッシュつきで読む（16）
 scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）
 fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 7 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP、go test）の 36 件で、10 件が既知の率で落ちる（正解は truth.json、18、29、31。原因の行も、35）。realworld/ は本屋のモノレポ（Rust、Go、TypeScript、Python、Playwright と共有の contracts/、42）
