@@ -6,7 +6,8 @@
 //             test file under node --test), or Chromium's page.coverage written per test
 //             (fixtures/shop/e2e/cov.ts). Block counts become lines below. A script that names a
 //             source map (node's source-map-cache in the file, or its text's sourceMappingURL)
-//             counts on its sources, its ranges moved onto them (src/sourcemap.ts)
+//             counts on its sources, its ranges moved onto them (src/sourcemap.ts); one with no
+//             map whose text is not the file's (a dev server's TS) counts the file whole
 //   lcov      LCOV tracefiles (c8, nyc, coverage.py `coverage lcov`, node --test-reporter=lcov,
 //             gcov via lcov, ...): DA lines; a TN names the test when the tool records one per test,
 //             with its unit when it starts with one (TN:tests/test_shop.py::TestCart::test_adds, as
@@ -445,6 +446,44 @@ const addAll = (m: Map<string, Set<number>>, f: string, ls: Iterable<number>) =>
   m.set(f, s);
 };
 
+/** a text with its comments blanked (line breaks kept): as long as it, for the tokens of src/sourcemap.ts */
+function maskComments(file: string, text: string): string {
+  const cs = lexOf(file, text)?.comments;
+  if (!cs?.length) return text;
+  let out = '';
+  let at = 0;
+  for (const [a, b] of cs) {
+    out += text.slice(at, a) + text.slice(a, b).replace(/[^\n\u2028\u2029]/g, ' ');
+    at = b;
+  }
+  return out + text.slice(at);
+}
+
+let stripTs: ((code: string, o: object) => string) | null | undefined;
+/**
+ * A TS file as node transformed it (--experimental-transform-types: node:module's stripTypeScriptTypes),
+ * for the generated text its source-map-cache entry does not keep; undefined when its lines are not
+ * the ones node counted (another node). Its last line is the map's URL: only its length counts.
+ */
+function transformedTs(text: string, url: string, lineLengths: number[]): string | undefined {
+  stripTs ??= (createRequire(import.meta.url)('node:module') as { stripTypeScriptTypes?: (code: string, o: object) => string }).stripTypeScriptTypes ?? null;
+  if (!stripTs) return undefined;
+  const warn = process.emitWarning;
+  let out: string;
+  // node warns, once, that it is experimental: not ppr's to say
+  process.emitWarning = () => {};
+  try {
+    out = stripTs(text, { mode: 'transform', sourceMap: true, sourceUrl: url });
+  } catch {
+    return undefined;
+  } finally {
+    process.emitWarning = warn;
+  }
+  const ls = lineLengthsOf(out);
+  if (ls.length !== lineLengths.length || ls.some((n, i) => i < ls.length - 1 && n !== lineLengths[i])) return undefined;
+  return out.slice(0, out.length - ls.at(-1)!) + ' '.repeat(lineLengths.at(-1)!);
+}
+
 /** A script's URL as a path relative to cwd: file:// as it is, http(s):// under the web root. */
 function urlPath(url: string, cwd: string, webRoot?: string): string | undefined {
   if (url.startsWith('file://')) return relative(cwd, fileURLToPath(url));
@@ -464,7 +503,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   const keep = includer(o);
   const sources = new Map<string, string | undefined>();
   const source = (f: string) => {
-    if (!sources.has(f)) sources.set(f, existsSync(join(cwd, f)) ? readFileSync(join(cwd, f), 'utf8') : undefined);
+    if (!sources.has(f)) sources.set(f, existsSync(join(cwd, f)) && statSync(join(cwd, f)).isFile() ? readFileSync(join(cwd, f), 'utf8') : undefined);
     return sources.get(f);
   };
   // each file's code lines once, for all the tests that loaded it (codeLines' own memo holds 256 texts)
@@ -489,15 +528,38 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
         return undefined;
       }
     };
+    // with the generated text where it is known, the segments go down to its tokens
+    const opts = (generated: string | undefined) => ({ generated, code: maskComments, routines: (f: string, t: string) => lexOf(f, t)?.routines, statements: (f: string, t: string) => lexOf(f, t)?.statements });
     const entry = cache?.[s.url];
-    if (entry?.data) m = mapperOf({ lineLengths: entry.lineLengths, data: entry.data }, sourcePath(entry.url ?? s.url), source);
-    else {
+    if (entry?.data) {
+      // the generated text: the entry's own, or a TS file node transformed (mapped onto itself) transformed again
+      let generated = s.source;
+      if (generated === undefined && p !== undefined && /\.[cm]?ts$/.test(p) && (entry.data.sources ?? []).includes(s.url)) {
+        const t = source(p);
+        if (t !== undefined) generated = transformedTs(t, s.url, entry.lineLengths);
+      }
+      m = mapperOf({ lineLengths: entry.lineLengths, data: entry.data }, sourcePath(entry.url ?? s.url), source, opts(generated));
+    } else {
       const text = s.source ?? (p !== undefined && !/(^|\/)node_modules\//.test(p) ? source(p) : undefined);
       const got = text === undefined ? undefined : mapOfText(text, p === undefined ? undefined : join(cwd, p));
-      if (got) m = mapperOf({ lineLengths: lineLengthsOf(text!), data: got.data }, sourcePath(got.at ? pathToFileURL(got.at).href : s.url), source);
+      if (got) m = mapperOf({ lineLengths: lineLengthsOf(text!), data: got.data }, sourcePath(got.at ? pathToFileURL(got.at).href : s.url), source, opts(text));
     }
     mappers.set(s.url, m);
     return m;
+  };
+  // a script with no map whose text is not the file's (a dev server's TS without its map, a file
+  // changed since it ran): its offsets fit nothing here, so the file counts whole, as its module ran
+  const fits = new Map<string, boolean>();
+  const fitted = (s: V8Script, p: string): V8Script['functions'] => {
+    const src = source(p);
+    if (src === undefined) return s.functions;
+    const r = s.functions[0]?.ranges[0];
+    if (!fits.has(s.url) && (s.source !== undefined || r?.startOffset === 0)) {
+      const bare = src.replace(/^\uFEFF/, '');
+      // the length V8 ran: the file's; with node's type stripping, and "\n\n//# sourceURL=<url>" after it
+      fits.set(s.url, s.source !== undefined ? s.source === src || s.source === bare : r!.endOffset === bare.length || r!.endOffset === bare.length + 16 + s.url.length);
+    }
+    return (fits.get(s.url) ?? true) ? s.functions : [{ ranges: [{ startOffset: 0, endOffset: src.length, count: 1 }] }];
   };
   const byTest = new Map<string, Coverage>();
   const texts = new Map<string, string>();
@@ -520,7 +582,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
       // a unit's script, and the sources it was built from: the test's own code
       if (p0 !== undefined && (o.units?.includes(p0) ?? false)) return;
       if (m && !m.sources.some((p) => keep(p) && !(o.units?.includes(p) ?? false))) return;
-      for (const [p, fns] of m ? m.map(s.functions) : p0 === undefined ? [] : [[p0, s.functions] as const]) {
+      for (const [p, fns] of m ? m.map(s.functions) : p0 === undefined ? [] : [[p0, fitted(s, p0)] as const]) {
         if (!keep(p) || (o.units?.includes(p) ?? false)) continue;
         const src = source(p);
         if (src === undefined) continue;

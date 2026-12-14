@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Coverage } from '../src/coverage.ts';
 import { readV8 } from '../src/coverage.ts';
-import { decodeMappings, mapOfText } from '../src/sourcemap.ts';
+import { common, decodeMappings, mapOfText } from '../src/sourcemap.ts';
 
 const transforms = process.allowedNodeEnvironmentFlags.has('--experimental-transform-types');
 const sorted = (s: Set<number> | undefined) => [...(s ?? [])].sort((a, b) => a - b);
@@ -161,4 +161,115 @@ test("readV8: a script's source kept in the file (a dev server's transformed TS,
   const [u] = readV8(join(dir, 'pw'), { suite: 'e2e', root: dir, webRoot: 'web', include: ['web/**'], units: ['web/lib.ts'] });
   assert.equal(u.unit, 'web/lib.ts');
   assert.deepEqual(lineSet(u), {});
+});
+
+test('common: the pairs a shortest edit keeps, in order', () => {
+  const lcs = (a: string[], b: string[]) => {
+    const t = Array.from({ length: a.length + 1 }, () => Array.from({ length: b.length + 1 }, () => 0));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    return t[0][0];
+  };
+  assert.deepEqual(common(['(', 'a', ',', 'b', ')'], ['(', 'a', ':', 'number', ',', 'b', ':', 'T', ')']), [
+    [0, 0],
+    [1, 1],
+    [2, 4],
+    [3, 5],
+    [4, 8],
+  ]);
+  assert.deepEqual(common([], ['x']), []);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % 4;
+  for (let k = 0; k < 200; k++) {
+    const a = Array.from({ length: rnd() * 3 + rnd() }, () => 'abcd'[rnd()]);
+    const b = Array.from({ length: rnd() * 3 + rnd() }, () => 'abcd'[rnd()]);
+    const ps = common(a, b)!;
+    assert.equal(ps.length, lcs(a, b));
+    ps.forEach(([x, y], i) => {
+      assert.equal(a[x], b[y]);
+      if (i) assert.ok(x > ps[i - 1][0] && y > ps[i - 1][1]);
+    });
+  }
+  assert.equal(common(['a', 'b'], ['c', 'd'], 1), undefined);
+});
+
+test('readV8: down to the tokens the transformed text shares with its source, where a branch on a line did not run', { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const src = [
+    'export enum Mode { A, B }',
+    'export function pick(n: number): string {',
+    "  return n > 0 ? 'pos' : String(-n);",
+    '}',
+    'export const twice = (n: number): number => (n > 10 ? n * 2 : n);',
+    'export function guard(x: number | undefined): number {',
+    '  if (x === undefined) { return -1; }',
+    '  return x ?? 0;',
+    '}',
+    'pick(1); twice(1); guard(3);',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'tern.ts'), src);
+  node(dir, ['--experimental-transform-types', 'tern.ts'], 'cov');
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['tern.ts'] });
+  const spans = c.spans!.get('tern.ts')!;
+  // V8's ranges that did not run start at the operator: `? n * 2`, `?? 0`; the map has a segment a statement
+  const ran = (s: string) => spans.some(([a, b]) => src.indexOf(s) >= a && src.indexOf(s) < b);
+  for (const s of ["'pos'", 'n > 10', ': n)', 'return x', 'pick(1)']) assert.ok(ran(s), s);
+  for (const s of [': String(-n)', '? n * 2', '{ return -1; }', '?? 0']) assert.ok(!ran(s), s);
+});
+
+test('readV8: a bundle with an index map (sections); what it shook out ran not', { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'dist'));
+  writeFileSync(join(dir, 'src', 'lib.ts'), LIB);
+  writeFileSync(join(dir, 'src', 'use.ts'), 'console.log(new Box(2, 3).area(), called(1), Geo.dist(1, 3));\n');
+  // as a bundler would: lib.ts without never() (nothing uses it; it comes last, so the rest keeps its
+  // offsets), then use.ts; one map of two sections
+  writeFileSync(join(dir, 'bundle.mjs'), [
+    "import { stripTypeScriptTypes } from 'node:module';",
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    'const part = (code, url) => {',
+    "  const out = stripTypeScriptTypes(code, { mode: 'transform', sourceMap: true, sourceUrl: url });",
+    '  const at = out.lastIndexOf("//# sourceMappingURL=data:application/json;base64,");',
+    "  return { code: out.slice(0, at).replace(/\\n*$/, '\\n'), map: JSON.parse(Buffer.from(out.slice(at).split(',')[1], 'base64').toString()) };",
+    '};',
+    "const lib = readFileSync('src/lib.ts', 'utf8');",
+    "const a = part(lib.slice(0, lib.indexOf('export function never')), '../src/lib.ts');",
+    "const b = part(readFileSync('src/use.ts', 'utf8'), '../src/use.ts');",
+    "const lines = a.code.split('\\n').length - 1;",
+    "writeFileSync('dist/bundle.mjs.map', JSON.stringify({ version: 3, sections: [{ offset: { line: 0, column: 0 }, map: a.map }, { offset: { line: lines, column: 0 }, map: b.map }] }));",
+    "writeFileSync('dist/bundle.mjs', `${a.code}${b.code}//# sourceMappingURL=bundle.mjs.map\\n`);",
+    '',
+  ].join('\n'));
+  node(dir, ['bundle.mjs']);
+  node(dir, ['dist/bundle.mjs'], 'cov');
+  dropCache(dir, 'cov', 'cov-text');
+  for (const d of ['cov', 'cov-text']) {
+    const [c] = readV8(join(dir, d), { suite: 's', root: dir, include: ['src/**'] });
+    // never() (27-29) is code, and did not run: it is not in the bundle
+    assert.deepEqual(lineSet(c), { 'src/lib.ts': RUN, 'src/use.ts': [1] }, d);
+    assert.deepEqual(sorted(c.executable.get('src/lib.ts')), CODE, d);
+  }
+});
+
+test("readV8: a script with no map whose text is not the file's counts the file whole; node's type stripping (a sourceURL after the text) fits", { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  mkdirSync(join(dir, 'web'));
+  writeFileSync(join(dir, 'web', 'lib.ts'), LIB);
+  writeFileSync(join(dir, 'gen.mjs'), MAIN('./web/lib.ts'));
+  node(dir, ['--experimental-transform-types', 'gen.mjs'], 'cov');
+  // as a browser's coverage of a dev server's TS, without the map: the offsets are the transformed text's
+  mkdirSync(join(dir, 'pw'));
+  for (const f of readdirSync(join(dir, 'cov'))) {
+    const j = JSON.parse(readFileSync(join(dir, 'cov', f), 'utf8'));
+    const result = j.result.filter((s: { url: string }) => s.url.endsWith('/web/lib.ts')).map((s: object) => ({ ...s, url: 'http://localhost:5173/lib.ts' }));
+    if (result.length) writeFileSync(join(dir, 'pw', f), JSON.stringify({ result }));
+  }
+  const [c] = readV8(join(dir, 'pw'), { suite: 'e2e', root: dir, webRoot: 'web', include: ['web/**'] });
+  assert.deepEqual(lineSet(c), { 'web/lib.ts': CODE });
+  // strip-only: the text node ran is the file's, types blanked, and "\n\n//# sourceURL=<url>"
+  writeFileSync(join(dir, 'strip.ts'), 'export function f(a: string): string {\n  return a;\n}\nexport function g(): number {\n  return 1;\n}\nf("x");\n');
+  node(dir, ['strip.ts'], 'cov-strip');
+  const [s] = readV8(join(dir, 'cov-strip'), { suite: 's', root: dir, include: ['strip.ts'] });
+  assert.deepEqual(lineSet(s), { 'strip.ts': [1, 2, 7] });
 });

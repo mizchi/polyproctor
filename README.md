@@ -32,7 +32,7 @@ proctor splits running tests into the questions below, and answers each one.
 
 | Question | proctor's answer | Main files | Record |
 |---|---|---|---|
-| What to run | Only the tests that reach the code blocks changed since the last run. It keeps each test's coverage together with the file contents at that time (the coverage map), and watches inputs outside coverage through the `inputs` globs | `affected.ts`, `blocks.ts`, `comments.ts`, `coverage.ts` | §14, §28, §34, §36, §42, §45, §46, §47, §48, §49, §50, §51 |
+| What to run | Only the tests that reach the code blocks changed since the last run. It keeps each test's coverage together with the file contents at that time (the coverage map), and watches inputs outside coverage through the `inputs` globs | `affected.ts`, `blocks.ts`, `comments.ts`, `coverage.ts` | §14, §28, §34, §36, §42, §45, §46, §47, §48, §49, §50, §51, §52 |
 | What is likely to fail | It estimates the chance that a unit fails (risk) from the history of which tests the changed lines, files and tests broke before | `risk.ts` | §15, §38 |
 | How to arrange them | It treats a suite as a moldable job and searches, on a simulator, for each suite's number of batches and workers, the priorities and the admission limit. The goal is the makespan. With fail-first, the expected time to a verdict and the expected finish time, failures included | `planner.ts`, `graph.ts`, `search.ts` | §1, §12, §15, §43, §44 |
 | How to run them | It launches batches within the core budget and the resources' capacities. Browsers and dev servers start once, as services, and the runners share them. Only the failed tests are rerun, in a new process | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42 |
@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§51). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§52). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -245,7 +245,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§51). The ma
   - Comments are told apart by their syntax, not by how a line starts (§45). A comment added at the end of a line now runs nothing (840 of 968 such edits ran tests before), and a Rust line that starts with `*` is code again.
   - Blocks are cut by the same lexer (§46): a line inside a string no longer begins a block. On the way, a node test file recorded as a file its runner read hid every block from its own tests, so a change to a test's body selected nothing. Now it selects that test. V8's code lines come from the same lexer too (§47): a line of a template literal is code even when it starts like a comment.
   - TS lines that hold only types (`interface`, `type`, overloads) are not code (§48). Node's type stripping and bundlers erase them, so V8 never counts them; before, every test that loaded the file seemed to run them. A change to an interface now selects nothing, nor does one to the types within a line of code (a return type, `as T`, `private`; §49): 200 such edits in the bookshop selected 8254 tests before. A `const enum` is no code line either, but tsc inlines its values where they are used, so a change to one selects every test that loaded the file, as an import does (§50).
-  - V8's offsets are those of the code it ran. Code that was transformed or generated (node's `--experimental-transform-types`, a build's output, a bundle, a dev server's TS) is moved back onto its sources through their source maps (§51). Before, a transformed TS file seemed to run functions nobody called and to skip lines that ran.
+  - V8's offsets are those of the code it ran. Code that was transformed or generated (node's `--experimental-transform-types`, a build's output, a bundle, a dev server's TS) is moved back onto its sources through their source maps (§51). Before, a transformed TS file seemed to run functions nobody called and to skip lines that ran. Coarse maps are refined down to the tokens the generated text shares with its sources, index maps are read, a function or class a bundle shook out counts as not run, and the browser tests' coverage carries the dev server's maps (§52). A script with no map whose text is not the file's counts the file whole, so a missing map costs extra tests, not missed ones.
 - **Times when failing go into the plan too** (§43, §44).
   - 30s timeouts lined up serially in a k=1 batch are invisible to a plan made from passing times.
   - The expected finish time now includes times when failing, how much units fail together, and retries.
@@ -285,7 +285,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§51). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§51), in the order done: numbers, tables, paths to raw data |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§52), in the order done: numbers, tables, paths to raw data |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

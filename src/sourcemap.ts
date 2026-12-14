@@ -12,15 +12,19 @@
 //     end, inline (data:) or a file beside it
 // Strip-only TS (node's default) has no map: its offsets are the file's, types blanked.
 //
-// A map is coarse: a transformer may map a statement, not each token (amaro, node's, does). So the
-// ranges move by the segments, not by the characters, and toward "ran" (a test then reaches more
+// A map is coarse: a transformer may map a statement, not each token (amaro, node's, does). When the
+// generated text is known, the segments go down to the tokens it shares with its sources (in order,
+// by a diff of their tokens, comments out): what the transformer copied maps character for
+// character. An index map's sections are one map. Beyond the segments, the ranges move by them, not
+// by the characters, and toward "ran" (a test then reaches more
 // lines than it ran, never fewer): a range that ran widens (from the segment at or before its start
 // to the next segment after its last character on that line of the source, or as far after the last
 // segment in it as the generated text goes), one that did not narrows (from the first segment at or
 // after its start to as far after the last segment in it as the generated text goes, not past the
-// source's next segment), or goes when no segment is in it. The module's range is each source whole.
-// A range whose ends fall in different sources stays in its start's (one that ran, to its end) or
-// goes.
+// source's next segment), or goes when no segment is in it. The module's range is each source whole,
+// but the functions and classes of a source that no segment maps into: a bundle left them out (no
+// test reached them through it). A range whose ends fall in different sources stays in its start's
+// (one that ran, to its end) or goes.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -28,10 +32,11 @@ import { dirname, resolve } from 'node:path';
 /** a v3 source map, as JSON */
 export interface RawSourceMap {
   version: number;
-  sources: (string | null)[];
+  sources?: (string | null)[];
   sourceRoot?: string;
   mappings: string;
-  sections?: unknown[];
+  /** an index map: its maps, each at a generated line and column */
+  sections?: { offset: { line: number; column: number }; map: RawSourceMap }[];
 }
 /** what node's source-map-cache holds per script URL: the generated lines' lengths and the map */
 export interface SourceMapEntry {
@@ -126,50 +131,186 @@ export interface Mapper {
   map: (fns: V8Fn[]) => Map<string, V8Fn[]>;
 }
 
+export interface MapperOptions {
+  /** the generated text, when known (it must be as long as the map's lines say) */
+  generated?: string;
+  /** a text with its comments blanked, as long as it (for the tokens); default the text */
+  code?: (path: string, text: string) => string;
+  /** a source's top-level functions and classes, [start, end) */
+  routines?: (path: string, text: string) => [number, number][] | undefined;
+  /** a source's top-level statements, [start, end), sorted: the tokens of one segment stay in its statement */
+  statements?: (path: string, text: string) => [number, number][] | undefined;
+}
+
+type Seg = [number, number, number, number];
+
+/** a map's segments per generated line, its sources' names with their roots; an index map's sections as one */
+function flatten(data: RawSourceMap): { sources: (string | null)[]; lines: Seg[][] } | undefined {
+  const named = (m: RawSourceMap) => {
+    const root = m.sourceRoot ?? '';
+    return (m.sources ?? []).map((s) => (s === null ? null : root && !/^[a-z]+:|^\//i.test(s) ? `${root.replace(/\/?$/, '/')}${s}` : s));
+  };
+  try {
+    if (!data.sections) return data.mappings ? { sources: named(data), lines: decodeMappings(data.mappings) } : undefined;
+    const sources: (string | null)[] = [];
+    const lines: Seg[][] = [];
+    for (const { offset, map } of data.sections) {
+      if (!map?.mappings || map.sections) continue;
+      const base = sources.length;
+      sources.push(...named(map));
+      decodeMappings(map.mappings).forEach((ls, l) => {
+        const at = offset.line + l;
+        while (lines.length <= at) lines.push([]);
+        for (const [c, s, sl, sc] of ls) lines[at].push([c + (l === 0 ? offset.column : 0), base + s, sl, sc]);
+      });
+    }
+    for (const l of lines) l.sort((a, b) => a[0] - b[0]);
+    return { sources, lines };
+  } catch {
+    return undefined;
+  }
+}
+
+// the tokens of a text between two offsets: words, numbers, quoted strings, any other character
+const TOKEN = /[A-Za-z_$À-￿][\w$À-￿]*|\d[\w.]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S/g;
+function tokens(text: string, from: number, to: number): { at: number; t: string }[] {
+  const out: { at: number; t: string }[] = [];
+  TOKEN.lastIndex = from;
+  for (let m = TOKEN.exec(text); m && m.index < to; m = TOKEN.exec(text)) if (m.index + m[0].length <= to) out.push({ at: m.index, t: m[0] });
+  return out;
+}
+
+/** the pairs of equal elements a shortest edit keeps (Myers' diff), in order; undefined past maxD edits */
+export function common(a: string[], b: string[], maxD = 1000): [number, number][] | undefined {
+  const [n, m] = [a.length, b.length];
+  const trace: Int32Array[] = [];
+  let v = new Int32Array(3);
+  // v at step d: x for each diagonal k in [-d, d], at index k + d (+1 room each side)
+  const get = (w: Int32Array, d: number, k: number) => (k < -d || k > d ? -1 : w[k + d + 1]);
+  for (let d = 0; d <= Math.min(n + m, maxD); d++) {
+    const w = new Int32Array(2 * d + 3);
+    for (let k = -d; k <= d; k += 2) {
+      let x = d === 0 ? 0 : k === -d || (k !== d && get(v, d - 1, k - 1) < get(v, d - 1, k + 1)) ? get(v, d - 1, k + 1) : get(v, d - 1, k - 1) + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) [x, y] = [x + 1, y + 1];
+      w[k + d + 1] = x;
+      if (x >= n && y >= m) {
+        trace.push(w);
+        // back from the end: each step's snake, then its edit
+        const pairs: [number, number][] = [];
+        let [X, Y] = [n, m];
+        for (let e = d; e > 0; e--) {
+          const K = X - Y;
+          const p = trace[e - 1];
+          const pk = K === -e || (K !== e && get(p, e - 1, K - 1) < get(p, e - 1, K + 1)) ? K + 1 : K - 1;
+          const px = get(p, e - 1, pk);
+          const sx = pk === K + 1 ? px : px + 1;
+          while (X > sx && Y > sx - K) {
+            [X, Y] = [X - 1, Y - 1];
+            pairs.push([X, Y]);
+          }
+          [X, Y] = [px, px - pk];
+        }
+        while (X > 0 && Y > 0) {
+          [X, Y] = [X - 1, Y - 1];
+          pairs.push([X, Y]);
+        }
+        return pairs.reverse();
+      }
+    }
+    trace.push(w);
+    v = w;
+  }
+  return undefined;
+}
+
 /**
  * What moves a script's functions onto its sources: per source (an absolute path, by toPath), its
  * functions with their ranges at the source's offsets (see the top of this file). sourceText: a
  * source's text, undefined for one not on disk (left out). undefined: the map maps nothing here.
  */
-export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, toPath: (source: string) => string | undefined, sourceText: (path: string) => string | undefined): Mapper | undefined {
-  if (entry.data.sections || !entry.data.mappings) return undefined;
-  let lines: [number, number, number, number][][];
-  try {
-    lines = decodeMappings(entry.data.mappings);
-  } catch {
-    return undefined;
-  }
+export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, toPath: (source: string) => string | undefined, sourceText: (path: string) => string | undefined, o: MapperOptions = {}): Mapper | undefined {
+  const flat = flatten(entry.data);
+  if (!flat) return undefined;
   // the sources: each one's path and text, its line starts
-  const root = entry.data.sourceRoot ?? '';
-  const srcs = entry.data.sources.map((s) => {
-    if (s === null) return undefined;
-    const p = toPath(root && !/^[a-z]+:|^\//i.test(s) ? `${root.replace(/\/?$/, '/')}${s}` : s);
+  const srcs = flat.sources.map((name) => {
+    const p = name === null ? undefined : toPath(name);
     const text = p === undefined ? undefined : sourceText(p);
     if (p === undefined || text === undefined) return undefined;
     const starts = [0];
     for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
     return { path: p, text, starts };
   });
-  // the segments, by generated offset: [generated offset, source, source offset, source line]
+  // the segments, by generated offset: [generated offset, source, source offset, 0]
   const genStarts: number[] = [];
   let off = 0;
   for (const n of entry.lineLengths) {
     genStarts.push(off);
     off += n + 1;
   }
-  const segs: [number, number, number, number][] = [];
-  lines.forEach((ls, gl) => {
+  const total = off - 1;
+  let segs: Seg[] = [];
+  flat.lines.forEach((ls, gl) => {
     if (gl >= genStarts.length) return;
     for (const [gc, s, sl, sc] of ls) {
       const S = srcs[s];
       if (!S || sl >= S.starts.length) continue;
-      segs.push([genStarts[gl] + gc, s, Math.min(S.starts[sl] + sc, S.text.length), sl]);
+      segs.push([genStarts[gl] + gc, s, Math.min(S.starts[sl] + sc, S.text.length), 0]);
     }
   });
   if (!segs.length) return undefined;
-  segs.sort((a, b) => a[0] - b[0]);
-  // each source's segment offsets, sorted: the next one after an offset on its line
-  const bySrc = srcs.map((_, s) => [...new Set(segs.filter((x) => x[1] === s).map((x) => x[2]))].sort((a, b) => a - b));
+  const sortSegs = () => {
+    segs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    segs = segs.filter((x, i) => i === 0 || x[0] !== segs[i - 1][0] || x[1] !== segs[i - 1][1] || x[2] !== segs[i - 1][2]);
+  };
+  sortSegs();
+  // each source's segment offsets, sorted
+  const offsetsOf = () => srcs.map((_, s) => [...new Set(segs.filter((x) => x[1] === s).map((x) => x[2]))].sort((a, b) => a - b));
+  let bySrc = offsetsOf();
+  // the next segment of the source after o; else the source's end
+  const next = (s: number, o: number) => {
+    const xs = bySrc[s];
+    let [lo, hi] = [0, xs.length - 1];
+    let r = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (xs[m] > o) [r, hi] = [m, m - 1];
+      else lo = m + 1;
+    }
+    return r >= 0 ? xs[r] : srcs[s]!.text.length;
+  };
+  // down to the tokens: between two segments, the generated text's tokens and its source's from the
+  // segment to the source's next, within the statement the segment is in (or up to the next one)
+  if (o.generated !== undefined && o.generated.length === total) {
+    const gen = o.code ? o.code('generated.js', o.generated) : o.generated;
+    const code = srcs.map((S) => S && (o.code ? o.code(S.path, S.text) : S.text));
+    const stmts = srcs.map((S) => (S && o.statements?.(S.path, S.text)) || undefined);
+    const stmtEnd = (s: number, at: number) => {
+      const xs = stmts[s];
+      if (!xs) return srcs[s]!.text.length;
+      let [lo, hi] = [0, xs.length - 1];
+      while (lo <= hi) {
+        const m = (lo + hi) >> 1;
+        if (xs[m][1] <= at) lo = m + 1;
+        else hi = m - 1;
+      }
+      // the first statement that ends after at: at is in it, or before it
+      return lo < xs.length ? (xs[lo][0] <= at ? xs[lo][1] : xs[lo][0]) : srcs[s]!.text.length;
+    };
+    const more: Seg[] = [];
+    segs.forEach(([g0, s, o0], i) => {
+      const g1 = i + 1 < segs.length ? segs[i + 1][0] : total;
+      const o1 = Math.min(next(s, o0), stmtEnd(s, o0));
+      if (g1 <= g0 || o1 <= o0) return;
+      const a = tokens(gen, g0, g1);
+      const b = tokens(code[s]!, o0, o1);
+      if (!a.length || !b.length || a.length * b.length > 4e6) return;
+      for (const [x, y] of common(a.map((t) => t.t), b.map((t) => t.t)) ?? []) more.push([a[x].at, s, b[y].at, 0]);
+    });
+    segs.push(...more);
+    sortSegs();
+    bySrc = offsetsOf();
+  }
   const glb = (g: number) => {
     let [lo, hi] = [0, segs.length - 1];
     let r = -1;
@@ -191,22 +332,17 @@ export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, t
     }
     return l + 1 < S.starts.length ? S.starts[l + 1] - 1 : S.text.length;
   };
-  // the next segment of the source after o; else the source's end
-  const next = (s: number, o: number) => {
-    const xs = bySrc[s];
-    let [lo, hi] = [0, xs.length - 1];
-    let r = -1;
-    while (lo <= hi) {
-      const m = (lo + hi) >> 1;
-      if (xs[m] > o) [r, hi] = [m, m - 1];
-      else lo = m + 1;
-    }
-    return r >= 0 ? xs[r] : srcs[s]!.text.length;
-  };
   // the same, on o's line; else the line's end
   const after = (s: number, o: number) => Math.min(next(s, o), lineEnd(s, o));
-  const total = off - 1;
   const sources = [...new Set(srcs.flatMap((S, s) => (S && bySrc[s].length ? [S.path] : [])))];
+  // the functions and classes of a source that no segment maps into: not in the script
+  const absent = srcs.map((S, s) => {
+    if (!S || !bySrc[s].length) return [];
+    return (o.routines?.(S.path, S.text) ?? []).filter(([a, b]) => {
+      const n = next(s, a - 1);
+      return !(n >= a && n < b);
+    });
+  });
   const map = (fns: V8Fn[]) => {
     const out = new Map<number, V8Fn[]>();
     const push = (s: number, fn: V8Fn, r: V8Range) => {
@@ -223,9 +359,13 @@ export function mapperOf(entry: { lineLengths: number[]; data: RawSourceMap }, t
         return x;
       };
       f.ranges.forEach((r, ri) => {
-        // the module: each source whole
+        // the module: each source whole, but what is not in the script
         if (fi === 0 && ri === 0 && r.startOffset === 0 && r.endOffset >= total) {
-          srcs.forEach((S, s) => S && push(s, fnOf(s), { startOffset: 0, endOffset: S.text.length, count: r.count }));
+          srcs.forEach((S, s) => {
+            if (!S || !bySrc[s].length) return;
+            push(s, fnOf(s), { startOffset: 0, endOffset: S.text.length, count: r.count });
+            for (const [a, b] of absent[s]) push(s, fnOf(s), { startOffset: a, endOffset: b, count: 0 });
+          });
           return;
         }
         if (r.endOffset <= r.startOffset) return;
