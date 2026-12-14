@@ -149,6 +149,31 @@ test('touches: TS, the types within a line of code are no code: annotations, typ
   assert.equal(codeHunks('t.ts', td, td2, false).length, 1);
 });
 
+test('touches: TS, a change to a const enum (no code: tsc erases it) touches every test that loaded the file, as an import', () => {
+  const ts = [
+    'export const enum Dir {', // 1
+    '  Up = 1,', // 2
+    '  Down,', // 3
+    '}',
+    'export enum G { C }', // 5
+    'export function f(d: Dir) {', // 6
+    '  return d === Dir.Up ? 1 : G.C;', // 7
+    '}',
+  ].join('\n');
+  const ed = (a: string, b: string) => {
+    assert.ok(ts.includes(a), a);
+    return ts.replace(a, b);
+  };
+  // a test that loaded it and called f, and one that only loaded it: the const enum's values are f's
+  for (const ran of [{ hash: '', lines: [5, 6, 7] }, { hash: '', lines: [5] }] as MapFile[]) {
+    assert.deepEqual(touches('d.ts', ran, ts, ed('Up = 1', 'Up = 2')), [2]);
+    assert.deepEqual(touches('d.ts', ran, ts, ed('  Down,', '  Down,\n  Left,')), [3]);
+    assert.equal(touches('d.ts', ran, ts, ed('Up = 1,', 'Up = 1, // north')), undefined);
+  }
+  // an enum is code: the tests that ran its line
+  assert.deepEqual(touches('d.ts', { hash: '', lines: [5, 6, 7] }, ts, ed('{ C }', '{ C = 5 }')), [5]);
+});
+
 test('touches: a comment after code on its line is no code, nor one opened and closed in other hunks', () => {
   const pos: MapFile = { hash: '', lines: [2, 3, 4] };
   const spans: Span[] = [[0, SRC.length]];

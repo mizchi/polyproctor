@@ -40,7 +40,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
 import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
-import { codeByLine } from './comments.ts';
+import { codeByLine, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
 import type { RiskHistory, RiskKind, Touch } from './risk.ts';
@@ -516,13 +516,22 @@ function codeSet(file: string, text: string): Set<number> {
 }
 
 /**
- * JS/TS: the lines of import and re-export statements. V8 counts no code there, but a change to one
- * changes what the module loads (a missing module breaks it whole), so it touches every test that
- * loaded the file.
+ * JS/TS: the lines of import and re-export statements, and TS's const enums. V8 counts no code there,
+ * but a change to one changes what the module loads (a missing module breaks it whole), or what runs
+ * where the enum is used (tsc inlines its values), so it touches every test that loaded the file.
  */
 function moduleLines(file: string, text: string): Set<number> {
   const out = new Set<number>();
   if (!/\.[cm]?[jt]sx?$/.test(file)) return out;
+  const ces = lexOf(file, text)?.constEnums;
+  if (ces?.length) {
+    const starts = lineStarts(text);
+    for (const [a, b] of ces) {
+      let l = 0;
+      while (l + 1 < starts.length && starts[l + 1] <= a) l++;
+      for (; l < starts.length && starts[l] < b; l++) out.add(l + 1);
+    }
+  }
   const ls = text.split('\n');
   for (let i = 0; i < ls.length; i++) {
     if (!/^\s*(import\s*[\w{*'"]|export\s*[*{])/.test(ls[i])) continue;

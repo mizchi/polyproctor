@@ -180,7 +180,8 @@ const codeMemo = new Map<string, Map<string, CodeLines>>();
  * blank, not comments (a comment a tool reads, #! or #__PURE__, is code, as src/comments.ts takes
  * it), not closing brackets alone, not an import or a re-export from a module (all the lines of
  * one), and in TS not what type stripping erases (an interface, a type alias, an annotation,
- * declare, an overload), which V8 never runs. All by src/comments.ts, exactly: a // in a string or a
+ * declare, an overload), which V8 never runs, nor a const enum, which tsc erases (a change to one
+ * touches every test that loaded the file: src/affected.ts, moduleLines). All by src/comments.ts, exactly: a // in a string or a
  * regex is code, and a line that starts inside a template literal is code whatever it holds. A
  * source that does not parse is read by the lines.
  */
@@ -200,9 +201,9 @@ export function codeLines(src: string, file = 'x.js'): CodeLines {
 function codeLinesOf(src: string, file: string): CodeLines {
   const lex = lexOf(file, src);
   if (!lex) return codeLinesByLines(src);
-  // out: comments, imports and re-exports, and what TS's type stripping erases (V8 runs none of it)
+  // out: comments, imports and re-exports, what TS's type stripping erases, and const enums (V8 runs none of it)
   const cs: [number, number][] = [];
-  for (const [a, b] of [...lex.comments.filter((_, i) => !lex.kept[i]), ...(lex.modules ?? []), ...(lex.types ?? [])].sort((x, y) => x[0] - y[0]))
+  for (const [a, b] of [...lex.comments.filter((_, i) => !lex.kept[i]), ...(lex.modules ?? []), ...(lex.types ?? []), ...(lex.constEnums ?? [])].sort((x, y) => x[0] - y[0]))
     if (cs.length && a <= cs[cs.length - 1][1]) cs[cs.length - 1][1] = Math.max(cs[cs.length - 1][1], b);
     else cs.push([a, b]);
   const ss = lex.strings;

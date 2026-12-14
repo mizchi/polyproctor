@@ -148,6 +148,23 @@ test('code lines: TS, what type stripping erases is no code; an enum, a field, a
   assert.ok(codeLines(src, 'a.js').has(2));
 });
 
+test('code lines: TS, a const enum is no code (tsc erases it); an enum is, and declare is a type', () => {
+  const src = [
+    'export const enum Dir {', // 1
+    '  Up = 1,',
+    '  Down,',
+    '}',
+    'const enum E { A }', // 5
+    'declare const enum F { B }', // 6
+    'enum G { C }', // 7
+    'export function f(d: Dir) {', // 8
+    '  const enum Local { X = 2 }', // 9
+    '  return d === Dir.Up ? E.A + Local.X : G.C;', // 10
+    '}',
+  ].join('\n');
+  assert.deepEqual([...codeLines(src, 'a.ts').keys()], [7, 8, 10]);
+});
+
 test('v8: TS by node type stripping, the lines of types neither code nor run', () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-v8-ts-'));
   const src = [

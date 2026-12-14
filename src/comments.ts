@@ -336,6 +336,32 @@ function tsTypes(program: unknown, text: string): TypeSpan[] {
   return out.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
 }
 
+/**
+ * TS: the const enums (an export of one whole), but declare's (a type): tsc erases one, its values
+ * inlined where they are used, so V8 counts no code there; node's --experimental-transform-types,
+ * esbuild and swc emit it as an enum, which runs on load. Either way a change to one changes what
+ * runs where it is used: code to a change (src/affected.ts: moduleLines), not a type.
+ */
+function constEnumSpans(program: unknown): CommentSpan[] {
+  const out: CommentSpan[] = [];
+  const isOne = (n: TsNode | undefined) => n?.type === 'TSEnumDeclaration' && n.const === true && n.declare !== true;
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x);
+      return;
+    }
+    if (!n || typeof n !== 'object') return;
+    const o = n as TsNode;
+    if (isOne(o) || (o.type === 'ExportNamedDeclaration' && isOne(o.declaration as TsNode))) {
+      out.push([o.start!, o.end!]);
+      return;
+    }
+    for (const k in o) if (k !== 'parent') walk(o[k]);
+  };
+  walk(program);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 /** JS/TS: the import and re-export statements (`export … from`), which V8 counts no code in */
 function moduleSpans(program: unknown): CommentSpan[] {
   const body = ((program as { body?: TsNode[] }).body ?? []) as TsNode[];
@@ -395,6 +421,8 @@ export interface Lexed {
   types?: TypeSpan[];
   /** JS/TS: the import and re-export statements (moduleSpans) */
   modules?: CommentSpan[];
+  /** TS: the const enums (constEnumSpans) */
+  constEnums?: CommentSpan[];
 }
 const memo = new Map<string, Map<string, Lexed | undefined>>();
 
@@ -414,7 +442,7 @@ export function lexOf(file: string, text: string): Lexed | undefined {
     const p = parseJs(file, text);
     if (!p.errors.length) {
       const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
-      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text), modules: moduleSpans(p.program), ...(/\.[cm]?tsx?$/.test(file) ? { types: tsTypes(p.program, text) } : {}) };
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text), modules: moduleSpans(p.program), ...(/\.[cm]?tsx?$/.test(file) ? { types: tsTypes(p.program, text), constEnums: constEnumSpans(p.program) } : {}) };
     }
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];
