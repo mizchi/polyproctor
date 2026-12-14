@@ -1,14 +1,16 @@
-// The comments of a source file, exactly: a // or # in a string is no comment, nor a quote in a
-// comment a string. JS/TS by its parser (oxc-parser, loaded when first asked); Python, Go, Rust,
-// MoonBit and OCaml by a scanner of their strings and comments (SCANS). For a change that edits only
-// comments, a trailing one included (src/affected.ts: codeHunks): what a comment says runs nothing.
+// The comments and strings of a source file, exactly: a // or # in a string is no comment, nor a
+// quote in a comment a string. JS/TS by its parser (oxc-parser, loaded when first asked); Python, Go,
+// Rust, MoonBit and OCaml by a scanner of their strings and comments (SCANS). For a change that edits
+// only comments, a trailing one included (src/affected.ts: codeHunks), and for the blocks of a file
+// and their text (src/blocks.ts): what a comment says runs nothing.
 //
-// A comment that a tool reads is code here, not a comment: a doc comment where doc tests run from
-// them (Rust's /// and //!, MoonBit's ///, OCaml's (** *)), a directive (Go's //go:, //line, //export,
-// // +build; Python's #! and coding line; TS's /// <reference>, a //# sourceMappingURL), a pragma (a
-// Jest or Vitest environment, a bundler's #__PURE__, webpack's magic comments), a hashbang. A Go test file with
-// examples (their // Output: is compared) and a cgo file (its preamble is C) have no comments here:
-// every change counts. So does a file that does not parse, or whose strings do not close.
+// A comment that a tool reads (kept) is code to a change, not a comment: a directive (Go's //go:,
+// //line, //export, // +build; Python's #! and coding line; TS's /// <reference>, a //# sourceMappingURL),
+// a pragma (a Jest or Vitest environment, a bundler's #__PURE__, webpack's magic comments), a
+// hashbang. Doc comments are comments: ppr runs no doc tests (cargo test --lib/--bin/--test, moon test
+// a test at a time). A Go example's comments are no comments at all: its // Output: is what the test
+// compares. A cgo file (its preamble is C) has no comments here: every change counts. So does a file
+// that does not parse, or whose strings do not close.
 
 import { createRequire } from 'node:module';
 
@@ -30,6 +32,8 @@ interface Scan {
   kept?: (text: string, s: string, start: number) => boolean;
   /** the file has no comments here (every change counts) */
   opaque?: (s: string) => boolean;
+  /** spans of the file where comments are code (Go's examples) */
+  code?: (s: string) => CommentSpan[];
 }
 
 const IDENT = /[\w$]/;
@@ -184,7 +188,12 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       block: ['/*', '*/'],
       string: goString,
       kept: (t) => /^\/\/(?:go:|line |export |extern |\s*\+build)|^\/\*line /.test(t),
-      opaque: (s) => /^func\s+Example/m.test(s) || /^\s*(?:import\s+)?"C"\s*$/m.test(s),
+      opaque: (s) => /^\s*(?:import\s+)?"C"\s*$/m.test(s),
+      // an example's body, to its closing brace at the start of a line: its // Output: is compared
+      code: (s) => [...s.matchAll(/^func\s+Example\w*\s*\(/gm)].map((m): CommentSpan => {
+        const close = /^\}/m.exec(s.slice(m.index));
+        return [m.index, close ? m.index + close.index + 1 : s.length];
+      }),
     },
   },
   {
@@ -194,17 +203,15 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       block: ['/*', '*/'],
       nested: true,
       string: rustString,
-      // doc comments are attributes, and their code blocks doc tests
-      kept: (t) => /^\/\/[/!]|^\/\*[*!](?!\/)/.test(t),
     },
   },
   {
     ext: /\.mbt$/,
-    scan: { line: '//', string: mbtString, kept: (t) => t.startsWith('///') },
+    scan: { line: '//', string: mbtString },
   },
   {
     ext: /\.mli?$/,
-    scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true, kept: (t) => /^\(\*\*(?!\))/.test(t) },
+    scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true },
   },
 ];
 
@@ -212,10 +219,34 @@ const JS = /\.[cm]?[jt]sx?$/;
 /** JS/TS comments a tool reads: /// <reference>, //# sourceMappingURL, a test environment, a bundler's annotations */
 const jsKept = (t: string) => /^(?:\/\/[/#]|#!)/.test(t) || /@(?:jest|vitest)-environment\b|^\/\*\s*[#@]__[A-Z_]+__\s*\*\/$|webpack[A-Z]\w*\s*:|@vite-ignore/.test(t);
 
-type Parse = (file: string, src: string) => { comments: { start: number; end: number }[]; errors: unknown[] };
+type Parse = (file: string, src: string) => { program: unknown; comments: { start: number; end: number }[]; errors: unknown[] };
 let parseJs: Parse | undefined;
 
-function scan(s: string, L: Scan): CommentSpan[] | undefined {
+/**
+ * JS/TS: the strings that can run over a line: a template literal whole, with what is inside its
+ * ${} (a line that starts in one goes on with the statement), and a string with a line continuation
+ */
+function jsStrings(program: unknown, text: string): CommentSpan[] {
+  const out: CommentSpan[] = [];
+  if (!/`|\\\r?\n/.test(text)) return out;
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x);
+      return;
+    }
+    if (!n || typeof n !== 'object') return;
+    const o = n as { type?: string; start?: number; end?: number; value?: unknown };
+    if ((o.type === 'TemplateLiteral' || (o.type === 'Literal' && typeof o.value === 'string')) && typeof o.start === 'number') out.push([o.start, o.end!]);
+    for (const k in o) {
+      const v = (o as Record<string, unknown>)[k];
+      if (k !== 'parent' && v && typeof v === 'object') walk(v);
+    }
+  };
+  walk(program);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undefined {
   const out: CommentSpan[] = [];
   let i = 0;
   while (i < s.length) {
@@ -250,13 +281,47 @@ function scan(s: string, L: Scan): CommentSpan[] | undefined {
     }
     const k = L.string(s, i);
     if (k === undefined) return undefined;
+    if (k > i) strings.push([i, k]);
     i = k > i ? k : i + 1;
   }
-  return out;
+  const code = L.code?.(s) ?? [];
+  return code.length ? out.filter(([a, b]) => !code.some(([x, y]) => x <= a && b <= y)) : out;
 }
 
-/** all of a source's comments, and which a tool reads */
-const memo = new Map<string, Map<string, { spans: CommentSpan[]; kept: boolean[] } | undefined>>();
+/** a source's comments, which a tool reads, and its strings (char literals too), each sorted */
+export interface Lexed {
+  comments: CommentSpan[];
+  kept: boolean[];
+  strings: CommentSpan[];
+}
+const memo = new Map<string, Map<string, Lexed | undefined>>();
+
+/** the comments and strings of a source (see the top of this file); undefined as commentSpans */
+export function lexOf(file: string, text: string): Lexed | undefined {
+  const js = JS.test(file);
+  const L = js ? undefined : SCANS.find((x) => x.ext.test(file))?.scan;
+  if (!js && !L) return undefined;
+  const key = js ? file.slice(file.lastIndexOf('.')) : L!.line ?? L!.block![0];
+  let m = memo.get(key);
+  if (!m) memo.set(key, (m = new Map()));
+  if (m.has(text)) return m.get(text);
+  if (m.size >= 256) m.clear();
+  let r: Lexed | undefined;
+  if (js) {
+    parseJs ??= (createRequire(import.meta.url)('oxc-parser') as { parseSync: Parse }).parseSync;
+    const p = parseJs(file, text);
+    if (!p.errors.length) {
+      const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text) };
+    }
+  } else if (!L!.opaque?.(text)) {
+    const strings: CommentSpan[] = [];
+    const comments = scan(text, L!, strings);
+    if (comments) r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
+  }
+  m.set(text, r);
+  return r;
+}
 
 /**
  * The comments of a source that run nothing (see the top of this file), sorted; all of them, the ones
@@ -264,26 +329,8 @@ const memo = new Map<string, Map<string, { spans: CommentSpan[]; kept: boolean[]
  * are not known: every change counts).
  */
 export function commentSpans(file: string, text: string, all = false): CommentSpan[] | undefined {
-  const js = JS.test(file);
-  const L = js ? undefined : SCANS.find((x) => x.ext.test(file))?.scan;
-  if (!js && !L) return undefined;
-  const key = js ? file.slice(file.lastIndexOf('.')) : L!.line ?? L!.block![0];
-  let m = memo.get(key);
-  if (!m) memo.set(key, (m = new Map()));
-  let r = m.get(text);
-  if (!m.has(text)) {
-    if (m.size >= 256) m.clear();
-    let spans: CommentSpan[] | undefined;
-    if (js) {
-      parseJs ??= (createRequire(import.meta.url)('oxc-parser') as { parseSync: Parse }).parseSync;
-      const p = parseJs(file, text);
-      spans = p.errors.length ? undefined : p.comments.map((c): CommentSpan => [c.start, c.end]);
-    } else spans = L!.opaque?.(text) ? undefined : scan(text, L!);
-    const kept = (t: string, at: number) => (js ? jsKept(t) : !!L!.kept?.(t, text, at));
-    r = spans && { spans, kept: spans.map(([a, b]) => kept(text.slice(a, b), a)) };
-    m.set(text, r);
-  }
-  return r && (all ? r.spans : r.spans.filter((_, i) => !r.kept[i]));
+  const r = lexOf(file, text);
+  return r && (all ? r.comments : r.comments.filter((_, i) => !r.kept[i]));
 }
 
 /**
@@ -293,7 +340,11 @@ export function commentSpans(file: string, text: string, all = false): CommentSp
  */
 export function codeByLine(file: string, text: string, all = false): string[] | undefined {
   const cs = commentSpans(file, text, all);
-  if (!cs) return undefined;
+  return cs && blankOut(text, cs).split('\n').map((l) => l.trimEnd());
+}
+
+/** a text with these spans out, each with the blanks around it one space, its line breaks kept */
+export function blankOut(text: string, cs: CommentSpan[]): string {
   let out = '';
   let at = 0;
   for (const [a0, b0] of cs) {
@@ -304,6 +355,5 @@ export function codeByLine(file: string, text: string, all = false): string[] | 
     out += `${text.slice(at, a)} ${'\n'.repeat(text.slice(a, b).split('\n').length - 1)}`;
     at = b;
   }
-  out += text.slice(at);
-  return out.split('\n').map((l) => l.trimEnd());
+  return out + text.slice(at);
 }

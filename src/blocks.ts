@@ -3,19 +3,22 @@
 // files count whole.
 //
 // A block is a statement at the top of the file: a line of code that starts at column 0 begins one
-// (not a comment, not a closing bracket or a continuation such as `.then(`, Python's `else:`, Rust's
-// `where`, OCaml's `and`), and it runs to the next. A container (a JS class or describe, a Python
-// class, a Rust mod, impl or trait, an OCaml struct module) has blocks of its own, its members: the
-// statements at the column of its shallowest inner line, with ids `class Cart > total`, nested as
-// deep as they go; the container's own text is then its header and closer. A line belongs to its
-// innermost block. Decorators and attributes (`@x`, `#[test]`) go
-// with the block after them. A block's id is its first line up to the first of ( = { : < ;
+// (not a comment, not a line that starts inside a string or comment begun on a line before, such as
+// a template literal's or a raw string's, not a closing bracket or a continuation such as `.then(`,
+// Python's `else:`, Rust's `where`, OCaml's `and`), and it runs to the next. A container (a JS
+// class or describe, a Python class, a Rust mod, impl or trait, an OCaml struct module) has blocks
+// of its own, its members: the statements at the column of its shallowest inner line, with ids
+// `class Cart > total`, nested as deep as they go; the container's own text is then its header and
+// closer. A line belongs to its innermost block. Decorators, attributes and directives (`@x`,
+// `#[test]`, `//go:embed`) go with the block after them. A block's id is its first line up to the first of ( = { : < ;
 // (`export function total`, `pub fn restock`, `def lookup`), with the title of a test it declares
 // (`test 'reserves stock'`, `let () = test 'adds the fee'`) or, in JS, of a call whose first
 // argument is a literal (`app.get '/cart'`), and #2, #3 for the second and third block of the same
 // id. Its text is its lines without comments (Python's docstrings too) and blank lines, trimmed
 // (Python keeps its indentation, which is code): a comment or a re-indent changes no block. A digest
-// takes the texts of the blocks; the ids only say which.
+// takes the texts of the blocks; the ids only say which. Comments and strings are src/comments.ts's,
+// exactly (oxc-parser for JS/TS, a scan of strings and comments for the others), and a comment a
+// tool reads (#!, //go:embed, #__PURE__) is code; a source that does not parse is read by the lines.
 //
 // What a test reaches of a file it touches (src/sources.ts), by its coverage (src/affected.ts):
 //   - the blocks it ran: its coverage ran one of their lines (V8: a function's lines run when it is
@@ -37,6 +40,7 @@
 // runs them all and cannot say so.
 
 import { createHash } from 'node:crypto';
+import { blankOut, type CommentSpan, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
 
 export interface Lang {
@@ -197,6 +201,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       name: 'go',
       line: '//',
       block: ['/*', '*/'],
+      // a directive (//go:embed, //go:noinline, //go:build) goes with the declaration after it
+      attr: /^\/\/(?:go:|line |export |extern |\s*\+build)/,
       goesOn: /^(?:[}\])]|\.)/,
       // a function or a method, but init (it runs when the package loads)
       fn: (h) => /^func\b/.test(h) && !/^func\s+init\s*\(/.test(h),
@@ -234,8 +240,60 @@ export interface Block {
 /** The scheme of the ids, for a map's unrun (src/affected.ts): 2, members of containers are blocks. */
 export const BLOCKS_VERSION = 2;
 
-/** each line without comments, trimmed (or with its indent), and the column its code starts at, when the line starts in code (not in a comment) */
-function strip(src: string, L: Lang): { text: string; indent?: number }[] {
+type Stripped = { text: string; indent?: number }[];
+
+/**
+ * Each line without comments, trimmed (or with its indent), and the column its code starts at, when
+ * the line starts in code: not in a comment, nor in a string that began on a line before (a template
+ * literal's, a raw string's), nor with a Python docstring. Comments and strings by src/comments.ts,
+ * exactly; where it does not know them (a source that does not parse), by the lines (stripByLines).
+ */
+function strip(src: string, L: Lang, file: string): Stripped {
+  const lex = lexOf(file, src);
+  if (!lex) return stripByLines(src, L);
+  // a comment a tool reads (#!, //go:embed, #__PURE__) is code, as codeHunks takes it
+  const cs = lex.comments.filter((_, i) => !lex.kept[i]);
+  const ks = lex.comments.filter((_, i) => lex.kept[i]);
+  const ss = lex.strings;
+  const out: Stripped = [];
+  const docs: CommentSpan[] = [];
+  let last: string | undefined; // the last line of code (Python: a docstring follows a header, or opens the module)
+  let [ci, si, di, ki] = [0, 0, 0, 0];
+  let s = 0;
+  for (const line of src.split('\n')) {
+    const e = s + line.length;
+    const t0 = line.length - line.trimStart().length;
+    const p = s + t0;
+    while (ci < cs.length && cs[ci][1] <= s) ci++;
+    while (si < ss.length && ss[si][1] <= s) si++;
+    while (di < docs.length && docs[di][1] <= s) di++;
+    while (ki < ks.length && ks[ki][1] <= s) ki++;
+    const inComment = ci < cs.length && cs[ci][0] <= p && p < cs[ci][1];
+    const inString = (si < ss.length && ss[si][0] < p && p < ss[si][1]) || (di < docs.length && docs[di][0] < p);
+    // a docstring: a triple-quoted string that opens a statement
+    let doc = false;
+    if (L.triple && t0 < line.length && !inComment && !inString && ss[si]?.[0] === p && /^[rRbBuUfF]{0,2}("""|''')/.test(line.slice(t0)) && (last === undefined || last.endsWith(':'))) {
+      docs.push(ss[si]);
+      doc = true;
+    }
+    // the line without its comments and docstrings
+    const cut: CommentSpan[] = [];
+    for (let k = ci; k < cs.length && cs[k][0] < e; k++) cut.push([Math.max(cs[k][0], s) - s, Math.min(cs[k][1], e) - s]);
+    for (let k = di; k < docs.length && docs[k][0] < e; k++) cut.push([Math.max(docs[k][0], s) - s, Math.min(docs[k][1], e) - s]);
+    cut.sort((a, b) => a[0] - b[0]);
+    const code = cut.length ? blankOut(line, cut) : line;
+    const text = L.indent ? code.trimEnd() : code.trim();
+    // a line that is a comment a tool reads only (#!, a coding line) is no code a docstring follows
+    if (text.trim() && !(ki < ks.length && ks[ki][0] <= p && ks[ki][1] >= e)) last = text.trim();
+    const lead = t0 < line.length && !inComment && !inString && !doc;
+    out.push(text.trim() ? { text, ...(lead ? { indent: t0 } : {}) } : { text: '' });
+    s = e + 1;
+  }
+  return out;
+}
+
+/** strip, by the lines: a comment after code ends the line's code when no quote follows it (as src/coverage.ts reads it) */
+function stripByLines(src: string, L: Lang): Stripped {
   const out: { text: string; indent?: number }[] = [];
   let depth = 0; // inside block comments
   let doc: string | undefined; // inside a Python docstring: its quote
@@ -349,17 +407,19 @@ function strip(src: string, L: Lang): { text: string; indent?: number }[] {
   return out;
 }
 
-// per language, by the text itself: a key made of the two would be a new string at each call, hashed
+// per extension, by the text itself: a key made of the two would be a new string at each call, hashed
 // and compared whole again (a text read once and passed around keeps its hash)
-const memo = new Map<Lang, Map<string, { blocks: Block[]; owner: Int32Array }>>();
+const memo = new Map<string, Map<string, { blocks: Block[]; owner: Int32Array }>>();
 function read(src: string, file: string) {
   const L = langOf(file) ?? LANGS[0].lang;
-  let m = memo.get(L);
-  if (!m) memo.set(L, (m = new Map()));
+  // by the extension: it says how the source parses (TS, JSX)
+  const key = langOf(file) ? file.slice(file.lastIndexOf('.')) : '.js';
+  let m = memo.get(key);
+  if (!m) memo.set(key, (m = new Map()));
   let r = m.get(src);
   if (!r) {
     if (m.size >= 256) m.clear();
-    r = readBlocks(src, L);
+    r = readBlocks(src, L, langOf(file) ? file : 'x.js');
     m.set(src, r);
   }
   return r;
@@ -367,8 +427,8 @@ function read(src: string, file: string) {
 /** the blocks of a source (see the top of this file); file: its path, for its language (default JS) */
 export const blocksOf = (src: string, file = 'x.js'): Block[] => read(src, file).blocks;
 
-function readBlocks(src: string, L: Lang): { blocks: Block[]; owner: Int32Array } {
-  const lines = strip(src, L);
+function readBlocks(src: string, L: Lang, file: string): { blocks: Block[]; owner: Int32Array } {
+  const lines = strip(src, L, file);
   const code = L.name === 'js' ? codeLines(src) : undefined;
   const blocks: Block[] = [];
   // each line's block: the innermost (a member's line is the member's, not its container's)

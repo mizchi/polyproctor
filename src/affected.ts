@@ -71,6 +71,8 @@ export interface MapFile {
  * not (its coverage then may have run any of it).
  */
 export function unrunOf(map: CoverageMap, file: string, mf: MapFile): Set<string> | undefined {
+  // a file it read (its own test file, which the runner loads): whole, no coverage of its lines
+  if (mf.read) return undefined;
   if (mf.unrun && (mf.bv ?? 1) === BLOCKS_VERSION) return new Set(mf.unrun);
   const was = map.snapshots[mf.hash];
   if (was === undefined) return mf.unrun ? new Set(mf.unrun) : undefined;

@@ -534,3 +534,28 @@ test('affected: a file a test read touches that test when it changes, whole; it 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('affected: a test file the runner read (no coverage of its lines) still selects the test whose body changed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'proctor-read-unit-'));
+  const spec = "import { test } from 'node:test';\nimport { a } from '../src/a.mjs';\n\ntest('one', () => {\n  a(1);\n});\n\ntest('two', () => {\n  a(2);\n});\n";
+  try {
+    mkdirSync(join(root, 'src'));
+    mkdirSync(join(root, 't'));
+    writeFileSync(join(root, 'src/a.mjs'), 'export const a = (n) => n;\n');
+    writeFileSync(join(root, 't/a.test.mjs'), spec);
+    const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', include: ['src/**'], inputs: ['src/**', 't/**'] } };
+    // coverage of src/ only; the node fs hook saw the runner read the test file
+    const cov = (name: string): Coverage => ({ suite: 's', unit: 't/a.test.mjs', name: [name], lines: new Map([['src/a.mjs', new Set([1])]]), executable: new Map([['src/a.mjs', new Set([1])]]), ok: true, ms: 10, reads: new Set(['t/a.test.mjs']) });
+    const map = recordRun(emptyMap(), [cov('one'), cov('two')], { root, suites: [suite], wholeUnits: new Set(['s:t/a.test.mjs']), wholeSuites: new Set(['s']) });
+    assert.equal(map.entries[0].files['t/a.test.mjs'].read, true);
+    const select = () => selectAffected(map, { root, suites: [suite], units: new Map([['s', ['t/a.test.mjs']]]) })[0].units.map((u) => u.tests);
+    // its body: that test (it was none: every block of the file read as one the test did not run)
+    writeFileSync(join(root, 't/a.test.mjs'), spec.replace('a(2)', 'a(3)'));
+    assert.deepEqual(select(), [[['two']]]);
+    // a comment in it: nothing
+    writeFileSync(join(root, 't/a.test.mjs'), spec.replace('  a(1);', '  a(1); // the first'));
+    assert.deepEqual(select(), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

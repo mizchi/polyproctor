@@ -787,3 +787,53 @@ test('a label stays while the code is the same under what the map knows now, tho
   db.close();
   rmSync(p.root, { recursive: true, force: true });
 });
+
+test('comments and strings are lexed exactly: a // in a regex is code, a line in a string or comment begins no block', () => {
+  const ids = (s: string, f: string) => blocksOf(s, f).map((b) => [b.id, b.from, b.to]);
+  const same = (a: string, b: string, f: string) => codeDigest(a, f) === codeDigest(b, f);
+  // JS: the // that ends an escaped slash in a regex is no comment; the code after it is code
+  const re = 'const web = (s) => /^https?:\\/\\//.test(s) && s.length > 8; // a URL\nexport function f(s) {\n  return web(s);\n}\n';
+  assert.equal(blocksOf(re, 'a.js')[0].text, 'const web = (s) => /^https?:\\/\\//.test(s) && s.length > 8;');
+  assert.ok(!same(re, re.replace('> 8', '> 9'), 'a.js'));
+  assert.ok(same(re, re.replace('// a URL', '// an address'), 'a.js'));
+  // a template literal's lines at column 0, a block comment's: no block of their own
+  const tl = 'export const sql = `\nselect * from t\nwhere a = 1\n`;\n/*\nexport function old() {}\n*/\nexport function g() {\n  return sql;\n}\n';
+  assert.deepEqual(ids(tl, 'b.ts'), [['export const sql', 1, 4], ['export function g', 8, 10]]);
+  assert.ok(!same(tl, tl.replace('a = 1', 'a = 2'), 'b.ts'));
+  // code made in a template literal, with what is inside its ${}: the statement that writes it
+  const gen = "write('a.ts', `// a\n${imports}\nexport function ${fn}() {\n  return \\`${name}\\`;\n}\n`);\nwrite('b.ts', '');\n";
+  assert.deepEqual(ids(gen, 'gen.mjs'), [["write 'a.ts'", 1, 6], ["write 'b.ts'", 7, 7]]);
+  // Rust: a raw string's
+  const rs = 'pub fn f() -> &\'static str {\n    r#"\nfn not_a_block() {} // in the string\n"#\n}\npub fn g() {} // g\n';
+  assert.deepEqual(ids(rs, 'a.rs'), [['pub fn f', 1, 5], ['pub fn g', 6, 6]]);
+  assert.ok(!same(rs, rs.replace('// in the string', '// still in it'), 'a.rs'));
+  assert.ok(same(rs, rs.replace('// g', '// gg'), 'a.rs'));
+  // Python: a docstring is a comment, a triple-quoted string that is a value is code (its lines too)
+  const py = 'def f():\n    """doc\n    more"""\n    x = """\nnot doc\n"""\n    return x  # c\n\n\nclass A:\n    """A doc"""\n    y = 1\n';
+  assert.deepEqual(
+    blocksOf(py, 'a.py').map((b) => [b.id, b.text]),
+    [
+      ['def f', 'def f():\n    x = """\nnot doc\n"""\n    return x'],
+      ['class A', 'class A:'],
+      ['class A > y', '    y = 1'],
+    ],
+  );
+  assert.ok(same(py, py.replace('more"""', 'and more"""'), 'a.py'));
+  assert.ok(!same(py, py.replace('not doc', 'not a doc'), 'a.py'));
+  // Go: an example's // Output: is what go test checks, code; a comment elsewhere is not
+  const go = 'package a\n\nimport "fmt"\n\nfunc ExampleF() {\n\tfmt.Println(1)\n\t// Output: 1\n}\n\nfunc g() {} // g\n';
+  assert.ok(!same(go, go.replace('Output: 1', 'Output: 2'), 'a_test.go'));
+  assert.ok(same(go, go.replace('// g', '// gg'), 'a_test.go'));
+  // a comment a tool reads is code: #! is a block; a Go directive goes with the declaration after it
+  assert.deepEqual(ids('#!/usr/bin/env node\nmain();\n', 'c.mjs'), [['#!/usr/bin/env node', 1, 1], ['main', 2, 2]]);
+  const emb = '//go:build linux\n\npackage a\n\nimport _ "embed"\n\n//go:embed a.txt\nvar a string // the text\n';
+  assert.deepEqual(ids(emb, 'a.go'), [['package a', 1, 3], ['import _ "embed"', 5, 5], ['var a string', 7, 8]]);
+  assert.equal(blocksOf(emb, 'a.go')[2].text, '//go:embed a.txt\nvar a string');
+  assert.ok(!same(emb, emb.replace('a.txt', 'b.txt'), 'a.go'));
+  // after #!, a module's docstring is still one
+  assert.deepEqual(blocksOf('#!/usr/bin/env python3\n"""The module."""\nimport os\n', 'a.py').map((b) => b.id), ['#!/usr/bin/env python3', 'import os']);
+  // a source that does not parse: by the lines, as before
+  const bad = 'export function f( {\n  return 1; // c\n}\nexport const x = 1;\n';
+  assert.deepEqual(ids(bad, 'u.js'), [['export function f', 1, 3], ['export const x', 4, 4]]);
+  assert.ok(same(bad, bad.replace('// c', '// d'), 'u.js'));
+});
