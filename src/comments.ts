@@ -246,6 +246,62 @@ function jsStrings(program: unknown, text: string): CommentSpan[] {
   return out.sort((a, b) => a[0] - b[0]);
 }
 
+type TsNode = { type?: string; start?: number; end?: number; declare?: boolean; exportKind?: string; importKind?: string; [k: string]: unknown };
+/** TS nodes that are types and nothing else, whole: no code runs from them */
+const TS_TYPE = /^TS(?:TypeAnnotation|TypeParameterDeclaration|TypeParameterInstantiation|InterfaceDeclaration|TypeAliasDeclaration|DeclareFunction|IndexSignature|Abstract\w+|ClassImplements)$/;
+
+/**
+ * TS: what type stripping erases (node --experimental-strip-types, a bundler), as spans: interfaces,
+ * type aliases, annotations, type arguments and parameters, declare, overloads, abstract members,
+ * `as` and `satisfies` with their type, `<T>x`, `!`, type-only imports and exports, a namespace of
+ * types only. An enum, a parameter property, a namespace with values: code.
+ */
+function tsTypes(program: unknown): CommentSpan[] {
+  const out: CommentSpan[] = [];
+  const typeOnly = (n: TsNode | undefined | null): boolean => {
+    if (!n || typeof n.type !== 'string') return false;
+    if (TS_TYPE.test(n.type) || n.declare === true) return true;
+    if (n.type === 'ExportNamedDeclaration' || n.type === 'ExportDefaultDeclaration') return n.exportKind === 'type' || typeOnly(n.declaration as TsNode);
+    if (n.type === 'ImportDeclaration' || n.type === 'ExportSpecifier' || n.type === 'ImportSpecifier') return n.importKind === 'type' || n.exportKind === 'type';
+    if (n.type === 'MethodDefinition' || n.type === 'Property') return (n.value as TsNode | undefined)?.type === 'TSEmptyBodyFunctionExpression';
+    // a namespace of types only emits nothing
+    if (n.type === 'TSModuleDeclaration') {
+      const body = n.body as TsNode | undefined;
+      return !body || (body.type === 'TSModuleBlock' ? (body.body as TsNode[]).every(typeOnly) : typeOnly(body));
+    }
+    return false;
+  };
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x);
+      return;
+    }
+    if (!n || typeof n !== 'object') return;
+    const o = n as TsNode;
+    if (typeof o.start === 'number' && typeOnly(o)) {
+      out.push([o.start, o.end!]);
+      return;
+    }
+    const e = o.expression as TsNode | undefined;
+    if ((o.type === 'TSAsExpression' || o.type === 'TSSatisfiesExpression' || o.type === 'TSNonNullExpression') && e) out.push([e.end!, o.end!]);
+    else if (o.type === 'TSTypeAssertion' && e) out.push([o.start!, e.start!]);
+    for (const k in o) {
+      const v = o[k];
+      if (k !== 'parent' && v && typeof v === 'object') walk(v);
+    }
+  };
+  walk(program);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+/** JS/TS: the import and re-export statements (`export … from`), which V8 counts no code in */
+function moduleSpans(program: unknown): CommentSpan[] {
+  const body = ((program as { body?: TsNode[] }).body ?? []) as TsNode[];
+  return body
+    .filter((n) => n.type === 'ImportDeclaration' || n.type === 'ExportAllDeclaration' || (n.type === 'ExportNamedDeclaration' && n.source))
+    .map((n): CommentSpan => [n.start!, n.end!]);
+}
+
 function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undefined {
   const out: CommentSpan[] = [];
   let i = 0;
@@ -293,6 +349,10 @@ export interface Lexed {
   comments: CommentSpan[];
   kept: boolean[];
   strings: CommentSpan[];
+  /** TS: what type stripping erases (tsTypes) */
+  types?: CommentSpan[];
+  /** JS/TS: the import and re-export statements (moduleSpans) */
+  modules?: CommentSpan[];
 }
 const memo = new Map<string, Map<string, Lexed | undefined>>();
 
@@ -312,7 +372,7 @@ export function lexOf(file: string, text: string): Lexed | undefined {
     const p = parseJs(file, text);
     if (!p.errors.length) {
       const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
-      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text) };
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: jsStrings(p.program, text), modules: moduleSpans(p.program), ...(/\.[cm]?tsx?$/.test(file) ? { types: tsTypes(p.program) } : {}) };
     }
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];

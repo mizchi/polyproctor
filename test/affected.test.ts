@@ -69,6 +69,32 @@ test('touches: lines a test ran, not comments, nor lines it did not run', () => 
   assert.equal(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  // why\n\n  return 'neg';")), undefined);
 });
 
+test('touches: TS, a change to types alone is no code (type stripping erases it); one to code that bears a type is', () => {
+  const ts = [
+    'export interface Line {', // 1
+    '  sku: string;', // 2
+    '  qty: number;', // 3
+    '}',
+    'export function total(ls: Line[], unit: number): number {', // 5
+    '  return ls.reduce((s, l) => s + l.qty * unit, 0);', // 6
+    '}',
+  ].join('\n');
+  // a map from before: its V8 lines held the interface too, run with the module
+  const ran: MapFile = { hash: '', lines: [1, 2, 3, 5, 6] };
+  const ed = (a: string, b: string) => {
+    assert.ok(ts.includes(a), a);
+    return ts.replace(a, b);
+  };
+  assert.equal(touches('c.ts', ran, ts, ed('  qty: number;', '  qty: number | bigint;')), undefined);
+  assert.equal(touches('c.ts', ran, ts, ed('  sku: string;\n', '  sku: string;\n  note?: string;\n')), undefined);
+  // a type within a line of code: that line still (the lines of types are out, not the types in a line)
+  assert.deepEqual(touches('c.ts', ran, ts, ed('unit: number): number', 'unit: number): bigint')), [5]);
+  assert.deepEqual(touches('c.ts', ran, ts, ed('l.qty * unit', 'l.qty * unit * 2')), [6]);
+  assert.deepEqual(touches('c.ts', ran, ts, ed('(ls: Line[], unit: number)', '(ls: Line[], unit = 1)')), [5]);
+  // as JS (the same text does not parse): by the lines, as before
+  assert.deepEqual(touches('c.js', ran, ts, ed('  qty: number;', '  qty: number | bigint;')), [3]);
+});
+
 test('touches: a comment after code on its line is no code, nor one opened and closed in other hunks', () => {
   const pos: MapFile = { hash: '', lines: [2, 3, 4] };
   const spans: Span[] = [[0, SRC.length]];

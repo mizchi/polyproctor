@@ -178,9 +178,11 @@ const codeMemo = new Map<string, Map<string, CodeLines>>();
 /**
  * Lines of JS/TS that hold code, with the offsets of their first and last character of code: not
  * blank, not comments (a comment a tool reads, #! or #__PURE__, is code, as src/comments.ts takes
- * it), not closing brackets alone, not an import or a re-export from a module. Comments and strings
- * by src/comments.ts, exactly: a // in a string or a regex is code, and a line that starts inside a
- * template literal is code whatever it holds. A source that does not parse is read by the lines.
+ * it), not closing brackets alone, not an import or a re-export from a module (all the lines of
+ * one), and in TS not what type stripping erases (an interface, a type alias, an annotation,
+ * declare, an overload), which V8 never runs. All by src/comments.ts, exactly: a // in a string or a
+ * regex is code, and a line that starts inside a template literal is code whatever it holds. A
+ * source that does not parse is read by the lines.
  */
 export function codeLines(src: string, file = 'x.js'): CodeLines {
   const ext = /\.[cm]?[jt]sx?$/.test(file) ? file.slice(file.lastIndexOf('.')) : '.js';
@@ -195,12 +197,14 @@ export function codeLines(src: string, file = 'x.js'): CodeLines {
   return r;
 }
 
-const NOT_CODE = (t: string) => /^[})\]\s;,]*$/.test(t) || /^(import|export)\s.*\bfrom\s/.test(t) || /^import\s+['"]/.test(t);
-
 function codeLinesOf(src: string, file: string): CodeLines {
   const lex = lexOf(file, src);
   if (!lex) return codeLinesByLines(src);
-  const cs = lex.comments.filter((_, i) => !lex.kept[i]);
+  // out: comments, imports and re-exports, and what TS's type stripping erases (V8 runs none of it)
+  const cs: [number, number][] = [];
+  for (const [a, b] of [...lex.comments.filter((_, i) => !lex.kept[i]), ...(lex.modules ?? []), ...(lex.types ?? [])].sort((x, y) => x[0] - y[0]))
+    if (cs.length && a <= cs[cs.length - 1][1]) cs[cs.length - 1][1] = Math.max(cs[cs.length - 1][1], b);
+    else cs.push([a, b]);
   const ss = lex.strings;
   const starts = lineStarts(src);
   const out: CodeLines = new Map();
@@ -228,7 +232,7 @@ function codeLinesOf(src: string, file: string): CodeLines {
     if (first < 0) continue;
     // a line that goes on in a string (a template literal's, with its ${}): code, whatever it holds
     const inString = si < ss.length && ss[si][0] < s && first < ss[si][1];
-    if (!inString && NOT_CODE(code.trim())) continue;
+    if (!inString && /^[})\]\s;,]*$/.test(code)) continue;
     out.set(i + 1, { first, last });
   }
   return out;

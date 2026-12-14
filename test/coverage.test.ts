@@ -109,6 +109,68 @@ test('v8: a line of a template literal is code, though it starts like a comment,
   assert.deepEqual([...c.executable.get('tl.mjs')!].sort((a, b) => a - b), [1, 2, 3, 4, 6, 7, 8, 9, 11]);
 });
 
+test('code lines: TS, what type stripping erases is no code; an enum, a field, a namespace of values are', () => {
+  const src = [
+    'export interface Cart {', // 1
+    '  items: string[];', // 2
+    '}',
+    'type Id = string;', // 4
+    'export type { Cart as C };', // 5
+    'declare const g: number;', // 6
+    'export function f(a: string): void;', // 7: an overload
+    'export function f(a: unknown): void {', // 8
+    '  return (a as Id) && undefined;', // 9
+    '}',
+    'class K {', // 11
+    '  declare d: number;', // 12
+    '  total!: number;', // 13: a field, defined when K is
+    '  m(): void;', // 14
+    '  m() {}', // 15
+    '  [k: string]: unknown;', // 16
+    '}',
+    'export function long(', // 18
+    '  a: {', // 19: the parameter's name
+    '    b: string;', // 20
+    '  },', // 21
+    '): Promise<', // 22
+    '  void', // 23
+    '> {', // 24
+    '  return Promise.resolve(a);', // 25
+    '}',
+    'enum E {', // 27
+    '  a,', // 28
+    '}',
+    'namespace T { export type U = 1; }', // 30
+    'namespace V { export const w = 1; }', // 31
+  ].join('\n');
+  assert.deepEqual([...codeLines(src, 'a.ts').keys()], [8, 9, 11, 13, 15, 18, 19, 24, 25, 27, 28, 31]);
+  // the same text as JS does not parse: by the lines, as before
+  assert.ok(codeLines(src, 'a.js').has(2));
+});
+
+test('v8: TS by node type stripping, the lines of types neither code nor run', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-v8-ts-'));
+  const src = [
+    'interface Box {', // 1
+    '  size: number;', // 2
+    '}',
+    'type Size = Box["size"];', // 4
+    'export function area(b: Box): Size {', // 5
+    '  return b.size * b.size;', // 6
+    '}',
+    'export function unused(): number {', // 8
+    '  return 0;', // 9
+    '}',
+    'area({ size: 2 } as Box);', // 11
+  ].join('\n');
+  writeFileSync(join(dir, 'box.ts'), src);
+  const r = spawnSync(process.execPath, [join(dir, 'box.ts')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0, String(r.stderr));
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['box.ts'] });
+  assert.deepEqual(lineSet(c), { 'box.ts': [5, 6, 11] });
+  assert.deepEqual([...c.executable.get('box.ts')!].sort((a, b) => a - b), [5, 6, 8, 9, 11]);
+});
+
 test('jsPieceStarts: branches and bodies, and the lead of the lines that hold them', () => {
   const src = ['const a = c ? x : y;', 'if (q) throw e;', 'f(a ?? b, (d = 1) => d);', 'g();'].join('\n');
   const at = jsPieceStarts(src, 'p.ts')!;
