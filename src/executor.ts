@@ -362,7 +362,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const argv = sampler ? wrapForCpu(inv.argv, statFile) : inv.argv;
     const startMs = now();
     o.log(`start ${b.id} k=${b.workers} units=${b.units.length} est=${(b.estMs / 1000).toFixed(1)}s`);
-    const live = adapter.live?.(cwd, s.name);
+    const live = adapter.live?.(cwd, s.name, tests);
     const streamed: TestCase[] = [];
     let firstFailureMs: number | undefined;
     const caseDone = (cs0: TestCase[]) => {

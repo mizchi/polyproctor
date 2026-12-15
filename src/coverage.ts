@@ -1034,13 +1034,13 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
   const objectOf = (id: string) => {
     if (!objects) {
       objects = new Map();
-      for (const g of o.objects ?? LLVM_OBJECTS)
-        for (const f of globSync(g, { cwd })) {
-          const p = join(cwd, f);
-          if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p)) continue;
-          const b = elfBuildId(p);
-          if (b && !objects.has(b)) objects.set(b, p);
-        }
+      // and the doc tests' binaries, which rustdoc does not keep (src/cargo-each.mjs keeps them here)
+      const kept = existsSync(join(dir, 'objects')) ? readdirSync(join(dir, 'objects')).map((f) => join(dir, 'objects', f)) : [];
+      for (const p of [...(o.objects ?? LLVM_OBJECTS).flatMap((g) => globSync(g, { cwd }).map((f) => join(cwd, f))), ...kept]) {
+        if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p)) continue;
+        const b = elfBuildId(p);
+        if (b && !objects.has(b)) objects.set(b, p);
+      }
     }
     return objects.get(id);
   };

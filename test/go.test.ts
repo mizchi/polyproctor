@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -78,7 +78,8 @@ test('go-tap: the test files and tests go test runs', { skip: !hasGo && 'no go' 
   for (const cov of [[], [`--coverage=${join(dir, 'cov')}`]]) {
     const r = tap(dir, ['--concurrency=2', ...cov, ...files]);
     assert.equal(r.status, 0);
-    assert.deepEqual(r.cases, want);
+    // the packages side by side, in the order they end: a file's tests keep their order
+    assert.deepEqual(r.cases.toSorted((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)), want);
     assert.match(r.out, /# go test builds no testdata\/x_test\.go/);
   }
   // as go test runs them, with -vet=off: Testlower and Example_none are no tests
@@ -90,7 +91,7 @@ test('go-tap: the test files and tests go test runs', { skip: !hasGo && 'no go' 
   assert.deepEqual(tap(short, ['--test-flag=-short', 's/s_test.go']).cases.map((c) => c[2]), ['skipped']);
 });
 
-test('go-tap: failures as go test fails them', { skip: !hasGo && 'no go' }, () => {
+test('go-tap: failures as go test fails them, and the package that fails by itself', { skip: !hasGo && 'no go' }, () => {
   const dir = module({
     'p/p_test.go': [
       'package p',
@@ -113,26 +114,44 @@ test('go-tap: failures as go test fails them', { skip: !hasGo && 'no go' }, () =
     'm/m_test.go': 'package m\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestMain(m *testing.M) { m.Run(); os.Exit(3) }\nfunc TestFine(t *testing.T) {}\n',
     // a panic stops the binary: the tests after it did not run
     'k/k_test.go': 'package k\n\nimport "testing"\n\nfunc TestPanics(t *testing.T) { panic("oops") }\nfunc TestZLater(t *testing.T) {}\n',
-    // a package that does not build fails its tests, and only its own
+    // os.Exit(1) in a test ends the binary in it: the test did not finish, and the package fails
+    'o/o_test.go': 'package o\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestFirst(t *testing.T) {}\nfunc TestQuits(t *testing.T) { os.Exit(1) }\nfunc TestThird(t *testing.T) {}\n',
+    // a package that does not build runs none of its tests, and fails by itself
     'x/x_test.go': 'package x\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { undefined() }\n',
   });
-  const files = ['e/e_test.go', 'k/k_test.go', 'm/m_test.go', 'p/p_test.go', 'x/x_test.go'];
+  const files = ['e/e_test.go', 'k/k_test.go', 'm/m_test.go', 'o/o_test.go', 'p/p_test.go', 'x/x_test.go'];
   const r = tap(dir, ['--concurrency=2', ...files]);
   assert.equal(r.status, 1);
   // in the order they end, the packages side by side
   const byName = (cs: string[][]) => [...cs].sort((x, y) => (x[0] + x[1] < y[0] + y[1] ? -1 : 1));
-  assert.deepEqual(byName(r.cases), byName([
+  const want = byName([
     ['k/k_test.go', 'TestPanics', 'failed', 'panic: oops [recovered]'],
-    ['k/k_test.go', 'TestZLater', 'failed', 'the test did not run: the test binary exited with status 2'],
-    ['m/m_test.go', 'TestFine', 'failed', 'the test binary exited with status 3 after its tests passed'],
+    ['k/k_test.go', 'TestZLater', 'skipped', 'the test did not run: the test binary exited with status 2'],
+    ['m/m_test.go', 'TestFine', 'passed', ''],
+    ['m/m_test.go', 'example.com/m/m', 'failed', 'the test binary exited with status 3 after its tests ran'],
     ['e/e_test.go', 'TestExit0', 'failed', 'panic: unexpected call to os.Exit(0) during test [recovered]'],
+    ['o/o_test.go', 'TestFirst', 'passed', ''],
+    ['o/o_test.go', 'TestQuits', 'skipped', 'the test did not finish: the test binary exited with status 1'],
+    ['o/o_test.go', 'TestThird', 'skipped', 'the test did not run: the test binary exited with status 1'],
+    ['o/o_test.go', 'example.com/m/o', 'failed', 'the test binary exited with status 1 during TestQuits'],
     ['p/p_test.go', 'TestFails', 'failed', 'p_test.go:8: boom'],
     ['p/p_test.go', 'Example_wrong', 'failed', '--- FAIL: Example_wrong (0.00s)'],
-    ['x/x_test.go', 'TestBroken', 'failed', 'x/x_test.go:5:33: undefined: undefined'],
-  ]));
-  // alone in its process, a test runs though another one's panic stops its binary
-  const cov = tap(dir, ['--concurrency=2', `--coverage=${join(dir, 'cov')}`, ...files]);
-  assert.deepEqual(byName(cov.cases).map((c) => `${c[1]} ${c[2]}`), ['TestExit0 failed', 'TestPanics failed', 'TestZLater passed', 'TestFine failed', 'Example_wrong failed', 'TestFails failed', 'TestBroken failed']);
+    ['x/x_test.go', 'TestBroken', 'skipped', 'the test did not run: the package did not build'],
+    ['x/x_test.go', 'example.com/m/x', 'failed', 'x/x_test.go:5:33: undefined: undefined'],
+  ]);
+  assert.deepEqual(byName(r.cases), want);
+  // alone in its process, a test that ends its binary (or a binary that fails after its test passed)
+  // makes its package run whole again, for go test's results; the tests that did not run keep no profile
+  const covDir = join(dir, 'cov');
+  const cov = tap(dir, ['--concurrency=2', `--coverage=${covDir}`, ...files]);
+  assert.deepEqual(byName(cov.cases).map((c) => c.slice(0, 3)), want.map((c) => c.slice(0, 3)));
+  const profiled = readdirSync(covDir).filter((d) => existsSync(join(covDir, d, 'test.json'))).map((d) => JSON.parse(readFileSync(join(covDir, d, 'test.json'), 'utf8')).name[0]).sort();
+  assert.deepEqual(profiled, ['Example_wrong', 'TestFails', 'TestFine', 'TestFirst']);
+  // a retry of the package's own point: its tests, and the point when it passes
+  const again = tap(dir, ['--grep=example\\.com/m/m', 'm/m_test.go', 'o/o_test.go']);
+  assert.deepEqual(again.cases.map((c) => c.slice(1, 3)), [['TestFine', 'passed'], ['example.com/m/m', 'failed']]);
+  const fixed = module({ 'm/m_test.go': 'package m\n\nimport "testing"\n\nfunc TestMain(m *testing.M) { m.Run() }\nfunc TestFine(t *testing.T) {}\n' });
+  assert.deepEqual(tap(fixed, ['--grep=example\\.com/m/m', 'm/m_test.go']).cases.map((c) => c.slice(0, 3)), [['m/m_test.go', 'TestFine', 'passed'], ['m/m_test.go', 'example.com/m/m', 'passed']]);
 });
 
 test('go adapter: packages with tests, cases by their package, the selected tests by -run', { skip: !hasGo && 'no go' }, async () => {
@@ -153,4 +172,32 @@ test('go adapter: packages with tests, cases by their package, the selected test
   const cases = [...live.push(out), ...live.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status}`).sort();
   assert.deepEqual(cases, ['./ TestRoot passed', './a TestA passed', './a TestB failed', './b/a TestA passed']);
   assert.deepEqual(a.parse(dir, '/o', out).map((u) => `${u.path} ${u.ok}`).sort(), ['./ true', './a false', './b/a true']);
+});
+
+test('go adapter: a package that fails by itself is a case, its retry runs it whole', { skip: !hasGo && 'no go' }, () => {
+  const dir = module({
+    'm/m_test.go': 'package m\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestMain(m *testing.M) { m.Run(); os.Exit(3) }\nfunc TestFine(t *testing.T) {}\n',
+    'o/o_test.go': 'package o\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestFirst(t *testing.T) {}\nfunc TestQuits(t *testing.T) { os.Exit(1) }\nfunc TestThird(t *testing.T) {}\n',
+    'x/x_test.go': 'package x\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { undefined() }\n',
+    'y/y_test.go': 'package y\n\nimport "testing"\n\nfunc TestY(t *testing.T) {}\n',
+  });
+  const a = adapterFor({ name: 'g', adapter: 'go', cwd: '.' }, dir);
+  const out = execFileSync('sh', ['-c', 'go test -json -count=1 ./... 2>/dev/null || true'], { cwd: dir, encoding: 'utf8' });
+  const live = a.live!(dir, 'g');
+  const cases = [...live.push(out), ...live.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status} ${c.message ?? ''}`.trim()).sort();
+  assert.deepEqual(cases, [
+    './m TestFine passed',
+    './m example.com/m/m failed the test binary failed after its tests ran',
+    './o TestFirst passed',
+    './o TestQuits skipped the test did not finish',
+    './o example.com/m/o failed the test binary failed during TestQuits',
+    './x example.com/m/x failed x/x_test.go:5:33: undefined: undefined',
+    './y TestY passed',
+  ]);
+  // its retry: the package whole (go test's -run is for all its packages), and its case when it passes
+  const sel = [{ file: './m', name: ['example.com/m/m'] }, { file: './y', name: ['TestY'] }];
+  assert.deepEqual(a.invocation(dir, ['./m', './y'], 2, '/o', undefined, sel).argv, ['go', 'test', '-json', '-count=1', '-p=2', './m', './y']);
+  const pass = '{"Action":"run","Package":"example.com/m/m","Test":"TestFine"}\n{"Action":"pass","Package":"example.com/m/m","Test":"TestFine"}\n{"Action":"pass","Package":"example.com/m/m"}\n';
+  const asked = a.live!(dir, 'g', sel);
+  assert.deepEqual([...asked.push(pass), ...asked.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status}`), ['./m TestFine passed', './m example.com/m/m passed']);
 });

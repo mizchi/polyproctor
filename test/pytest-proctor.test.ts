@@ -135,7 +135,7 @@ test('pytest_proctor: the files each test opens for reading are its RD: lines, t
   });
 });
 
-test('pytest_proctor: the files pytest collects; a file that fails to collect fails, the others run; a parameter id with ::', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+test('pytest_proctor: the files pytest collects; a file that fails to collect fails, and the session stops as pytest stops it; a parameter id with ::', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
   mkdirSync(join(dir, 'tests', 'sub'), { recursive: true });
   writeFileSync(join(dir, 'pytest.ini'), '[pytest]\ntestpaths = tests\npython_files = test_*.py *_check.py\n');
@@ -152,15 +152,18 @@ test('pytest_proctor: the files pytest collects; a file that fails to collect fa
   assert.equal(listed.status, 0);
   const files = listed.stdout.trim().split('\n');
   assert.deepEqual(files, ['tests/sub/math_check.py', 'tests/test_a.py', 'tests/test_broken.py', 'tests/test_skipped.py']);
-  const r = spawnSync('python3', ['-m', 'pytest', ...plugin, ...files], { cwd: dir, encoding: 'utf8', env });
-  assert.equal(r.status, 1);
-  const cases = parseAll('tap', r.stdout, 'p').map((c) => [c.file, c.name, c.status, c.message ?? '']);
-  assert.deepEqual(cases, [
+  const head = [
     ['tests/test_broken.py', ['tests/test_broken.py'], 'failed', "ModuleNotFoundError: No module named 'not_a_module'"],
     ['tests/test_skipped.py', ['tests/test_skipped.py'], 'skipped', "could not import 'not_installed_anywhere': No module named 'not_installed_anywhere'"],
-    ['tests/sub/math_check.py', ['test_custom'], 'passed', ''],
-    ['tests/test_a.py', ['test_param[one two]'], 'passed', ''],
-    ['tests/test_a.py', ['test_param[a::b]'], 'passed', ''],
-    ['tests/test_a.py', ['TestK', 'TestIn', 'test_deep'], 'passed', ''],
-  ]);
+  ];
+  const names = [['tests/sub/math_check.py', ['test_custom']], ['tests/test_a.py', ['test_param[one two]']], ['tests/test_a.py', ['test_param[a::b]']], ['tests/test_a.py', ['TestK', 'TestIn', 'test_deep']]];
+  // as pytest: an error during collection stops the session before its tests run (exit 2); they did not run
+  const r = spawnSync('python3', ['-m', 'pytest', ...plugin, ...files], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(r.status, 2);
+  const cases = parseAll('tap', r.stdout, 'p').map((c) => [c.file, c.name, c.status, c.message ?? '']);
+  assert.deepEqual(cases, [...head, ...names.map(([f, n]) => [f, n, 'skipped', 'the test did not run: 1 error during collection'])]);
+  // unless the configuration says to go on, as pytest's does
+  const on = spawnSync('python3', ['-m', 'pytest', ...plugin, '--continue-on-collection-errors', ...files], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(on.status, 1);
+  assert.deepEqual(parseAll('tap', on.stdout, 'p').map((c) => [c.file, c.name, c.status, c.message ?? '']), [...head, ...names.map(([f, n]) => [f, n, 'passed', ''])]);
 });

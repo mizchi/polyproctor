@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -34,6 +34,7 @@ test('libtest: should panic, a doc test named by its file and item, a failure of
     'running 3 tests',
     'test src/lib.rs - m::f (line 3) ... FAILED',
     'test src/lib.rs - g (line 9) - compile fail ... ok',
+    'test src/lib.rs - k (line 12) - compile ... ok',
     'test src/lib.rs - h (line 14) - should panic ... ok',
     '',
     'failures:',
@@ -55,6 +56,7 @@ test('libtest: should panic, a doc test named by its file and item, a failure of
       ['src/lib.rs', ['tests', 'slow'], 'skipped', 'a reason'],
       ['src/lib.rs', ['tests', 'fails'], 'failed', 'one is not two'],
       ['src/lib.rs', ['src/lib.rs - g (line 9)'], 'passed', undefined],
+      ['src/lib.rs', ['src/lib.rs - k (line 12)'], 'passed', undefined],
       ['src/lib.rs', ['src/lib.rs - h (line 14)'], 'passed', undefined],
       ['src/lib.rs', ['src/lib.rs - m::f (line 3)'], 'failed', 'assertion failed'],
     ],
@@ -96,7 +98,7 @@ test('cargo: a workspace, its doc tests and a harness of its own, each test wher
       '}',
       '',
     ].join('\n'),
-    'crates/a/tests/exits.rs': '#[test]\nfn exits() { std::process::exit(3) }\n',
+    'crates/a/tests/exits.rs': '#[test]\nfn quits() { std::process::exit(3) }\n',
     'crates/b/Cargo.toml': pkg('beta', '\n[[test]]\nname = "custom-check"\nharness = false\n'),
     'crates/b/src/lib.rs': 'pub fn two() -> u8 { 2 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn two() { assert_eq!(super::two(), 2) }\n}\n',
     'crates/b/tests/custom-check.rs': 'fn main() { assert_eq!(beta::two(), 2) }\n',
@@ -117,10 +119,19 @@ test('cargo: a workspace, its doc tests and a harness of its own, each test wher
     const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
     assert.equal(r.status, 101, r.stdout);
     const cases = a.cases!(dir, '', r.stdout, 'r').map((c) => `${c.file} ${c.name.join('::')} ${c.status}`);
-    // a test that ends its binary: alone in its process, it fails; in its binary, the binary does
+    // a test that ends its binary: as cargo test, the binary fails (a test named after its target),
+    // and with --each too (the binary runs whole once more)
     assert.deepEqual(cases.filter((c) => !c.includes('exits')).sort(), want);
-    assert.deepEqual(cases.filter((c) => c.includes('exits')), each ? ['crates/a/tests/exits.rs exits failed'] : []);
-    assert.deepEqual(a.parse(dir, '', r.stdout, undefined, units).map((u) => `${u.path} ${u.ok}`), each ? ['crates/a/src/lib.rs true', 'crates/a/tests/exits.rs false', 'crates/b/src/lib.rs true', 'crates/b/tests/custom-check.rs true'] : ['crates/a/src/lib.rs true', 'crates/b/src/lib.rs true', 'crates/b/tests/custom-check.rs true']);
+    assert.deepEqual(cases.filter((c) => c.includes('exits')), ['crates/a/tests/exits.rs exits failed']);
+    assert.match(r.stdout, /the test binary exited with status 3 (during quits|before its tests ended)/);
+    assert.deepEqual(a.parse(dir, '', r.stdout, undefined, units).map((u) => `${u.path} ${u.ok}`), ['crates/a/src/lib.rs true', 'crates/a/tests/exits.rs false', 'crates/b/src/lib.rs true', 'crates/b/tests/custom-check.rs true']);
+  }
+  // a retry of the binary's failure: the binary whole
+  const again = a.invocation(dir, ['crates/a/tests/exits.rs'], 1, join(dir, 'out'), undefined, [{ file: 'crates/a/tests/exits.rs', name: ['exits'] }]);
+  for (const each of [[], ['--each']]) {
+    const argv = [...again.argv.slice(0, 3), ...each, ...again.argv.slice(3)];
+    const x = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...again.env } });
+    assert.deepEqual(a.cases!(dir, '', x.stdout, 'r').map((c) => `${c.name.join('::')} ${c.status}`), ['exits failed']);
   }
   // the selected tests: a doc test goes to cargo test --doc, the others to libtest's --exact
   const only = a.invocation(dir, ['crates/a/src/lib.rs'], 1, join(dir, 'out'), undefined, [{ file: 'crates/a/src/lib.rs', name: ['crates/a/src/lib.rs - add (line 1)'] }]);
@@ -132,5 +143,98 @@ test('cargo: a workspace, its doc tests and a harness of its own, each test wher
     const s = spawnSync(sel.argv[0], sel.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...sel.env } });
     assert.equal(s.status, 0, s.stdout);
     assert.deepEqual(a.cases!(dir, '', s.stdout, 'r').map((c) => `${c.name.join('::')} ${c.status}`), want);
+  }
+});
+
+test('cargo: a package that does not build, and no test runs (as cargo test)', { skip: !hasCargo && 'no cargo' }, () => {
+  const dir = workspace({
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
+    'crates/a/Cargo.toml': pkg('alpha'),
+    'crates/a/src/lib.rs': '#[test]\nfn fine() {}\n',
+    'crates/b/Cargo.toml': pkg('beta'),
+    'crates/b/src/lib.rs': '#[test]\nfn broken() { undefined() }\n',
+  });
+  const a = cargoAdapter();
+  for (const each of [[], ['--each']]) {
+    const inv = a.invocation(dir, ['crates/a/src/lib.rs', 'crates/b/src/lib.rs'], 1, join(dir, 'out'));
+    const argv = [...inv.argv.slice(0, 3), ...each, ...inv.argv.slice(3)];
+    const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+    assert.equal(r.status, 101);
+    assert.deepEqual(a.cases!(dir, '', r.stdout, 'r'), []);
+    assert.match(r.stdout, /could not compile `beta`/);
+  }
+});
+
+test("cargo: the project's runner, as cargo runs the binaries through it; without sh too", { skip: !hasCargo && 'no cargo' }, () => {
+  const dir = workspace({
+    'Cargo.toml': pkg('alpha'),
+    'src/lib.rs': '#[test]\nfn one() {}\n#[test]\nfn two() {}\n',
+    'run.sh': '#!/bin/sh\necho "$*" >> "$RUN_LOG"\n[ "$1" = --x ] && shift\nexec "$@"\n',
+  });
+  spawnSync('chmod', ['+x', join(dir, 'run.sh')]);
+  const host = /^host: (\S+)$/m.exec(spawnSync('rustc', ['-vV'], { encoding: 'utf8' }).stdout)![1];
+  const a = cargoAdapter();
+  const configs: [string, string | undefined, Record<string, string>][] = [
+    ['a triple, an array', `[target.${host}]\nrunner = ["./run.sh", "--x"]\n`, {}],
+    ['a triple, a string', `[target.${host}]\nrunner = "./run.sh --x"\n`, {}],
+    ["a cfg's", "[target.'cfg(unix)']\nrunner = './run.sh'\n", {}],
+    ['the environment', undefined, { [`CARGO_TARGET_${host.toUpperCase().replaceAll('-', '_')}_RUNNER`]: join(dir, 'run.sh') }],
+  ];
+  for (const [what, config, env] of configs) {
+    mkdirSync(join(dir, '.cargo'), { recursive: true });
+    writeFileSync(join(dir, '.cargo/config.toml'), config ?? '');
+    for (const [mode, runner] of [[[], 'sh'], [['--each'], 'sh'], [[], 'node'], [['--each'], 'node']] as const) {
+      const log = join(dir, `log-${Math.random()}`);
+      writeFileSync(log, '');
+      const inv = a.invocation(dir, ['src/lib.rs'], 1, join(dir, 'out'));
+      const argv = [...inv.argv.slice(0, 3), ...mode, ...inv.argv.slice(3)];
+      const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env, ...env, RUN_LOG: log, PROCTOR_CARGO_RUNNER: runner } });
+      assert.equal(r.status, 0, `${what} ${mode} ${runner}: ${r.stdout}`);
+      assert.deepEqual(a.cases!(dir, '', r.stdout, 'r').map((c) => `${c.name} ${c.status}`), ['one passed', 'two passed'], `${what} ${mode} ${runner}`);
+      // a run of the binary whole; with --each its list, then each test
+      const runs = readFileSync(log, 'utf8').trim().split('\n');
+      assert.equal(runs.length, mode.length ? 3 : 1, `${what} ${mode} ${runner}: ${runs.join(' | ')}`);
+      assert.ok(runs.every((x) => x.includes('/deps/alpha-')), runs.join(' | '));
+    }
+  }
+  // two cfg runners that match: cargo refuses them, and so does this
+  writeFileSync(join(dir, '.cargo/config.toml'), "[target.'cfg(unix)']\nrunner = './run.sh'\n[target.'cfg(not(windows))']\nrunner = './run.sh'\n");
+  const inv = a.invocation(dir, ['src/lib.rs'], 1, join(dir, 'out'));
+  const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+  assert.equal(r.status, 101);
+  assert.match(r.stdout, /several matching instances of `target.'cfg\(..\)'.runner`/);
+});
+
+test('cargo: coverage per doc test, each in a profile of its own (edition 2021 and 2024)', { skip: (!hasCargo || process.platform !== 'linux') && 'no cargo' }, () => {
+  for (const edition of ['2021', '2024']) {
+    const dir = workspace({
+      'Cargo.toml': `[package]\nname = "alpha"\nversion = "0.1.0"\nedition = "${edition}"\n`,
+      'src/lib.rs': [
+        '/// ```',
+        '/// assert_eq!(alpha::one(), 1);',
+        '/// ```',
+        'pub fn one() -> i32 { 1 }',
+        '/// ```no_run',
+        '/// alpha::two();',
+        '/// ```',
+        'pub fn two() -> i32 { 2 }',
+        '/// ```',
+        '/// assert_eq!(alpha::three(), 3);',
+        '/// ```',
+        'pub fn three() -> i32 { 3 }',
+        '',
+      ].join('\n'),
+    });
+    const a = cargoAdapter({ name: 'r', adapter: 'cargo', cwd: '.', coverage: { format: 'llvm', path: 'coverage', perTest: true } } as never);
+    const out = join(dir, 'out');
+    const inv = a.invocation(dir, ['src/lib.rs'], 2, out);
+    const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+    assert.equal(r.status, 0, r.stdout);
+    assert.deepEqual(a.cases!(dir, '', r.stdout, 'r').map((c) => `${c.name.join('::')} ${c.status}`).sort(), ['src/lib.rs - one (line 1) passed', 'src/lib.rs - three (line 9) passed', 'src/lib.rs - two (line 5) passed']);
+    // the two that run, each with its profile and its binary kept (rustdoc does not keep it)
+    const cov = join(out, 'coverage');
+    const docs = readdirSync(cov).filter((d) => existsSync(join(cov, d, 'test.json'))).map((d) => [JSON.parse(readFileSync(join(cov, d, 'test.json'), 'utf8')).name[0], readdirSync(join(cov, d)).filter((f) => f.endsWith('.profraw')).length]);
+    assert.deepEqual(docs.sort(), [['src/lib.rs - one (line 1)', 1], ['src/lib.rs - three (line 9)', 1]], edition);
+    assert.ok(readdirSync(join(cov, 'objects')).length >= 1, edition);
   }
 });

@@ -7,7 +7,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, globSync, readFileSync, readdirSync } from 'node:fs';
+import { closeSync, existsSync, globSync, openSync, readFileSync, readdirSync, readSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -28,6 +28,28 @@ const MANIFESTS = /^(Cargo\.toml|go\.mod|go\.work|package\.json|pyproject\.toml|
  * of its manifests, as a hash. A test file added or removed, or a manifest changed, changes it; an
  * edit inside a file does not.
  */
+/** a Go file's build constraint lines, from its head up to its package clause */
+function goConstraints(file: string): string {
+  let head = '';
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(8192);
+      head = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+  const out: string[] = [];
+  for (const l of head.split('\n')) {
+    if (/^\s*package\s/.test(l)) break;
+    if (/^\/\/(go:build\s|\s*\+build\s)/.test(l)) out.push(l.trim());
+  }
+  return out.join('\n');
+}
+
 export function treeKey(cwd: string): string {
   const h = createHash('sha1');
   const walk = (dir: string, rel: string) => {
@@ -44,6 +66,8 @@ export function treeKey(cwd: string): string {
       } else if (e.isFile()) {
         h.update(`${r}\n`);
         if (MANIFESTS.test(e.name)) h.update(readFileSync(join(dir, e.name)));
+        // whether go builds a test file: its build constraints (//go:build, // +build) before its package clause
+        else if (e.name.endsWith('_test.go')) h.update(goConstraints(join(dir, e.name)));
       }
     }
   };
@@ -87,7 +111,7 @@ export interface Adapter {
   /** The batch's test cases, from the same report. */
   cases?(cwd: string, outDir: string, stdout: string, suite: string): TestCase[];
   /** A parser for the runner's stdout as it comes, when its results are a stream there. */
-  live?(cwd: string, suite: string): StreamParser;
+  live?(cwd: string, suite: string, tests?: SelectedTest[]): StreamParser;
   /** Prior for the per-unit isolation cost (fork, import, test binary link), before history has data. */
   perUnitOverheadPriorMs: number;
   /** The runner refuses to write its report outside the project directory. */
@@ -267,8 +291,11 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
  * go test. A unit is a package with test files (go list: its build constraints and tags; not
  * testdata, nor another module's), './' and its directory. A batch is one go test -json over its
  * packages; the stream's cases name their unit by its import path, and the selected tests of a
- * retry go as -run '^(A|B)$'. (src/go-tap.mjs runs go test with a test file as the unit, and its
- * coverage per test.)
+ * retry go as -run '^(A|B)$'. As go test -json reports them, a test that did not finish (its binary
+ * ended in it) is skipped, and a package that fails with no failed test (it did not build, TestMain
+ * failed it, a test ended its binary) is a failed case named by its import path; its retry runs the
+ * package whole. (src/go-tap.mjs runs go test with a test file as the unit, and its coverage per
+ * test.)
  */
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function goAdapter(): Adapter {
@@ -284,8 +311,11 @@ function goAdapter(): Adapter {
       return stdout.trim().split('\n').filter(Boolean).map((d) => './' + relative(cwd, d)).sort();
     },
     invocation(cwd, units, k, _out, _grep, tests) {
-      // the top-level tests: -run's levels would run more than they name of a test's subtests anyway
-      const only = tests?.length ? ['-run', `^(${[...new Set(tests.map((t) => reEscape(t.name[0])))].join('|')})$`] : [];
+      // the top-level tests: -run's levels would run more than they name of a test's subtests anyway;
+      // a package that failed by itself (its case named after it) runs whole, and -run is go test's for all
+      const unit = unitOf(cwd);
+      const whole = tests?.some((t) => t.name.length === 1 && unit(t.name[0]) === t.file);
+      const only = tests?.length && !whole ? ['-run', `^(${[...new Set(tests.map((t) => reEscape(t.name[0])))].join('|')})$`] : [];
       // -count=1: Go caches passing results, which would hide the work we want to schedule
       return { argv: ['go', 'test', '-json', '-count=1', `-p=${k}`, ...only, ...units] };
     },
@@ -300,9 +330,11 @@ function goAdapter(): Adapter {
       }
       return out;
     },
-    live(cwd, suite) {
-      const p = parser('go-json', suite);
+    live(cwd, suite, tests) {
       const unit = unitOf(cwd);
+      // a package's own case asked for again
+      const packages = new Set((tests ?? []).filter((t) => t.name.length === 1 && unit(t.name[0]) === t.file).map((t) => t.name[0]));
+      const p = parser('go-json', suite, { packages });
       const named = (cs: TestCase[]) => cs.map((c) => (c.file === undefined ? c : { ...c, file: unit(c.file) }));
       return { push: (t) => named(p.push(t)), end: () => named(p.end()) };
     },
@@ -391,15 +423,21 @@ export const exists = existsSync;
  * cargo test. A unit is a test binary, named by its source from the suite's directory: src/lib.rs
  * (and the library's doc tests), src/main.rs and src/bin/x.rs, tests/x.rs, or in a workspace
  * crates/a/src/lib.rs. Discovery reads the targets of the packages (cargo metadata, no build). A
- * batch runs src/cargo-each.mjs, which runs cargo test for each package of its units (-p, --lib,
- * --bin, --test, then --doc), each binary through it as cargo's runner, so that it runs as cargo test
- * runs it; its stream names the units (src/results.ts, libtest), with --test-threads=k, and selected
- * tests go as libtest's --exact. cargo runs the binaries one after another, so k is the threads
- * inside one binary; proctor gets more by running several batches. With coverage in the llvm
- * format, it builds with -C instrument-coverage into a target directory of its own (target/llvm-cov,
- * so that the plain build stays) and each binary writes its profile into the batch's coverage path
- * (src/coverage.ts, readLlvm). With coverage.perTest, each test runs in a process of its own (k at a
- * time), with a profile of its own: coverage per test, not per binary.
+ * batch runs src/cargo-each.mjs. It first runs cargo test for each package of its units (-p, --lib,
+ * --bin, --test) with a runner (src/cargo-run.sh, or node) that only writes down each binary, its
+ * arguments, directory and environment: if any package does not build, no test runs, as cargo test
+ * does. Then it runs the binaries in cargo's order, where cargo would, through the project's own
+ * runner when it has one (target.<triple>.runner, a cfg runner, CARGO_TARGET_<T>_RUNNER), and the
+ * libraries' doc tests last (cargo test --doc). Its stream names the units (src/results.ts,
+ * libtest), with --test-threads=k, and selected tests go as libtest's --exact. cargo runs the
+ * binaries one after another, so k is the threads inside one binary; proctor gets more by running
+ * several batches. A binary that ends before its tests do is a failed test named by its target.
+ * With coverage in the llvm format, it builds with -C instrument-coverage into a target directory
+ * of its own (target/llvm-cov, so that the plain build stays) and each binary writes its profile
+ * into the batch's coverage path (src/coverage.ts, readLlvm). With coverage.perTest, each test runs
+ * in a process of its own (k at a time), with a profile of its own: coverage per test, not per
+ * binary. A binary whose test ended it runs whole again, for cargo test's results. Doc tests run one
+ * at a time, each with a profile of its own and its compiled test kept (coverage/objects).
  */
 const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
 export function cargoAdapter(suite?: SuiteSpec): Adapter {

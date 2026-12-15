@@ -11,8 +11,9 @@ is skipped if setup or call skipped. The terminal reporter is off (-p no:termina
 land in the stream.
 
 A file that cannot be collected (a syntax error, an import that fails) is a failed test point named
-after the file, and the other files run: pytest would stop the session (continue-on-collection-errors
-is set), and a file's result must not hang on which files share its batch. A file skipped whole (a
+after the file. Then, as pytest does, the session stops before any test runs (unless its
+configuration says --continue-on-collection-errors), and each test it collected is a skipped point
+that says so (the test did not run: N errors during collection). A file skipped whole (a
 module-level skip, importorskip) is a skipped point. A node id is split at the :: outside the brackets
 of its parameters (test_x[a::b] is one name).
 
@@ -254,8 +255,6 @@ _config = [None]
 
 def pytest_configure(config):
     _config[0] = config
-    # a file that fails to collect fails its own point (pytest_collectreport); the others run
-    config.option.continue_on_collection_errors = True
 
 
 def _listing(config):
@@ -331,20 +330,25 @@ def pytest_runtest_logreport(report):
     if report.when != "teardown":
         return
     del _state[report.nodeid]
-    path, lineno, _domain = report.location
-    parts = _split_nodeid(report.nodeid)
+    _ran.add(report.nodeid)
+    _point(report.nodeid, report.location[1], st["status"], st["ms"], st["skip"], st["longrepr"])
+
+
+def _point(nodeid, lineno, status, ms, skip, longrepr):
+    """a test's point: in its class's group (and the groups around it), as node:test writes a subtest"""
+    parts = _split_nodeid(nodeid)
     file, names = parts[0], parts[1:]
     location = f"{file}:{(lineno or 0) + 1}:1"
     global _count
     _count += 1
-    ok = st["status"] != "failed"
+    ok = status != "failed"
     directive = ""
-    if st["status"] == "skipped":
-        reason = (st["skip"] or "").replace("Skipped: ", "", 1).replace("#", "\\#").replace("\n", " ")
+    if status == "skipped":
+        reason = (skip or "").replace("Skipped: ", "", 1).replace("#", "\\#").replace("\n", " ")
         directive = f" # SKIP {reason}" if reason else " # SKIP"
-    yaml = [f"duration_ms: {round(st['ms'], 3)}", f"location: {_yaml_string(location)}"]
-    if st["status"] == "failed":
-        text = st["longrepr"] or "failed"
+    yaml = [f"duration_ms: {round(ms, 3)}", f"location: {_yaml_string(location)}"]
+    if status == "failed":
+        text = longrepr or "failed"
         first = next((l[1:].strip() for l in text.splitlines() if l.startswith("E ")), None) or text.strip().splitlines()[-1]
         yaml.append(f"error: {_yaml_string(first)}")
         yaml.append("stack: |-")
@@ -373,9 +377,19 @@ def pytest_runtest_logreport(report):
     _emit(lines)
 
 
+_ran = set()
+
+
 def pytest_sessionfinish(session, exitstatus):
     if _listing(session.config):
         return
+    # stopped before its tests ran (errors during collection, as pytest stops): each one it collected did not run
+    if exitstatus == pytest.ExitCode.INTERRUPTED and session.testsfailed and not session.config.option.continue_on_collection_errors:
+        n = session.testsfailed
+        why = f"the test did not run: {n} error{'s' if n != 1 else ''} during collection"
+        for item in getattr(session, "items", []):
+            if item.nodeid not in _ran:
+                _point(item.nodeid, item.location[1], "skipped", 0.0, why, None)
     _emit([f"1..{_count}"])
     if _cov is not None or _mon is not None:
         _write_coverage(os.environ["PROCTOR_COVERAGE"])

@@ -23,7 +23,7 @@ src/
   node-test-reporter.mjs  node:test の reporter。全部のテストに場所を付けた TAP 14 を書く（13）
   playwright-tap-reporter.mjs  Playwright の reporter。テストが終わるたびに、場所を付けた TAP 14 を書く（15）
   history.ts    実行時間の履歴（EWMA）と、オーバーヘッドの最小二乗フィット。通る時間と落ちるテストの時間を分けて学び、落ちるときの unit の時間を出す（43）。落ちるテストの割合と、一緒に落ちる度合い ρ も学ぶ（44）
-  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）。`cargo` は cargo test（17）。カバレッジが llvm なら `-C instrument-coverage` で組む（29）。`coverage.perTest` なら `cargo-each.mjs` で 1 件ずつ流す（32）。`go` は go test -json。unit は go list のテストのあるパッケージ、流し直しは `-run`（58）
+  adapters.ts   ランナー固有のコードはここだけ（discover / invocation / parse / cases）。`command` は、どのランナーもコマンドと形式で動かす（13）。`cargo` は cargo test（17）。カバレッジが llvm なら `-C instrument-coverage` で組む（29）。`coverage.perTest` なら `cargo-each.mjs` で 1 件ずつ流す（32）。`go` は go test -json。unit は go list のテストのあるパッケージ、流し直しは `-run`（58）。落ちたテストのないパッケージの失敗はパッケージのケースで、その流し直しはパッケージを丸ごと流す。テストのファイルのビルド制約を treeKey に入れる（59）
   services.ts   ドライバ管理: browser（Playwright ws + CDP）, static, command
   executor.ts   計画をオンラインで実行する（コア予算、資源、サービスの寿命）。実行後に履歴と CPU 重みを学習する。suite の環境に NODE_V8_COVERAGE があれば、node-texts-hook.cjs を NODE_OPTIONS の `--require` で、suite のものより先に読み込ませる（55、56）
   cpu.ts        /proc から CPU を測る: batch のプロセスツリーの CPU 時間、実行待ち（schedstat）、I/O の詰まり（PSI）
@@ -34,11 +34,11 @@ src/
   retry.ts      流し直す価値: 落ちた試行のあとで flake である確率と、赤の費用と、次の試行の時間で、流し直すかを決める（42）。壊れた unit が何回流し直されるかを、計画のために数える（44）
   shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
   statemerge.ts シャードの各機械の状態（履歴、カバレッジ map）を、出発点の状態に 3-way でまとめる（`ppr state merge`。examples/large）
-  pytest_proctor.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PROCTOR_COVERAGE で、テストごとの LCOV も書く（29）。行は sys.monitoring で取り、テストが読んだファイルも書く（42）。`--proctor-files` で pytest が集めるファイルを出す。集められないファイルは落ちた点にして、ほかを流す（58）
+  pytest_proctor.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PROCTOR_COVERAGE で、テストごとの LCOV も書く（29）。行は sys.monitoring で取り、テストが読んだファイルも書く（42）。`--proctor-files` で pytest が集めるファイルを出す。集められないファイルは落ちた点にする（58）。pytest と同じにそこで止め、流れなかったテストは skip の点にする（59）
   moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）
-  go-tap.mjs    go test のバイナリを 1 回組み、TAP 14 を書く。カバレッジを取るときはテストを 1 件ずつ並べて流し、テストごとの coverprofile を書く（31）。取らないときはパッケージごとに 1 プロセス（42）。`--list` で go list のテストのファイルを出す。テストは go test の規則で探し、go test と同じフラグで流す（58）
-  cargo-each.mjs  cargo アダプターの cargo test。テストごとのカバレッジなら 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）。unit は cargo metadata で target に結び、パッケージごとに cargo test と doc tests を流す。`harness = false` のバイナリは target の名前のテストにする（58）
-  cargo-run.sh  cargo の target runner。まとめて流すときは libtest のバイナリを exec し、テストごとに流すときは場所と環境を書き留めるだけ（58）
+  go-tap.mjs    go test のバイナリを 1 回組み、TAP 14 を書く。カバレッジを取るときはテストを 1 件ずつ並べて流し、テストごとの coverprofile を書く（31）。取らないときはパッケージごとに 1 プロセス（42）。`--list` で go list のテストのファイルを出す。テストは go test の規則で探し、go test と同じフラグで流す（58）。結果は go test -json と同じで、結果のないテストは skip、落ちたテストのないパッケージの失敗はパッケージの点。テストごとに流して終わり方がきれいでなければ、パッケージを丸ごと流し直す（59）
+  cargo-each.mjs  cargo アダプターの cargo test。テストごとのカバレッジなら 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）。unit は cargo metadata で target に結び、パッケージごとに cargo test と doc tests を流す。`harness = false` のバイナリは target の名前のテストにする（58）。先に全部のパッケージを、書き留めるだけの runner で組み、組めなければ何も流さない。バイナリは node から、プロジェクトの runner（cargo と同じ順で探す）を通して流す。途中で終わったバイナリは target の名前の落ちたテストにし、テストごとのときは丸ごと流し直す。doc tests もテストごとにカバレッジを取る。`--capture` は sh のない環境の runner（59）
+  cargo-run.sh  cargo の target runner（58）。バイナリ、引数、場所、環境を書き留めるだけで、何も流さない。doc tests のカバレッジでは、バイナリに番号を付けてコピーし、profile の場所を決めて、プロジェクトの runner を通して exec する（59）
   node-each.mjs   node --test をテストのファイルごとのプロセスで流し、TAP 14 とテストごとの V8 カバレッジを書く（39、41）。ケースのスクリプトの source map も入れる（51）。node が変換した TS の生成したテキストを、それが入る最初のファイルにだけ入れる（54）
   node-each-hook.mjs  node-each が先に読み込むフック: テストの間に V8 のカバレッジを取る（41）。テストが読んだファイルも記録する（42）。終わるときに、走ったスクリプトの source map を node の source-map-cache の形で書く（51）。node が変換した TS の生成したテキストも書く（54）
   node-texts-hook.cjs  NODE_V8_COVERAGE のときに先に読み込むフック: node が変換する TS のテキストを、記録の横に `.texts` で書く。node の代わりに、node が変換するところ（ES モジュールの読み込み、CommonJS の `_compile`）で、node と同じ呼び出しと名前で変換する（55、56）。re-export とグラフの CommonJS はコンパイルのところで渡し、worker でも動く（57）

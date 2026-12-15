@@ -67,13 +67,13 @@ function lines(onLine: (line: string) => TestCase[], onEnd: () => TestCase[] = (
   };
 }
 
-export function parser(format: Format, suite: string, opts: { relative?: (path: string) => string } = {}): StreamParser {
+export function parser(format: Format, suite: string, opts: { relative?: (path: string) => string; packages?: Set<string> } = {}): StreamParser {
   const rel = opts.relative ?? ((p: string) => p);
   switch (format) {
     case 'tap':
       return tapParser(suite, rel);
     case 'go-json':
-      return goJsonParser(suite);
+      return goJsonParser(suite, opts.packages);
     case 'libtest':
       return libtestParser(suite, rel);
     case 'junit':
@@ -277,7 +277,7 @@ const firstLine = (s: string) => s.split('\n').find((l) => l.trim())?.trim();
 
 const CARGO_RUNNING = /^\s*Running (?:unittests )?(\S+) \(([^)]*)\)/;
 // a name, then what libtest and rustdoc say of the test (should panic, compile fail), then its result
-const LIBTEST_LINE = /^test (.+?)(?: - (?:should panic|compile fail|no_run))* \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
+const LIBTEST_LINE = /^test (.+?)(?: - (?:should panic|compile fail|compile|no_run))* \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
 /** a doc test's name (rustdoc's: its file, the item, its line), one name: its :: are the item's */
 const DOC_TEST = /^\S+\.rs - .* \(line \d+\)$/;
 const LIBTEST_RESULT = /^test result: (ok|FAILED)\. .*finished in ([\d.]+)s/;
@@ -373,21 +373,54 @@ function libtestParser(suite: string, rel: (p: string) => string): StreamParser 
 // ---- go test -json (test2json) ------------------------------------------------------------------
 
 // A test with subtests (t.Run) ends after them and fails when one does: it is a group, and a case
-// of its own only when it failed by itself.
-function goJsonParser(suite: string): StreamParser {
+// of its own only when it failed by itself. A package that fails without a failed test (its binary
+// did not build, TestMain's exit code, os.Exit in a test) is a failed case of its own, named after
+// the package; a test that started and has no result when its package ends did not finish (skipped).
+// A package of asked (its case asked for again, on a retry) is a case when it passes too.
+function goJsonParser(suite: string, asked = new Set<string>()): StreamParser {
   const output = new Map<string, string[]>();
   // parents (package + test) whose subtests ended, and whether one failed
   const parents = new Map<string, boolean>();
+  // by package: its own output, the build's, the top-level tests that started and have no result, whether one failed
+  const pkgs = new Map<string, { out: string[]; started: Set<string>; ran: boolean; failed: boolean }>();
+  const builds = new Map<string, string[]>();
+  const pkg = (p: string) => pkgs.get(p) ?? pkgs.set(p, { out: [], started: new Set(), ran: false, failed: false }).get(p)!;
   return lines((line) => {
     if (!line.startsWith('{')) return [];
-    let e: { Action: string; Package?: string; Test?: string; Elapsed?: number; Output?: string; Time?: string };
+    let e: { Action: string; Package?: string; Test?: string; Elapsed?: number; Output?: string; Time?: string; ImportPath?: string; FailedBuild?: string };
     try {
       e = JSON.parse(line);
     } catch {
       return [];
     }
-    if (!e.Test) return [];
+    if (e.Action === 'build-output' && e.ImportPath) {
+      builds.set(e.ImportPath, [...(builds.get(e.ImportPath) ?? []), e.Output ?? '']);
+      return [];
+    }
+    if (!e.Package) return [];
+    if (!e.Test) {
+      const p = pkg(e.Package);
+      if (e.Action === 'output') p.out.push(e.Output ?? '');
+      if (e.Action !== 'pass' && e.Action !== 'fail' && e.Action !== 'skip') return [];
+      pkgs.delete(e.Package);
+      const ms = (e.Elapsed ?? 0) * 1000;
+      const at = e.Time ? { startedAt: Date.parse(e.Time) - ms } : {};
+      const unfinished: TestCase[] = [...p.started].map((t) => ({ suite, file: e.Package, name: [t], status: 'skipped', ms: 0, message: 'the test did not finish', ...at }));
+      if (e.Action === 'pass' && asked.has(e.Package)) return [...unfinished, { suite, file: e.Package, name: [e.Package], status: 'passed', ms, ...at }];
+      if (e.Action !== 'fail' || p.failed) return unfinished;
+      const text = (e.FailedBuild ? (builds.get(e.FailedBuild) ?? []) : []).join('') + p.out.join('');
+      const said = text.split('\n').filter((l) => l && !/^(FAIL|ok|PASS)\b|^# /.test(l));
+      // go test -json does not say the binary's exit status
+      const ended = p.started.size ? `during ${[...p.started].at(-1)}` : p.ran ? 'after its tests ran' : 'before its tests ran';
+      const message = e.FailedBuild ? (said.find((l) => /\.go:\d+:\d+: /.test(l)) ?? said[0] ?? 'the package did not build') : (said.at(-1) ?? `the test binary failed ${ended}`);
+      return [...unfinished, { suite, file: e.Package, name: [e.Package], status: 'failed', ms, ...at, message, details: text, ...(text ? { output: text } : {}) }];
+    }
     const key = `${e.Package}\u0000${e.Test}`;
+    const top = !e.Test.includes('/');
+    if (top && e.Action === 'run') {
+      pkg(e.Package).started.add(e.Test);
+      pkg(e.Package).ran = true;
+    }
     if (e.Action === 'output') {
       const o = output.get(key) ?? [];
       o.push(e.Output ?? '');
@@ -400,6 +433,8 @@ function goJsonParser(suite: string): StreamParser {
     const text = out.join('');
     const ms = (e.Elapsed ?? 0) * 1000;
     const status: Status = e.Action === 'pass' ? 'passed' : e.Action === 'skip' ? 'skipped' : 'failed';
+    if (top) pkg(e.Package).started.delete(e.Test);
+    if (status === 'failed') pkg(e.Package).failed = true;
     const message = status !== 'passed' ? firstLine(text.split('\n').filter((l) => !/^\s*(=== |--- )/.test(l)).join('\n')) : undefined;
     const slash = e.Test.lastIndexOf('/');
     if (slash > 0) {

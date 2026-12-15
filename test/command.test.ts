@@ -52,7 +52,7 @@ test('command: discovery by glob or command, cases to units', async () => {
   ]);
 });
 
-test('discovery keys: a glob by its files, a tree by its paths and manifests', () => {
+test('discovery keys: a glob by its files, a tree by its paths, manifests and Go build constraints', () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-key-'));
   mkdirSync(join(dir, 'tests'));
   mkdirSync(join(dir, 'target'));
@@ -73,7 +73,15 @@ test('discovery keys: a glob by its files, a tree by its paths and manifests', (
   assert.notEqual(tree1, tree0);
   // a manifest's text changes the tree's key (a [[test]] target)
   writeFileSync(join(dir, 'Cargo.toml'), '[package]\n[[test]]');
-  assert.notEqual(treeKey(dir), tree1);
+  const tree2 = treeKey(dir);
+  assert.notEqual(tree2, tree1);
+  // a Go test file's build constraints say whether go builds it: they change the key, its body does not
+  writeFileSync(join(dir, 'tests/b_test.go'), '// a comment\n\npackage t\n\nfunc TestB() {}\n');
+  const tree3 = treeKey(dir);
+  writeFileSync(join(dir, 'tests/b_test.go'), '// a comment\n\npackage t\n\nfunc TestB() { _ = 1 }\n//go:build later\n');
+  assert.equal(treeKey(dir), tree3);
+  writeFileSync(join(dir, 'tests/b_test.go'), '//go:build integration\n\npackage t\n\nfunc TestB() {}\n');
+  assert.notEqual(treeKey(dir), tree3);
   // a discovery command has no key of its own (the tree's)
   assert.equal(commandAdapter({ run: ['r'], discover: ['ls'], format: 'tap' }, root).discoveryKey, undefined);
 });

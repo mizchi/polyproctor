@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§58）
+# 結果: 実験の記録（§1〜§59）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -4424,6 +4424,103 @@ ppr が包むランナー（go-tap、`go`、`cargo`、pytest のプラグイン�
 - cargo はパッケージごとに流す。ワークスペースで 1 回の cargo test なら、どこかが組めなければ何も流さない。ppr は、組めたパッケージのテストを流す（Go と同じ）。
 - cargo の runner に shell（`sh`）が要る。
 
+## 59. §58 の限界を直す: ランナーが止めるところで止め、プロジェクトの runner を通す（2026-12-15）
+
+§58 の終わりに挙げた 8 つの限界を直した。比べる相手は、`go test -json ./...`、`cargo test --no-fail-fast`、`pytest` を直接走らせたときだ。
+
+**直したこと**
+
+1. テストごとに流すと、先のテストがバイナリを終わらせたあとでも、残りのテストが走っていた。
+   - Go（go-tap の `--coverage`）では、テストを 1 件ずつ流し、どれかの終わり方がきれいでなければ、そのパッケージを丸ごと流し直して、その結果を出す。きれいでないとは、M.Run の最後の `PASS` / `FAIL` の行がないか、終わりの状態を落ちたテストで説明できないことだ。終わらなかったテストと流れなかったテストは go test と同じく skip で、そのカバレッジは捨てる。
+   - cargo（`perTest`）では、1 件ずつ流したどれかに `test result:` の行がなければ、バイナリを丸ごと流し直し、その出力を使う。結果の行のないテストの profile は捨てる。
+2. テストが全部通ったあとでバイナリが落ちると、そのバイナリのテストを全部落としていた。
+   - go test -json と同じにした。テストの結果はそのままにして、パッケージを落ちた点にする。点の名前は import path だ。
+     - 点の場所は、バイナリを終わらせたテスト、なければ TestMain の行、なければ最初のテスト。
+     - メッセージは「the test binary exited with status N during T」「… after its tests ran」「… before its tests ran」。
+     - 結果のないテストは skip にする（「the test did not finish」「the test did not run」）。
+   - 組めないパッケージも同じ形にした。テストは「the test did not run: the package did not build」の skip で、組むエラーはパッケージの点に付ける。
+   - `go` アダプター（go test -json）も同じケースを出す。パッケージのケースの流し直しでは、`-run` を付けずにパッケージを丸ごと流す。
+   - go-tap では、パッケージの点の名前に合う `--grep` がそのファイルのテストを全部選び、通れば `ok` の点を出す。そのため、流し直しで通れば flaky と判定できる。
+   - cargo では、途中で終わった libtest のバイナリ（`test result:` の行がなく、状態が 0 以外）を、target の名前の落ちたテストにする（「the test binary exited with status N during T」か「… before its tests ended」）。流し直しは `--only=<target>` で、バイナリを丸ごと流す。
+3. pytest は、集められないファイルがあっても止めなかった。
+   - 止めるかどうかを pytest に任せた（`continue_on_collection_errors` を強制しない）。exit は 2 になる。
+   - 集めたのに流れなかったテストは、「the test did not run: N error(s) during collection」の skip の点にする。
+   - `--continue-on-collection-errors` を渡したときは、前と同じく流す。
+4. テストのファイルのビルド制約（`//go:build`）を変えても、unit を集め直さなかった。
+   - treeKey に、manifest でない `*_test.go` の `//go:build` と `// +build` の行（先頭の 8KB の、`package` より前）を入れた。
+5. ppr の cargo の runner の設定が、プロジェクトの runner とぶつかっていた。
+   - プロジェクトの runner を、cargo と同じ順で探す。
+     1. 環境の `CARGO_TARGET_<T>_RUNNER`。
+     2. 設定ファイルの `target.<triple>.runner`。深いファイルが先で、cwd から上と `$CARGO_HOME` を見る。拡張子のない `config` が `config.toml` より先だ。
+     3. `target.'cfg(..)'.runner`。`rustc --print cfg --target T` で評価し、2 つ合えば cargo と同じエラーにする。
+   - triple は `CARGO_BUILD_TARGET`、`build.target`（`.json` の仕様ならその名前）、なければ `rustc -vV` の host から取る。
+   - ppr の runner は、プロジェクトの runner より強い場所に置く。
+     - triple の runner があれば、環境の `CARGO_TARGET_<T>_RUNNER` に置く（環境は設定ファイルより強い）。
+     - cfg の runner だけなら、`--config target."<triple>".runner` に置く（triple は cfg より強い）。
+   - ppr の runner は書き留めるだけで、バイナリはあとでプロジェクトの runner を通して走らせる。runner の相対パスは cargo と同じに解く（ファイルなら `.cargo` の親から、環境なら cwd から）。
+   - 設定は TOML の一部を読む。表、ドットと引用のキー、4 種の文字列、配列、インラインの表だ。
+6. doc tests は、テストごとのカバレッジを取らなかった。
+   - stable の rustdoc 1.97 では、`--persist-doctests` と `--test-builder-wrapper` に `-Z unstable-options` が要る。一方、`--test-runtool` は stable で使え、cargo は target runner を rustdoc に渡す。
+   - そこで、テストごとのカバレッジでは、doc tests を `RUSTDOCFLAGS=-C instrument-coverage` と `--test-threads=1` で流す。runner はバイナリごとに番号を付け、バイナリをコピーし、profile をその番号のディレクトリに書かせる。
+   - edition 2024 の、doc tests を 1 つにまとめたバイナリは、引数を見ない。代わりに `RUSTDOC_DOCTEST_RUN_NB_TEST=i` で i 番目だけを流せる。i は名前をバイト順に並べた位置だ（流して確かめた）。名前を読み、流すもの（ignore と `- compile` を除く）を 1 件ずつ流す。
+   - まとめないバイナリは、rustdoc の結果の順に結ぶ。ignore、`compile`、`compile fail`、まとめたもの、組めなかったものは除く。数が合わなければ結ばない。
+   - コピーしたバイナリは `coverage/objects/` に残し、readLlvm はそこも見る。
+7. cargo はパッケージごとに流すので、どこかが組めなくても、ほかのパッケージのテストを流していた。
+   - 先に、全部のパッケージの cargo test を、書き留めるだけの runner で流す。組むのはここだ。
+   - どれかが 0 以外で終われば、何も流さずに 101 で終わる（「error: a package did not build, so no test runs (as cargo test)」）。
+   - 全部組めたら、書き留めたバイナリを cargo の順に node から流す。
+8. cargo の runner に `sh` が要った。
+   - `PROCTOR_CARGO_RUNNER=node`（win32 では既定）で、node の runner（`cargo-each.mjs --capture`）にする。cargo の stderr をまとめるのにも sh を使わず、2 つのパイプで読む。
+
+**結果**
+
+ランナーを直接走らせたときと、テストごとの結果と、パッケージやバイナリの点を比べた（`s59/cmp-go2.mjs`、`cmp-cargo2.mjs`、`cmp-py2.mjs`、`ws-runners.sh`）。
+
+| 比べたもの | 例 | テスト | 一致 |
+|---|---|---:|---|
+| go test -json ./... | 終わり方の例（テストの中の `os.Exit(1)`、TestMain の `os.Exit`、panic、`t.Parallel` の中の panic）、§58 の小さな例 3 つ、fixtures/go、本屋の shipping、examples の large と medium | 11、8、16、4、6、51、43、5 | 全部。パッケージごとでも、テストごとのカバレッジでも |
+| go test -json ./...（フラグつき） | `-tags=integration`、`-vet=off` と `-short`、`-timeout=1s` | 4、16、8 | 全部 |
+| cargo test --no-fail-fast -- --test-threads=1 | 小さな例 3 つ、fixtures/cargo、本屋の pricing、edition 2024 の doc tests | 10、19、4、12、55、2 | 全部。まとめてでも、テストごとでも。node の runner でも（19 件と 4 件の例） |
+| cargo の runner の設定 | なし、triple（配列、文字列）、cfg（`unix`、ドットのキー）、合わない cfg、`build.target`、環境、cargo が読まない深いディレクトリの設定 | 2 | 全部。テストの数と runner が呼ばれた数も同じ（cargo test が 2 回、まとめてが 2 回、テストごとが 4 回）。cfg が 2 つ合う設定は、どちらも 101 で同じエラー |
+| cargo の組めないパッケージ | ワークスペースの crate b に組めないコード | | どちらも何も流さず 101 |
+| pytest | 小さな例（集められないファイル 2 つ）、本屋の analytics、examples の kitchen、fixtures/pytest | 17、72、7、16 | 全部。止めるとき（exit 2、エラー 2 件、流れなかった 15 件）も、`--continue-on-collection-errors` のとき（exit 1）も |
+
+- 19 件の cargo の例では、`process::exit` で終わるバイナリ（exits）が、`a_first ok` と target の点（exits failed）になった。cargo test と同じく、あとのテストは流れない。
+- ppr で流すと、終わり方の例の 2 つの suite（`go`、go-tap）は、どちらも 4 つの unit を流し直し、8 件が落ちた。
+- TestMain が 1 回だけ `os.Exit(3)` する例では、`go` アダプターのパッケージのケースが flaky になり、実行は通った。go-tap はテストごとのカバレッジのときにパッケージを丸ごと流し直し、その結果が通るので、そのまま通る。
+- doc tests のカバレッジ: 19 件の例の `add`、`bad_doc`、`panics_doc` が、それぞれの行を持った。edition 2024 の例では、1 つ目が `lib.rs:4`、2 つ目が `lib.rs:8` を持った。runner のある設定でも、doc test はプロジェクトの runner を通った。
+- 本屋の pricing のテストごとのカバレッジ（59 個）は、前と同じだった。
+
+時間（本屋の suite を k=4 で。前は §58 のコミットで、同じときに測った）:
+
+| suite | 前 | 今 | 前（テストごとのカバレッジ） | 今（テストごとのカバレッジ） |
+|---|---:|---:|---:|---:|
+| shipping（Go、51 件） | 1346ms | 1296ms | 1450ms | 1458ms |
+| pricing（Rust、55 件） | 462ms | 489ms | 594ms | 578ms |
+| analytics（Python、72 件） | 1925ms | 1917ms | 2170ms | 2216ms |
+
+- 増えたのは、pricing のまとめて流すときの +27ms（約 6%）だけだ。全部のパッケージを組んでから流す分で、書き留める cargo は約 71ms（`cargo test --no-run` は 52ms）、runner の 1 回は約 4ms（sh と env の fork）だった。node からバイナリを流すのは、sh から exec するのと同じ時間だった。
+- 途中の版はもっと遅かった。書き留めるファイルを平らにし、libtest かどうかの判定を 1MB ずつ読むようにして、ここまで縮めた。
+
+**テスト**
+
+- 241 件が通る（4 件増えた）。lint の警告は前と同じ数。
+- `test/go.test.ts`: 終わり方（テストの中の `os.Exit(1)`、TestMain の終わり、panic、組めないパッケージ）が go test -json と同じ点になること、テストごとのカバレッジでも同じ結果になり、終わらなかったテストの profile を残さないこと、パッケージの点の流し直し、`go` アダプターのパッケージのケースとその流し直し。
+- `test/cargo.test.ts`: 途中で終わるバイナリの点とその流し直し、組めないパッケージで何も流さないこと、プロジェクトの runner（triple の配列と文字列、cfg、環境 × まとめて、テストごと × sh、node）、cfg が 2 つ合うときのエラー、doc tests のテストごとのカバレッジ（edition 2021 と 2024）。
+- `test/pytest-proctor.test.ts`: 集められないファイルで止まり、流れなかったテストが skip の点になること、`--continue-on-collection-errors` で流すこと。
+- `test/command.test.ts`: treeKey がビルド制約の変更を見ること。
+- §58 の go-tap のテストは、並んで走るパッケージの終わる順に頼っていて、負荷のあるときに 4 回に 1 回ほど落ちた（§58 のコミットでも 16 回に 5 回）。ファイルごとの順で比べるように直した。
+
+限界:
+
+- ランナーとの構造の違いが 1 つ残る。batch は別々の起動なので、ある batch の組めないパッケージや集められないファイルは、ほかの batch を止めない。ランナーを 1 回で流すときは、全部が止まる。
+- pricing のまとめて流す時間は約 6% 増えた（全部を組んでから流すため）。
+- doc tests のテストごとのカバレッジは、テストごとのカバレッジのときだけで、doc tests を 1 件ずつ流す。まとめないバイナリは、結果の数が合わなければ結ばない（テストごとの行を持たない）。
+- cargo test を k>1 で流すと、`process::exit` の前にどのテストの行が出るかは、cargo test でも走らせるたびに変わる。
+- libtest でないバイナリと途中で終わったバイナリは、ファイルの名前から target を探す。同じパッケージに同じ名前の target が 2 つあると（bin と test など）、見分けられない。
+- go test -json は終わりの状態（`exit status N`）を出さないので、`go` アダプターのメッセージは「the test binary failed …」で、状態を持たない。go-tap は状態を出す。
+- `go` アダプターでパッケージのケースを流し直す batch では、同じ batch のほかのパッケージも丸ごと流す（`-run` はすべてのパッケージにかかる）。
+
 ## 節ごとの結論
 
 
@@ -4485,4 +4582,5 @@ ppr が包むランナー（go-tap、`go`、`cargo`、pytest のプラグイン�
 - **require と CommonJS の TS も、変換し直さない**（56）。フックを `--require` で読み込み、node の CommonJS の読み込みが変換するところ（_compile）でも、node と同じ呼び出しで 1 回だけ変換する。§55 の `--import` は、CommonJS の main を ES モジュールの読み込みで読ませ、node の出力や記録を変えていた。23 の例で、node 22、24、25 の出力と記録がフックがあってもなくても同じになった。readV8 の変換し直しは 50 回から 4 回になり、CommonJS の TS 10 ファイルで走らせる側の上乗せは 36ms から 5ms 以下になった。
 - **re-export と worker も、変換し直さない**（57）。node が読んだ TS のままエクスポートを読み、あとでコンパイルするモジュール（re-export、require したグラフの CommonJS）では、字句には TS を渡す。コンパイルのところで、モジュールの `_compile` の getter が、テキストを bind した node の `_compile` を返すので、スタックのフレームは node と同じだ。worker でもフックを動かし、文字列の worker で node が先に出す警告も見る。31 の例で、node 22、24、25 の出力と記録がフックがあってもなくても同じで、readV8 の変換し直しは 72 回から 0 回（node 24 は 2 回）になった。
 - **go test、cargo test、pytest を、それぞれのランナーと同じに流す**（58）。unit は go list、cargo metadata、pytest 自身の集め方で集め、go test ./...、cargo test、pytest が流すのと同じテストを流す。cargo のテストは target runner を通して、cargo が走らせる場所と環境で走る。テストごとに流すときは、runner が書き留めた場所と環境で、cargo-each が 1 件ずつ流す。doc tests と `harness = false` も流す。16 の例で、テストの集合と結果がランナーを直接走らせたときと同じだった（`process::exit` で終わるバイナリの、cargo でも走らせるたびに変わる 1 件を除く）。時間は Go と Python が前と同じ、cargo が 85〜90ms 遅い。
+- **ランナーが止めるところで止め、プロジェクトの runner を通す**（59）。go-tap と `go` アダプターは go test -json と同じに、結果のないテストを skip にし、テストで説明できないパッケージの失敗をパッケージの点にする。テストごとに流して終わり方がきれいでなければ、パッケージやバイナリを丸ごと流し直す。cargo は先に全部を組み、組めなければ何も流さない。プロジェクトの runner は cargo と同じ順で探し、その前に挟む。doc tests もテストごとにカバレッジを取り、sh がなくても流せる。pytest は集められないファイルで止まる。どの例でも、テストごとの結果と点が、ランナーを直接走らせたときと同じだった。ランナーとの違いで残るのは、別々の batch がおたがいを止めないことだ。時間は、pricing のまとめて流すときだけ約 6% 増えた。
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、cargo test の原因の行を LLVM の領域（segments）で行の中まで数える、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、期待終了時間に、一緒に落ちる unit、後ろのバッチへの波及、リトライを入れる（43）、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、Go と Rust のテストが読むファイル（42）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること

@@ -24,8 +24,16 @@
 // profile (-test.coverprofile) to DIR/NNNN/cover.out beside DIR/NNNN/test.json, the test it belongs
 // to (src/coverage.ts, go). Up to N processes at a time (default 1). A test point per test as it
 // ends: duration_ms, location, error (its first file.go:N: line, else the output); a skipped test's
-// point says SKIP. A binary that exits with an error after its tests passed (TestMain's exit code, a
-// panic after the test) fails them, as go test fails the package.
+// point says SKIP.
+//
+// The results are go test's (go test -json's): a test without a result line is skipped, as one that
+// did not run, or did not finish (its binary ended in it, or in another test, first); and a package
+// that fails without a failed test (TestMain's exit code, os.Exit in a test, a binary that does not
+// build) is a failed point of its own, named after the package's import path, in the file of the test
+// it ended in, else of TestMain, else its first. --grep that matches that name runs the file's tests.
+// With --coverage a test that ends its binary, or a binary that fails after its test passed, makes the
+// package run whole once more, without coverage, for go test's results; the tests that did not run
+// there keep no profile.
 
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -118,7 +126,10 @@ function testsOf(file) {
     const m = /^func\s+((?:Test|Fuzz|Example)\w*)\s*[([]/.exec(l);
     if (!m) return;
     const name = m[1];
-    if (name === 'TestMain') return;
+    if (name === 'TestMain') {
+      mains.set(file, i + 1);
+      return;
+    }
     if (named(name, 'Example')) {
       // the body, to the } that closes it (gofmt puts it at the line's start), and its last comment
       let end = i;
@@ -137,6 +148,10 @@ function testsOf(file) {
   return out;
 }
 
+/** a file's TestMain, its line */
+const mains = new Map();
+/** the packages whose own point --grep selects: a point when they pass too */
+const asked = new Set();
 const tests = [];
 for (const file of files) {
   const p = pkgOf.get(file);
@@ -144,7 +159,10 @@ for (const file of files) {
     say([`# go test builds no ${file} (build constraints, testdata, another module)`]);
     continue;
   }
-  for (const t of testsOf(file)) if (!re || re.test(t.name)) tests.push({ ...t, dir: p.dir });
+  // the package's own point selected (a retry of it): the file's tests
+  const all = !re || re.test(p.path);
+  if (re?.test(p.path)) asked.add(p.dir);
+  for (const t of testsOf(file)) if (all || re.test(t.name)) tests.push({ ...t, dir: p.dir, pkg: p });
 }
 
 // ---- the binaries -------------------------------------------------------------------------------
@@ -196,70 +214,117 @@ function point(t, status, ms, text, said) {
     const message = said ?? (lines.find((l) => /^\s+\S+\.go:\d+: /.test(l)) ?? lines.find((l) => l.startsWith('panic: ')) ?? lines.find((l) => /^\S+\.go:\d+:\d+: /.test(l)))?.trim() ?? (lines.find((l) => l.trim() && !l.startsWith('=== ') && !l.startsWith('# ')) || 'the test failed');
     yaml.push(`error: ${JSON.stringify(message)}`, 'stack: |-', ...text.split('\n').map((l) => `  ${l}`));
   }
-  const why = status === 'skipped' ? (text.split('\n').find((l) => /^\s+\S+\.go:\d+: /.test(l))?.trim() ?? '') : '';
+  const why = status === 'skipped' ? (said ?? text.split('\n').find((l) => /^\s+\S+\.go:\d+: /.test(l))?.trim() ?? '') : '';
   say([`${status === 'failed' ? 'not ok' : 'ok'} ${n} - ${t.name}${status === 'skipped' ? ` # SKIP${why ? ` ${why}` : ''}` : ''}`, '  ---', ...yaml.map((y) => `  ${y}`), '  ...']);
 }
 
 /**
- * The results of one run of a binary over some of a package's tests: each test's status, time and
- * output, from its result line (--- PASS, FAIL, SKIP) and the lines while it ran.
+ * The results of one run of a binary over some of a package's tests, as go test gives them: each
+ * test's status, time and output, from its result line (--- PASS, FAIL, SKIP) and the lines while it
+ * ran; a test without one is skipped (it did not run, or did not finish). The package's own failure
+ * when no test's explains it (pkg), and whether the run ended as a test binary ends (clean: its last
+ * PASS or FAIL, and a status that its tests explain).
  */
 function results(mine, r) {
   const out = new Map(mine.map((t) => [t.name, []]));
   const result = new Map();
+  const started = [];
   let current;
+  let ended = false;
   for (const l of r.text.split('\n')) {
-    const m = /^(=== (?:RUN|CONT|PAUSE|NAME)|--- (PASS|FAIL|SKIP):)\s+([^\s/]+)\S*(?:\s+\((\d+(?:\.\d+)?)s\))?/.exec(l);
+    const m = /^(=== (RUN|CONT|PAUSE|NAME)|--- (PASS|FAIL|SKIP):)\s+([^\s/]+)\S*(?:\s+\((\d+(?:\.\d+)?)s\))?/.exec(l);
     if (m) {
-      current = m[3];
-      if (m[2] && !l.includes('/', l.indexOf(m[3]))) result.set(m[3], { status: m[2] === 'FAIL' ? 'failed' : m[2] === 'SKIP' ? 'skipped' : 'passed', ms: Number(m[4] ?? 0) * 1000 });
+      current = m[4];
+      const top = !l.includes('/', l.indexOf(m[4]));
+      if (m[3] && top) result.set(m[4], { status: m[3] === 'FAIL' ? 'failed' : m[3] === 'SKIP' ? 'skipped' : 'passed', ms: Number(m[5] ?? 0) * 1000 });
+      if ((m[2] === 'RUN' || m[2] === 'CONT') && top) started.push(m[4]);
     }
+    // testing.M.Run's last line: it returned
+    if (l === 'PASS' || l === 'FAIL') ended = true;
     if (current && out.has(current)) out.get(current).push(l);
   }
   const tail = r.text.split('\n').slice(-40).join('\n');
-  // every test passed or skipped, and the binary failed all the same: go test fails the package
-  const after = r.status !== 0 && mine.every((t) => result.get(t.name) && result.get(t.name).status !== 'failed');
-  return mine.map((t) => {
+  const anyFailed = mine.some((t) => result.get(t.name)?.status === 'failed');
+  const unfinished = started.filter((n) => !result.has(n));
+  const points = mine.map((t) => {
     const x = result.get(t.name);
     const text = out.get(t.name).join('\n');
-    if (after) {
-      const message = `the test binary exited with status ${r.status} after its tests passed`;
-      return { t, status: 'failed', ms: x.ms, message, text: `${message}\n${tail}` };
-    }
     if (x) return { t, ...x, text };
-    // no result line: the binary stopped before it (a panic in another test, a timeout), or ran
-    // nothing of it and passed (a TestMain that does not call m.Run), as go test passes the package
-    if (r.status === 0) return { t, status: 'skipped', ms: 0, text: `the test did not run` };
-    const message = `the test did not run: the test binary exited with status ${r.status}`;
-    return { t, status: 'failed', ms: 0, ...(text ? {} : { message }), text: `${text || message}\n${tail}` };
+    const why = r.status === 0 ? '' : `: the test binary exited with status ${r.status}`;
+    const said = `${unfinished.includes(t.name) ? 'the test did not finish' : 'the test did not run'}${why}`;
+    return { t, status: 'skipped', ms: 0, message: said, text: text || said };
   });
+  const clean = ended && (r.status === 0 || (r.status === 1 && anyFailed));
+  if (r.status === 0 || anyFailed) return { points, clean };
+  const culprit = unfinished.at(-1);
+  const message = `the test binary exited with status ${r.status} ${culprit ? `during ${culprit}` : started.length ? 'after its tests ran' : 'before its tests ran'}`;
+  return { points, clean, pkg: { message, text: `${message}\n${tail}`, culprit } };
 }
 
+/** a package's failure that no test's explains: a point named after it, in the file of the test it ended in, else TestMain's, else the first */
+function pkgPoint(mine, f) {
+  const at = mine.find((t) => t.name === f?.culprit) ?? mine.find((t) => mains.has(t.file)) ?? mine[0];
+  const where = { file: at.file, line: f?.culprit ? at.line : (mains.get(at.file) ?? 1), name: at.pkg.path };
+  if (f) point(where, 'failed', 0, f.text, f.message);
+  else if (asked.has(at.dir)) point(where, 'passed', 0, '');
+}
+
+/** a package whose binary did not build: go test runs none of its tests, and fails the package with the error */
+function unbuiltPackage(mine, error) {
+  for (const t of mine) point(t, 'skipped', 0, '', 'the test did not run: the package did not build');
+  pkgPoint(mine, { message: error.split('\n').find((l) => /^\S+\.go:\d+:\d+: /.test(l))?.trim() ?? error.split('\n')[0], text: error });
+}
+
+/** a package's tests in one process, as go test runs them */
+async function whole(d, mine) {
+  const r = await run(built.get(d).bin, ['-test.run', `^(${mine.map((t) => t.name).join('|')})$`, '-test.count=1', '-test.v', ...asGoTest], d || '.');
+  return results(mine, r);
+}
+
+const byDir = new Map(dirs.map((d) => [d, tests.filter((t) => t.dir === d)]));
 if (a.coverage) {
-  // a test alone in its process, its profile apart
+  // a test alone in its process, its profile apart; a package's points once its tests are done
   const numbered = tests.map((t, i) => ({ ...t, covDir: join(a.coverage, String(i + 1).padStart(4, '0')) }));
-  await pool(numbered, async (t) => {
-    const b = built.get(t.dir);
+  const left = new Map([...byDir].map(([d, mine]) => [d, mine.length]));
+  const solo = new Map();
+  const done = async (d) => {
+    const mine = numbered.filter((t) => t.dir === d);
+    const xs = mine.map((t) => solo.get(t));
+    if (xs.every((x) => x.clean)) {
+      for (const x of xs) point(x.t, x.status, x.wall, x.text, x.message);
+      if (xs.every((x) => x.status !== 'failed')) pkgPoint(mine);
+      return;
+    }
+    // a test ended its binary, or the binary failed after its test passed: what go test gives is the
+    // package's run whole, and a test that did not run there has no profile
+    const w = await whole(d, mine);
+    for (const x of w.points) {
+      if (x.status === 'skipped' && /^the test did not (run|finish)/.test(x.message ?? '')) rmSync(x.t.covDir, { recursive: true, force: true });
+      point(x.t, x.status, x.ms, x.text, x.message);
+    }
+    if (!w.points.some((x) => x.status === 'failed')) pkgPoint(mine, w.pkg);
+  };
+  for (const [d, mine] of byDir) if (!built.get(d).bin) unbuiltPackage(mine, built.get(d).error);
+  await pool(numbered.filter((t) => built.get(t.dir).bin), async (t) => {
     mkdirSync(t.covDir, { recursive: true });
     const t0 = performance.now();
     // the binary runs in its package's directory, as go test runs it
-    const r = b.bin ? await run(b.bin, ['-test.run', `^${t.name}$`, '-test.count=1', '-test.v', ...asGoTest, `-test.coverprofile=${join(t.covDir, 'cover.out')}`], t.dir || '.') : { status: 1, text: b.error };
-    const ms = performance.now() - t0;
+    const r = await run(built.get(t.dir).bin, ['-test.run', `^${t.name}$`, '-test.count=1', '-test.v', ...asGoTest, `-test.coverprofile=${join(t.covDir, 'cover.out')}`], t.dir || '.');
+    const wall = performance.now() - t0;
     if (existsSync(join(t.covDir, 'cover.out'))) writeFileSync(join(t.covDir, 'test.json'), JSON.stringify({ file: t.file, name: [t.name] }));
-    const [x] = b.bin ? results([t], r) : [{ status: 'failed', text: b.error }];
-    point(t, x.status, ms, x.text, x.message);
+    const { points, clean } = results([t], r);
+    solo.set(t, { ...points[0], t, wall, clean });
+    left.set(t.dir, left.get(t.dir) - 1);
+    if (!left.get(t.dir)) await done(t.dir);
   });
 } else {
   // a package's tests in one process: each test's result line, its output the lines while it ran
   await pool(dirs, async (d) => {
-    const mine = tests.filter((t) => t.dir === d);
-    const b = built.get(d);
-    if (!b.bin) {
-      for (const t of mine) point(t, 'failed', 0, b.error);
-      return;
-    }
-    const r = await run(b.bin, ['-test.run', `^(${mine.map((t) => t.name).join('|')})$`, '-test.count=1', '-test.v', ...asGoTest], d || '.');
-    for (const x of results(mine, r)) point(x.t, x.status, x.ms, x.text, x.message);
+    const mine = byDir.get(d);
+    if (!built.get(d).bin) return unbuiltPackage(mine, built.get(d).error);
+    const w = await whole(d, mine);
+    for (const x of w.points) point(x.t, x.status, x.ms, x.text, x.message);
+    if (!w.points.some((x) => x.status === 'failed')) pkgPoint(mine, w.pkg);
   });
 }
 say([`1..${n}`]);

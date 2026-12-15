@@ -72,9 +72,9 @@ node probes/affected-langs.ts --suites flaky-node         # flaky-node だけの
 node probes/watch-mc.ts                                  # 見張りの誤報と費用を、flaky-sim の履歴と m 件の flaky の族でオフラインに繰り返す（19、20。20 までの既定の bonferroni、6 試行で）
 node probes/watch-online-mc.ts                           # 1000 回の実行を続け、見張りの誤報と、故障を落とすまでの実行を方式ごとに比べる（22。--m 50、--max-attempts 6、--breaks 0,0.02,0.1。--periods 1000,250 で期間ごとに配る方式も、23。--concurrent 1,2,4 で並んで走る実行も、24。--bursts 4 で同時に走る数が変わる CI と、レーンの割り当て方も、25。--d-by watches,breaks で LOND の D の数え方も、26。--calendar steady,growth,lumpy で、時刻のある実行と時間の期間も、27）
 node src/go-tap.mjs --list [--go-flag -tags=x]   # go test ./... が組むテストのファイル（go list。Go の suite の discover、58）
-node src/go-tap.mjs [--coverage DIR] [--go-flag F] [--test-flag -short] FILE ...  # そのファイルのテストを go test と同じに流し、TAP 14 を書く（58）
+node src/go-tap.mjs [--coverage DIR] [--go-flag F] [--test-flag -short] [--grep RE] FILE ...  # そのファイルのテストを go test と同じに流し、TAP 14 を書く（58。結果は go test -json と同じ、パッケージの点、59）
 python3 -m pytest --collect-only -p no:cacheprovider -p no:terminal -p pytest_proctor --proctor-files  # pytest が集めるファイル（PYTHONPATH=src。pytest の suite の discover、58）
-node src/cargo-each.mjs [--each] [--coverage DIR] [--only NAME] -- UNIT ...  # cargo アダプターの cargo test（パッケージごと、doc tests も。58）
+node src/cargo-each.mjs [--each] [--coverage DIR] [--only NAME] -- UNIT ...  # cargo アダプターの cargo test（パッケージごと、doc tests も。58。全部を組んでから流す、プロジェクトの runner を通す、PROCTOR_CARGO_RUNNER=node で sh なし、59）
 npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
 npm run lint                                    # oxlint
 npm test                                        # 単体テスト
