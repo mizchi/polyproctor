@@ -47,7 +47,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commentsOf, lexOf } from './comments.ts';
 import { type Mapper, type SourceMapEntry, lineLengthsOf, mapOfText, mapperOf } from './sourcemap.ts';
@@ -518,8 +518,9 @@ function mapperOnce(of: string[], source: (f: string) => string | undefined, mak
 }
 /**
  * A TS file as node transformed it (--experimental-transform-types: node:module's stripTypeScriptTypes),
- * for the generated text its source-map-cache entry does not keep; undefined when its lines are not
- * the ones node counted (another node). Its last line is the map's URL: only its length counts.
+ * for the generated text its source-map-cache entry does not keep, where no text of the run's
+ * (src/node-texts-hook.mjs) is; undefined when its lines are not the ones node counted (another node).
+ * Its last line is the map's URL: only its length counts.
  */
 function transformedTs(text: string, url: string, lineLengths: number[]): string | undefined {
   stripTs ??= (createRequire(import.meta.url)('node:module') as { stripTypeScriptTypes?: (code: string, o: object) => string }).stripTypeScriptTypes ?? null;
@@ -540,10 +541,60 @@ function transformedTs(text: string, url: string, lineLengths: number[]): string
     if (TRANSFORMED.size >= 256) TRANSFORMED.clear();
     TRANSFORMED.set(key, out);
   }
-  if (out === undefined) return undefined;
+  return out === undefined ? undefined : fitted(out, lineLengths);
+}
+
+/** a generated text in the lines node counted, else undefined; its last line, the map's URL, as blanks (only its length counts) */
+function fitted(out: string, lineLengths: number[]): string | undefined {
   const ls = lineLengthsOf(out);
   if (ls.length !== lineLengths.length || ls.some((n, i) => i < ls.length - 1 && n !== lineLengths[i])) return undefined;
   return out.slice(0, out.length - ls.at(-1)!) + ' '.repeat(lineLengths.at(-1)!);
+}
+
+/** src/node-texts-hook.mjs: preloaded where NODE_V8_COVERAGE is set (src/executor.ts), for the texts node runs of the TS files it transforms */
+export const TEXTS_HOOK = new URL('../src/node-texts-hook.mjs', import.meta.url).href;
+
+/** The texts src/node-texts-hook.mjs wrote in these directories (`<digest>.texts`: { url, text }), by URL. */
+function textsIn(dirs: string[]): Map<string, Set<string>> {
+  const r = new Map<string, Set<string>>();
+  for (const d of dirs) {
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d).filter((x) => x.endsWith('.texts')).sort()) {
+      try {
+        const { url, text } = JSON.parse(readFileSync(join(d, f), 'utf8')) as { url?: unknown; text?: unknown };
+        if (typeof url === 'string' && typeof text === 'string') r.set(url, (r.get(url) ?? new Set()).add(text));
+      } catch {
+        // not whole: another's
+      }
+    }
+  }
+  return r;
+}
+
+/**
+ * Of the texts for a script's URL, the one its record's map is of: in the lines node counted, with the
+ * record's map inline (its mappings); undefined unless just one is (texts of runs before, of the file as it was).
+ */
+function ranText(texts: Set<string> | undefined, entry: SourceMapEntry): string | undefined {
+  let got: string | undefined;
+  for (const t of texts ?? []) {
+    const f = fitted(t, entry.lineLengths);
+    if (f === undefined || inlineMappings(t) !== entry.data?.mappings) continue;
+    if (got !== undefined) return undefined;
+    got = f;
+  }
+  return got;
+}
+
+/** the mappings of a text's inline map, at its end (as node's transform puts it) */
+function inlineMappings(text: string): string | undefined {
+  const m = /\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z0-9+/=]+)\s*$/.exec(text.slice(text.lastIndexOf('\n') + 1));
+  if (!m) return undefined;
+  try {
+    return (JSON.parse(Buffer.from(m[1]!, 'base64').toString('utf8')) as { mappings?: string }).mappings;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A script's URL as a path relative to cwd: file:// as it is, http(s):// under the web root. */
@@ -579,6 +630,8 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   // generated text's own (its source in the file, or on disk), a map beside it or inline. Its sources
   // by URL, relative to the map's (or the script's) URL, as paths from cwd.
   const mappers = new Map<string, Mapper | undefined>();
+  // the run's texts of the TS files node transformed: read where a record needs one
+  let ran: Map<string, Set<string>> | undefined;
   const mapperFor = (s: V8Script, p: string | undefined, cache: Record<string, SourceMapEntry> | undefined): Mapper | undefined => {
     if (mappers.has(s.url)) return mappers.get(s.url);
     let m: Mapper | undefined;
@@ -594,10 +647,13 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     const opts = (generated: string | undefined) => ({ generated, comments: commentsOf, routines: (f: string, t: string) => lexOf(f, t)?.routines, statements: (f: string, t: string) => lexOf(f, t)?.statements });
     const entry = cache?.[s.url];
     if (entry?.data) {
-      // the generated text: the entry's own, or a TS file node transformed (mapped onto itself) transformed again
+      // the generated text: the entry's own; of a TS file node transformed (mapped onto itself), the run's
+      // (src/node-texts-hook.mjs, beside the records), else the file transformed again
       let generated = s.source;
       if (generated === undefined && p !== undefined && /\.[cm]?ts$/.test(p) && (entry.data.sources ?? []).includes(s.url)) {
-        const t = source(p);
+        ran ??= textsIn(Array.isArray(dir) ? [...new Set(dir.map((f) => dirname(f)))] : [dir]);
+        generated = ranText(ran.get(s.url), entry);
+        const t = generated === undefined ? source(p) : undefined;
         if (t !== undefined) generated = transformedTs(t, s.url, entry.lineLengths);
       }
       m = mapperOnce([cwd, o.webRoot ?? '', s.url, JSON.stringify(entry), generated ?? ''], source, (read) => mapperOf({ lineLengths: entry.lineLengths, data: entry.data! }, sourcePath(entry.url ?? s.url), read, opts(generated)));
@@ -652,6 +708,8 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
   for (const f of files) {
     const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; reads?: string[]; test?: { file?: string; name?: string[]; ms?: number }; 'source-map-cache'?: Record<string, SourceMapEntry> };
+    // the hook's own script (src/node-texts-hook.mjs): ppr's, not the run's
+    j.result = j.result.filter((s) => s.url !== TEXTS_HOOK);
     const paths = j.result.map((s) => urlPath(s.url, cwd, o.webRoot));
     const maps = j.result.map((s, i) => mapperFor(s, paths[i], j['source-map-cache']));
     // a script's files: itself, and its sources where its map maps it (a test file built to dist/ is the unit, or its source)

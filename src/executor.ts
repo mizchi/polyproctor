@@ -30,6 +30,7 @@ import type { History } from './history.ts';
 import type { Batch, Config, Plan, SuiteSpec } from './model.ts';
 import type { TestCase } from './results.ts';
 import { coresOf } from './model.ts';
+import { TEXTS_HOOK } from './coverage.ts';
 import { lptMakespan } from './planner.ts';
 import type { RunningService } from './services.ts';
 import { startService } from './services.ts';
@@ -122,6 +123,16 @@ export const newTraceId = () => randomBytes(16).toString('hex');
 export const newSpanId = () => randomBytes(8).toString('hex');
 /** The TRACEPARENT a child process gets: version 00, sampled. */
 export const traceparent = (traceId: string, spanId: string) => `00-${traceId}-${spanId}-01`;
+
+/**
+ * Where a suite's command records NODE_V8_COVERAGE: NODE_OPTIONS to preload src/node-texts-hook.mjs as
+ * well, for the texts node runs of the TS files it transforms (readV8 then does not transform them
+ * again). A runner that is not node ignores NODE_OPTIONS; nothing where the hook is there already.
+ */
+export function textsHook(env: Record<string, string | undefined>): { NODE_OPTIONS?: string } {
+  if (!env.NODE_V8_COVERAGE || env.NODE_OPTIONS?.includes(TEXTS_HOOK)) return {};
+  return { NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${TEXTS_HOOK}`].filter(Boolean).join(' ') };
+}
 
 export interface ExecOptions {
   root: string;
@@ -338,7 +349,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const spanId = newSpanId();
     const env0 = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}) };
     // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
-    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId) };
+    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId), ...textsHook(env0) };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
     const statFile = join(o.runDir, 'batches', `${b.id}.cpu-stat`);
     const argv = sampler ? wrapForCpu(inv.argv, statFile) : inv.argv;
