@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
 import { grepOf } from './affected.ts';
 import { pathFor, unitOfCase } from './adapters.ts';
@@ -125,14 +126,20 @@ export const newSpanId = () => randomBytes(8).toString('hex');
 export const traceparent = (traceId: string, spanId: string) => `00-${traceId}-${spanId}-01`;
 
 /**
- * Where a suite's command records NODE_V8_COVERAGE: NODE_OPTIONS to preload src/node-texts-hook.mjs as
+ * Where a suite's command records NODE_V8_COVERAGE: NODE_OPTIONS to preload src/node-texts-hook.cjs as
  * well, for the texts node runs of the TS files it transforms (readV8 then does not transform them
- * again). A runner that is not node ignores NODE_OPTIONS; nothing where the hook is there already.
+ * again). By --require (--import has node load a CommonJS main by its ES module loader), first, before
+ * the preloads of the suite's own; in quotes where the path has blanks, quotes or backslashes (node's
+ * reading of NODE_OPTIONS). A runner that is not node ignores NODE_OPTIONS; nothing where a hook is
+ * there already.
  */
 export function textsHook(env: Record<string, string | undefined>): { NODE_OPTIONS?: string } {
-  if (!env.NODE_V8_COVERAGE || env.NODE_OPTIONS?.includes(TEXTS_HOOK)) return {};
-  return { NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${TEXTS_HOOK}`].filter(Boolean).join(' ') };
+  if (!env.NODE_V8_COVERAGE || env.NODE_OPTIONS?.includes('node-texts-hook.')) return {};
+  return { NODE_OPTIONS: [nodeOption(`--require=${fileURLToPath(TEXTS_HOOK)}`), env.NODE_OPTIONS].filter(Boolean).join(' ') };
 }
+
+/** An option as one argument of NODE_OPTIONS: in double quotes, \\ and " escaped, where it has blanks, quotes or backslashes. */
+export const nodeOption = (arg: string) => (/[\s"\\]/.test(arg) ? `"${arg.replace(/[\\"]/g, '\\$&')}"` : arg);
 
 export interface ExecOptions {
   root: string;

@@ -3,16 +3,35 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import type { Coverage } from '../src/coverage.ts';
 import { TEXTS_HOOK, readV8 } from '../src/coverage.ts';
-import { textsHook } from '../src/executor.ts';
+import { nodeOption, textsHook } from '../src/executor.ts';
 import { common, decodeMappings, mapOfText } from '../src/sourcemap.ts';
 
 const transforms = process.allowedNodeEnvironmentFlags.has('--experimental-transform-types');
 const sorted = (s: Set<number> | undefined) => [...(s ?? [])].sort((a, b) => a - b);
 const lineSet = (c: Coverage) => Object.fromEntries([...c.lines].map(([f, s]) => [f, sorted(s)]));
+
+// readV8 over a coverage directory in a process of its own: the TS transforms it does (node:module's, counted), the lines
+const probe = (dir: string, cov: string, file: string) => {
+  writeFileSync(join(dir, 'probe.mjs'), [
+    "import module from 'node:module';",
+    'let n = 0;',
+    'module.stripTypeScriptTypes = () => (n++, undefined);',
+    'const { readV8 } = await import(process.argv[2]);',
+    'const [c] = readV8(process.argv[3], { suite: "s", root: process.argv[4], include: [process.argv[5]] });',
+    'console.log(JSON.stringify({ n, lines: [...(c.lines.get(process.argv[5]) ?? [])].sort((a, b) => a - b) }));',
+    '',
+  ].join('\n'));
+  const r = spawnSync(process.execPath, ['--no-warnings', 'probe.mjs', pathToFileURL(join(import.meta.dirname, '..', 'src', 'coverage.ts')).href, join(dir, cov), dir, file], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout) as { n: number; lines: number[] };
+};
+// a V8 coverage record of a directory: its scripts of files but the hook's, with no script ids; the source-map cache
+const record = (dir: string) => JSON.parse(readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith('.json'))!), 'utf8')) as { result: { url: string; scriptId?: string }[]; 'source-map-cache': unknown };
+const mine = (j: ReturnType<typeof record>) => ({ result: j.result.filter((s) => s.url.startsWith('file:') && s.url !== TEXTS_HOOK).map((s) => ({ ...s, scriptId: undefined })).sort((a, b) => (a.url < b.url ? -1 : 1)), cache: j['source-map-cache'] });
 
 // a TS file whose code node's transform moves (an enum, a namespace, parameter properties)
 const LIB = [
@@ -103,7 +122,7 @@ test('readV8: a TS file node transformed (--experimental-transform-types), by it
   assert.deepEqual(sorted(c.executable.get('lib.ts')), CODE);
 });
 
-test("readV8: a TS file node transformed, by the text the run wrote (src/node-texts-hook.mjs), not transformed again", { skip: !transforms }, () => {
+test("readV8: a TS file node transformed, by the text the run wrote (src/node-texts-hook.cjs), not transformed again", { skip: !transforms }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
   writeFileSync(join(dir, 'lib.ts'), LIB);
   writeFileSync(join(dir, 'main.ts'), MAIN('./lib.ts'));
@@ -117,13 +136,13 @@ test("readV8: a TS file node transformed, by the text the run wrote (src/node-te
   const bare = run('cov-bare', false);
   for (let i = 0; i < 2; i++) assert.deepEqual(run('cov', true), bare); // node's warning, once, as without the hook
   const files = readdirSync(join(dir, 'cov'));
-  assert.equal(files.filter((f) => f.endsWith('.texts')).length, 2); // lib.ts, main.ts
+  // lib.ts; main.ts by its path and by its URL (of no package type: CommonJS's loader first, then ES
+  // modules'), the same text where node names both by the URL (24)
+  assert.equal(files.filter((f) => f.endsWith('.texts')).length, Number(process.versions.node.split('.')[0]) === 24 ? 2 : 3);
   assert.equal(files.filter((f) => !f.endsWith('.texts') && !f.endsWith('.json')).length, 0);
   // what node records is what it records without the hook (the texts it ran, so their maps and ranges), and the hook's own script
-  const record = (cov: string) => JSON.parse(readFileSync(join(dir, cov, readdirSync(join(dir, cov)).find((f) => f.endsWith('.json'))!), 'utf8')) as { result: { url: string; scriptId?: string }[]; 'source-map-cache': unknown };
-  const mine = (j: ReturnType<typeof record>) => ({ result: j.result.filter((s) => s.url.startsWith('file:') && s.url !== TEXTS_HOOK).map((s) => ({ ...s, scriptId: undefined })), cache: j['source-map-cache'] });
-  assert.deepEqual(mine(record('cov')), mine(record('cov-bare')));
-  assert.ok(record('cov').result.some((s) => s.url === TEXTS_HOOK));
+  assert.deepEqual(mine(record(join(dir, 'cov'))), mine(record(join(dir, 'cov-bare'))));
+  assert.ok(record(join(dir, 'cov')).result.some((s) => s.url === TEXTS_HOOK));
   mkdirSync(join(dir, 'cov-plain'));
   for (const f of files.filter((x) => x.endsWith('.json'))) writeFileSync(join(dir, 'cov-plain', f), readFileSync(join(dir, 'cov', f)));
   for (const d of ['cov', 'cov-plain']) {
@@ -131,45 +150,61 @@ test("readV8: a TS file node transformed, by the text the run wrote (src/node-te
     assert.deepEqual(lineSet(c), { 'lib.ts': RUN }, d);
     assert.deepEqual(sorted(c.executable.get('lib.ts')), CODE, d);
   }
-  // no transform where the run wrote the texts: node:module's, counted, in a process of its own
-  writeFileSync(join(dir, 'probe.mjs'), [
-    "import module from 'node:module';",
-    'let n = 0;',
-    'module.stripTypeScriptTypes = () => (n++, undefined);',
-    'const { readV8 } = await import(process.argv[2]);',
-    "const [c] = readV8(process.argv[3], { suite: 's', root: process.argv[4], include: ['lib.ts'] });",
-    "console.log(JSON.stringify({ n, lines: [...(c.lines.get('lib.ts') ?? [])].sort((a, b) => a - b) }));",
-    '',
-  ].join('\n'));
-  const probe = (d: string) => {
-    const r = spawnSync(process.execPath, ['--no-warnings', 'probe.mjs', pathToFileURL(join(import.meta.dirname, '..', 'src', 'coverage.ts')).href, join(dir, d), dir], { cwd: dir, encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout) as { n: number; lines: number[] };
-  };
-  assert.deepEqual(probe('cov'), { n: 0, lines: RUN });
-  assert.equal(probe('cov-plain').n, 2);
+  // no transform where the run wrote the texts
+  assert.deepEqual(probe(dir, 'cov', 'lib.ts'), { n: 0, lines: RUN });
+  assert.equal(probe(dir, 'cov-plain', 'lib.ts').n, 2);
+  // main.ts's two texts, the same but for their maps' URL: as one
+  assert.deepEqual(probe(dir, 'cov', 'main.ts'), { ...probe(dir, 'cov-plain', 'main.ts'), n: 0 });
   // the files of the coverage given one by one: the texts beside them
   const [c] = readV8(files.filter((f) => f.endsWith('.json')).map((f) => join(dir, 'cov', f)), { suite: 's', root: dir, include: ['lib.ts'] });
   assert.deepEqual(lineSet(c), { 'lib.ts': RUN });
 });
 
-test('readV8: the texts the run wrote of TS that node transformed itself (CommonJS, require)', { skip: !transforms }, () => {
+test('readV8: the texts the run wrote of TS that node transformed itself (a CommonJS main, require, an import of CommonJS), not transformed again', { skip: !transforms }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
   writeFileSync(join(dir, 'lib.cts'), ['const Color = { Red: 0, Green: 1 } as const;', 'function called(n: number): string {', '  if (n > 100) {', "    return 'big';", '  }', '  return String(Color.Green);', '}', 'module.exports = { called };', ''].join('\n'));
+  writeFileSync(join(dir, 'main.cts'), "const { called } = require('./lib.cts') as { called(n: number): string };\nconsole.log(called(1));\n");
   writeFileSync(join(dir, 'main.mts'), "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nconsole.log(require('./lib.cts').called(1));\n");
-  const env = { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') };
-  const r = spawnSync(process.execPath, ['--no-warnings', '--experimental-transform-types', 'main.mts'], { cwd: dir, encoding: 'utf8', env: { ...env, ...textsHook(env) } });
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(readdirSync(join(dir, 'cov')).filter((f) => f.endsWith('.texts')).length, 2);
-  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['lib.cts'] });
-  assert.deepEqual(lineSet(c), { 'lib.cts': [1, 2, 3, 6, 8] });
+  writeFileSync(join(dir, 'imp.mts'), "import lib from './lib.cts';\nconsole.log(lib.called(1));\n");
+  // node 24 transforms CommonJS it imports twice (its translator, then Module.prototype._compile), its
+  // record's map onto its first text: the hook leaves it to node, readV8 transforms it as without the hook
+  const twice = Number(process.versions.node.split('.')[0]) === 24;
+  for (const main of ['main.cts', 'main.mts', 'imp.mts']) {
+    const run = (cov: string, hook: boolean) => {
+      const env = { ...process.env, NODE_V8_COVERAGE: join(dir, cov) };
+      const r = spawnSync(process.execPath, ['--experimental-transform-types', main], { cwd: dir, encoding: 'utf8', env: { ...env, ...(hook ? textsHook(env) : {}) } });
+      return { status: r.status, out: r.stdout, err: r.stderr.replace(/\(node:\d+\)/g, '(node)') };
+    };
+    const bare = run(`cov-${main}-bare`, false);
+    assert.equal(bare.status, 0, bare.err);
+    assert.deepEqual(run(`cov-${main}`, true), bare, main); // the output, node's warning once
+    assert.deepEqual(mine(record(join(dir, `cov-${main}`))), mine(record(join(dir, `cov-${main}-bare`))), main);
+    const reTransformed = twice && main === 'imp.mts';
+    assert.equal(readdirSync(join(dir, `cov-${main}`)).filter((f) => f.endsWith('.texts')).length, reTransformed ? 1 : 2, main);
+    const without = probe(dir, `cov-${main}-bare`, 'lib.cts');
+    assert.deepEqual(probe(dir, `cov-${main}`, 'lib.cts'), { n: reTransformed ? 1 : 0, lines: without.lines }, main);
+    if (!reTransformed) assert.deepEqual(without, { n: 2, lines: [1, 2, 3, 6, 8] }, main);
+  }
 });
 
-test('textsHook: NODE_OPTIONS to preload src/node-texts-hook.mjs where NODE_V8_COVERAGE is set, once', () => {
+test("textsHook: NODE_OPTIONS to preload src/node-texts-hook.cjs (--require, ahead of the suite's own) where NODE_V8_COVERAGE is set, once", () => {
+  const arg = nodeOption(`--require=${fileURLToPath(TEXTS_HOOK)}`);
   assert.deepEqual(textsHook({}), {});
-  assert.deepEqual(textsHook({ NODE_V8_COVERAGE: 'cov' }), { NODE_OPTIONS: `--import=${TEXTS_HOOK}` });
-  assert.deepEqual(textsHook({ NODE_V8_COVERAGE: 'cov', NODE_OPTIONS: '--max-old-space-size=512' }), { NODE_OPTIONS: `--max-old-space-size=512 --import=${TEXTS_HOOK}` });
-  assert.deepEqual(textsHook({ NODE_V8_COVERAGE: 'cov', NODE_OPTIONS: `--import=${TEXTS_HOOK}` }), {});
+  assert.deepEqual(textsHook({ NODE_V8_COVERAGE: 'cov' }), { NODE_OPTIONS: arg });
+  // before the suite's preloads, so the hook sees the TS they load
+  assert.deepEqual(textsHook({ NODE_V8_COVERAGE: 'cov', NODE_OPTIONS: '--max-old-space-size=512 --import=./setup.ts' }), { NODE_OPTIONS: `${arg} --max-old-space-size=512 --import=./setup.ts` });
+  assert.deepEqual(textsHook({ NODE_V8_COVERAGE: 'cov', NODE_OPTIONS: arg }), {});
+});
+
+test('nodeOption: one argument of NODE_OPTIONS as node reads it (blanks, quotes, backslashes in a path)', () => {
+  assert.equal(nodeOption('--require=/a/b.cjs'), '--require=/a/b.cjs');
+  assert.equal(nodeOption('--require=/a b/"c"\\d.cjs'), '"--require=/a b/\\"c\\"\\\\d.cjs"');
+  const at = mkdtempSync(join(tmpdir(), 'proctor sm "q" '));
+  for (const f of ['h.cjs', 'h\\x.cjs']) {
+    writeFileSync(join(at, f), `process.stdout.write(${JSON.stringify(f)});\n`);
+    const r = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `${nodeOption(`--require=${join(at, f)}`)} --max-old-space-size=512` } });
+    assert.equal(r.stdout, f, r.stderr);
+  }
 });
 
 test("readV8: a build's output, by the map in it or beside it, onto its sources; the output itself not counted", { skip: !transforms }, () => {

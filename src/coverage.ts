@@ -519,7 +519,7 @@ function mapperOnce(of: string[], source: (f: string) => string | undefined, mak
 /**
  * A TS file as node transformed it (--experimental-transform-types: node:module's stripTypeScriptTypes),
  * for the generated text its source-map-cache entry does not keep, where no text of the run's
- * (src/node-texts-hook.mjs) is; undefined when its lines are not the ones node counted (another node).
+ * (src/node-texts-hook.cjs) is; undefined when its lines are not the ones node counted (another node).
  * Its last line is the map's URL: only its length counts.
  */
 function transformedTs(text: string, url: string, lineLengths: number[]): string | undefined {
@@ -551,10 +551,10 @@ function fitted(out: string, lineLengths: number[]): string | undefined {
   return out.slice(0, out.length - ls.at(-1)!) + ' '.repeat(lineLengths.at(-1)!);
 }
 
-/** src/node-texts-hook.mjs: preloaded where NODE_V8_COVERAGE is set (src/executor.ts), for the texts node runs of the TS files it transforms */
-export const TEXTS_HOOK = new URL('../src/node-texts-hook.mjs', import.meta.url).href;
+/** src/node-texts-hook.cjs: preloaded where NODE_V8_COVERAGE is set (src/executor.ts), for the texts node runs of the TS files it transforms */
+export const TEXTS_HOOK = new URL('../src/node-texts-hook.cjs', import.meta.url).href;
 
-/** The texts src/node-texts-hook.mjs wrote in these directories (`<digest>.texts`: { url, text }), by URL. */
+/** The texts src/node-texts-hook.cjs wrote in these directories (`<digest>-<i>.texts`: { url, text }), by URL. */
 function textsIn(dirs: string[]): Map<string, Set<string>> {
   const r = new Map<string, Set<string>>();
   for (const d of dirs) {
@@ -573,14 +573,16 @@ function textsIn(dirs: string[]): Map<string, Set<string>> {
 
 /**
  * Of the texts for a script's URL, the one its record's map is of: in the lines node counted, with the
- * record's map inline (its mappings); undefined unless just one is (texts of runs before, of the file as it was).
+ * record's map inline (its mappings); undefined unless just one is (texts of runs before, of the file as it was),
+ * texts the same but for the map's URL counted as one.
  */
 function ranText(texts: Set<string> | undefined, entry: SourceMapEntry): string | undefined {
   let got: string | undefined;
   for (const t of texts ?? []) {
     const f = fitted(t, entry.lineLengths);
     if (f === undefined || inlineMappings(t) !== entry.data?.mappings) continue;
-    if (got !== undefined) return undefined;
+    // the same but for the map's URL (node's texts of a file by its path and URL, a .ts of no package type)
+    if (got !== undefined && got !== f) return undefined;
     got = f;
   }
   return got;
@@ -648,7 +650,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     const entry = cache?.[s.url];
     if (entry?.data) {
       // the generated text: the entry's own; of a TS file node transformed (mapped onto itself), the run's
-      // (src/node-texts-hook.mjs, beside the records), else the file transformed again
+      // (src/node-texts-hook.cjs, beside the records), else the file transformed again
       let generated = s.source;
       if (generated === undefined && p !== undefined && /\.[cm]?ts$/.test(p) && (entry.data.sources ?? []).includes(s.url)) {
         ran ??= textsIn(Array.isArray(dir) ? [...new Set(dir.map((f) => dirname(f)))] : [dir]);
@@ -708,7 +710,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   const files = Array.isArray(dir) ? dir : existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
   for (const f of files) {
     const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; reads?: string[]; test?: { file?: string; name?: string[]; ms?: number }; 'source-map-cache'?: Record<string, SourceMapEntry> };
-    // the hook's own script (src/node-texts-hook.mjs): ppr's, not the run's
+    // the hook's own script (src/node-texts-hook.cjs): ppr's, not the run's
     j.result = j.result.filter((s) => s.url !== TEXTS_HOOK);
     const paths = j.result.map((s) => urlPath(s.url, cwd, o.webRoot));
     const maps = j.result.map((s, i) => mapperFor(s, paths[i], j['source-map-cache']));
