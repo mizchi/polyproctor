@@ -40,7 +40,7 @@ src/
   cargo-each.mjs  cargo test のテストを 1 件ずつのプロセスで流し、テストごとの LLVM の profile を書く（32）
   node-each.mjs   node --test をテストのファイルごとのプロセスで流し、TAP 14 とテストごとの V8 カバレッジを書く（39、41）。ケースのスクリプトの source map も入れる（51）。node が変換した TS の生成したテキストを、それが入る最初のファイルにだけ入れる（54）
   node-each-hook.mjs  node-each が先に読み込むフック: テストの間に V8 のカバレッジを取る（41）。テストが読んだファイルも記録する（42）。終わるときに、走ったスクリプトの source map を node の source-map-cache の形で書く（51）。node が変換した TS の生成したテキストも書く（54）
-  node-texts-hook.cjs  NODE_V8_COVERAGE のときに先に読み込むフック: node が変換する TS のテキストを、記録の横に `.texts` で書く。node の代わりに、node が変換するところ（ES モジュールの読み込み、CommonJS の `_compile`）で、node と同じ呼び出しと名前で変換する（55、56）
+  node-texts-hook.cjs  NODE_V8_COVERAGE のときに先に読み込むフック: node が変換する TS のテキストを、記録の横に `.texts` で書く。node の代わりに、node が変換するところ（ES モジュールの読み込み、CommonJS の `_compile`）で、node と同じ呼び出しと名前で変換する（55、56）。re-export とグラフの CommonJS はコンパイルのところで渡し、worker でも動く（57）
   causes.ts     flaky なテストの原因の行: 落ちた試行と通った試行のカバレッジを Ochiai で比べる（35）。行の中の部分（37）。同じコードで通りも落ちもした試行だけを比べる（39）。同点なら、失敗のスタックが指す行を後ろに（40）
   resultdb.ts   結果の DB（SQLite）: 実行、テスト × variant、試行、判定、免除、隔離。シャードの DB をまとめる（18）。見張りの列（22）と、並んで走った実行の DB のまとめ方（24）。CI の実行の番号と、写しになかった実行（25）。テストが走ったコードの記録（33）と、試行ごとの走った行（35）
   flaky.ts      flaky の証拠、隔離（ヒステリシス）、変化点（ベータ二項の二分割）、失敗の理由のクラスタ、flip rate（18）、隔離中のテストの見張り（19）と、その誤報の抑え方（20、22、23、24、26、27）。CI の番号からのレーン（25）

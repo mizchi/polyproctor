@@ -187,6 +187,38 @@ test('readV8: the texts the run wrote of TS that node transformed itself (a Comm
   }
 });
 
+test('readV8: the texts the run wrote of TS that node compiles as loaded (re-exported, of a graph required), and of workers, not transformed again', { skip: !transforms }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  // the frames under its code where it loads: node's (Module._compile, its handler, ...), as without the hook
+  writeFileSync(join(dir, 'lib.cts'), ['const Color = { Red: 0, Green: 1 } as const;', 'const under: string = new Error().stack!.split("\\n").slice(2, 6).join("\\n");', 'function called(n: number): string {', '  if (n > 100) {', "    return 'big';", '  }', '  return String(Color.Green) + under;', '}', 'module.exports = { called };', ''].join('\n'));
+  writeFileSync(join(dir, 're.cjs'), "module.exports = require('./lib.cts');\n");
+  // imported CommonJS re-exports lib.cts: node reads its exports from the TS, compiles it later
+  writeFileSync(join(dir, 'lex.mts'), "import r from './re.cjs';\nconsole.log(r.called(1));\n");
+  // CommonJS of a graph required
+  writeFileSync(join(dir, 'e.mts'), "import lib from './lib.cts';\nexport const v: string = lib.called(1);\n");
+  writeFileSync(join(dir, 'graph.cts'), "console.log((require('./e.mts') as { v: string }).v);\n");
+  // a worker of a file, then one of code to evaluate (TS: node transforms it, and warns, first)
+  writeFileSync(join(dir, 'w.cts'), "const n: number = 1;\nconsole.log(require('./lib.cts').called(n));\n");
+  writeFileSync(join(dir, 'workers.cjs'), "const { Worker } = require('node:worker_threads');\nnew Worker(__dirname + '/w.cts').on('exit', () => new Worker(\"const k: number = 2; console.log(require('./lib.cts').called(k));\", { eval: true }));\n");
+  // all the records of a directory (one a thread)
+  const records = (d: string) => readdirSync(d).filter((f) => f.endsWith('.json')).map((f) => mine(JSON.parse(readFileSync(join(d, f), 'utf8')) as ReturnType<typeof record>)).map((j) => JSON.stringify(j)).sort();
+  for (const main of ['lex.mts', 'graph.cts', 'workers.cjs']) {
+    const run = (cov: string, hook: boolean) => {
+      const env = { ...process.env, NODE_V8_COVERAGE: join(dir, cov) };
+      const r = spawnSync(process.execPath, ['--experimental-transform-types', main], { cwd: dir, encoding: 'utf8', env: { ...env, ...(hook ? textsHook(env) : {}) } });
+      return { status: r.status, out: r.stdout, err: r.stderr.replace(/\(node:\d+\)/g, '(node)') };
+    };
+    const bare = run(`cov-${main}-bare`, false);
+    assert.equal(bare.status, 0, bare.err);
+    assert.deepEqual(run(`cov-${main}`, true), bare, main); // the output (the stack under lib.cts's code), node's warnings
+    assert.deepEqual(records(join(dir, `cov-${main}`)), records(join(dir, `cov-${main}-bare`)), main);
+    assert.ok(readdirSync(join(dir, `cov-${main}`)).some((f) => f.endsWith('.texts')), main);
+    const without = probe(dir, `cov-${main}-bare`, 'lib.cts');
+    assert.ok(without.n > 0, main);
+    assert.deepEqual(probe(dir, `cov-${main}`, 'lib.cts'), { n: 0, lines: without.lines }, main);
+  }
+});
+
 test("textsHook: NODE_OPTIONS to preload src/node-texts-hook.cjs (--require, ahead of the suite's own) where NODE_V8_COVERAGE is set, once", () => {
   const arg = nodeOption(`--require=${fileURLToPath(TEXTS_HOOK)}`);
   assert.deepEqual(textsHook({}), {});

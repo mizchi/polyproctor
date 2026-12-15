@@ -17,26 +17,31 @@
 //   module of a graph required): the text, as module or commonjs;
 // - where Module.prototype._compile does, by the path (require, a CommonJS main): as module or
 //   commonjs, and a .ts of no package type as a format _compile does not transform and tells CommonJS
-//   from ESM by, as it does format typescript once transformed.
-// Not where node compiles the TS as it was loaded, after it read its exports (the CommonJS of a graph
-// required, a file imported CommonJS re-exports), nor in a frame of the program's: no _compile of
-// this one's, under every CommonJS module's code. The step is the first of the loaders' frames.
-// node warns at its first transform (Transform Types, once): the first transform here does, and node's
-// own, where it transforms after (a file this cannot transform: node throws its error), is not given
-// again. stripTypeScriptTypes warns at its first call: not the run's to say, but the program's first call
-// does. A process whose main is not a file (-e, stdin, the REPL) has no hook, nor a worker, nor a TS
+//   from ESM by, as it does format typescript once transformed;
+// - where node compiles the TS as it was loaded, after its exports were read from it (a file imported
+//   CommonJS re-exports, the CommonJS of a graph required): the exports are read from the TS, as by
+//   node, and the text is given to _compile where the module's handler calls it, by a getter of the
+//   module's own _compile, gone once read, whose value is node's _compile bound to the text (no frame of
+//   this one's under the module's code, as a _compile of this one's would put under every module's).
+// The step is the first of the loaders' frames.
+// node warns at its first transform (Transform Types, once in a thread): the first transform here does,
+// and node's own, where it transforms after (a file this cannot transform: node throws its error), is
+// not given again; a worker's code to evaluate, node transforms (and warns) before any file here.
+// stripTypeScriptTypes warns at its first call: not the run's to say, but the program's first call
+// does. A process whose main is not a file (-e, stdin, the REPL) has no hook (a worker has), nor a TS
 // file under node_modules (node throws); readV8 checks each text against the record's map.
 
 const cov = process.env.NODE_V8_COVERAGE;
 const Module = require('node:module');
 const { registerHooks, stripTypeScriptTypes: strip } = Module;
 const main = process._eval == null && process.argv[1] !== undefined && process.argv[1] !== '-';
-// a worker has node:worker_threads loaded before its preloads, the main thread not (its require: 1.6ms)
-const thread = () => !(process.moduleLoadList?.includes('NativeModule worker_threads') ?? true) || require('node:worker_threads').isMainThread;
-if (cov && main && process.features?.typescript === 'transform' && process.sourceMapsEnabled && registerHooks && strip && thread()) {
+// a worker has node:worker_threads loaded before its preloads, the main thread not (its require: 1.6ms);
+// its code (a file, or code to evaluate: not told yet) is not given before them
+const worker = (process.moduleLoadList?.includes('NativeModule worker_threads') ?? true) && !require('node:worker_threads').isMainThread;
+if (cov && (main || worker) && process.features?.typescript === 'transform' && process.sourceMapsEnabled && registerHooks && strip) {
   // as node takes it: from the directory the process starts in
   const dir = require('node:path').resolve(cov);
-  const { fileURLToPath } = require('node:url');
+  const { fileURLToPath, pathToFileURL } = require('node:url');
   // node's isUnderNodeModules: TS there throws before node transforms (or warns)
   const nodeModules = /^(?:.*)[\\/]node_modules[\\/]/;
   const MODE = 'Transform Types is an experimental feature and might change at any time';
@@ -49,6 +54,7 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
   let stripWarned = false; // stripTypeScriptTypes: node's taken here, unseen
   // a TS file node transformed before (a preload before this one)
   if (Object.keys(Module._cache).some((f) => /\.[cm]?ts$/.test(f) && !nodeModules.test(f))) warned = nodeWarned = true;
+  let early; // a worker's from its start: the code it evaluates node transforms first (TS), and warns
   const warnOnce = () => {
     if (warned) return;
     warned = true;
@@ -57,6 +63,7 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
       process.emitWarning(MODE, 'ExperimentalWarning', undefined, undefined);
     } finally {
       emitting = false;
+      early?.();
     }
   };
   // where node may transform: its Transform Types, not again where it was given here
@@ -64,15 +71,17 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
   let warn0;
   let kept = false; // the program replaced process.emitWarning over the gate: the gate stays under it
   const gate = function (warning, type) {
+    const to = warn0;
     if (!emitting && !nodeWarned && warning === MODE && type === 'ExperimentalWarning') {
       nodeWarned = true;
       if (warned) {
-        if (process.emitWarning === gate) process.emitWarning = warn0;
+        if (process.emitWarning === gate) process.emitWarning = to;
         return;
       }
       warned = true;
+      early?.();
     }
-    return Reflect.apply(warn0, this, arguments);
+    return Reflect.apply(to, this, arguments);
   };
   const arm = () => {
     if (nodeWarned || kept) return () => {};
@@ -89,6 +98,13 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
       else kept = true;
     };
   };
+  if (worker) {
+    const disarm = arm();
+    early = () => {
+      early = undefined;
+      disarm();
+    };
+  }
 
   const transform = (ts, name) => {
     const warn = process.emitWarning;
@@ -111,11 +127,13 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
     return Reflect.apply(strip, this, arguments);
   };
 
-  // URL → the texts node ran (a module required again, its file changed, has two)
+  // URL → the texts node ran (a module required again, its file changed, has two): written at exit; a
+  // worker's at once (one terminated has no exit, and its coverage is written)
   const texts = new Map();
   const ran = (url, text) => {
     warnOnce();
     if (!url.startsWith('file:')) return;
+    if (worker) return write([[url, [text]]]);
     const t = texts.get(url);
     if (t) t.add(text);
     else texts.set(url, new Set([text]));
@@ -172,7 +190,106 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
   // CommonJS the ES module loader translates is compiled from the JS given (22, 25; 24 loads it by
   // Module._load, whose _compile transforms it again, by its extension's format: node's, both)
   const GIVEN = major === 22 || major === 25;
+  const cached = () => Module.getCompileCacheDir?.() !== undefined;
   const decoder = new TextDecoder();
+
+  // a module node compiles from the source as loaded, after its exports were read from it (re-exported
+  // by imported CommonJS, the CommonJS of a graph required): the text where its extension's handler
+  // compiles it, module._compile, as a getter of the module's own that is gone once read, its value
+  // node's _compile bound to the text (bound: no frame of this one's under the module's code)
+  const nodeCompile = Module.prototype._compile;
+  const symbol = (o, d) => Object.getOwnPropertySymbols(o).find((x) => x.description === d);
+  const caller = (fn) => {
+    const prepare = Error.prepareStackTrace;
+    const limit = Error.stackTraceLimit;
+    try {
+      Error.prepareStackTrace = (_, sites) => sites;
+      Error.stackTraceLimit = 1;
+      const o = {};
+      Error.captureStackTrace(o, fn);
+      const site = o.stack[0];
+      return site?.getFunctionName() ?? site?.getMethodName();
+    } catch {
+      return undefined;
+    } finally {
+      Error.prepareStackTrace = prepare;
+      Error.stackTraceLimit = limit;
+    }
+  };
+  const later = new Map(); // file → the getter, where node is to compile it
+  const atCompile = (mod, file, ts) => {
+    if (later.has(file) || mod.loaded || Object.prototype.hasOwnProperty.call(mod, '_compile')) return;
+    const disarm = arm();
+    const get = function () {
+      later.delete(file);
+      delete mod._compile;
+      const compile = mod._compile;
+      if (this !== mod || compile !== nodeCompile || caller(get) !== '.js') return compile;
+      const kFormat = symbol(mod, 'kFormat');
+      const format = kFormat && mod[kFormat];
+      const js = format === 'module-typescript' || format === 'commonjs-typescript' || format === 'typescript' ? JS[format] : undefined;
+      let name = BY === 'path' ? file : undefined;
+      if (BY === 'url') {
+        const kURL = symbol(mod, 'kURL');
+        name = (kURL && mod[kURL]) ?? pathToFileURL(file).href;
+      }
+      let text;
+      if (js !== undefined && name !== undefined && (format !== 'module-typescript' || process.features.require_module)) {
+        try {
+          text = transform(ts, name);
+        } catch {
+          // node's, which throws its own error
+        }
+      }
+      if (text === undefined) {
+        queueMicrotask(disarm);
+        return compile;
+      }
+      ran(pathToFileURL(file).href, text);
+      disarm();
+      return Reflect.apply(Function.prototype.bind, compile, [mod, text, file, js]);
+    };
+    try {
+      Object.defineProperty(mod, '_compile', { get, configurable: true, enumerable: false });
+      later.set(file, { mod, get, disarm });
+    } catch {
+      // node's
+    }
+  };
+  // a file transformed here where node compiles the text given (its ES module loader): not by _compile
+  const compiled = (url) => {
+    const file = later.size ? fileOf(url) : undefined;
+    const l = file === undefined ? undefined : later.get(file);
+    if (!l) return;
+    later.delete(file);
+    if (Object.getOwnPropertyDescriptor(l.mod, '_compile')?.get === l.get) delete l.mod._compile;
+    l.disarm();
+  };
+  // the module of a file node puts in its cache next (the CommonJS of a graph required), when it does
+  const whenCached = (file, ts) => {
+    const cache = Module._cache;
+    const set = function (mod) {
+      Object.defineProperty(cache, file, { value: mod, writable: true, enumerable: true, configurable: true });
+      if (mod instanceof Module) atCompile(mod, file, ts);
+    };
+    try {
+      Object.defineProperty(cache, file, { get: () => undefined, set, enumerable: true, configurable: true });
+    } catch {
+      return;
+    }
+    // where node did not
+    queueMicrotask(() => {
+      if (Object.getOwnPropertyDescriptor(cache, file)?.set === set) delete cache[file];
+    });
+  };
+  const fileOf = (url) => {
+    try {
+      return fileURLToPath(url);
+    } catch {
+      return undefined;
+    }
+  };
+
   registerHooks({
     load(url, context, nextLoad) {
       let r;
@@ -188,8 +305,13 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
       const format = r?.format;
       if (format !== 'module-typescript' && format !== 'commonjs-typescript' && format !== 'typescript') {
         // the exports' lexer reads a file re-exported before node tells its format: a TS file's is
-        // transformed by node where it is compiled, later
-        if (format == null && !nodeWarned && r?.source != null && /\.[cm]?ts$/.test(url.split(/[?#]/, 1)[0]) && !nodeModules.test(url) && step() === 'lex') arm();
+        // transformed where node compiles it, later
+        if (format == null && r?.source != null && /\.[cm]?ts$/.test(url.split(/[?#]/, 1)[0]) && !nodeModules.test(url) && step() === 'lex') {
+          const file = fileOf(url);
+          const mod = file === undefined ? undefined : Module._cache[file];
+          if (cached() || !known || typeof r.source !== 'string' || !(mod instanceof Module)) arm();
+          else atCompile(mod, file, r.source);
+        }
         return r;
       }
       // node throws before it transforms
@@ -197,10 +319,8 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
       if (source == null) return r;
       const s = step();
       let name, ts;
-      // node's compile cache keeps texts it transformed (24): node's, from it
-      const cached = Module.getCompileCacheDir?.() !== undefined;
-      if (cached) {
-        // node's
+      if (cached()) {
+        // node's compile cache keeps texts it transformed (24): node's, from it
       } else if (s === 'url' || (s === 'graph' && format === 'module-typescript')) {
         // its translator's: of the text decoded, by the URL
         if (format === 'typescript' || nodeModules.test(url)) return r;
@@ -215,6 +335,22 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
           return r;
         }
         name = url;
+      } else if (s === 'graph') {
+        // CommonJS: node reads its exports from the source as loaded, and compiles it after (by the path)
+        const file = format === 'commonjs-typescript' && known && !nodeModules.test(url) ? fileOf(url) : undefined;
+        if (file !== undefined) {
+          let text;
+          try {
+            text = typeof source === 'string' ? source : decoder.decode(source);
+          } catch {
+            // node throws
+          }
+          const mod = Module._cache[file];
+          if (text === undefined) {
+            // node's
+          } else if (mod instanceof Module) atCompile(mod, file, text);
+          else whenCached(file, text);
+        }
       } else if (s === 'path') {
         // _compile's: of a string, by the path; ESM where node requires it
         if (typeof source !== 'string') return r;
@@ -239,6 +375,7 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
         }
         if (text !== undefined) {
           ran(url, text);
+          compiled(url);
           return { ...r, format: JS[format], source: text };
         }
       }
@@ -266,12 +403,14 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
     h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   };
-  process.on('exit', () => {
-    if (!texts.size) return;
-    let fs;
+  const thread = worker ? require('node:worker_threads').threadId : 0;
+  let fs;
+  const write = (all) => {
     try {
-      fs = require('node:fs');
-      fs.mkdirSync(dir, { recursive: true });
+      if (fs === undefined) {
+        fs = require('node:fs');
+        fs.mkdirSync(dir, { recursive: true });
+      }
     } catch {
       return;
     }
@@ -283,7 +422,7 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
         return e?.code === 'ENOENT' ? undefined : null;
       }
     };
-    for (const [url, ts] of texts) for (const text of ts) {
+    for (const [url, ts] of all) for (const text of ts) {
       const json = JSON.stringify({ url, text });
       const base = `${dir}/${digest(url)}`;
       let tmp;
@@ -293,7 +432,7 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
           let had = read(f);
           if (had === undefined) {
             if (tmp === undefined) {
-              tmp = `${base}.${process.pid}.tmp`;
+              tmp = `${base}.${process.pid}-${thread}.tmp`;
               fs.writeFileSync(tmp, json, { flag: 'wx' });
             }
             try {
@@ -323,7 +462,8 @@ if (cov && main && process.features?.typescript === 'transform' && process.sourc
         }
       }
     }
-  });
+  };
+  if (!worker) process.on('exit', () => texts.size && write(texts));
 }
 // not one of the program's modules
 delete require.cache[__filename];
