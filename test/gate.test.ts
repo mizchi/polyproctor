@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import type { Adapter } from '../src/adapters.ts';
+import { adapterFor } from '../src/adapters.ts';
+import { execute } from '../src/executor.ts';
+import { History } from '../src/history.ts';
+import type { Config, Plan, SuiteSpec } from '../src/model.ts';
+
+const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const hasCargo = spawnSync('cargo', ['--version']).status === 0;
+const hasPytest = spawnSync('python3', ['-c', 'import pytest']).status === 0;
+
+function files(fs: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-gate-'));
+  for (const [f, text] of Object.entries(fs)) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), text);
+  }
+  return dir;
+}
+
+/** a suite's units in batches of their own, all at once, through the executor (with its gate) */
+async function inBatches(dir: string, suite: SuiteSpec, batches: string[][]) {
+  const config: Config = { cores: batches.length, services: [], suites: [suite] };
+  const plan = {
+    strategy: 'parallel',
+    cores: batches.length,
+    admitCores: batches.length,
+    batches: batches.map((us, i) => ({ id: `b${i}`, suite: suite.name, units: us.map((path) => ({ suite: suite.name, path })), workers: 1, estMs: 100 })),
+    schedule: [],
+    estMakespanMs: 0,
+    lowerBound: {},
+  } as unknown as Plan;
+  const runDir = join(dir, 'run');
+  const r = await execute({
+    root: dir, runId: 'r', runDir, config, plan, history: new History(join(dir, 'history.json')), adapters: new Map<string, Adapter>([[suite.name, adapterFor(suite, root)]]),
+    variant: (s) => s, learn: false, env: {}, log: () => {}, measureCpu: false,
+  });
+  const gate = join(runDir, 'gates', suite.name);
+  return { batches: r.batches.map((b) => ({ code: b.code, cases: (b.cases ?? []).map((c) => `${c.file} ${c.name.join('::')} ${c.status}${c.status === 'skipped' && c.message ? `: ${c.message}` : ''}`) })), gate: existsSync(gate) ? readFileSync(join(gate, 'exit'), 'utf8') : undefined, out: existsSync(gate) ? readFileSync(join(gate, 'out.txt'), 'utf8') : '' };
+}
+
+test('gate: a package of another batch that does not build stops every batch, as one cargo test does', { skip: !hasCargo && 'no cargo' }, async () => {
+  const pkg = (name: string) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`;
+  const dir = files({
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
+    'crates/a/Cargo.toml': pkg('alpha'),
+    'crates/a/src/lib.rs': '#[test]\nfn fine() {}\n',
+    'crates/b/Cargo.toml': pkg('beta'),
+    'crates/b/src/lib.rs': '#[test]\nfn fine_too() {}\n',
+  });
+  const suite: SuiteSpec = { name: 'rs', adapter: 'cargo', cwd: '.' } as SuiteSpec;
+  const units = [['crates/a/src/lib.rs'], ['crates/b/src/lib.rs']];
+  // all build: each batch runs its binaries from the gate's capture
+  const ok = await inBatches(dir, suite, units);
+  assert.equal(ok.gate, '0', ok.out);
+  assert.deepEqual(ok.batches.map((b) => [b.code, b.cases]), [[0, ['crates/a/src/lib.rs fine passed']], [0, ['crates/b/src/lib.rs fine_too passed']]]);
+  // beta does not build: alpha's batch runs no test either
+  writeFileSync(join(dir, 'crates/b/src/lib.rs'), '#[test]\nfn broken() { undefined() }\n');
+  const no = await inBatches(dir, suite, units);
+  assert.equal(no.gate, '101');
+  assert.match(no.out, /could not compile `beta`/);
+  assert.deepEqual(no.batches.map((b) => [b.code, b.cases]), [[101, []], [101, []]]);
+});
+
+test('gate: a file of another batch that does not collect stops every batch, as one pytest does', { skip: !hasPytest && 'no pytest' }, async () => {
+  const dir = files({
+    'test_ok.py': 'def test_a():\n    pass\n\ndef test_b():\n    pass\n',
+    'test_bad.py': 'import nope\n\ndef test_x():\n    pass\n',
+  });
+  const units = [['test_ok.py'], ['test_bad.py']];
+  // the pytest adapter (JUnit): no test runs
+  const junit = await inBatches(dir, { name: 'py', adapter: 'pytest', cwd: '.' } as SuiteSpec, units);
+  assert.equal(junit.gate, '2', junit.out);
+  assert.deepEqual(junit.batches.map((b) => b.code), [2, 2]);
+  assert.deepEqual(junit.batches[0].cases, []);
+  // with src/pytest_proctor.py (TAP), its tests did not run
+  const command = {
+    run: ['python3', '-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor', '{units}'],
+    gate: ['python3', '-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider', '-p', 'pytest_gate', '{units}'],
+    discover: { glob: 'test_*.py' },
+    format: 'tap',
+    env: { PYTHONPATH: '{ppr}/src' },
+  };
+  const tap = await inBatches(dir, { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec, units);
+  assert.deepEqual(tap.batches.map((b) => [b.code, b.cases]), [
+    [2, ['test_ok.py test_a skipped: the test did not run: 1 error during collection', 'test_ok.py test_b skipped: the test did not run: 1 error during collection']],
+    [2, ['test_bad.py test_bad.py failed']],
+  ]);
+  // collected: each batch runs its own
+  writeFileSync(join(dir, 'test_bad.py'), 'def test_x():\n    pass\n');
+  const fine = await inBatches(dir, { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec, units);
+  assert.equal(fine.gate, '0');
+  assert.deepEqual(fine.batches.map((b) => [b.code, b.cases]), [[0, ['test_ok.py test_a passed', 'test_ok.py test_b passed']], [0, ['test_bad.py test_x passed']]]);
+});

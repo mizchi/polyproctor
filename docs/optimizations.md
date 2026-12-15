@@ -38,6 +38,9 @@
 | 全体 | | 上乗せ +140〜210ms → +17〜67ms（ランナーを直接走らせたときの 1〜7%）。学習した既定の形は、ランナーの既定の 3 ワーカーより 5〜20% 速い | §16 |
 | cargo の runner を shell に、テストごとには書き留めるだけに | まとめて流すときは、libtest のバイナリを shell のスクリプトが exec する（node を起動しない）。テストごとに流すときは、runner が場所と環境を書き留めて終わり、cargo-each が全部のバイナリのテストを K ずつ流す（cargo test --no-run もしない） | 本屋の pricing（テストごとのカバレッジ）が 830ms → 633ms（前の版は 542ms。cargo の場所と環境で走らせる分の残り） | §58 |
 | 全部を組んでから、バイナリを node から流す | runner は書き留めるファイルを平らに書くだけ（sh と env の fork、1 回約 4ms）。バイナリは cargo-each が cargo の順に流し、libtest かどうかはバイナリを 1MB ずつ読んで見る | 組めないパッケージで何も流さないようにしても、本屋の pricing のまとめて流す時間の増えは +27ms（約 6%）、テストごとのカバレッジは 594ms → 578ms | §59 |
+| パッケージが 1 つなら cargo test をそのまま流す | 書き留めずに cargo test を流し、runner は libtest のバイナリに `--test-threads` を足して exec するだけ。カバレッジを取らなければ doc tests も同じ cargo test で。libtest かどうかの判定は、大きさと時刻でキャッシュする | 本屋の pricing で 557ms → 520ms（§58 の 530ms より速い。cargo test を直接流すのは約 425ms で、差は node の起動と cargo metadata） | §60 |
+| doc tests を k 件ずつ | doc test を profile の中の名前で見分けるので、1 件ずつ流さなくてよい | 測っていない（本屋の pricing には doc tests がない。pricing のテストごとのカバレッジは 639ms → 592ms で、主に libtest の判定のキャッシュの分とみる） | §60 |
+| 関所で 1 回だけ組む | batch が 2 つ以上の cargo の suite は、関所が全部を組んで書き留め、batch は組まずにそれを使う | batch は自分の cargo test を走らせない（書き留める cargo test は、組んであっても約 71ms。batch の数では測っていない） | §60 |
 | go list を組むのと並べる | 組むパッケージは、渡されたファイルのディレクトリから分かる。go list の約 100ms を組む時間に隠す | 本屋の shipping（テストごとのカバレッジ）が前の版と同じ時間（1777ms と 1735ms） | §58 |
 | pytest のカバレッジを sys.monitoring で | coverage.py の dynamic context をやめ、LINE イベントで取る（一度走った行はそのテストの間は止める）。LCOV は同じ | 本屋の全部を流す時間（カバレッジつき）が 11.2s → 9.1s（go-tap と合わせて。native-seq は 8.9s） | §42 |
 

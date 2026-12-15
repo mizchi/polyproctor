@@ -35,7 +35,7 @@ proctor splits running tests into the questions below, and answers each one.
 | What to run | Only the tests that reach the code blocks changed since the last run. It keeps each test's coverage together with the file contents at that time (the coverage map), and watches inputs outside coverage through the `inputs` globs | `affected.ts`, `blocks.ts`, `comments.ts`, `coverage.ts` | §14, §28, §34, §36, §42, §45, §46, §47, §48, §49, §50, §51, §52, §53, §54, §55, §56, §57 |
 | What is likely to fail | It estimates the chance that a unit fails (risk) from the history of which tests the changed lines, files and tests broke before | `risk.ts` | §15, §38 |
 | How to arrange them | It treats a suite as a moldable job and searches, on a simulator, for each suite's number of batches and workers, the priorities and the admission limit. The goal is the makespan. With fail-first, the expected time to a verdict and the expected finish time, failures included | `planner.ts`, `graph.ts`, `search.ts` | §1, §12, §15, §43, §44 |
-| How to run them | It launches batches within the core budget and the resources' capacities. Browsers and dev servers start once, as services, and the runners share them. Only the failed tests are rerun, in a new process | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42, §58, §59 |
+| How to run them | It launches batches within the core budget and the resources' capacities. Browsers and dev servers start once, as services, and the runners share them. Only the failed tests are rerun, in a new process | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42, §58, §59, §60 |
 | How to judge | It merges the attempts into passed / failed / flaky / skipped / exonerated (ResultDB v2). A test that passed and failed on the same code is quarantined as flaky and watched while in quarantine. It also points at the lines that cause the flakiness | `verdict.ts`, `resultdb.ts`, `flaky.ts`, `causes.ts` | §17–§27, §35, §37 |
 | What to learn for next time | It learns from every run, including `f(n)`, the stretch from concurrent workers | `history.ts`, `cpu.ts` | §2, §5–§11, §43, §44 |
 
@@ -198,7 +198,7 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
 | `services` | Things to start and share: `browser` (Playwright's ws and CDP), `static`, `command` (a regex to wait for, and values to pass on in env) |
 | `resources` | Shared resources with a capacity (an API rate limit, devices, ...), counted `per-worker` or `per-batch` |
 | `suites[].adapter` | `command` (any runner), or a dedicated adapter (`vitest`, `playwright`, `e2e`, `pytest`, `go`, `cargo`) |
-| `suites[].command` | The launch command, with `{units}`, `{workers}`, `{out}`, `{grep}`, `{cwd}`, `{root}` (the config's directory) and `{ppr}` (ppr's package) filled in; also how to find units, the result format, and how to select tests |
+| `suites[].command` | The launch command, with `{units}`, `{workers}`, `{out}`, `{grep}`, `{cwd}`, `{root}` (the config's directory) and `{ppr}` (ppr's package) filled in; also how to find units, the result format, how to select tests, and `gate`: a command that builds or collects once before the batches, so that its error stops them all (§60) |
 | `suites[].coverage` | The coverage format and location. `perTest`: per test. `role`: unit or e2e. `inputs`: globs of inputs that coverage does not show (data, config) |
 | `suites[].services` | Services to wait for |
 | `suites[].resources` | Resources it uses |
@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§59). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§60). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -251,12 +251,13 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§59). The ma
   - The expected finish time now includes times when failing, how much units fail together, and retries.
 - **Launching the runners from outside adds 1–7%** (§16).
   - Most of it was loading TypeScript. Compiling to JS with oxc-based tools cut it down.
-- **go test, cargo test and pytest run through ppr as they run on their own** (§58, §59).
+- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§60).
   - The units come from `go list`, `cargo metadata` and pytest's own collection, so build constraints, workspaces, doc tests, `harness = false` and pytest's config are those of the runner.
   - cargo's test binaries run through its target runner, in the directory and with the environment cargo gives them. When each test runs alone (coverage per test), the runner only records them, and ppr runs the tests there.
   - Over 16 examples the tests and their results matched those of the runners run directly. Go and Python took the same time as before; cargo 85–90ms more.
   - They also stop where the runners stop (§59). As in go test -json, a test with no result is skipped and a package that fails with no failed test is a failed point of its own. When a test ends its binary in per-test mode, the package or binary runs whole again. cargo builds every package first and runs nothing if one does not build. pytest stops on a collection error.
-  - A project's own cargo runner is found as cargo finds it and stays in the chain. Doc tests get coverage per test, and cargo runs without `sh`. One difference from the runners remains: separate batches do not stop each other. cargo's plain runs got about 6% slower.
+  - A project's own cargo runner is found as cargo finds it and stays in the chain. Doc tests get coverage per test, and cargo runs without `sh`.
+  - A suite split into batches stops as one run of its runner would (§60). A gate builds (cargo) or collects (pytest) once at the start, and every batch waits for its answer, so one build or collection error stops them all. A single cargo package runs as a plain `cargo test`: about 90ms over cargo test run directly, and faster than before. Doc tests are told apart by name in the profiles, so they run k at a time with coverage per test. The `go` adapter says a failed binary's exit status.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
 - **The false alarms of the watch over quarantined tests are held down at four levels** (§19–§27).
@@ -291,7 +292,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§59). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§59), in the order done: numbers, tables, paths to raw data |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§60), in the order done: numbers, tables, paths to raw data |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

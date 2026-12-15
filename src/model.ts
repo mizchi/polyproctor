@@ -57,6 +57,13 @@ export interface CommandSpec {
    * ' '); pytest: { "arg": "{file}::{name}", "join": "::" }. Without it, {grep} does the selecting.
    */
   select?: { arg: string; join?: string };
+  /**
+   * A first look at all the units of the suite's batches that they wait for (Adapter.gate), {units}
+   * all of them, {out} its directory: pytest's collection, with src/pytest_gate.py, ["python3",
+   * "-m", "pytest", "--collect-only", "-q", "-p", "pytest_gate", "{units}"] (the batches load it too,
+   * as src/pytest_proctor.py does).
+   */
+  gate?: string[];
 }
 
 /** A long-lived dependency that is expensive to start: a browser, a dev server, a simulator. */

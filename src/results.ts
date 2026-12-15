@@ -405,14 +405,22 @@ function goJsonParser(suite: string, asked = new Set<string>()): StreamParser {
       pkgs.delete(e.Package);
       const ms = (e.Elapsed ?? 0) * 1000;
       const at = e.Time ? { startedAt: Date.parse(e.Time) - ms } : {};
-      const unfinished: TestCase[] = [...p.started].map((t) => ({ suite, file: e.Package, name: [t], status: 'skipped', ms: 0, message: 'the test did not finish', ...at }));
+      // go test -json does not say the binary's exit status; the go adapter's -exec does, as go test
+      // says it without -json (its line goes to the package, or to the test it ended in)
+      const outs = [...p.out, ...[...p.started].flatMap((t) => output.get(`${e.Package}\u0000${t}`) ?? [])];
+      const status = outs.map((o) => /^exit status (\d+)\n?$/.exec(o)?.[1]).find(Boolean);
+      const exited = status ? `the test binary exited with status ${status}` : undefined;
+      const unfinished: TestCase[] = [...p.started].map((t) => {
+        const text = (output.get(`${e.Package}\u0000${t}`) ?? []).join('');
+        output.delete(`${e.Package}\u0000${t}`);
+        return { suite, file: e.Package, name: [t], status: 'skipped', ms: 0, message: `the test did not finish${exited ? `: ${exited}` : ''}`, ...at, ...(text ? { output: text } : {}) };
+      });
       if (e.Action === 'pass' && asked.has(e.Package)) return [...unfinished, { suite, file: e.Package, name: [e.Package], status: 'passed', ms, ...at }];
       if (e.Action !== 'fail' || p.failed) return unfinished;
       const text = (e.FailedBuild ? (builds.get(e.FailedBuild) ?? []) : []).join('') + p.out.join('');
-      const said = text.split('\n').filter((l) => l && !/^(FAIL|ok|PASS)\b|^# /.test(l));
-      // go test -json does not say the binary's exit status
+      const said = text.split('\n').filter((l) => l && !/^(FAIL|ok|PASS)\b|^# |^exit status \d+$/.test(l));
       const ended = p.started.size ? `during ${[...p.started].at(-1)}` : p.ran ? 'after its tests ran' : 'before its tests ran';
-      const message = e.FailedBuild ? (said.find((l) => /\.go:\d+:\d+: /.test(l)) ?? said[0] ?? 'the package did not build') : (said.at(-1) ?? `the test binary failed ${ended}`);
+      const message = e.FailedBuild ? (said.find((l) => /\.go:\d+:\d+: /.test(l)) ?? said[0] ?? 'the package did not build') : exited ? `${exited} ${ended}` : (said.at(-1) ?? `the test binary failed ${ended}`);
       return [...unfinished, { suite, file: e.Package, name: [e.Package], status: 'failed', ms, ...at, message, details: text, ...(text ? { output: text } : {}) }];
     }
     const key = `${e.Package}\u0000${e.Test}`;

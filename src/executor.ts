@@ -16,7 +16,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
@@ -182,6 +182,8 @@ export interface ExecOptions {
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
+/** how long a gate may go on once its suite's batches are done (it has said what it found) */
+const GATE_GRACE_MS = 5_000;
 /** retries a watched test may get past its suite's (the triage decides sooner: src/flaky.ts) */
 const WATCH_RETRIES_MAX = 10;
 // The measured rate stays accurate under heavy contention (weights within a few % at
@@ -313,6 +315,49 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     }
   };
 
+  // ---- gates: a suite's first look at all the units of its batches (a build, a collection), which
+  // they wait for, so that a suite in several batches stops as one run of its runner does
+  const gates = new Map<string, { dir: string; pid?: number; done: Promise<void> }>();
+  for (const s of o.config.suites) {
+    const adapter = o.adapters.get(s.name);
+    const mine = o.plan.batches.filter((b) => b.suite === s.name);
+    if (!adapter?.gate || mine.length < 2) continue;
+    const cwd = join(o.root, s.cwd);
+    const dir = join(o.runDir, 'gates', s.name.replace(/[^\w.-]/g, '_'));
+    const inv = adapter.gate(cwd, [...new Set(mine.flatMap((b) => b.units.map((u) => u.path)))].sort(), dir);
+    if (!inv) continue;
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    const g: { dir: string; pid?: number; done: Promise<void> } = { dir, done: Promise.resolve() };
+    const t = now();
+    g.done = (async () => {
+      let code = 1;
+      try {
+        // as its batches run: with the services' environment
+        const svc = await Promise.all((s.services ?? []).map((n) => running.get(n)!));
+        const env0 = { ...process.env, ...o.env, ...s.env, ...Object.assign({}, ...svc.map((x) => x.env)), ...inv.env };
+        const env = { ...env0, PATH: pathFor(cwd, env0.PATH), PROCTOR_GATE_WRITE: dir };
+        const out = openSync(join(dir, 'out.txt'), 'w');
+        code = await new Promise<number>((res) => {
+          const child = spawn(inv.argv[0], inv.argv.slice(1), { cwd, env, stdio: ['ignore', out, out] });
+          g.pid = child.pid;
+          const timer = setTimeout(() => (child.pid ? killTree(child.pid) : child.kill('SIGKILL')), BATCH_TIMEOUT_MS);
+          child.on('error', () => res(1));
+          child.on('close', (c) => {
+            clearTimeout(timer);
+            res(c ?? 1);
+          });
+        });
+        closeSync(out);
+      } finally {
+        // a batch that waits for what the gate did not write runs as it would alone
+        writeFileSync(join(dir, 'exit'), String(code));
+        o.log(`gate ${s.name} done in ${((now() - t) / 1000).toFixed(1)}s exit=${code}`);
+      }
+    })().catch(() => {});
+    gates.set(s.name, g);
+  }
+
   // ---- one batch, then its retries
   const runBatch = async (b: Batch): Promise<BatchRun> => {
     const first = await runAttempt(b, 0);
@@ -356,7 +401,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const spanId = newSpanId();
     const env0 = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}) };
     // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
-    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId), ...textsHook(env0) };
+    // a planned batch waits for its suite's gate (a retry runs after it)
+    const gate = attempt ? undefined : gates.get(s.name);
+    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId), ...textsHook(env0), ...(gate ? { PROCTOR_GATE: gate.dir } : {}) };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
     const statFile = join(o.runDir, 'batches', `${b.id}.cpu-stat`);
     const argv = sampler ? wrapForCpu(inv.argv, statFile) : inv.argv;
@@ -455,6 +502,14 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     results.push(...(await listExecute(o, runBatch, suiteOf, running, decide)));
   }
 
+  // a gate that no batch waits for any more (once it said what it found, it ends): a few seconds, then it stops
+  if (gates.size) {
+    let wait: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all([...gates.values()].map((g) => g.done)), new Promise((r) => (wait = setTimeout(r, GATE_GRACE_MS)))]);
+    clearTimeout(wait);
+    for (const g of gates.values()) if (g.pid && !existsSync(join(g.dir, 'exit'))) killTree(g.pid);
+    await Promise.all([...gates.values()].map((g) => g.done));
+  }
   sampler?.stop();
   mark('batches done');
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { adapterFor } from '../src/adapters.ts';
+import type { TestCase } from '../src/results.ts';
 import { parseAll } from '../src/results.ts';
 
 const GO_TAP = new URL('../src/go-tap.mjs', import.meta.url).pathname;
@@ -19,6 +20,8 @@ function module(files: Record<string, string>): string {
   }
   return dir;
 }
+/** go test's argv without the adapter's -exec */
+const withoutExec = (argv: string[]) => argv.filter((x, i) => x !== '-exec' && argv[i - 1] !== '-exec');
 const tap = (cwd: string, args: string[]) => {
   const r = spawnSync('node', [GO_TAP, ...args], { cwd, encoding: 'utf8' });
   return { status: r.status, out: r.stdout, cases: parseAll('tap', r.stdout, 'g').map((c) => [c.file ?? '', c.name.join('/'), c.status, c.message ?? '']) };
@@ -166,7 +169,7 @@ test('go adapter: packages with tests, cases by their package, the selected test
   const units = await a.discover(dir);
   assert.deepEqual(units, ['./', './a', './b/a']);
   const inv = a.invocation(dir, ['./a'], 2, '/o', undefined, [{ file: './a', name: ['TestB', 'sub'] }]);
-  assert.deepEqual(inv.argv, ['go', 'test', '-json', '-count=1', '-p=2', '-run', '^(TestB)$', './a']);
+  assert.deepEqual(withoutExec(inv.argv), ['go', 'test', '-json', '-count=1', '-p=2', '-run', '^(TestB)$', './a']);
   const out = execFileSync('sh', ['-c', 'go test -json -count=1 ./... || true'], { cwd: dir, encoding: 'utf8' });
   const live = a.live!(dir, 'g');
   const cases = [...live.push(out), ...live.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status}`).sort();
@@ -179,25 +182,44 @@ test('go adapter: a package that fails by itself is a case, its retry runs it wh
     'm/m_test.go': 'package m\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestMain(m *testing.M) { m.Run(); os.Exit(3) }\nfunc TestFine(t *testing.T) {}\n',
     'o/o_test.go': 'package o\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestFirst(t *testing.T) {}\nfunc TestQuits(t *testing.T) { os.Exit(1) }\nfunc TestThird(t *testing.T) {}\n',
     'x/x_test.go': 'package x\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { undefined() }\n',
-    'y/y_test.go': 'package y\n\nimport "testing"\n\nfunc TestY(t *testing.T) {}\n',
+    'y/y_test.go': 'package y\n\nimport "testing"\n\nfunc TestY(t *testing.T) {}\nfunc TestZ(t *testing.T) {}\n',
   });
   const a = adapterFor({ name: 'g', adapter: 'go', cwd: '.' }, dir);
-  const out = execFileSync('sh', ['-c', 'go test -json -count=1 ./... 2>/dev/null || true'], { cwd: dir, encoding: 'utf8' });
+  // as the adapter runs it: its -exec says the binary's exit status, as go test does without -json
+  const runIt = (inv: { argv: string[]; env?: Record<string, string> }) => spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } }).stdout;
+  const show = (cs: TestCase[]) => cs.map((c) => `${c.file} ${c.name.join('/')} ${c.status} ${c.message ?? ''}`.trim()).sort();
   const live = a.live!(dir, 'g');
-  const cases = [...live.push(out), ...live.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status} ${c.message ?? ''}`.trim()).sort();
-  assert.deepEqual(cases, [
+  const out = runIt(a.invocation(dir, ['./m', './o', './x', './y'], 2, '/o'));
+  assert.deepEqual(show([...live.push(out), ...live.end()]), [
     './m TestFine passed',
-    './m example.com/m/m failed the test binary failed after its tests ran',
+    './m example.com/m/m failed the test binary exited with status 3 after its tests ran',
     './o TestFirst passed',
-    './o TestQuits skipped the test did not finish',
-    './o example.com/m/o failed the test binary failed during TestQuits',
+    './o TestQuits skipped the test did not finish: the test binary exited with status 1',
+    './o example.com/m/o failed the test binary exited with status 1 during TestQuits',
     './x example.com/m/x failed x/x_test.go:5:33: undefined: undefined',
     './y TestY passed',
+    './y TestZ passed',
   ]);
-  // its retry: the package whole (go test's -run is for all its packages), and its case when it passes
+  // without the -exec, go test -json says no status
+  const bare = execFileSync('sh', ['-c', 'go test -json -count=1 ./m 2>/dev/null || true'], { cwd: dir, encoding: 'utf8' });
+  const p0 = a.live!(dir, 'g');
+  assert.deepEqual(show([...p0.push(bare), ...p0.end()]).slice(1), ['./m example.com/m/m failed the test binary failed after its tests ran']);
+  // GOFLAGS' -exec runs too, under ours
+  const log = join(dir, 'exec.log');
+  writeFileSync(join(dir, 'wrap.sh'), `#!/bin/sh\necho "$1" >> ${log}\nexec "$@"\n`, { mode: 0o755 });
+  process.env.GOFLAGS = `-exec=${join(dir, 'wrap.sh')}`;
+  const viaFlags = a.invocation(dir, ['./y'], 1, '/o');
+  delete process.env.GOFLAGS;
+  spawnSync(viaFlags.argv[0], viaFlags.argv.slice(1), { cwd: dir, env: { ...process.env, ...viaFlags.env, GOFLAGS: `-exec=${join(dir, 'wrap.sh')}` } });
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
+  // its retry: the package whole, in a go test of its own (go test's -run is for all its packages),
+  // the other package's test by -run; and its case when it passes
   const sel = [{ file: './m', name: ['example.com/m/m'] }, { file: './y', name: ['TestY'] }];
-  assert.deepEqual(a.invocation(dir, ['./m', './y'], 2, '/o', undefined, sel).argv, ['go', 'test', '-json', '-count=1', '-p=2', './m', './y']);
-  const pass = '{"Action":"run","Package":"example.com/m/m","Test":"TestFine"}\n{"Action":"pass","Package":"example.com/m/m","Test":"TestFine"}\n{"Action":"pass","Package":"example.com/m/m"}\n';
+  const retry = a.invocation(dir, ['./m', './y'], 2, '/o', undefined, sel);
   const asked = a.live!(dir, 'g', sel);
-  assert.deepEqual([...asked.push(pass), ...asked.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status}`), ['./m TestFine passed', './m example.com/m/m passed']);
+  assert.deepEqual(show([...asked.push(runIt(retry)), ...asked.end()]), ['./m TestFine passed', './m example.com/m/m failed the test binary exited with status 3 after its tests ran', './y TestY passed']);
+  assert.deepEqual(withoutExec(a.invocation(dir, ['./m'], 2, '/o', undefined, sel.slice(0, 1)).argv), ['go', 'test', '-json', '-count=1', '-p=2', './m']);
+  const pass = '{"Action":"run","Package":"example.com/m/m","Test":"TestFine"}\n{"Action":"pass","Package":"example.com/m/m","Test":"TestFine"}\n{"Action":"pass","Package":"example.com/m/m"}\n';
+  const again = a.live!(dir, 'g', sel);
+  assert.deepEqual([...again.push(pass), ...again.end()].map((c) => `${c.file} ${c.name.join('/')} ${c.status}`), ['./m TestFine passed', './m example.com/m/m passed']);
 });

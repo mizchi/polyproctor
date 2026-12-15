@@ -33,7 +33,7 @@ proctor は、テストの実行を次の問いに分けて、それぞれに答
 | 何を流すか | 前回から変わったコードのブロックに届くテストだけ。テストごとのカバレッジを、そのときのファイルの中身と一緒に覚え（coverage-map）、カバレッジの外の入力は `inputs` の glob で見る | `affected.ts`, `blocks.ts`, `comments.ts`, `coverage.ts` | §14, §28, §34, §36, §42, §45, §46, §47, §48, §49, §50, §51, §52, §53, §54, §55, §56, §57 |
 | どれが落ちそうか | 変わった行、ファイル、テストが、前にどのテストを壊したかの履歴から、unit が落ちる確率（risk）を見積もる | `risk.ts` | §15, §38 |
 | どう並べるか | suite を moldable job とみなし、suite ごとの batch の数とワーカー数、優先度、投入上限を、シミュレータの上で探す。目的は makespan。fail-first なら、判定までの時間と、落ちるときも含めた終了時間の期待値 | `planner.ts`, `graph.ts`, `search.ts` | §1, §12, §15, §43, §44 |
-| どう流すか | コア予算と資源の容量を守って batch を起動する。ブラウザや dev server はサービスとして 1 回だけ起動し、ランナーどうしで共有する。落ちたテストだけを新しいプロセスで流し直す | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42, §58, §59 |
+| どう流すか | コア予算と資源の容量を守って batch を起動する。ブラウザや dev server はサービスとして 1 回だけ起動し、ランナーどうしで共有する。落ちたテストだけを新しいプロセスで流し直す | `executor.ts`, `services.ts`, `retry.ts`, `adapters.ts` | §4, §17, §42, §58, §59, §60 |
 | どう判定するか | 試行をまとめて、passed / failed / flaky / skipped / exonerated を判定する（ResultDB v2）。同じコードで通って落ちたテストを flaky として隔離し、隔離中も見張る。flaky の原因の行も出す | `verdict.ts`, `resultdb.ts`, `flaky.ts`, `causes.ts` | §17〜§27, §35, §37 |
 | 次にどう生かすか | 実行ごとに、次のものを学ぶ。`f(n)` は同時ワーカー数による伸び | `history.ts`, `cpu.ts` | §2, §5〜§11, §43, §44 |
 
@@ -196,7 +196,7 @@ npx ppr run --affected
 | `services` | 起動して共有するもの: `browser`（Playwright の ws と CDP）、`static`、`command`（起動を待つ正規表現と、env に流す値） |
 | `resources` | 容量つきの共有資源（API のレート制限、端末など）。`per-worker` か `per-batch` で数える |
 | `suites[].adapter` | `command`（どのランナーでも）か、専用のアダプタ（`vitest`、`playwright`、`e2e`、`pytest`、`go`、`cargo`） |
-| `suites[].command` | 起動のコマンドを書く。`{units}`、`{workers}`、`{out}`、`{grep}`、`{cwd}`、`{root}`（構成のディレクトリ）、`{ppr}`（ppr のパッケージ）を埋める。ほかに unit の見つけ方、結果の形式、テストの選び方 |
+| `suites[].command` | 起動のコマンドを書く。`{units}`、`{workers}`、`{out}`、`{grep}`、`{cwd}`、`{root}`（構成のディレクトリ）、`{ppr}`（ppr のパッケージ）を埋める。ほかに unit の見つけ方、結果の形式、テストの選び方、`gate`（batch の前に 1 回だけ組むか集めるコマンド。そのエラーで全部の batch が止まる。§60） |
 | `suites[].coverage` | カバレッジの形式と場所。`perTest`: テストごとに取る。`role`: unit か e2e か。`inputs`: カバレッジに出ない入力（データ、設定）の glob |
 | `suites[].services` | 起動を待つサービス |
 | `suites[].resources` | 使う資源 |
@@ -227,7 +227,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§59）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§60）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -249,12 +249,13 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - 落ちるときの時間と、一緒に落ちる度合いと、リトライを期待終了時間に入れた。
 - **ランナーを外から起動しても、上乗せは 1〜7%**（§16）。
   - 大半は TypeScript の読み込みだった。oxc 系の道具で JS にして縮めた。
-- **go test、cargo test、pytest は、ppr を通しても、それぞれで流すのと同じに流れる**（§58、§59）。
+- **go test、cargo test、pytest は、ppr を通しても、それぞれで流すのと同じに流れる**（§58〜§60）。
   - unit は `go list`、`cargo metadata`、pytest 自身の集め方で集める。ビルド制約、ワークスペース、doc tests、`harness = false`、pytest の設定は、ランナーのとおりだ。
   - cargo のテストのバイナリは、cargo の target runner を通して、cargo が走らせる場所と環境で走る。テストを 1 件ずつ流すとき（テストごとのカバレッジ）は、runner は書き留めるだけで、ppr がそこでテストを流す。
   - 16 の例で、テストとその結果が、ランナーを直接走らせたときと同じだった。時間は Go と Python が前と同じ、cargo は 85〜90ms 増えた。
   - ランナーが止めるところで止める（§59）。go test -json と同じに、結果のないテストは skip、落ちたテストのないパッケージの失敗はパッケージの点になる。テストごとに流してテストがバイナリを終わらせたら、パッケージやバイナリを丸ごと流し直す。cargo は先に全部のパッケージを組み、組めなければ何も流さない。pytest は集められないファイルで止まる。
-  - プロジェクトの cargo の runner は cargo と同じ順で探し、通したまま流す。doc tests もテストごとにカバレッジを取り、`sh` がなくても流せる。ランナーとの違いで残るのは、別々の batch がおたがいを止めないことだ。cargo のまとめて流す時間は約 6% 増えた。
+  - プロジェクトの cargo の runner は cargo と同じ順で探し、通したまま流す。doc tests もテストごとにカバレッジを取り、`sh` がなくても流せる。
+  - batch に分けた suite も、ランナーを 1 回で流したときと同じに止まる（§60）。初めに関所が 1 回だけ、組むか（cargo）集める（pytest）。全部の batch がその答えを待つので、1 つの組めないパッケージや集められないファイルで全部が止まる。cargo のパッケージが 1 つなら cargo test をそのまま流し、cargo test を直接流すのとの差は約 90ms で、前より速い。doc test は profile の中の名前で見分けるので、テストごとのカバレッジでも k 件ずつ流せる。`go` アダプターは、落ちたバイナリの終わりの状態を出す。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
 - **隔離中のテストの見張りの誤報は、4 つの順に抑える**（§19〜§27）。
@@ -289,7 +290,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§59）。行った順。数字、表、生データへの道筋 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§60）。行った順。数字、表、生データへの道筋 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

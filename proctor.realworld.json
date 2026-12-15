@@ -59,6 +59,7 @@
       "command": {
         "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "{units}"],
         "discover": ["python3", "-m", "pytest", "--collect-only", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "--proctor-files"],
+        "gate": ["python3", "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "pytest_gate", "{units}"],
         "format": "tap",
         "env": { "PYTHONPATH": "{ppr}/src:src", "PROCTOR_COVERAGE": "{out}/coverage.lcov" },
         "select": { "arg": "{file}::{name}", "join": "::" }

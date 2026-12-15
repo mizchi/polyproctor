@@ -45,6 +45,10 @@ import sys
 
 import pytest
 
+# the batches of a suite stop as one pytest does when a file of another batch does not collect
+# (PROCTOR_GATE, src/pytest_gate.py)
+pytest_plugins = ["pytest_gate"]
+
 _out = sys.__stdout__
 _count = 0
 _state = {}
@@ -383,9 +387,10 @@ _ran = set()
 def pytest_sessionfinish(session, exitstatus):
     if _listing(session.config):
         return
-    # stopped before its tests ran (errors during collection, as pytest stops): each one it collected did not run
-    if exitstatus == pytest.ExitCode.INTERRUPTED and session.testsfailed and not session.config.option.continue_on_collection_errors:
-        n = session.testsfailed
+    # stopped before its tests ran (errors during collection, its own or the gate's, as pytest stops):
+    # each one it collected did not run
+    n = session.testsfailed or getattr(session, "proctor_gate", 0)
+    if exitstatus == pytest.ExitCode.INTERRUPTED and n and not session.config.option.continue_on_collection_errors:
         why = f"the test did not run: {n} error{'s' if n != 1 else ''} during collection"
         for item in getattr(session, "items", []):
             if item.nodeid not in _ran:
