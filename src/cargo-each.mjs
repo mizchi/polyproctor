@@ -3,19 +3,23 @@
 //
 //   node src/cargo-each.mjs [--threads K] [--each] [--coverage DIR] [--only [UNIT:]NAME]... [--] UNIT...
 //
-// Run in a package's root or a workspace's. A unit is a target's source from here (src/lib.rs,
-// src/bin/x.rs, tests/x.rs, crates/a/src/lib.rs); cargo metadata says its package and target, and
-// cargo's Running line which binary is whose. For each package of the units, cargo test
-// --no-fail-fast builds their targets (-p, --lib, --bin, --test) with a target runner of ours
-// (src/cargo-run.sh, or this script with --capture where there is no sh), which runs nothing: it
-// records each binary cargo would run, its arguments, its directory (its package's) and its
-// environment (CARGO_MANIFEST_DIR, CARGO_PKG_*, CARGO_BIN_EXE_*). Once every package is built, the
-// binaries run in cargo's order, there and with those, through the project's own runner if it has
-// one (.cargo/config.toml's target.<triple>.runner or target.'cfg(..)'.runner,
-// CARGO_TARGET_<TRIPLE>_RUNNER), then cargo test --doc runs the libraries' doc tests. As cargo test,
-// nothing runs when a package does not build. When the units are one package's, all of the run's,
-// run whole, one cargo test builds them all before it runs one: then our runner runs each binary as
-// cargo hands it over, with nothing to record (unless it fails).
+// Run in a package's root, a workspace's or a member's. A unit is a target's source from here
+// (src/lib.rs, src/bin/x.rs, tests/x.rs, crates/a/src/lib.rs); cargo metadata (src/cargo-meta.mjs,
+// kept while what it read stays) says its package and target, and cargo's Running line which binary
+// is whose. Every cargo test of ours builds the packages cargo test builds from here (and the
+// units'), -p each: cargo unifies the features of the packages it builds, so one package alone may
+// build otherwise. One cargo test --no-fail-fast builds the units' targets (--tests, or --lib, --bin,
+// --test, --example, --bench) with a target runner of ours (src/cargo-run.sh, or this script with
+// --capture where there is no sh), which runs nothing: it records each binary cargo would run, its
+// arguments, its directory (its package's) and its environment (CARGO_MANIFEST_DIR, CARGO_PKG_*,
+// CARGO_BIN_EXE_*). Once all is built, the binaries run in cargo's order, there and with those,
+// through the project's own runner if it has one (.cargo/config.toml's target.<triple>.runner or
+// target.'cfg(..)'.runner, CARGO_TARGET_<TRIPLE>_RUNNER), then cargo test --doc runs the libraries'
+// doc tests. As cargo test, nothing runs when a package does not build. When nothing needs the
+// binaries apart (the units whole, no capture to share), one cargo test builds them all before it
+// runs one: then our runner runs each binary as cargo hands it over, with nothing to record (unless
+// it fails): all that cargo test tests from here without target flags, its doc tests too; else the
+// units' target flags, when they take no other target of those packages.
 //
 // The batches of a run share one capture (PROCTOR_GATE, a directory the executor gives them): the
 // first check of all the run's units, which PROCTOR_GATE_WRITE makes this script write there
@@ -45,11 +49,13 @@
 // file and line, else the lines of its main), K at a time.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, closeSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { cacheDir, cargoMetadata, kindOf, selectedPackages, testedTargets } from './cargo-meta.mjs';
 
 const say = (s) => process.stdout.write(s);
 /** a doc test's name (rustdoc's: its file, the item, its line) */
@@ -57,6 +63,8 @@ const DOC_TEST = /^\S+\.rs - .* \(line \d+\)$/;
 const NO_TESTS = '\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n';
 const notBuilt = (names) => `error: ${names.length ? names.join(', ') : 'a package'} did not build, so no test runs (as cargo test)\n`;
 const RUN_SH = fileURLToPath(new URL('cargo-run.sh', import.meta.url));
+const RUSTDOC_SH = fileURLToPath(new URL('cargo-rustdoc.sh', import.meta.url));
+const EXIT_C = fileURLToPath(new URL('cargo-exit.c', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 /** sh runs our runner and keeps cargo's stdout and stderr in order; without it (Windows), node does */
 const SH = (process.env.PROCTOR_CARGO_RUNNER ?? (process.platform === 'win32' ? 'node' : 'sh')) === 'sh';
@@ -78,19 +86,28 @@ async function main() {
   const cwd = process.cwd();
   const threads = Math.max(1, Number(a.threads) || 1);
   const onlyOf = selection(a.only);
-  const meta = JSON.parse(spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd, encoding: 'utf8', maxBuffer: 64 << 20 }).stdout);
+  let meta;
+  try {
+    meta = cargoMetadata(cwd);
+  } catch (e) {
+    say(`error: ${e.message}\n`);
+    process.exit(101);
+  }
   /** a unit's package and target */
   const targets = new Map();
-  for (const p of meta.packages) for (const t of p.targets) targets.set(relative(cwd, t.src_path), { pkg: p, t });
-  const byPkg = new Map();
+  for (const p of meta.packages) for (const t of p.targets) if (kindOf(t)) targets.set(relative(cwd, t.src_path), { pkg: p, t });
+  const mine = [];
   for (const u of units) {
     const x = targets.get(u);
     if (!x) {
       say(`error: no target of a package here has ${u} as its source\n`);
       process.exit(101);
     }
-    byPkg.set(x.pkg.id, [...(byPkg.get(x.pkg.id) ?? []), x]);
+    mine.push(x);
   }
+  // every cargo of ours builds the packages cargo test builds from here (and the units'): cargo
+  // unifies the features of the packages it builds, so that one of them alone may build otherwise
+  const pkgs = [...new Map([...selectedPackages(meta, cwd), ...mine.map((x) => x.pkg)].map((p) => [p.id, p])).values()];
   const work = mkdtempSync(join(tmpdir(), 'proctor-cargo-'));
   const done = (code) => {
     rmSync(work, { recursive: true, force: true });
@@ -107,60 +124,57 @@ async function main() {
     say(`error: ${ours.error}\n`);
     done(101);
   }
-  const ctx = { cwd, env, ours, work, targets, threads };
+  // every binary is libtest's where no manifest says harness = false (else each binary says, isLibtest)
+  const libtest = pkgs.every((p) => !/^\s*harness\s*=\s*false/m.test(readFileSync(p.manifest_path, 'utf8')));
+  const ctx = { cwd, env, ours, work, targets, threads, meta, pkgs, libtest, pFlags: pkgs.flatMap((p) => ['-p', `${p.name}@${p.version}`]), ...namers(meta, pkgs, cwd), exit: threads > 1 ? exitPreload(cwd, env) : undefined };
   // the run's capture, for its batches (src/executor.ts): all their units, built
   const gateOut = process.env.PROCTOR_GATE_WRITE;
   if (gateOut) {
-    const packs = await captureAll(ctx, byPkg, () => true, say);
+    const cap = await captureAll(ctx, mine, say);
     const tmp = join(gateOut, `capture.json.${process.pid}`);
-    writeFileSync(tmp, JSON.stringify({ built: packs.every((p) => p.built), env: clean(env), packs }));
+    writeFileSync(tmp, JSON.stringify({ ...cap, units, env: clean(env) }));
     renameSync(tmp, join(gateOut, 'capture.json'));
-    done(packs.every((p) => p.built) ? 0 : 101);
+    done(cap.built ? 0 : 101);
   }
   // what a unit runs: all its tests, or the names --only gives it
   const testsOf = (u) => onlyOf(u)?.filter((n) => !DOC_TEST.test(n));
   const runs = (u) => testsOf(u)?.length !== 0;
   const docs = [];
-  for (const [, mine] of byPkg) {
-    const pkg = mine[0].pkg;
-    const lib = mine.find(({ t }) => t.kind.includes('lib') && t.doctest);
-    if (!lib) continue;
-    const libSrc = relative(cwd, lib.t.src_path);
+  for (const { pkg, t } of mine) {
+    if (kindOf(t) !== 'lib' || !t.doctest) continue;
+    const libSrc = relative(cwd, t.src_path);
     // rustdoc matches a doc test's name as it shows it only in part (not --exact): its file and line
     // make it the only one that has it
     const names = onlyOf(libSrc)?.filter((n) => DOC_TEST.test(n));
-    if (!names || names.length) docs.push({ pkg: `${pkg.name}@${pkg.version}`, names, pkgDir: dirname(pkg.manifest_path), libSrc });
+    if (!names || names.length) docs.push({ pkg: `${pkg.name}@${pkg.version}`, crate: crateOf(t), names, libSrc });
   }
   let failed = false;
-  // (the environment's runner of the project's: the binaries would see ours in it)
-  if (!process.env.PROCTOR_GATE && !each && !a.only && byPkg.size === 1 && !ours.triple && !Object.keys(ours.env).length) {
-    const mine = [...byPkg.values()][0];
-    // all that cargo test tests of the package (without coverage, which its doc tests need apart): one
-    // cargo test of it, its doc tests too
-    const tested = mine[0].pkg.targets.filter((t) => t.test).map((t) => t.src_path);
-    const all = !a.coverage && tested.length === mine.length && tested.every((x) => mine.some(({ t }) => t.src_path === x));
+  // all that cargo test tests from here: one cargo test, its doc tests too; else the units' targets,
+  // when those flags take no other target of the packages
+  const all = sameTargets(pkgs.flatMap(testedTargets), mine);
+  const flags = all ? [] : targetFlags(mine);
+  if (!process.env.PROCTOR_GATE && !each && !a.only && (all || sameTargets(flagged(pkgs, flags), mine))) {
     if (all) docs.length = 0;
-    const r = await direct(ctx, mine, all);
+    const r = await direct(ctx, all, flags, a.coverage);
     if (!r.built) {
-      say(notBuilt([]));
+      say(notBuilt(r.notBuilt));
       done(101);
     }
     if (!r.ok) failed = true;
   } else {
-    let packs = process.env.PROCTOR_GATE ? await fromGate(process.env.PROCTOR_GATE, byPkg, env) : undefined;
-    if (packs) for (const p of packs) say(p.text);
-    else packs = await captureAll(ctx, byPkg, runs, say);
+    let cap = process.env.PROCTOR_GATE ? await fromGate(process.env.PROCTOR_GATE, units, env) : undefined;
+    if (cap) say(cap.text);
+    else cap = await captureAll(ctx, mine.filter(({ t }) => runs(relative(cwd, t.src_path))), say);
     // as cargo test: a package that does not build, and none of the tests run
-    const unbuilt = packs.notBuilt ?? packs.filter((p) => !p.built).map((p) => p.name);
-    if (unbuilt.length) {
-      say(notBuilt(unbuilt));
+    if (!cap.built) {
+      say(notBuilt(cap.notBuilt));
       done(101);
     }
-    if (packs.some((p) => p.lost)) failed = true;
-    const bins = packs.flatMap((p) => p.bins).filter((b) => units.includes(b.src) && runs(b.src)).map((b) => ({ ...b, only: testsOf(b.src) }));
-    if (!(await (each ? eachTest(bins, threads, a.coverage, work) : whole(bins, threads, work)))) failed = true;
+    if (cap.lost) failed = true;
+    const bins = cap.bins.filter((b) => units.includes(b.src) && runs(b.src)).map((b) => ({ ...b, only: testsOf(b.src) }));
+    if (!(await (each ? eachTest(bins, threads, a.coverage, work) : whole(bins, ctx)))) failed = true;
   }
-  for (const d of docs) if (!(await docTests(ctx, d, each, a.coverage))) failed = true;
+  if (!(await docTests(ctx, docs, each, a.coverage))) failed = true;
   done(failed ? 101 : 0);
 }
 
@@ -177,70 +191,117 @@ function selection(only) {
   return (u) => [...any, ...(by.get(u) ?? [])];
 }
 
-/** cargo test's flag for a target */
-function targetFlag(t) {
-  return t.kind.includes('test') ? ['--test', t.name] : t.kind.includes('bin') ? ['--bin', t.name] : ['--lib'];
+/** a target's crate name, as its binary and rustdoc's Doc-tests line have it */
+function crateOf(t) {
+  return t.name.replace(/-/g, '_');
+}
+
+/** whether the targets are the units' ({ t }), no more, no fewer */
+function sameTargets(ts, mine) {
+  return ts.length === mine.length && ts.every((t) => mine.some((x) => x.t === t));
+}
+
+/** cargo test's flags for the units' targets (--lib, --bin, --test, --example, --bench), each once */
+function targetFlags(mine) {
+  const out = new Set();
+  for (const { t } of mine) {
+    const k = kindOf(t);
+    out.add(k === 'lib' ? '--lib' : `--${k}\0${t.name}`);
+  }
+  return [...out].flatMap((f) => f.split('\0'));
+}
+
+/** the targets of the packages that cargo test's target flags take: each package's that a flag names */
+function flagged(pkgs, flags) {
+  const want = new Set();
+  for (let i = 0; i < flags.length; i++) want.add(flags[i] === '--lib' ? 'lib' : `${flags[i].slice(2)}\0${flags[++i]}`);
+  return pkgs.flatMap((p) => p.targets.filter((t) => kindOf(t) && (want.has(kindOf(t) === 'lib' ? 'lib' : `${kindOf(t)}\0${t.name}`))));
 }
 
 /**
- * For each package, the cargo test of its units' targets, with our runner, which only records each
- * binary: whether the package built, its binaries in cargo's order (the Running line's source, the
+ * The names of what cargo runs, from here: a binary by its Running line (its target's source, from
+ * its package's directory, and its file: the crate's name, then the build's hash) among the
+ * packages, two of them alike (tests/it.rs of two packages) by rustc's dep-info beside it (its first
+ * source, the crate's root, from the workspace's directory); a library's doc tests by its crate's name.
+ */
+function namers(meta, pkgs, cwd) {
+  const slash = (p) => p.replaceAll('\\', '/');
+  const srcOf = (rel, exe) => {
+    const crate = basename(exe).replace(/\.exe$/, '').replace(/-[0-9a-f]{16}$/, '');
+    const its = pkgs.flatMap((p) => p.targets.filter((t) => kindOf(t) && crateOf(t) === crate && slash(relative(dirname(p.manifest_path), t.src_path)) === slash(rel)));
+    let t = its[0];
+    if (its.length > 1) {
+      try {
+        const head = readFileSync(`${exe.replace(/\.exe$/, '')}.d`, 'utf8').split('\n')[0];
+        const first = /^.*?(?<!\\): (?<src>(?:\\ |\S)+)/.exec(head)?.groups?.src?.replaceAll('\\ ', ' ');
+        if (first) t = its.find((x) => resolve(x.src_path) === resolve(meta.workspace_root, first)) ?? t;
+      } catch {}
+    }
+    return t ? relative(cwd, t.src_path) : relative(cwd, resolve(dirname(pkgs[0].manifest_path), rel));
+  };
+  const docSrc = (crate) => {
+    const t = pkgs.flatMap((p) => p.targets).find((x) => kindOf(x) === 'lib' && crateOf(x) === crate);
+    return t && relative(cwd, t.src_path);
+  };
+  return { srcOf, docSrc };
+}
+
+/** the packages that did not build, by cargo's words */
+function unbuilt(text) {
+  return [...new Set([...text.matchAll(/^error: could not compile `([^`]+)`/gm)].map((m) => m[1]))];
+}
+
+/**
+ * The cargo test of the units' targets (all of them: --tests), with our runner, which only records
+ * each binary: whether they built, the binaries in cargo's order (the Running line's source, the
  * target's name, where and with what cargo would run it), and cargo's output (sink).
  */
-async function captureAll({ cwd, env, ours, work, targets }, byPkg, runs, sink) {
-  const packs = [];
-  for (const [id, mine] of byPkg) {
-    const pkg = mine[0].pkg;
-    const wanted = mine.filter(({ t }) => runs(relative(cwd, t.src_path)));
-    if (!wanted.length) {
-      packs.push({ id, name: pkg.name, built: true, bins: [], text: '' });
-      continue;
+async function captureAll(ctx, mine, sink) {
+  const { env, ours, work, targets, pkgs, pFlags } = ctx;
+  if (!mine.length) return { built: true, bins: [], text: '' };
+  const dir = join(work, 'capture');
+  mkdirSync(dir);
+  const heads = [];
+  let text = '';
+  const flags = sameTargets(pkgs.flatMap(testedTargets), mine) ? ['--tests'] : targetFlags(mine);
+  const r = await cargo(['test', '--no-fail-fast', ...pFlags, ...flags, ...ours.flags], { ...env, ...ours.env, ...ours.restore, PROCTOR_CARGO_CAPTURE: dir, PROCTOR_CARGO_NODE: process.execPath }, ctx, {
+    heads,
+    sink: (s) => {
+      text += s;
+      sink(s);
+    },
+  });
+  const bins = [];
+  let lost = false;
+  for (const h of heads) {
+    const c = captured(join(dir, basename(h.exe)), env, ours.env);
+    if (c) bins.push({ ...h, ...c, name: targets.get(h.src)?.t.name ?? basename(h.exe), runner: ours.chain(h.exe) });
+    else {
+      lost = true;
+      const s = `${h.head}\nerror: the runner did not record the binary\n`;
+      text += s;
+      sink(s);
     }
-    const dir = join(work, `capture-${packs.length}`);
-    mkdirSync(dir);
-    const heads = [];
-    let text = '';
-    const flags = ['-p', `${pkg.name}@${pkg.version}`, ...wanted.flatMap(({ t }) => targetFlag(t))];
-    const r = await cargo(['test', '--no-fail-fast', ...flags, ...ours.flags], { ...env, ...ours.env, PROCTOR_CARGO_CAPTURE: dir, PROCTOR_CARGO_NODE: process.execPath }, cwd, dirname(pkg.manifest_path), undefined, {
-      heads,
-      sink: (s) => {
-        text += s;
-        sink(s);
-      },
-    });
-    const bins = [];
-    let lost = false;
-    for (const h of heads) {
-      const c = captured(join(dir, basename(h.exe)), env, ours.env);
-      if (c) bins.push({ ...h, ...c, name: targets.get(h.src)?.t.name ?? basename(h.exe), runner: ours.chain(h.exe) });
-      else {
-        lost = true;
-        const s = `${h.head}\nerror: the runner did not record the binary\n`;
-        text += s;
-        sink(s);
-      }
-    }
-    packs.push({ id, name: pkg.name, built: r.code === 0, bins, text, ...(lost ? { lost } : {}) });
   }
-  return packs;
+  // (a binary that ran: all of them built)
+  const built = r.code === 0 || heads.length > 0;
+  return { built, ...(built ? {} : { notBuilt: unbuilt(text) }), bins, text, ...(lost ? { lost } : {}) };
 }
 
 /**
- * The run's capture (PROCTOR_GATE), once it is there: the packages of ours, each binary's
- * environment ours with what cargo added to the capture's. Undefined when the capture ended without
- * one, or has not one of our packages: then this batch captures its own.
+ * The run's capture (PROCTOR_GATE), once it is there, each binary's environment ours with what cargo
+ * added to the capture's. Undefined when the capture ended without one, or has not all of our units:
+ * then this batch captures its own.
  */
-async function fromGate(dir, byPkg, env) {
+async function fromGate(dir, units, env) {
   const file = join(dir, 'capture.json');
   while (!existsSync(file)) {
     if (existsSync(join(dir, 'exit'))) return undefined;
     await sleep(5);
   }
   const g = JSON.parse(readFileSync(file, 'utf8'));
-  const packs = [...byPkg.keys()].map((id) => g.packs.find((p) => p.id === id));
-  if (packs.some((p) => !p)) return undefined;
-  const own = packs.map((p) => ({ ...p, bins: p.bins.map((b) => ({ ...b, env: rebase(b.env, g.env, env) })) }));
-  return Object.assign(own, g.built ? {} : { notBuilt: g.packs.filter((p) => !p.built).map((p) => p.name) });
+  if (g.built && !units.every((u) => g.units.includes(u))) return undefined;
+  return { ...g, bins: g.bins.map((b) => ({ ...b, env: rebase(b.env, g.env, env) })) };
 }
 
 /** an environment without what is ours to give a batch */
@@ -259,40 +320,51 @@ function rebase(got, from, to) {
 }
 
 /**
- * One package's units, run whole as cargo test runs them: one cargo test builds them all before it
- * runs one, and our runner runs each binary there and then (src/cargo-run.sh, PROCTOR_CARGO_EXEC),
- * through the project's runner, a binary of libtest with --test-threads=K. When a binary fails, the
- * runner records it, says so (MARK, a line this takes out) and waits until this has read what the
- * binary did (its .go), so that nothing else runs meanwhile: a binary without libtest is a test named
- * after its target, one of libtest that ended before its tests did a failed test of its own (ending).
- * cargo's own words on a binary that failed go too (as when the binaries run from here).
+ * The units run whole as cargo test runs them: one cargo test builds them all before it runs one,
+ * and our runner runs each binary there and then (src/cargo-run.sh, PROCTOR_CARGO_EXEC), through the
+ * project's runner, a binary of libtest with --test-threads=K. All that cargo test tests from here
+ * (all): cargo test without target flags, its doc tests too (with coverage, built instrumented and
+ * each binary rustdoc runs kept, PROCTOR_CARGO_DOC); else the units' target flags. When a binary
+ * fails, the runner records it, says so (MARK, a line this takes out) and waits until this has read
+ * what the binary did (its .go), so that nothing else runs meanwhile: a binary without libtest is a
+ * test named after its target, one of libtest that ended before its tests did a failed test of its
+ * own (ending). cargo's own words on a binary that failed go too (as when the binaries run from here).
  */
-async function direct({ cwd, env, ours, work, targets, threads }, mine, all) {
-  const pkg = mine[0].pkg;
-  const pkgDir = dirname(pkg.manifest_path);
-  const lib = mine.find(({ t }) => t.kind.includes('lib'));
-  const libSrc = lib && relative(cwd, lib.t.src_path);
-  // all its targets: cargo test of the package, as cargo test runs, --test-threads=K for its binaries
-  // of libtest and rustdoc (the runner takes it from the others); else its units' targets
+async function direct(ctx, all, flags, coverage) {
+  const { cwd, env, ours, work, targets, threads, pFlags, srcOf, docSrc, exit, libtest } = ctx;
+  // --test-threads=K for the binaries of libtest and rustdoc's (the runner takes it from the others)
   const threadsArg = `--test-threads=${threads}`;
-  const args = all ? ['test', '--no-fail-fast', '-p', `${pkg.name}@${pkg.version}`, ...ours.flags, '--', threadsArg] : ['test', '--no-fail-fast', '-p', `${pkg.name}@${pkg.version}`, ...mine.flatMap(({ t }) => targetFlag(t)), ...ours.flags];
+  const args = ['test', '--no-fail-fast', ...pFlags, ...flags, ...ours.flags, ...(all ? ['--', threadsArg] : [])];
   const rec = join(work, 'direct');
   mkdirSync(rec);
-  const chain = ours.chain('');
-  const runEnv = { ...env, PROCTOR_CARGO_EXEC: rec, ...(all ? { PROCTOR_CARGO_STRIP: threadsArg } : { PROCTOR_CARGO_THREADS: String(threads) }), PROCTOR_CARGO_NODE: process.execPath, ...(chain ? { PROCTOR_CARGO_CHAIN: chain.join('\n') } : {}) };
+  const doc = all && coverage ? join(work, 'doc') : undefined;
+  if (doc) mkdirSync(doc);
+  const runEnv = {
+    ...env,
+    ...ours.env,
+    ...ours.restore,
+    PROCTOR_CARGO_EXEC: rec,
+    ...(all ? { PROCTOR_CARGO_STRIP: threadsArg } : { PROCTOR_CARGO_THREADS: String(threads) }),
+    PROCTOR_CARGO_NODE: process.execPath,
+    ...(libtest ? { PROCTOR_CARGO_LIBTEST: '1' } : {}),
+    ...(exit ? { PROCTOR_CARGO_PRELOAD: exit } : {}),
+    ...(doc ? { PROCTOR_CARGO_DOC: doc, PROCTOR_CARGO_DOC_TOP: '1', RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ''} -C instrument-coverage`.trim() } : {}),
+  };
   let seg;
   let seen = false;
   let cargoSays = false;
+  let text = '';
   const close = async () => {
     if (!seg) return '';
     const s = seg;
     seg = undefined;
     const r = { code: s.code, text: s.text, secs: ((performance.now() - s.t0) / 1000).toFixed(3) };
-    if (!isLibtest(s.exe)) return asLibtest(s.name, s.code === 0, r.secs, `the program exited with status ${s.code}\n${s.text.trim()}`);
+    if (!libtest && !isLibtest(s.exe)) return asLibtest(s.name, s.code === 0, r.secs, `the program exited with status ${s.code}\n${s.text.trim()}`);
     if (s.code === 0 || ended(s.text)) return '';
     const c = captured(join(rec, basename(s.exe)), env, ours.env);
     if (c) c.args = c.args.filter((x) => x !== threadsArg);
-    return ending({ exe: s.exe, name: s.name, runner: chain, ...(c ?? { args: [], cwd: pkgDir, env }) }, r, threads, work);
+    const b = { exe: s.exe, name: s.name, runner: ours.chain(s.exe), ...(c ?? { args: [], cwd: dirname(targets.get(s.src)?.pkg.manifest_path ?? join(cwd, 'Cargo.toml')), env }) };
+    return ending(b, r, threads, work, [], undefined, threadOf(join(rec, `${basename(s.exe)}.exit`)));
   };
   const r = await cargoStream(args, runEnv, async (l) => {
     const m = RUNNING.exec(l);
@@ -300,11 +372,19 @@ async function direct({ cwd, env, ours, work, targets, threads }, mine, all) {
       if (seg && m[1]) seg.text += m[1];
       const out = `${m[1] ? `${m[1]}\n` : ''}${await close()}`;
       seen = true;
-      const src = relative(cwd, resolve(pkgDir, m[4]));
-      seg = { exe: resolve(cwd, m[5]), name: targets.get(src)?.t.name ?? basename(m[5]), text: '', code: 0, t0: performance.now() };
+      cargoSays = false;
+      const exe = resolve(cwd, m[5]);
+      const src = srcOf(m[4], exe);
+      seg = { exe, src, name: targets.get(src)?.t.name ?? basename(m[5]), text: '', code: 0, t0: performance.now() };
       return `${out}${m[2]}${m[3] ?? ''}${src} (${m[5]})\n`;
     }
-    if (/^\s*Doc-tests \S+$/.test(l)) return `${await close()}${libSrc ? `     Running ${libSrc} (doc tests)` : l}\n`;
+    const d = /^\s*Doc-tests (\S+)$/.exec(l);
+    if (d) {
+      seen = true;
+      cargoSays = false;
+      const lib = docSrc(d[1]);
+      return `${await close()}${lib ? `     Running ${lib} (doc tests)` : l}\n`;
+    }
     const k = l.indexOf(MARK);
     if (k >= 0) {
       const head = l.slice(0, k);
@@ -332,55 +412,95 @@ async function direct({ cwd, env, ours, work, targets, threads }, mine, all) {
       cargoSays = false;
     }
     if (seg) seg.text += `${l}\n`;
+    else if (!seen) text += `${l}\n`;
     return `${l}\n`;
   });
   say(await close());
-  return { built: seen || r.code === 0, ok: r.code === 0 };
+  if (doc) keepDocObjects(doc, coverage, 'all');
+  return { built: seen || r.code === 0, ok: r.code === 0, notBuilt: unbuilt(text) };
+}
+
+/** the binaries rustdoc ran (PROCTOR_CARGO_DOC: rustdoc does not keep them), into the coverage's objects (src/coverage.ts, readLlvm) */
+function keepDocObjects(dir, coverage, tag) {
+  const objects = join(coverage, 'objects');
+  mkdirSync(objects, { recursive: true });
+  for (const x of readdirOr(dir)) if (existsSync(join(dir, x, 'object'))) copyFileSync(join(dir, x, 'object'), join(objects, `doc-${tag.replace(/[^\w.-]/g, '_')}-${x}`));
 }
 
 /**
- * A library's doc tests (cargo test --doc), K at a time. With coverage, rustdoc builds them
- * instrumented and runs each binary through cargo's runner, ours, which keeps it with its directory
- * and environment (rustdoc does not keep it) under a directory of its own: whole, its profile goes
- * with the binaries' (DIR), its binary to DIR/objects; with --each, each doc test's profile is its
- * own (docProfiles). Whether they passed.
+ * The libraries' doc tests (cargo test --doc), K at a time, cargo building every package (their
+ * features as cargo test's), with a rustdoc of ours that skips the others' doc tests (without sh,
+ * cargo test --doc of their packages alone). Those of every library at once, those of one with
+ * names apart (their names are their files', which two libraries may share). With coverage, one
+ * library at a time: rustdoc builds them instrumented and runs each binary through cargo's runner,
+ * ours, which keeps it with its directory and environment (rustdoc does not keep it) under a
+ * directory of its own: whole, its profile goes with the binaries' (DIR), its binary to DIR/objects;
+ * with --each, each doc test's profile is its own (docProfiles). Whether they passed.
  */
-async function docTests({ cwd, env, ours, work, threads }, d, each, coverage) {
-  const args = ['test', '--no-fail-fast', '-p', d.pkg, '--doc'];
-  const tail = ['--', `--test-threads=${threads}`, ...(d.names ?? [])];
-  if (!coverage) return (await cargo([...args, ...tail], env, cwd, d.pkgDir, d.libSrc)).code === 0;
-  const dir = join(work, `doc-${d.pkg}`);
-  mkdirSync(dir);
-  const chain = ours.chain(join(cwd, 'target', ours.triple ?? ''));
-  const docEnv = {
-    ...env,
-    ...ours.env,
-    RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ''} -C instrument-coverage`.trim(),
-    PROCTOR_CARGO_DOC: dir,
-    PROCTOR_CARGO_NODE: process.execPath,
-    ...(each ? {} : { PROCTOR_CARGO_DOC_TOP: '1' }),
-    ...(chain ? { PROCTOR_CARGO_CHAIN: chain.join('\n') } : {}),
-  };
-  const r = await cargo([...args, ...ours.flags, ...tail], docEnv, cwd, d.pkgDir, d.libSrc, { keep: true });
-  if (each) await docProfiles(r.text, dir, coverage, d, chain, work);
-  else {
-    const objects = join(coverage, 'objects');
-    mkdirSync(objects, { recursive: true });
-    for (const x of readdirOr(dir)) if (existsSync(join(dir, x, 'object'))) copyFileSync(join(dir, x, 'object'), join(objects, `doc-${d.pkg.replace(/[^\w.-]/g, '_')}-${x}`));
+async function docTests(ctx, docs, each, coverage) {
+  const { env, ours, work, threads, pkgs, pFlags } = ctx;
+  const groups = coverage ? docs.map((d) => [d]) : [docs.filter((d) => !d.names), ...docs.filter((d) => d.names).map((d) => [d])].filter((g) => g.length);
+  const libs = pkgs.flatMap((p) => p.targets.filter((t) => kindOf(t) === 'lib' && t.doctest).map(crateOf));
+  let ok = true;
+  for (const [i, g] of groups.entries()) {
+    const want = new Set(g.map((d) => d.crate));
+    const skip = libs.filter((c) => !want.has(c));
+    const rustdoc = skip.length ? rustdocOf(ctx, i) : undefined;
+    const p = !skip.length || rustdoc ? pFlags : g.flatMap((d) => ['-p', d.pkg]);
+    const args = ['test', '--no-fail-fast', ...p, '--doc'];
+    const tail = ['--', `--test-threads=${threads}`, ...g.flatMap((d) => d.names ?? [])];
+    const skipping = rustdoc ? { RUSTDOC: rustdoc.path, PROCTOR_RUSTDOC: rustdoc.real, PROCTOR_RUSTDOC_SKIP: skip.join('\n') } : {};
+    if (!coverage) {
+      if ((await cargo([...args, ...tail], { ...env, ...skipping }, ctx, { skipDocs: rustdoc ? skip : [] })).code !== 0) ok = false;
+      continue;
+    }
+    const d = g[0];
+    const dir = join(work, `doc-${i}`);
+    mkdirSync(dir);
+    const docEnv = {
+      ...env,
+      ...ours.env,
+      ...ours.restore,
+      ...skipping,
+      RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ''} -C instrument-coverage`.trim(),
+      PROCTOR_CARGO_DOC: dir,
+      PROCTOR_CARGO_NODE: process.execPath,
+      ...(each ? {} : { PROCTOR_CARGO_DOC_TOP: '1' }),
+    };
+    const r = await cargo([...args, ...ours.flags, ...tail], docEnv, ctx, { keep: true, skipDocs: rustdoc ? skip : [] });
+    if (each) await docProfiles(r.text, dir, coverage, d, ours.chain(join(ctx.cwd, 'target', ours.triple ?? '')), work);
+    else keepDocObjects(dir, coverage, d.pkg);
+    if (r.code !== 0) ok = false;
   }
-  return r.code === 0;
+  return ok;
 }
 
+/**
+ * Our rustdoc (src/cargo-rustdoc.sh, where there is sh): rustdoc, but a doc test run (--test) of a
+ * crate that PROCTOR_RUSTDOC_SKIP names runs nothing. The project's rustdoc behind it: RUSTDOC,
+ * build.rustdoc, else rustdoc.
+ */
+function rustdocOf({ cwd, work }, i) {
+  if (!SH) return undefined;
+  const path = join(work, `rustdoc-${i}`);
+  copyFileSync(RUSTDOC_SH, path);
+  chmodSync(path, 0o755);
+  const set = configValue(cwd, ['build', 'rustdoc']);
+  const real = process.env.RUSTDOC ?? (set ? (/[\\/]/.test(set.value) ? resolve(set.base, set.value) : set.value) : 'rustdoc');
+  return { path, real };
+}
 
 // ---- runners ------------------------------------------------------------------------------------
 
 /**
  * Our runner, as cargo takes it, and the project's, to run a binary through. Without one of the
  * project's, ours is target.'cfg(all())'.runner (--config, an array: a path may have spaces). With
- * one, ours is the triple's: --config target.<triple>.runner where the project's is a cfg one (a
- * triple's runner comes before the cfg ones), CARGO_TARGET_<TRIPLE>_RUNNER where it is the triple's
- * (the environment comes before the files, and two --config values would merge), a string of paths
- * without spaces.
+ * one, ours is each triple's, its first argument --proctor-chain=FILE, the project's runner of that
+ * triple (an argument a line), so that each binary goes through its own: --config
+ * target.<triple>.runner where the project's is a cfg one (a triple's runner comes before the cfg
+ * ones), CARGO_TARGET_<TRIPLE>_RUNNER where it is the triple's (the environment comes before the
+ * files, and two --config values would merge), a string of paths without spaces, which the
+ * binaries see as it was (restore: PROCTOR_CARGO_RESTORE, NAME=VALUE or NAME, unset, a line each).
  */
 function runners(cwd, work) {
   const mine = SH ? ['sh', RUN_SH] : [process.execPath, SELF, '--capture'];
@@ -388,7 +508,7 @@ function runners(cwd, work) {
   const envRunner = (t) => `CARGO_TARGET_${t.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_RUNNER`;
   const hasEnv = Object.keys(process.env).some((k) => /^CARGO_TARGET_.+_RUNNER$/.test(k));
   const hasFile = files.some(({ entries }) => entries.some((e) => e.key[0] === 'target' && e.key[2] === 'runner'));
-  if (!hasEnv && !hasFile) return { flags: ['--config', `target.'cfg(all())'.runner=${JSON.stringify(mine)}`], env: {}, chain: () => undefined };
+  if (!hasEnv && !hasFile) return { flags: ['--config', `target.'cfg(all())'.runner=${JSON.stringify(mine)}`], env: {}, restore: {}, chain: () => undefined };
   // the triples cargo builds for: --target is the adapter's to give, CARGO_BUILD_TARGET, build.target, else the host
   const fromFiles = (key) => {
     for (const { f, entries } of files) {
@@ -401,8 +521,9 @@ function runners(cwd, work) {
   const triples = bt.length ? bt.map((t) => (t.endsWith('.json') ? basename(t, '.json') : t)) : [/^host: (\S+)$/m.exec(spawnSync(rustc, ['-vV'], { encoding: 'utf8' }).stdout ?? '')?.[1] ?? 'unknown'];
   const flags = [];
   const env = {};
+  const restore = [];
   const chains = new Map();
-  for (const triple of triples) {
+  for (const [i, triple] of triples.entries()) {
     // the triple's: the environment's, then the deepest file's
     const own = process.env[envRunner(triple)] !== undefined ? { value: process.env[envRunner(triple)], base: cwd, env: true } : fromFiles(['target', triple, 'runner']);
     let project = own;
@@ -417,21 +538,38 @@ function runners(cwd, work) {
         project = matching[0]?.[1];
       }
     }
-    if (project) chains.set(triple, pathAndArgs(project));
+    const arg = [];
+    if (project) {
+      const chain = pathAndArgs(project);
+      chains.set(triple, chain);
+      const file = join(work, `chain-${i}`);
+      writeFileSync(file, chain.join('\n'));
+      arg.push(`--proctor-chain=${file}`);
+    }
     if (own) {
-      let [prog, ...rest] = mine;
-      if (mine.some((p) => /\s/.test(p))) {
+      let ours = [...mine, ...arg];
+      if (ours.some((p) => /\s/.test(p))) {
         // the environment's runner is a string, split at spaces: our script where its path has none
         if (!SH || /\s/.test(work)) return { error: `cannot run the binaries through the project's runner (${envRunner(triple)}): the path of ours has spaces` };
-        rest = [join(work, 'cargo-run.sh')];
-        copyFileSync(RUN_SH, rest[0]);
-        prog = 'sh';
+        const copy = join(work, 'cargo-run.sh');
+        if (!existsSync(copy)) copyFileSync(RUN_SH, copy);
+        ours = ['sh', copy, ...arg];
       }
-      env[envRunner(triple)] = [prog, ...rest].join(' ');
-    } else flags.push('--config', `target.${JSON.stringify(triple)}.runner=${JSON.stringify(mine)}`);
+      const name = envRunner(triple);
+      env[name] = ours.join(' ');
+      restore.push(process.env[name] !== undefined ? `${name}=${process.env[name]}` : name);
+    } else flags.push('--config', `target.${JSON.stringify(triple)}.runner=${JSON.stringify([...mine, ...arg])}`);
   }
-  const chain = (exe) => (chains.size <= 1 ? [...chains.values()][0] : [...chains].find(([t]) => exe.split(/[\\/]/).includes(t))?.[1]);
-  return { flags, env, chain, ...(triples.length > 1 ? { triple: triples[0] } : {}) };
+  const chain = (exe) => (chains.size <= 1 && triples.length <= 1 ? [...chains.values()][0] : [...chains].find(([t]) => exe.split(/[\\/]/).includes(t))?.[1]);
+  return { flags, env, restore: restore.length ? { PROCTOR_CARGO_RESTORE: restore.join('\n') } : {}, chain, ...(triples.length > 1 ? { triple: triples[0] } : {}) };
+}
+
+/** a value of the config files cargo reads from here (the deepest first's), and the directory its paths are from */
+function configValue(cwd, key) {
+  for (const f of configFiles(cwd)) {
+    const e = tomlEntries(f).find((x) => x.key.length === key.length && x.key.every((k, i) => k === key[i]));
+    if (e) return { value: e.value, base: dirname(dirname(f)) };
+  }
 }
 
 /** a runner's program and arguments, as cargo takes them: a string split at spaces; a program with a path in it from the directory of the file's .cargo (the working directory's for the environment) */
@@ -645,9 +783,19 @@ function cfgMatches(expr, facts) {
 
 /** src/cargo-run.sh's three ways, without sh */
 function capture(argv) {
+  let chain = [];
+  if (argv[0]?.startsWith('--proctor-chain=')) {
+    chain = readFileSync(argv[0].slice('--proctor-chain='.length), 'utf8').split('\n');
+    argv = argv.slice(1);
+  }
   const ours = {};
   const env = {};
   for (const [k, v] of Object.entries(process.env)) (k.startsWith('PROCTOR_CARGO_') ? ours : env)[k] = v;
+  for (const kv of ours.PROCTOR_CARGO_RESTORE?.split('\n') ?? []) {
+    const i = kv.indexOf('=');
+    if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1);
+    else if (kv) delete env[kv];
+  }
   const envText = () => Object.entries(env).map(([k, v]) => `${k}=${v}\0`).join('');
   const record = (f) => {
     writeFileSync(`${f}.cwd`, `${process.cwd()}\n`);
@@ -655,13 +803,15 @@ function capture(argv) {
     writeFileSync(`${f}.env`, envText());
   };
   const exec = (args, e) => {
-    const [x, ...rest] = [...(ours.PROCTOR_CARGO_CHAIN?.split('\n') ?? []), ...args];
+    const [x, ...rest] = [...chain, ...args];
     const r = spawnSync(x, rest, { stdio: 'inherit', env: e });
     if (r.error) process.stderr.write(`${r.error.message}\n`);
     return r.status ?? (r.signal ? 128 + (constants.signals[r.signal] ?? 0) : 101);
   };
   if (ours.PROCTOR_CARGO_CAPTURE) return record(join(ours.PROCTOR_CARGO_CAPTURE, basename(argv[0])));
-  if (ours.PROCTOR_CARGO_DOC) {
+  // (rustdoc's doc tests: it says how they ended)
+  const doc = /^rust_out(\.exe)?$/.test(basename(argv[0]));
+  if (ours.PROCTOR_CARGO_DOC && (!ours.PROCTOR_CARGO_EXEC || doc)) {
     if (!existsSync(ours.PROCTOR_CARGO_DOC)) process.exit(101);
     let d = join(ours.PROCTOR_CARGO_DOC, String(process.pid));
     for (;;) {
@@ -678,21 +828,72 @@ function capture(argv) {
     writeFileSync(join(d, 'env'), envText());
     process.exit(exec(argv, ours.PROCTOR_CARGO_DOC_TOP ? env : { ...env, LLVM_PROFILE_FILE: join(d, '%m-%p.profraw') }));
   }
-  // (rustdoc's doc tests: it says how they ended)
-  if (!ours.PROCTOR_CARGO_EXEC || /^rust_out(\.exe)?$/.test(basename(argv[0]))) process.exit(exec(argv, env));
+  if (!ours.PROCTOR_CARGO_EXEC || doc) process.exit(exec(argv, env));
   const t = ours.PROCTOR_CARGO_THREADS;
-  const libtest = isLibtest(argv[0]);
+  const libtest = !!ours.PROCTOR_CARGO_LIBTEST || isLibtest(argv[0]);
   // --test-threads=K, ours: for libtest's binaries, not for the others
   const args = libtest ? [...argv, ...(t ? [`--test-threads=${t}`] : [])] : argv.filter((x, i) => i === 0 || x !== ours.PROCTOR_CARGO_STRIP);
-  const s = exec(args, env);
+  const f = join(ours.PROCTOR_CARGO_EXEC, basename(argv[0]));
+  // the thread that ends it (src/cargo-exit.c), where it runs by itself
+  const pre = libtest && !chain.length ? ours.PROCTOR_CARGO_PRELOAD : undefined;
+  const s = exec(args, pre ? withExit(pre, env, `${f}.exit`) : env);
   if (s !== 0) {
-    const f = join(ours.PROCTOR_CARGO_EXEC, basename(argv[0]));
     record(f);
     writeSync(1, `${MARK}${s} ${basename(argv[0])}\n`);
     const wait = new Int32Array(new SharedArrayBuffer(4));
     while (!existsSync(`${f}.go`)) Atomics.wait(wait, 0, 0, 5);
   }
   process.exit(s);
+}
+
+// ---- the test that ends a binary ----------------------------------------------------------------
+
+/** an environment that preloads src/cargo-exit.c's library (pre), its word in file */
+function withExit(pre, env, file) {
+  return { ...env, PROCTOR_CARGO_EXIT_FILE: file, LD_PRELOAD: env.LD_PRELOAD ? `${pre} ${env.LD_PRELOAD}` : pre, ...(env.LD_PRELOAD !== undefined ? { PROCTOR_CARGO_EXIT_LD: env.LD_PRELOAD } : {}) };
+}
+
+/** the name of the thread that ended a binary (its first 15 bytes), as src/cargo-exit.c wrote it */
+function threadOf(file) {
+  try {
+    return readFileSync(file, 'utf8') || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * src/cargo-exit.c, built (cc), for the binaries of libtest to say which test's thread ended them:
+ * on Linux, where they run here (no project's runner, no target but the host's, no sanitizer, which
+ * wants its own library first), kept in the cache (src/cargo-meta.mjs) by its source. Undefined
+ * where it cannot be: then a test that ends its binary is found by running the binary's tests again
+ * one at a time (ending).
+ */
+function exitPreload(cwd, env) {
+  if (process.platform !== 'linux' || env.PROCTOR_CARGO_NO_EXIT) return undefined;
+  if (env.CARGO_BUILD_TARGET || configValue(cwd, ['build', 'target'])) return undefined;
+  if (/sanitizer/.test(`${env.RUSTFLAGS ?? ''} ${env.CARGO_ENCODED_RUSTFLAGS ?? ''}`)) return undefined;
+  let src;
+  try {
+    src = readFileSync(EXIT_C);
+  } catch {
+    return undefined;
+  }
+  const dir = cacheDir(env);
+  const so = join(dir, `cargo-exit-${process.arch}-${createHash('sha1').update(src).digest('hex').slice(0, 16)}.so`);
+  // a path in LD_PRELOAD ends at a space or a colon
+  if (/[\s:]/.test(so)) return undefined;
+  if (existsSync(so)) return so;
+  try {
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${so}.${process.pid}`;
+    const r = spawnSync('cc', ['-shared', '-fPIC', '-O2', '-o', tmp, EXIT_C], { stdio: 'ignore' });
+    if (r.status !== 0) return undefined;
+    renameSync(tmp, so);
+    return so;
+  } catch {
+    return undefined;
+  }
 }
 
 // ---- doc tests ----------------------------------------------------------------------------------
@@ -869,10 +1070,11 @@ function cargoStream(args, env, onLine, sink = say) {
 
 /**
  * cargo test, a Running line naming its binary's source from here (cargo names it from its package's
- * directory), a Doc-tests line the library's (lib). With heads, the Running lines go there with their
- * binaries; with keep, its lines are kept (text).
+ * directory: srcOf), a Doc-tests line the library's, none for a library whose doc tests our rustdoc
+ * skips (skipDocs). With heads, the Running lines go there with their binaries; with keep, its lines
+ * are kept (text).
  */
-async function cargo(args, env, cwd, pkgDir, lib, { heads, sink = say, keep = false } = {}) {
+async function cargo(args, env, { cwd, srcOf, docSrc }, { heads, sink = say, keep = false, skipDocs = [] } = {}) {
   const kept = [];
   const r = await cargoStream(
     args,
@@ -880,15 +1082,19 @@ async function cargo(args, env, cwd, pkgDir, lib, { heads, sink = say, keep = fa
     (l) => {
       const m = RUNNING.exec(l);
       if (m) {
-        const src = relative(cwd, resolve(pkgDir, m[4]));
+        const exe = resolve(cwd, m[5]);
+        const src = srcOf(m[4], exe);
         const head = `${m[2]}${m[3] ?? ''}${src} (${m[5]})`;
         const before = m[1] ? `${m[1]}\n` : '';
         if (!heads) return `${before}${head}\n`;
-        heads.push({ head, src, exe: resolve(cwd, m[5]) });
+        heads.push({ head, src, exe });
         return before;
       }
+      const d = /^\s*Doc-tests (\S+)$/.exec(l);
+      if (d && skipDocs.includes(d[1])) return '';
       if (keep) kept.push(l);
-      if (lib && /^\s*Doc-tests \S+$/.test(l)) return `     Running ${lib} (doc tests)\n`;
+      const lib = d && docSrc(d[1]);
+      if (lib) return `     Running ${lib} (doc tests)\n`;
       return `${l}\n`;
     },
     sink,
@@ -1016,15 +1222,19 @@ function started(text) {
 /**
  * A binary of libtest that ended before its tests did (process::exit, an abort): its tests without a
  * result skipped, the one it ended in did not finish, the others did not run (with K at a time, the
- * one is found by running them again one at a time, else it is known, from its own process); then
- * the binary's own failure, named after its target. sel: the tests it ran (--exact ...).
+ * one is its thread's, thread, else it is known, from its own process, else found by running them
+ * again one at a time); then the binary's own failure, named after its target. sel: the tests it
+ * ran (--exact ...).
  */
-async function ending(b, r, threads, work, sel = [], known) {
+async function ending(b, r, threads, work, sel = [], known, thread) {
   const quiet = { cwd: b.cwd, env: { ...b.env, LLVM_PROFILE_FILE: join(work, 'ending-%m-%p.profraw') }, quiet: true };
   const listed = await run(b, [...b.args, ...sel, '--list', '--format', 'terse'], quiet);
   const done = new Set([...r.text.matchAll(RESULT)].map((m) => m[1]));
   const left = listed.code === 0 ? listed.text.split('\n').flatMap((l) => (l.endsWith(': test') && !done.has(l.slice(0, -': test'.length)) ? [l.slice(0, -': test'.length)] : [])) : [];
-  let culprit = started(r.text).at(-1) ?? (known && left.includes(known) ? known : undefined);
+  // the test that started and did not end (one at a time), else the one whose thread ended it (its
+  // name's first 15 bytes: src/cargo-exit.c), else the one known (its own process ended)
+  const its = thread ? left.filter((n) => n === thread || (Buffer.byteLength(n) > 15 && n.startsWith(thread))) : [];
+  let culprit = started(r.text).at(-1) ?? (its.length === 1 ? its[0] : undefined) ?? (known && left.includes(known) ? known : undefined);
   if (!culprit && threads > 1 && left.length) {
     const again = await run(b, [...b.args, '--test-threads=1', '--exact', ...left], quiet);
     if (!ended(again.text)) culprit = started(again.text).at(-1);
@@ -1048,7 +1258,7 @@ function selected(b) {
  * Whole: each binary in cargo's order with libtest's --test-threads=K and the selected tests, its
  * output as it comes. Whether every binary passed.
  */
-async function whole(bins, threads, work) {
+async function whole(bins, { threads, work, exit }) {
   let ok = true;
   for (const b of bins) {
     say(`${b.head}\n`);
@@ -1064,9 +1274,11 @@ async function whole(bins, threads, work) {
     }
     const only = selected(b);
     const sel = only ? ['--exact', ...only] : [];
-    const r = await run(b, [...b.args, `--test-threads=${threads}`, ...sel], { cwd: b.cwd, env: b.env }, true);
+    // the thread that ends it (src/cargo-exit.c), where it runs by itself
+    const said = join(work, `${basename(b.exe)}.exit`);
+    const r = await run(b, [...b.args, `--test-threads=${threads}`, ...sel], { cwd: b.cwd, env: exit && !b.runner ? withExit(exit, b.env, said) : b.env }, true);
     if (r.code !== 0) ok = false;
-    if (!ended(r.text) && r.code !== 0) say(await ending(b, r, threads, work, sel));
+    if (!ended(r.text) && r.code !== 0) say(await ending(b, r, threads, work, sel, undefined, threadOf(said)));
     else if (!only && b.only) say(`test ${b.name} ... ok\n`);
   }
   return ok;

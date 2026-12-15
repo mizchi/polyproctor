@@ -3,15 +3,19 @@
 pytest collects all its tests before it runs one, and a file that does not collect (a syntax error,
 an import that fails) stops the session before any test runs, unless its configuration says
 --continue-on-collection-errors. A suite in several batches is several pytest sessions, and a batch
-collects only its own files. So the executor first collects all of them (the gate):
+collects only its own files. So each batch (PROCTOR_GATE=<dir>, PROCTOR_GATE_ID=<its name>) says
+which of its files did not collect, once it has collected them (<dir>/collected-<id>.json), and
+before it runs a test waits until every planned batch (<dir>/plan.json) has said so, or has ended
+(<dir>/exit-<id>, the executor's). The files of the batches that had not started when the first did
+are collected by the gate (<dir>/gate.json says which batches it stands for):
 
     PROCTOR_GATE_WRITE=<dir> python3 -m pytest --collect-only -q -p pytest_gate <files>
 
-which writes <dir>/collected.json ({"errors": N}) once it has collected them. A batch with
-PROCTOR_GATE=<dir> waits for it before it runs a test (or for <dir>/exit: the gate ended without it,
-and the batch runs as it would alone); when the gate had errors, it stops as pytest does
-(Interrupted: N errors during collection), session.proctor_gate saying N (src/pytest_proctor.py
-writes each test it collected as one that did not run).
+which writes <dir>/collected.json (<dir>/exit when it ends, without it or with it). When any file
+did not collect, the batch stops as pytest does (Interrupted: N errors during collection, N all of
+them), session.proctor_gate saying N (src/pytest_proctor.py writes each test it collected as one
+that did not run). Without plan.json the gate stands for all the batches: they wait for its
+collected.json alone.
 """
 
 import json
@@ -20,33 +24,79 @@ import time
 
 import pytest
 
+_errors = []
+
+
+def pytest_collectreport(report):
+    if report.failed:
+        _errors.append(report.nodeid)
+
+
+def _write(path, data):
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
 
 def pytest_collection_finish(session):
     out = os.environ.get("PROCTOR_GATE_WRITE")
-    if not out:
+    if out:
+        _write(os.path.join(out, "collected.json"), {"errors": _errors})
         return
-    tmp = os.path.join(out, f"collected.json.{os.getpid()}")
-    with open(tmp, "w") as f:
-        json.dump({"errors": session.testsfailed}, f)
-    os.replace(tmp, os.path.join(out, "collected.json"))
+    gate, me = os.environ.get("PROCTOR_GATE"), os.environ.get("PROCTOR_GATE_ID")
+    if gate and me and os.path.isdir(gate):
+        _write(os.path.join(gate, f"collected-{me}.json"), {"errors": _errors})
+
+
+def _answer(gate):
+    """The files that did not collect, once every planned batch is accounted for; None until then."""
+    plan = _read(os.path.join(gate, "plan.json"))
+    ended = os.path.exists(os.path.join(gate, "exit"))
+    said = _read(os.path.join(gate, "collected.json"))
+    if plan is None:
+        # the gate stands for all the batches
+        if said is not None:
+            return set(said.get("errors", []))
+        return set() if ended else None
+    covers = _read(os.path.join(gate, "gate.json"))
+    covers = set(covers.get("covers", [])) if covers else None
+    errors = set()
+    for b in plan.get("batches", []):
+        mine = _read(os.path.join(gate, f"collected-{b}.json"))
+        if mine is not None:
+            errors |= set(mine.get("errors", []))
+        elif os.path.exists(os.path.join(gate, f"exit-{b}")):
+            continue
+        elif covers is not None and b in covers and (said is not None or ended):
+            continue
+        else:
+            return None
+    if said is not None and covers:
+        errors |= set(said.get("errors", []))
+    return errors
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session):
     gate = os.environ.get("PROCTOR_GATE")
-    # (errors of its own stop it anyway; with --continue-on-collection-errors none does)
-    if not gate or session.config.option.collectonly or session.config.option.continue_on_collection_errors or session.testsfailed:
+    # (with --continue-on-collection-errors no error stops it)
+    if not gate or not os.path.isdir(gate) or session.config.option.collectonly or session.config.option.continue_on_collection_errors:
         return None
-    f = os.path.join(gate, "collected.json")
-    while not os.path.exists(f):
-        if os.path.exists(os.path.join(gate, "exit")):
-            return None
+    while True:
+        errors = _answer(gate)
+        if errors is not None:
+            break
         time.sleep(0.005)
-    try:
-        with open(f) as r:
-            n = int(json.load(r).get("errors", 0))
-    except (OSError, ValueError):
-        return None
+    n = len(errors | set(_errors))
     if n:
         session.proctor_gate = n
         raise session.Interrupted(f"{n} error{'s' if n != 1 else ''} during collection")

@@ -389,7 +389,7 @@ def pytest_sessionfinish(session, exitstatus):
         return
     # stopped before its tests ran (errors during collection, its own or the gate's, as pytest stops):
     # each one it collected did not run
-    n = session.testsfailed or getattr(session, "proctor_gate", 0)
+    n = getattr(session, "proctor_gate", 0) or session.testsfailed
     if exitstatus == pytest.ExitCode.INTERRUPTED and n and not session.config.option.continue_on_collection_errors:
         why = f"the test did not run: {n} error{'s' if n != 1 else ''} during collection"
         for item in getattr(session, "items", []):

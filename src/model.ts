@@ -59,11 +59,12 @@ export interface CommandSpec {
   select?: { arg: string; join?: string };
   /**
    * A first look at all the units of the suite's batches that they wait for (Adapter.gate), {units}
-   * all of them, {out} its directory: pytest's collection, with src/pytest_gate.py, ["python3",
-   * "-m", "pytest", "--collect-only", "-q", "-p", "pytest_gate", "{units}"] (the batches load it too,
-   * as src/pytest_proctor.py does).
+   * all of them, {out} its directory, before any of them runs a test: a build, say. A command that
+   * runs pytest with src/pytest_proctor.py (or src/pytest_gate.py), or Playwright with
+   * src/playwright-tap-reporter.mjs, has one without it: the same command, collecting (adapters.ts
+   * inferredGate); false turns that off.
    */
-  gate?: string[];
+  gate?: string[] | false;
 }
 
 /** A long-lived dependency that is expensive to start: a browser, a dev server, a simulator. */

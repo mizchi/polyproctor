@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§60）
+# 結果: 実験の記録（§1〜§61）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -4625,6 +4625,120 @@ ppr が包むランナー（go-tap、`go`、`cargo`、pytest のプラグイン�
 - 関所は、計画した batch（1 回目の試行）だけにかかる。流し直しは待たない。suite の batch が 1 つなら関所は走らない。command アダプターでは、構成に `gate` を書いたときだけだ。
 - 関所は、全部の batch が終わってから 5 秒待って止める。
 
+## 61. §60 の限界を直す: batch が自分で集めて待ち合い、ワークスペースも cargo test のまま流す（2026-12-15）
+
+§60 の終わりに挙げた 6 つの限界を直した。比べる相手は、前と同じく `cargo test --no-fail-fast` と `pytest` を直接走らせたときだ。
+
+**直したこと**
+
+1. cargo test を直接流すのとの差が、約 90ms 残っていた（node の起動と `cargo metadata`）。
+   - `cargo metadata` の答えを、読んだものの大きさと時刻と一緒に覚える（`src/cargo-meta.mjs`）。
+     - 読んだものとは、manifest、ここから上の config と toolchain のファイル、cargo が target を探すファイルとディレクトリ（`src/lib.rs`、`src/main.rs`、`build.rs`、`src/bin`、`tests`、`examples`、`benches` とその下のディレクトリ）、glob の members が並ぶディレクトリだ。
+     - どれかが変われば読み直す。置き場所は `$PROCTOR_CACHE`、なければ `~/.cache/proctor`。ディレクトリと環境（`CARGO_TARGET_DIR` など）ごとに 1 つ持つ。
+     - アダプターの discover も、同じものを使う。
+   - どの manifest にも `harness = false` がなければ、runner はバイナリを読んで libtest かどうかを確かめない（`PROCTOR_CARGO_LIBTEST`）。
+2. pytest の関所が、batch とは別に、ファイルをもう 1 回集めていた。
+   - pytest、Playwright と、推した関所（5）では、batch が自分で集めた答えを `collected-<id>.json` に書く。テストを流す前（pytest の runtestloop の初め、Playwright の onBegin）に、ほかの batch の答えを待つ。
+     - executor は、計画した batch を `plan.json` に、終わった batch を `exit-<id>` に書く。終わった batch は待たない。
+     - エラーは、nodeid とファイルの和集合で数える。
+   - 関所が集めるのは、最初の batch が起動したときに、まだ起動していない batch の unit だけだ（`gate.json`）。全部を並べて起動すれば（parallel）、関所は走らない。
+3. 直に流すのは、パッケージが 1 つで、関所がなく、プロジェクトの runner が環境になく、triple が 1 つのときだけだった。カバレッジでは doc tests を別の cargo test で流した。
+   - まず、ワークスペースでは、ppr の cargo test が cargo test と違う feature で組んでいた。
+     - cargo は、組むパッケージの feature をまとめる。パッケージごとに `-p` で流すと、ほかのパッケージが入れた feature がなくなる。
+     - 例: alpha が gamma の `f` を入れると、ワークスペースの cargo test では beta のテストも `f` 付きの gamma を使う。`cargo test -p beta` では使わない。
+   - どの cargo test にも、ここから cargo test が組むパッケージ（ワークスペースの根なら default members、メンバーのディレクトリならそのパッケージ）と、unit のパッケージを `-p` で全部渡す。discover も、そのパッケージの target だけを返す。
+   - 直に流すのは、関所がなく、テストごとに流さず、テストを選ばないときで、次のどちらかのときだ。
+     - unit がそのパッケージの全部の target なら、target の flag なしで流し、doc tests も同じ cargo test で流す。
+     - そうでなく、unit の target の flag（`--lib`、`--test x` など）が、そのパッケージの中で unit のほかの target を選ばないなら、その flag で流す。
+   - 2 つのパッケージの `tests/it.rs` は、`Running` の行が同じだ。バイナリの名前のクレート名と、rustc の dep-info（`.d` の最初のソース）で見分ける。
+   - 環境の runner（`CARGO_TARGET_<T>_RUNNER`）: ppr の runner が、バイナリを走らせる前に元の値に戻す（`PROCTOR_CARGO_RESTORE`）。バイナリには、cargo test のときと同じ環境が見える。
+   - triple が 2 つ以上: triple ごとの ppr の runner の最初の引数に、その triple のプロジェクトの runner を持たせる（`--proctor-chain=FILE`）。
+   - カバレッジ: doc tests も同じ cargo test で流す。`RUSTDOCFLAGS` に `-C instrument-coverage` を足し、runner は rustdoc の `rust_out` を `coverage/objects` に残す。
+   - 書き留めるだけの cargo test も、パッケージごとでなく 1 回にした。`capture.json` には unit も書く。
+   - 別に流す doc tests は、全部のパッケージを `-p` で渡す 1 回の `cargo test --doc` で流す。ppr の rustdoc（`src/cargo-rustdoc.sh`）が、ほかのクレートの doc tests を飛ばす。
+     - カバレッジでは、ライブラリごとに流す。
+     - sh がなければ、そのパッケージだけの `cargo test --doc` にする。
+   - ついでに、discover が `test = true` の example と bench を拾い、cdylib や proc-macro のライブラリも lib とみるようにした。
+4. k>1 で、バイナリを終わらせたテストを、結果のないテストを流し直して決めていた。流し直しで同じテストが終わらせるとは限らなかった。
+   - Linux では、テストのバイナリに小さなライブラリ（`src/cargo-exit.c`）を `LD_PRELOAD` で読ませる。
+     - libtest は、テストをそのテストの名前のスレッドで流す。名前は、カーネルが持つ最初の 15 バイトだ。
+     - ライブラリの atexit と SIGABRT のハンドラーが、`exit`（`process::exit`）か `abort` を呼んだスレッドの名前を書く。main のスレッドの exit は書かない。テストが作ったスレッドも、そのテストの名前を受け継ぐ。
+     - 読み込むとすぐ、`LD_PRELOAD` を元に戻す。テストが起動するプロセスは読み込まない。
+     - 一度だけ `cc` で組み、キャッシュに置く。プロジェクトの runner を通さず、host の target で、sanitizer を使わないときだけ使う。
+   - 終わらせたテストは、次の順で決める。
+     1. 始まった行が残っていれば、最後のその行のテスト（k=1）。
+     2. スレッドの名前に合う、結果のないテストが 1 つなら、そのテスト。
+     3. テストごとに流したときに分かっていれば、そのテスト。
+     4. なければ、前と同じく流し直す。
+5. 関所は、計画した batch（1 回目の試行）だけにかかり、command アダプターでは `gate` を書いたときだけだった。
+   - 流し直しにも `PROCTOR_GATE` を渡す。cargo では関所が書き留めたバイナリを使い、関所がエラーを見つけていれば止まる。
+   - batch が 1 つの suite には、前と同じく関所がない。その batch が 1 回の起動そのもので、ランナーと同じに止まる。
+   - command アダプターでは、関所を推す。`gate: false` で止める。
+     - pytest のコマンド（`-m pytest` と ppr の plugin）なら、`--collect-only` を足す。
+     - Playwright のコマンド（ppr の TAP reporter）なら、`--reporter` と `--workers` と `--retries` を外し、`--list --reporter=src/playwright-gate.mjs` にする。
+     - 本屋と examples の構成から、`gate` の行を消した。
+   - Playwright にも関所ができた（`src/playwright-gate.mjs`）。
+     - 読み込めないファイルがあると、Playwright はテストを 1 つも流さずに 1 で終わる。
+     - ppr でも、どの batch も止まり、テストは「the test did not run: N error(s) while loading the test files」の skip、ファイルは落ちた点になり、1 で終わる。
+     - JSON の結果のアダプター（`--reporter=json,…/playwright-gate.mjs`）でも同じだ。
+6. 関所は、全部の batch が終わってから 5 秒待って止めていた。
+   - 全部の batch と流し直しが終わったら、すぐ止める。それより後に関所を待つものはない。
+
+**結果**
+
+ランナーを直接走らせたときと、テストごとの結果と、バイナリやファイルの点を比べた（`s60/cmp-cargo3.mjs`、`s59/cmp-py2.mjs`、`s59/ws-runners.sh`）。
+
+| 比べたもの | 例 | テスト | 一致 |
+|---|---|---:|---|
+| cargo test --no-fail-fast -- --test-threads=1 | fixtures/cargo、fixtures/flaky/rust、本屋の pricing、§60 の例 2 つ、4 パッケージのワークスペース（feature を入れるパッケージ、同じ名前の `tests/shared.rs`、`harness = false`、bin だけのパッケージ）、doc test のある 1 パッケージ | 12、5、55、5、4、8、9 | 全部。まとめてとテストごと。ワークスペースは k=4 でも |
+| cargo の runner の設定 | §59 の設定の全部 | 2 | 全部。runner が呼ばれた数も同じ（2、2、4） |
+| pytest | fixtures/pytest、本屋の analytics、§60 の集められないファイルの例 | 16、72、3 | 全部。`--continue-on-collection-errors` でも |
+
+- feature: 上の alpha / beta / gamma で、ワークスペースの根から流すと、beta のテストと doc test は `f` 付きの gamma を見た（cargo test と同じ）。beta のディレクトリから流すと、`f` なしだった（cargo test と同じ）。前は、根から流しても `f` なしだった。
+- 終わらせたテスト: 1 回目だけ `process::exit(3)` するテストを k=2 で流すと、そのテストが「the test did not finish」の skip、残りが「… during quits_once_and_for_all」の skip になった。プリロードを止めると（`PROCTOR_CARGO_NO_EXIT=1`）、前と同じく流し直しでは終わらず、どのテストか分からなかった。
+- 関所: pytest と Playwright の suite を 2 つの batch に分け、片方のファイルを読み込めなくすると、どちらの batch も止まった（parallel では関所は走らず、sequential では 2 つ目の batch の分だけを関所が集めた）。直せば通った。
+
+時間。cargo-each だけを、k=4、交互に 15 回流した中央値:
+
+| | cargo test（直接） | §60 | 今 |
+|---|---:|---:|---:|
+| 1 パッケージ（4 バイナリと doc test、9 件） | 122〜126ms | 209〜211ms | 168〜173ms |
+| 4 パッケージのワークスペース（8 バイナリ） | 158ms | 529ms | 217ms |
+
+- 1 パッケージでの差は、約 85ms から約 46ms になった。残りは、node の起動（約 22ms）、モジュールの読み込みと準備（約 10ms）、バイナリと doc test ごとの sh の runner（1 つ約 2ms）だ。
+- ワークスペースは、前はパッケージごとに書き留めてから流していた。今は 1 回の cargo test を直に流す。差は約 370ms から約 60ms になった。
+
+本屋の suite を、ppr が起動するとおりに流したとき（7 回の中央値。前は §60 のコミットで、交互に測った）:
+
+| suite | 前 | 今 |
+|---|---:|---:|
+| pricing（Rust、55 件）の discover | 41ms | 1ms |
+| pricing を流す | 465ms | 434ms |
+| pricing を流す（テストごとのカバレッジ） | 712ms | 608ms |
+| shipping（Go、51 件）を流す | 1137ms | 1150ms |
+| analytics（Python、72 件）を流す | 1934ms | 1903ms |
+
+- shipping と analytics は 1 つの batch で流すので、関所は走らない。差は揺れの中だ。
+
+pytest の suite（40 ファイル、200 件）を 4 つの batch で並べて流したとき（executor ごと、9 回の中央値）は、614ms から 557ms になった。前は関所が 40 ファイルを別に集めていた。今は関所が走らない。
+
+**テスト**
+
+- 247 件が通る（2 件増えた）。lint の警告は前と同じ 18。
+- `test/cargo.test.ts`（新しい 1 件）: 上の alpha / beta / gamma のワークスペースで、根から流したとき（全部の unit と一部の unit、sh と node の runner）とメンバーのディレクトリから流したときの feature、2 つの `tests/it.rs`、1 回目だけ終わらせるテスト、新しいテストのファイルで metadata を読み直すこと。
+  - runner の設定のテストでは、バイナリが見る `CARGO_TARGET_<T>_RUNNER` が元の値か、ないことも確かめる。
+- `test/gate.test.ts`: pytest で、parallel では関所が走らないこと、sequential では 2 つ目の batch の分だけを集めること、推した関所、2 つのファイルのエラーの数。Playwright（新しい 1 件）: TAP の command と JSON のアダプターで、どちらの batch も止まること。
+
+限界:
+
+- cargo test を直接流すのとの差が、1 パッケージで約 46ms、ワークスペースで約 60ms 残る（node の起動と、バイナリごとの sh の runner）。
+- ワークスペースの一部の unit だけを流すとき、`--lib` などの flag は全部のパッケージにかかるので、unit でない target も組む（流さない）。feature を cargo test と同じにするための代わりだ。
+- バイナリを終わらせたスレッドの名前は、Linux で、プロジェクトの runner を通さず、host の target のときだけ分かる。名前は最初の 15 バイトなので、頭の同じテストが 2 つ残れば、前と同じく流し直して決める。テストが自分のスレッドに別の名前を付けたときも同じだ。
+- sh のない環境では、別に流す doc tests を、そのパッケージだけの `cargo test --doc` で流す（feature が cargo test と違うことがある）。
+- metadata のキャッシュは、大きさと時刻で見る。大きさも時刻も変えずに中身を変えると気づかない。
+- 関所が、最初の batch より後に起動する batch の分を集めるとき、その分のファイルは 2 回集められる（関所と batch）。
+- Playwright の関所を推すのは、ppr の TAP reporter を使うコマンドだけだ。ほかの reporter の command suite では `gate` を書く。
+
 ## 節ごとの結論
 
 
@@ -4688,4 +4802,5 @@ ppr が包むランナー（go-tap、`go`、`cargo`、pytest のプラグイン�
 - **go test、cargo test、pytest を、それぞれのランナーと同じに流す**（58）。unit は go list、cargo metadata、pytest 自身の集め方で集め、go test ./...、cargo test、pytest が流すのと同じテストを流す。cargo のテストは target runner を通して、cargo が走らせる場所と環境で走る。テストごとに流すときは、runner が書き留めた場所と環境で、cargo-each が 1 件ずつ流す。doc tests と `harness = false` も流す。16 の例で、テストの集合と結果がランナーを直接走らせたときと同じだった（`process::exit` で終わるバイナリの、cargo でも走らせるたびに変わる 1 件を除く）。時間は Go と Python が前と同じ、cargo が 85〜90ms 遅い。
 - **ランナーが止めるところで止め、プロジェクトの runner を通す**（59）。go-tap と `go` アダプターは go test -json と同じに、結果のないテストを skip にし、テストで説明できないパッケージの失敗をパッケージの点にする。テストごとに流して終わり方がきれいでなければ、パッケージやバイナリを丸ごと流し直す。cargo は先に全部を組み、組めなければ何も流さない。プロジェクトの runner は cargo と同じ順で探し、その前に挟む。doc tests もテストごとにカバレッジを取り、sh がなくても流せる。pytest は集められないファイルで止まる。どの例でも、テストごとの結果と点が、ランナーを直接走らせたときと同じだった。ランナーとの違いで残るのは、別々の batch がおたがいを止めないことだ。時間は、pricing のまとめて流すときだけ約 6% 増えた。
 - **suite を 1 回の起動のように止め、cargo test との差を縮める**（60）。batch が 2 つ以上の suite は、実行の初めに関所を 1 回だけ走らせ、全部の batch がその答えを待つ。cargo の関所は全部を組んで書き留め、pytest の関所はファイルを集める。どれかが組めないか集められなければ、どの batch も、ランナーを 1 回で流したときと同じに止まる。cargo は、パッケージが 1 つなら cargo test をそのまま流し、本屋の pricing で §59 より約 35ms 速くなった（cargo test との差は約 90ms、node の起動と cargo metadata）。doc test は profile の中の名前で見分けるので、k 件ずつ並べて流せる。k>1 でバイナリを終わらせたテストは、結果のないテストを 1 件ずつ流し直して決める。`go` アダプターは `-exec` で終わりの状態を出す。
+- **batch が自分で集めて待ち合い、ワークスペースも cargo test のまま流す**（61）。pytest と Playwright の batch は、自分で集めた答えを書いて、テストを流す前にほかの batch の答えを待つ。関所は、まだ起動していない batch の分だけを集め、全部を並べて起動すれば走らない（4 つの batch で 614ms から 557ms）。Playwright にも関所ができ、command アダプターでは関所を推す。cargo は、どの cargo test にも cargo test が組むパッケージを全部 `-p` で渡すので、feature が cargo test と同じになった。ワークスペースも、環境の runner も、triple が 2 つ以上でも、カバレッジの doc tests も、1 回の cargo test で直に流す。`cargo metadata` の答えを覚え、cargo test との差は 1 パッケージで約 85ms から約 46ms、ワークスペースで約 370ms から約 60ms になった。Linux では、バイナリを終わらせたテストを、exit を呼んだスレッドの名前で 1 回目から決める。
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、cargo test の原因の行を LLVM の領域（segments）で行の中まで数える、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、期待終了時間に、一緒に落ちる unit、後ろのバッチへの波及、リトライを入れる（43）、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、Go と Rust のテストが読むファイル（42）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること

@@ -7,7 +7,13 @@
 //
 // Tests end in any order across workers, so each one is a top-level block of its own: its
 // describe groups as subtests around it (the parser names the case by them), closed at once.
-// A failed attempt that will be retried is not reported; the last attempt is.
+// A failed attempt that will be retried is not reported; the last attempt is. A file that does not
+// load is a failed point named after it (Playwright runs no test then). At proctor's gate
+// (src/playwright-gate.mjs) the batch waits, before its tests run, for the other batches' files to
+// load, and when one did not, writes each of its tests as one that did not run and ends.
+
+import { relative } from 'node:path';
+import { Gate, whyNot } from './playwright-gate.mjs';
 
 const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/#/g, '\\#').replace(/\n/g, ' ');
 const yamlString = (s) => JSON.stringify(String(s));
@@ -17,19 +23,41 @@ const plain = (s) => String(s ?? '').replace(/\u001b\[[0-9;]*m/g, '');
 export default class TapReporter {
   constructor() {
     this.n = 0;
+    this.gate = new Gate();
   }
 
   printsToStdio() {
     return true;
   }
 
-  onBegin() {
+  onBegin(config, suite) {
     process.stdout.write('TAP version 14\n');
+    this.rootDir = config?.rootDir;
+    const n = this.gate.onBegin(config, suite);
+    if (!n) return;
+    for (const t of suite.allTests()) this.point(t, { duration: 0 }, 'skipped', whyNot(n));
+    process.stdout.write(`1..${this.n}\n`);
+    this.gate.stop();
+  }
+
+  onError(error) {
+    this.gate.onError(error);
+    const at = error?.location;
+    if (!at?.file) return;
+    this.n++;
+    const y = [`duration_ms: 0`, `location: ${yamlString(`${at.file}:${at.line}:${at.column}`)}`, `error: ${yamlString(plain(error.message).split('\n').find((l) => l.trim()) ?? 'error')}`];
+    if (error.stack) y.push('stack: |-', ...plain(error.stack).split('\n').map((l) => `  ${l}`));
+    process.stdout.write(`not ok ${this.n} - ${escape(this.rootDir ? relative(this.rootDir, at.file) : at.file)}\n  ---\n${y.map((l) => `  ${l}\n`).join('')}  ...\n`);
   }
 
   onTestEnd(test, result) {
     const outcome = test.outcome();
     if (outcome === 'unexpected' && result.retry < test.retries) return;
+    this.point(test, result, outcome === 'skipped' ? 'skipped' : outcome === 'unexpected' ? 'failed' : 'passed');
+  }
+
+  /** a test's point: passed, failed or skipped (why: the reason of a skip) */
+  point(test, result, status, why) {
     // titlePath: ['', project, file, ...describes, title]
     const path = test.titlePath();
     const fileAt = path.findIndex((t) => t && test.location.file.endsWith(t));
@@ -40,13 +68,13 @@ export default class TapReporter {
     const ind = (d) => '    '.repeat(d);
     const d = groups.length;
     const y = [`duration_ms: ${result.duration}`, `location: ${yamlString(`${test.location.file}:${test.location.line}:${test.location.column}`)}`];
-    const ok = outcome !== 'unexpected';
+    const ok = status !== 'failed';
     if (!ok) {
       const err = result.error ?? result.errors?.[0];
       y.push(`error: ${yamlString(plain(err?.message ?? result.status).split('\n').find((l) => l.trim()) ?? result.status)}`);
       if (err?.stack) y.push('stack: |-', ...plain(err.stack).split('\n').map((l) => `  ${l}`));
     }
-    const directive = outcome === 'skipped' ? ' # SKIP' : '';
+    const directive = status === 'skipped' ? (why ? ` # SKIP ${escape(why)}` : ' # SKIP') : '';
     let out = groups.map((g, i) => `${ind(i)}# Subtest: ${escape(g)}\n`).join('');
     out += `${ind(d)}${ok ? 'ok' : 'not ok'} ${d ? 1 : this.n} - ${escape(title)}${directive}\n${ind(d)}  ---\n${y.map((l) => `${ind(d)}  ${l}\n`).join('')}${ind(d)}  ...\n`;
     for (let i = d - 1; i >= 0; i--) out += `${ind(i)}${ok ? 'ok' : 'not ok'} ${i ? 1 : this.n} - ${escape(groups[i])}\n${ind(i)}  ---\n${ind(i)}  type: 'suite'\n${ind(i)}  ...\n`;
@@ -54,6 +82,7 @@ export default class TapReporter {
   }
 
   onEnd() {
+    this.gate.onEnd();
     process.stdout.write(`1..${this.n}\n`);
   }
 }

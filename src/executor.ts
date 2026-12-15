@@ -16,7 +16,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
@@ -182,8 +182,6 @@ export interface ExecOptions {
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
-/** how long a gate may go on once its suite's batches are done (it has said what it found) */
-const GATE_GRACE_MS = 5_000;
 /** retries a watched test may get past its suite's (the triage decides sooner: src/flaky.ts) */
 const WATCH_RETRIES_MAX = 10;
 // The measured rate stays accurate under heavy contention (weights within a few % at
@@ -316,19 +314,21 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   };
 
   // ---- gates: a suite's first look at all the units of its batches (a build, a collection), which
-  // they wait for, so that a suite in several batches stops as one run of its runner does
-  const gates = new Map<string, { dir: string; pid?: number; done: Promise<void> }>();
-  for (const s of o.config.suites) {
-    const adapter = o.adapters.get(s.name);
-    const mine = o.plan.batches.filter((b) => b.suite === s.name);
-    if (!adapter?.gate || mine.length < 2) continue;
+  // they wait for, so that a suite in several batches stops as one run of its runner does. A gate
+  // over all of them starts at once (a build the batches then use); where the batches say what they
+  // found themselves (Adapter.batchesGate: a collection), the gate looks only at the units of the
+  // batches that have not started once the first has (none, when all of them start together).
+  type Gate = { dir: string; pid?: number; done: Promise<void>; planned: Set<string>; spawned: Set<string>; later?: boolean };
+  const gates = new Map<string, Gate>();
+  const safeId = (id: string) => id.replace(/[^\w.-]/g, '_');
+  const startGate = (s: SuiteSpec, g: Gate, units: string[]) => {
+    const adapter = o.adapters.get(s.name)!;
     const cwd = join(o.root, s.cwd);
-    const dir = join(o.runDir, 'gates', s.name.replace(/[^\w.-]/g, '_'));
-    const inv = adapter.gate(cwd, [...new Set(mine.flatMap((b) => b.units.map((u) => u.path)))].sort(), dir);
-    if (!inv) continue;
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true });
-    const g: { dir: string; pid?: number; done: Promise<void> } = { dir, done: Promise.resolve() };
+    const inv = adapter.gate!(cwd, units, g.dir);
+    if (!inv) {
+      writeFileSync(join(g.dir, 'exit'), '1');
+      return;
+    }
     const t = now();
     g.done = (async () => {
       let code = 1;
@@ -336,8 +336,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
         // as its batches run: with the services' environment
         const svc = await Promise.all((s.services ?? []).map((n) => running.get(n)!));
         const env0 = { ...process.env, ...o.env, ...s.env, ...Object.assign({}, ...svc.map((x) => x.env)), ...inv.env };
-        const env = { ...env0, PATH: pathFor(cwd, env0.PATH), PROCTOR_GATE_WRITE: dir };
-        const out = openSync(join(dir, 'out.txt'), 'w');
+        const env = { ...env0, PATH: pathFor(cwd, env0.PATH), PROCTOR_GATE_WRITE: g.dir };
+        const out = openSync(join(g.dir, 'out.txt'), 'w');
         code = await new Promise<number>((res) => {
           const child = spawn(inv.argv[0], inv.argv.slice(1), { cwd, env, stdio: ['ignore', out, out] });
           g.pid = child.pid;
@@ -351,12 +351,39 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
         closeSync(out);
       } finally {
         // a batch that waits for what the gate did not write runs as it would alone
-        writeFileSync(join(dir, 'exit'), String(code));
+        g.pid = undefined;
+        writeFileSync(join(g.dir, 'exit'), String(code));
         o.log(`gate ${s.name} done in ${((now() - t) / 1000).toFixed(1)}s exit=${code}`);
       }
     })().catch(() => {});
+  };
+  for (const s of o.config.suites) {
+    const adapter = o.adapters.get(s.name);
+    const mine = o.plan.batches.filter((b) => b.suite === s.name);
+    if (!adapter?.gate || mine.length < 2) continue;
+    const dir = join(o.runDir, 'gates', safeId(s.name));
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    const g: Gate = { dir, done: Promise.resolve(), planned: new Set(mine.map((b) => b.id)), spawned: new Set(), ...(adapter.batchesGate ? { later: true } : {}) };
     gates.set(s.name, g);
+    if (!g.later) startGate(s, g, [...new Set(mine.flatMap((b) => b.units.map((u) => u.path)))].sort());
+    else writeFileSync(join(dir, 'plan.json'), JSON.stringify({ batches: mine.map((b) => safeId(b.id)) }));
   }
+  /** a planned batch of a suite whose batches gate themselves starts: once those starting with it have, the gate takes the others */
+  const spawnedIn = (s: SuiteSpec, b: Batch) => {
+    const g = gates.get(s.name);
+    if (!g?.later || !g.planned.has(b.id) || g.spawned.has(b.id)) return;
+    g.spawned.add(b.id);
+    if (g.spawned.size > 1) return;
+    setTimeout(() => {
+      const rest = o.plan.batches.filter((x) => g.planned.has(x.id) && !g.spawned.has(x.id));
+      const tmp = join(g.dir, 'gate.json.tmp');
+      writeFileSync(tmp, JSON.stringify({ covers: rest.map((x) => safeId(x.id)) }));
+      renameSync(tmp, join(g.dir, 'gate.json'));
+      if (rest.length) startGate(s, g, [...new Set(rest.flatMap((x) => x.units.map((u) => u.path)))].sort());
+      else writeFileSync(join(g.dir, 'exit'), '0');
+    }, 0);
+  };
 
   // ---- one batch, then its retries
   const runBatch = async (b: Batch): Promise<BatchRun> => {
@@ -401,9 +428,10 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const spanId = newSpanId();
     const env0 = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}) };
     // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
-    // a planned batch waits for its suite's gate (a retry runs after it)
-    const gate = attempt ? undefined : gates.get(s.name);
-    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId), ...textsHook(env0), ...(gate ? { PROCTOR_GATE: gate.dir } : {}) };
+    // a batch waits for its suite's gate, a retry too (it is there by then: it uses the gate's build,
+    // and stops when the gate found an error)
+    const gate = gates.get(s.name);
+    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId), ...textsHook(env0), ...(gate ? { PROCTOR_GATE: gate.dir, PROCTOR_GATE_ID: safeId(b.id) } : {}) };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
     const statFile = join(o.runDir, 'batches', `${b.id}.cpu-stat`);
     const argv = sampler ? wrapForCpu(inv.argv, statFile) : inv.argv;
@@ -424,6 +452,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       mark(`spawn ${b.id}`);
       const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
       if (child.pid) sampler?.addBatch(b.id, child.pid, s.services ?? [], b.workers);
+      if (!attempt) spawnedIn(s, b);
       let stdout = '';
       let stderr = '';
       child.stdout.setEncoding('utf8');
@@ -442,6 +471,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       child.on('close', (c) => {
         mark(`exit ${b.id}`);
         clearTimeout(timer);
+        // the batches that wait for it at the gate do not any more
+        if (gate) writeFileSync(join(gate.dir, `exit-${safeId(b.id)}`), String(c ?? 1));
         res({ code: c ?? 1, stdout, stderr });
       });
     });
@@ -502,14 +533,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     results.push(...(await listExecute(o, runBatch, suiteOf, running, decide)));
   }
 
-  // a gate that no batch waits for any more (once it said what it found, it ends): a few seconds, then it stops
-  if (gates.size) {
-    let wait: NodeJS.Timeout | undefined;
-    await Promise.race([Promise.all([...gates.values()].map((g) => g.done)), new Promise((r) => (wait = setTimeout(r, GATE_GRACE_MS)))]);
-    clearTimeout(wait);
-    for (const g of gates.values()) if (g.pid && !existsSync(join(g.dir, 'exit'))) killTree(g.pid);
-    await Promise.all([...gates.values()].map((g) => g.done));
-  }
+  // a gate that no batch waits for any more (every batch and retry is done): it stops now
+  for (const g of gates.values()) if (g.pid) killTree(g.pid);
+  await Promise.all([...gates.values()].map((g) => g.done));
   sampler?.stop();
   mark('batches done');
 

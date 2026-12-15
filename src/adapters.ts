@@ -119,11 +119,20 @@ export interface Adapter {
   /**
    * A first look at all the units of the suite's batches (a build, a collection), which they wait
    * for: when one does not build or collect, all of them stop, as one run of the runner over them
-   * does. The executor runs it at the start, when a suite has several batches, with
-   * PROCTOR_GATE_WRITE=dir, and gives each planned batch PROCTOR_GATE=dir (src/cargo-each.mjs,
-   * src/pytest_gate.py); it writes dir/exit when the gate ends.
+   * does. The executor runs it when a suite has several batches, with PROCTOR_GATE_WRITE=dir, and
+   * gives each batch (and retry) PROCTOR_GATE=dir and PROCTOR_GATE_ID, the batch's name there
+   * (src/cargo-each.mjs, src/pytest_gate.py, src/playwright-gate.mjs); it writes dir/exit when the
+   * gate ends.
    */
   gate?(cwd: string, units: string[], dir: string): Invocation | undefined;
+  /**
+   * The batches say what they found themselves, as they start (dir/collected-<id>.json; the executor
+   * writes dir/exit-<id> when one ends): the gate then looks only at the units of the batches that had
+   * not started when the first did (dir/gate.json says which; none, and no gate, when they all start
+   * together), and the batches wait for the planned ones (dir/plan.json). Without it, the gate looks
+   * at all the units at once (a build, which the batches use).
+   */
+  batchesGate?: boolean;
 }
 
 /** proctor's own directory, {ppr} in a command: its helpers (src/node-each.mjs, src/go-tap.mjs, the reporters and plugins) */
@@ -146,6 +155,8 @@ export const pathFor = (dir: string, path = process.env.PATH ?? '') => [...binDi
 
 /** a runner's executable: the nearest node_modules/.bin that has it, from the project root up, then proctor's own */
 const bin = (root: string, name: string) => binDirs(root).map((d) => join(d, name)).find((f) => existsSync(f)) ?? join(root, 'node_modules', '.bin', name);
+/** Playwright's reporter for the gate (and the batches' wait at it) */
+const PW_GATE = join(PKG, 'src', 'playwright-gate.mjs');
 /** PYTHONPATH with proctor's plugins (src/pytest_proctor.py, src/pytest_gate.py) in front */
 const withOurPython = () => [join(PKG, 'src'), process.env.PYTHONPATH].filter(Boolean).join(delimiter);
 /** a path the runner reports, relative to the suite's cwd like the units */
@@ -195,10 +206,13 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
         invocation(cwd, units, k, out) {
           return {
             // proctor retries (src/executor.ts) and shards (src/shard.ts) itself: Playwright's retries stay off
-            argv: [bin(root, 'playwright'), 'test', '--reporter=json', '--retries=0', `--workers=${k}`, ...units],
+            // (src/playwright-gate.mjs: the batches stop, as one Playwright run does, when a file does not load)
+            argv: [bin(root, 'playwright'), 'test', `--reporter=json,${PW_GATE}`, '--retries=0', `--workers=${k}`, ...units],
             env: { PLAYWRIGHT_JSON_OUTPUT_FILE: join(out, 'playwright.json') },
           };
         },
+        gate: (_cwd, units) => ({ argv: [bin(root, 'playwright'), 'test', '--list', `--reporter=${PW_GATE}`, ...units] }),
+        batchesGate: true,
         parse(cwd, out) {
           const r = JSON.parse(readFileSync(join(out, 'playwright.json'), 'utf8'));
           const acc = new Map<string, UnitResult>();
@@ -277,6 +291,7 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
           };
         },
         gate: (_cwd, units) => ({ argv: ['python3', '-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider', '-p', 'pytest_gate', ...units], env: { PYTHONPATH: withOurPython() } }),
+        batchesGate: true,
         parse(cwd, out) {
           const xml = readFileSync(join(out, 'junit.xml'), 'utf8');
           const acc = new Map<string, UnitResult>();
@@ -402,6 +417,7 @@ export function unitOfCase(file: string | undefined, units: string[]): string | 
 
 export function commandAdapter(spec: CommandSpec, root: string): Adapter {
   const vars = (cwd: string, k = 1, out = '') => ({ root, ppr: PKG, cwd, workers: String(k), out });
+  const gate = inferredGate(spec);
   const reportFile = (cwd: string, out: string) => (spec.report ? resolve(cwd, expand(spec.report, vars(cwd, 1, out))) : undefined);
   const read = (cwd: string, out: string, stdout: string, suite: string) => {
     const f = reportFile(cwd, out);
@@ -444,17 +460,36 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
     },
     cases: (cwd, out, stdout, suite) => read(cwd, out, stdout, suite),
     ...(spec.report || !STREAMING.has(spec.format) ? {} : { live: (cwd: string, suite: string) => parser(spec.format, suite, { relative: relTo(cwd) }) }),
-    ...(spec.gate
+    ...(gate
       ? {
           gate: (cwd: string, units: string[], dir: string) => {
+            // all the tests: no {grep}, as in a batch that runs all
             const v = vars(cwd, 1, dir);
-            const g = spec.gate!;
+            const g = gate.filter((a) => !a.includes('{grep}'));
             const argv = g.includes('{units}') ? g.flatMap((a) => (a === '{units}' ? units : [expand(a, v)])) : [...g.map((a) => expand(a, v)), ...units];
             return { argv, env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])) };
           },
+          ...(spec.gate ? {} : { batchesGate: true }),
         }
       : {}),
   };
+}
+
+/**
+ * The gate of a command that runs pytest with proctor's plugin, or Playwright with proctor's
+ * reporter (they wait at the gate, and say what they collected): the same command, collecting
+ * (pytest's --collect-only, Playwright's --list). Others have none unless the spec gives one; false
+ * turns it off.
+ */
+export function inferredGate(spec: CommandSpec): string[] | undefined {
+  if (spec.gate === false) return undefined;
+  if (spec.gate) return spec.gate;
+  const run = spec.run;
+  const plugin = run.some((a, i) => (a === 'pytest_proctor' || a === 'pytest_gate') && run[i - 1] === '-p') || run.some((a) => a === '-ppytest_proctor' || a === '-ppytest_gate');
+  if (plugin && run.some((a, i) => a === 'pytest' && run[i - 1] === '-m') && !run.includes('--collect-only')) return [...run, '--collect-only'];
+  const reporter = run.findIndex((a) => /^--reporter=.*playwright-tap-reporter\.mjs$/.test(a));
+  if (reporter >= 0 && run.includes('test') && !run.includes('--list')) return [...run.filter((a, i) => i !== reporter && !/^--(?:workers|retries)=/.test(a)), `--reporter=${PW_GATE}`, '--list'];
+  return undefined;
 }
 
 const globbed = (glob: string | string[], cwd: string) => [...new Set((Array.isArray(glob) ? glob : [glob]).flatMap((g) => globSync(g, { cwd })))].sort();
@@ -467,20 +502,23 @@ export const exists = existsSync;
 /**
  * cargo test. A unit is a test binary, named by its source from the suite's directory: src/lib.rs
  * (and the library's doc tests), src/main.rs and src/bin/x.rs, tests/x.rs, or in a workspace
- * crates/a/src/lib.rs. Discovery reads the targets of the packages (cargo metadata, no build). A
- * batch runs src/cargo-each.mjs. When its units are one package's, all of them, it runs one cargo
- * test of their targets (-p, --lib, --bin, --test), whose runner (src/cargo-run.sh, or node) runs
- * each binary as cargo hands it over. Otherwise it first runs cargo test for each package of its
- * units with a runner that only writes down each binary, its arguments, directory and environment
- * (the batches of a suite share one such capture, of all their units: the executor's gate), and if
- * any package does not build, no test runs, as cargo test does; then it runs the binaries in cargo's
+ * crates/a/src/lib.rs. Discovery reads the targets cargo test tests from the suite's directory (the
+ * workspace's default members, or the member it is in; cargo metadata, kept while its sources stay:
+ * src/cargo-meta.mjs; no build). A batch runs src/cargo-each.mjs, whose every cargo test builds all
+ * those packages (cargo test's features). When its units are taken whole, it runs one cargo test of
+ * them (no target flags for all, else --lib, --bin, --test), whose runner (src/cargo-run.sh, or node)
+ * runs each binary as cargo hands it over. Otherwise it first runs one cargo test of its units with a
+ * runner that only writes down each binary, its arguments, directory and environment (the batches of
+ * a suite share one such capture, of all their units: the executor's gate), and if any package does
+ * not build, no test runs, as cargo test does; then it runs the binaries in cargo's
  * order, where cargo would, through the project's own runner when it has one (target.<triple>.runner,
  * a cfg runner, CARGO_TARGET_<T>_RUNNER). The libraries' doc tests run last (cargo test --doc). Its
  * stream names the units (src/results.ts, libtest), with --test-threads=k, and selected tests go as
  * libtest's --exact, each to its unit's binary. cargo runs the binaries one after another, so k is
  * the threads inside one binary; proctor gets more by running several batches. A binary that ends
  * before its tests do is a failed test named by its target, and its tests without a result are
- * skipped (the one it ended in did not finish). With coverage in the llvm format, it builds with -C
+ * skipped (the one it ended in did not finish: on Linux the one whose thread called exit, src/cargo-exit.c).
+ * With coverage in the llvm format, it builds with -C
  * instrument-coverage into a target directory of its own (target/llvm-cov, so that the plain build
  * stays) and each binary writes its profile into the batch's coverage path (src/coverage.ts,
  * readLlvm), the doc tests' too, their compiled tests kept (coverage/objects). With
@@ -489,18 +527,16 @@ export const exists = existsSync;
  * results. Doc tests run k at a time, each with a profile of its own.
  */
 const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
+const CARGO_META = new URL('../src/cargo-meta.mjs', import.meta.url).href;
 export function cargoAdapter(suite?: SuiteSpec): Adapter {
   const llvm = suite?.coverage?.format === 'llvm' ? suite.coverage : undefined;
   return {
     perUnitOverheadPriorMs: 30, // a test binary's start
     async discover(cwd) {
-      const { stdout } = await run('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd, maxBuffer: 64 << 20 });
-      const meta = JSON.parse(stdout) as { packages: { targets: { kind: string[]; src_path: string; test?: boolean }[] }[] };
-      return meta.packages
-        .flatMap((p) => p.targets)
-        .filter((t) => t.kind.some((k) => k === 'lib' || k === 'bin' || k === 'test') && t.test !== false)
-        .map((t) => relative(cwd, t.src_path))
-        .sort();
+      // what cargo test tests from here, from cargo metadata, kept while its sources stay (src/cargo-meta.mjs)
+      const m = await import(CARGO_META);
+      const meta = m.cargoMetadata(cwd);
+      return [...new Set(m.selectedPackages(meta, cwd).flatMap((p: unknown) => m.testedTargets(p).map((t: { src_path: string }) => relative(cwd, t.src_path))))].sort() as string[];
     },
     invocation(cwd, units, k, out, _grep, tests) {
       const cov: Record<string, string> = llvm
