@@ -276,7 +276,10 @@ const firstLine = (s: string) => s.split('\n').find((l) => l.trim())?.trim();
 // carries the panic message; a passing one is out as soon as libtest says so.
 
 const CARGO_RUNNING = /^\s*Running (?:unittests )?(\S+) \(([^)]*)\)/;
-const LIBTEST_LINE = /^test (\S+) \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
+// a name, then what libtest and rustdoc say of the test (should panic, compile fail), then its result
+const LIBTEST_LINE = /^test (.+?)(?: - (?:should panic|compile fail|no_run))* \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
+/** a doc test's name (rustdoc's: its file, the item, its line), one name: its :: are the item's */
+const DOC_TEST = /^\S+\.rs - .* \(line \d+\)$/;
 const LIBTEST_RESULT = /^test result: (ok|FAILED)\. .*finished in ([\d.]+)s/;
 
 /** the binary times of a cargo test output: source file -> ms of libtest's "finished in" */
@@ -300,7 +303,7 @@ function libtestParser(suite: string, rel: (p: string) => string): StreamParser 
   const held: TestCase[] = [];
   let capture: { name: string; text: string[] } | undefined;
   const captured = new Map<string, string>();
-  const names = (path: string) => path.split('::');
+  const names = (path: string) => (DOC_TEST.test(path) ? [path] : path.split('::'));
   const flush = (): TestCase[] => {
     const out = held.splice(0).map((c) => {
       const text = captured.get(c.name.join('::'));
@@ -333,7 +336,7 @@ function libtestParser(suite: string, rel: (p: string) => string): StreamParser 
         return out;
       }
       if (line.startsWith('{')) return json(line);
-      const head = /^---- (\S+) stdout ----$/.exec(line);
+      const head = /^---- (.+?) stdout ----$/.exec(line);
       if (head) {
         if (capture) captured.set(capture.name, capture.text.join('\n').trim());
         capture = { name: head[1], text: [] };

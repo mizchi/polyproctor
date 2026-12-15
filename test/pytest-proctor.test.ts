@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseAll } from '../src/results.ts';
 
 const src = fileURLToPath(new URL('../src', import.meta.url));
 const python = spawnSync('python3', ['-c', 'import pytest, coverage']).status === 0;
@@ -132,4 +133,34 @@ test('pytest_proctor: the files each test opens for reading are its RD: lines, t
     'test_reads.py::test_writes': ['data/conf.json'],
     'test_reads.py::test_plain': ['data/conf.json'],
   });
+});
+
+test('pytest_proctor: the files pytest collects; a file that fails to collect fails, the others run; a parameter id with ::', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
+  mkdirSync(join(dir, 'tests', 'sub'), { recursive: true });
+  writeFileSync(join(dir, 'pytest.ini'), '[pytest]\ntestpaths = tests\npython_files = test_*.py *_check.py\n');
+  writeFileSync(join(dir, 'tests', 'conftest.py'), 'collect_ignore = ["test_legacy.py"]\n');
+  writeFileSync(join(dir, 'tests', 'test_a.py'), 'import pytest\n\n@pytest.mark.parametrize("x", [1, 2], ids=["one two", "a::b"])\ndef test_param(x):\n    assert x\n\nclass TestK:\n    class TestIn:\n        def test_deep(self):\n            pass\n');
+  writeFileSync(join(dir, 'tests', 'sub', 'math_check.py'), 'def test_custom():\n    pass\n');
+  writeFileSync(join(dir, 'tests', 'test_legacy.py'), 'def test_ignored():\n    assert False\n');
+  writeFileSync(join(dir, 'tests', 'test_broken.py'), 'import not_a_module\n\ndef test_never():\n    pass\n');
+  writeFileSync(join(dir, 'tests', 'test_skipped.py'), 'import pytest\npytest.importorskip("not_installed_anywhere")\n\ndef test_never():\n    pass\n');
+  const env = { ...process.env, PYTHONPATH: src };
+  const plugin = ['-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor'];
+  const listed = spawnSync('python3', ['-m', 'pytest', '--collect-only', ...plugin, '--proctor-files'], { cwd: dir, encoding: 'utf8', env });
+  // as pytest's configuration has them: python_files, collect_ignore; and the one that fails to collect
+  assert.equal(listed.status, 0);
+  const files = listed.stdout.trim().split('\n');
+  assert.deepEqual(files, ['tests/sub/math_check.py', 'tests/test_a.py', 'tests/test_broken.py', 'tests/test_skipped.py']);
+  const r = spawnSync('python3', ['-m', 'pytest', ...plugin, ...files], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(r.status, 1);
+  const cases = parseAll('tap', r.stdout, 'p').map((c) => [c.file, c.name, c.status, c.message ?? '']);
+  assert.deepEqual(cases, [
+    ['tests/test_broken.py', ['tests/test_broken.py'], 'failed', "ModuleNotFoundError: No module named 'not_a_module'"],
+    ['tests/test_skipped.py', ['tests/test_skipped.py'], 'skipped', "could not import 'not_installed_anywhere': No module named 'not_installed_anywhere'"],
+    ['tests/sub/math_check.py', ['test_custom'], 'passed', ''],
+    ['tests/test_a.py', ['test_param[one two]'], 'passed', ''],
+    ['tests/test_a.py', ['test_param[a::b]'], 'passed', ''],
+    ['tests/test_a.py', ['TestK', 'TestIn', 'test_deep'], 'passed', ''],
+  ]);
 });

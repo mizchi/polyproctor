@@ -322,7 +322,8 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
   const config: Config = {
     ...raw,
     cores: opts.cores ?? raw.cores,
-    services: raw.services.map((s) => (s.kind === 'browser' ? { ...s, executablePath: s.executablePath ?? chromium } : s)),
+    // a config may name no services
+    services: (raw.services ?? []).map((s) => (s.kind === 'browser' ? { ...s, executablePath: s.executablePath ?? chromium } : s)),
     suites: raw.suites.map((s) =>
       opts.ownBrowser && s.adapter === 'playwright' ? { ...s, services: (s.services ?? []).filter((n) => n !== 'browser') } : s,
     ),

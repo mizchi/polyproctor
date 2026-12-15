@@ -21,7 +21,7 @@ const run = promisify(execFile);
 /** directories no discovery looks in: dependencies, build output, caches, reports */
 const SKIPPED_DIRS = new Set(['node_modules', '.git', '.proctor', '.proctor-out', 'test-results', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.e2e', 'coverage', 'target', '_build', '.mooncakes']);
 /** files whose text can change what a runner discovers (a target, a test path, a test dir) */
-const MANIFESTS = /^(Cargo\.toml|go\.mod|package\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|conftest\.py|dune|dune-project|moon\.(pkg|mod)\.json|(playwright|vitest|e2e)\.config\.[cm]?[jt]s)$/;
+const MANIFESTS = /^(Cargo\.toml|go\.mod|go\.work|package\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|conftest\.py|dune|dune-project|moon\.(pkg|mod)\.json|(playwright|vitest|e2e)\.config\.[cm]?[jt]s)$/;
 
 /**
  * The tree a suite's discovery reads: the paths of the files under cwd (less SKIPPED_DIRS) and the text
@@ -227,9 +227,11 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
     case 'pytest':
       return {
         perUnitOverheadPriorMs: 5,
+        // the files pytest collects, those that fail to collect too (src/pytest_proctor.py)
         async discover(cwd) {
-          const { stdout } = await run('python3', ['-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider'], { cwd });
-          return [...new Set(stdout.split('\n').filter((l) => l.includes('::')).map((l) => l.split('::')[0]))].sort();
+          const env = { ...process.env, PYTHONPATH: [join(PKG, 'src'), process.env.PYTHONPATH].filter(Boolean).join(delimiter) };
+          const { stdout } = await run('python3', ['-m', 'pytest', '--collect-only', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor', '--proctor-files'], { cwd, env, maxBuffer: 64 << 20 });
+          return stdout.split('\n').filter(Boolean).sort();
         },
         // pytest has no workers without pytest-xdist: k is ignored, the
         // orchestrator gets parallelism by splitting into several invocations.
@@ -257,31 +259,54 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
       return cargoAdapter(typeof suite === 'string' ? undefined : suite);
 
     case 'go':
-      return {
-        perUnitOverheadPriorMs: 300, // each package is its own test binary: compile + link
-        async discover(cwd) {
-          const { stdout } = await run('go', ['list', '-f', '{{.Dir}}', './...'], { cwd });
-          return stdout.trim().split('\n').map((d) => './' + relative(cwd, d)).sort();
-        },
-        invocation(cwd, units, k) {
-          // -count=1: Go caches passing results, which would hide the work we want to schedule
-          return { argv: ['go', 'test', '-json', '-count=1', `-p=${k}`, ...units] };
-        },
-        parse(cwd, _out, stdout) {
-          const mod = /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))![1];
-          const out: UnitResult[] = [];
-          for (const line of stdout.split('\n')) {
-            if (!line.startsWith('{')) continue;
-            const e = JSON.parse(line);
-            if (e.Test || (e.Action !== 'pass' && e.Action !== 'fail')) continue;
-            const path = './' + e.Package.slice(mod.length + 1);
-            out.push({ path, ms: e.Elapsed * 1000, ok: e.Action === 'pass', startedAt: Date.parse(e.Time) - e.Elapsed * 1000 });
-          }
-          return out;
-        },
-        live: (_cwd, suite) => parser('go-json', suite),
-      };
+      return goAdapter();
   }
+}
+
+/**
+ * go test. A unit is a package with test files (go list: its build constraints and tags; not
+ * testdata, nor another module's), './' and its directory. A batch is one go test -json over its
+ * packages; the stream's cases name their unit by its import path, and the selected tests of a
+ * retry go as -run '^(A|B)$'. (src/go-tap.mjs runs go test with a test file as the unit, and its
+ * coverage per test.)
+ */
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function goAdapter(): Adapter {
+  const modOf = (cwd: string) => /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))![1];
+  const unitOf = (cwd: string) => {
+    const mod = modOf(cwd);
+    return (pkg: string) => (pkg === mod ? './' : pkg.startsWith(`${mod}/`) ? `./${pkg.slice(mod.length + 1)}` : pkg);
+  };
+  return {
+    perUnitOverheadPriorMs: 300, // each package is its own test binary: compile + link
+    async discover(cwd) {
+      const { stdout } = await run('go', ['list', '-e', '-f', '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}', './...'], { cwd, maxBuffer: 64 << 20 });
+      return stdout.trim().split('\n').filter(Boolean).map((d) => './' + relative(cwd, d)).sort();
+    },
+    invocation(cwd, units, k, _out, _grep, tests) {
+      // the top-level tests: -run's levels would run more than they name of a test's subtests anyway
+      const only = tests?.length ? ['-run', `^(${[...new Set(tests.map((t) => reEscape(t.name[0])))].join('|')})$`] : [];
+      // -count=1: Go caches passing results, which would hide the work we want to schedule
+      return { argv: ['go', 'test', '-json', '-count=1', `-p=${k}`, ...only, ...units] };
+    },
+    parse(cwd, _out, stdout) {
+      const unit = unitOf(cwd);
+      const out: UnitResult[] = [];
+      for (const line of stdout.split('\n')) {
+        if (!line.startsWith('{')) continue;
+        const e = JSON.parse(line);
+        if (e.Test || (e.Action !== 'pass' && e.Action !== 'fail')) continue;
+        out.push({ path: unit(e.Package), ms: e.Elapsed * 1000, ok: e.Action === 'pass', startedAt: Date.parse(e.Time) - e.Elapsed * 1000 });
+      }
+      return out;
+    },
+    live(cwd, suite) {
+      const p = parser('go-json', suite);
+      const unit = unitOf(cwd);
+      const named = (cs: TestCase[]) => cs.map((c) => (c.file === undefined ? c : { ...c, file: unit(c.file) }));
+      return { push: (t) => named(p.push(t)), end: () => named(p.end()) };
+    },
+  };
 }
 
 // ---- 'command': any runner -----------------------------------------------------------------------
@@ -323,7 +348,9 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
       if (!d) return ['.'];
       if (Array.isArray(d)) {
         const argv = d.map((a) => expand(a, vars(cwd)));
-        const { stdout } = await run(argv[0], argv.slice(1), { cwd, maxBuffer: 64 << 20 });
+        // with the command's env (PYTHONPATH for a plugin), less what names a batch's directory
+        const env = { ...process.env, ...Object.fromEntries(Object.entries(spec.env ?? {}).filter(([, x]) => !x.includes('{out}')).map(([n, x]) => [n, expand(x, vars(cwd))])) };
+        const { stdout } = await run(argv[0], argv.slice(1), { cwd, env, maxBuffer: 64 << 20 });
         return [...new Set(stdout.split('\n').map((l) => l.trim()).filter(Boolean))].sort();
       }
       return globbed(d.glob, cwd);
@@ -361,31 +388,22 @@ export const exists = existsSync;
 // ---- 'cargo': cargo test ------------------------------------------------------------------------
 
 /**
- * cargo test. A unit is a test binary, named by its source: src/lib.rs (--lib), src/main.rs and
- * src/bin/x.rs (--bin), tests/x.rs (--test x). Discovery reads the targets from Cargo.toml's
- * layout (cargo metadata, no build). A batch is one cargo test over its binaries, cargo's stderr on
- * stdout so that the stream says which binary runs (src/results.ts, libtest), with
- * --test-threads=k; selected tests go as libtest filters with --exact. cargo runs the binaries one
- * after another, so k is the threads inside one binary; proctor gets more by running several batches.
- * With coverage in the llvm format, it builds with -C instrument-coverage into a target directory
- * of its own (target/llvm-cov, so that the plain build stays) and each binary writes its profile
- * into the batch's coverage path (src/coverage.ts, readLlvm). With coverage.perTest, each test runs
- * in a process of its own (src/cargo-each.mjs, k at a time), with a profile of its own: coverage
- * per test, not per binary.
+ * cargo test. A unit is a test binary, named by its source from the suite's directory: src/lib.rs
+ * (and the library's doc tests), src/main.rs and src/bin/x.rs, tests/x.rs, or in a workspace
+ * crates/a/src/lib.rs. Discovery reads the targets of the packages (cargo metadata, no build). A
+ * batch runs src/cargo-each.mjs, which runs cargo test for each package of its units (-p, --lib,
+ * --bin, --test, then --doc), each binary through it as cargo's runner, so that it runs as cargo test
+ * runs it; its stream names the units (src/results.ts, libtest), with --test-threads=k, and selected
+ * tests go as libtest's --exact. cargo runs the binaries one after another, so k is the threads
+ * inside one binary; proctor gets more by running several batches. With coverage in the llvm
+ * format, it builds with -C instrument-coverage into a target directory of its own (target/llvm-cov,
+ * so that the plain build stays) and each binary writes its profile into the batch's coverage path
+ * (src/coverage.ts, readLlvm). With coverage.perTest, each test runs in a process of its own (k at a
+ * time), with a profile of its own: coverage per test, not per binary.
  */
 const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
 export function cargoAdapter(suite?: SuiteSpec): Adapter {
   const llvm = suite?.coverage?.format === 'llvm' ? suite.coverage : undefined;
-  const pkgName = (cwd: string) => /^\s*name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(cwd, 'Cargo.toml'), 'utf8'))?.[1] ?? 'main';
-  const flagOf = (cwd: string, unit: string): string[] => {
-    if (unit === 'src/lib.rs') return ['--lib'];
-    if (unit === 'src/main.rs') return ['--bin', pkgName(cwd)];
-    const bin = /^src\/bin\/([^/]+?)(?:\/main)?\.rs$/.exec(unit);
-    if (bin) return ['--bin', bin[1]];
-    const t = /^tests\/([^/]+?)(?:\/main)?\.rs$/.exec(unit);
-    if (t) return ['--test', t[1]];
-    throw new Error(`cargo: no target for ${unit}`);
-  };
   return {
     perUnitOverheadPriorMs: 30, // a test binary's start
     async discover(cwd) {
@@ -402,11 +420,10 @@ export function cargoAdapter(suite?: SuiteSpec): Adapter {
         ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C instrument-coverage`.trim(), CARGO_TARGET_DIR: join(cwd, LLVM_TARGET_DIR), LLVM_PROFILE_FILE: join(out, llvm.path, '%m-%p.profraw') }
         : {};
       const env = { CARGO_TERM_COLOR: 'never', ...cov };
-      const targets = units.flatMap((u) => flagOf(cwd, u));
+      const only = (tests ?? []).map((t) => `--only=${t.name.join('::')}`);
       // a process per test: coverage per test
-      if (llvm?.perTest) return { argv: [process.execPath, CARGO_EACH, `--threads=${k}`, `--coverage=${join(out, llvm.path)}`, ...(tests ?? []).map((t) => `--only=${t.name.join('::')}`), '--', ...targets], env };
-      const filters = tests?.length ? ['--exact', ...tests.map((t) => t.name.join('::'))] : [];
-      return { argv: ['sh', '-c', 'exec "$@" 2>&1', 'sh', 'cargo', 'test', '--no-fail-fast', ...targets, '--', `--test-threads=${k}`, ...filters], env };
+      const each = llvm?.perTest ? ['--each', `--coverage=${join(out, llvm.path)}`] : [];
+      return { argv: [process.execPath, CARGO_EACH, `--threads=${k}`, ...each, ...only, '--', ...units], env };
     },
     parse(cwd, _out, stdout, cases, units = []) {
       // a binary's time is libtest's "finished in" (stable libtest times no test); cases say it otherwise

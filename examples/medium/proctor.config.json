@@ -34,7 +34,7 @@
       "retries": 2,
       "command": {
         "run": ["node", "{ppr}/src/go-tap.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "{units}"],
-        "discover": { "glob": "**/*_test.go" },
+        "discover": ["node", "{ppr}/src/go-tap.mjs", "--list"],
         "format": "tap",
         "perUnitOverheadPriorMs": 300
       },
@@ -49,7 +49,7 @@
       "retries": 2,
       "command": {
         "run": ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "{units}"],
-        "discover": { "glob": "tests/test_*.py" },
+        "discover": ["python3", "-m", "pytest", "--collect-only", "-p", "no:cacheprovider", "-p", "no:terminal", "-p", "pytest_proctor", "--proctor-files"],
         "format": "tap",
         "env": { "PYTHONPATH": "{ppr}/src:src", "PROCTOR_COVERAGE": "{out}/coverage.lcov" },
         "select": { "arg": "{file}::{name}", "join": "::" }

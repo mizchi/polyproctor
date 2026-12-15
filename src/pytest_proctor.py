@@ -10,6 +10,17 @@ report (xunit1). Setup, call and teardown add up to one point: it fails if one o
 is skipped if setup or call skipped. The terminal reporter is off (-p no:terminal): its dots would
 land in the stream.
 
+A file that cannot be collected (a syntax error, an import that fails) is a failed test point named
+after the file, and the other files run: pytest would stop the session (continue-on-collection-errors
+is set), and a file's result must not hang on which files share its batch. A file skipped whole (a
+module-level skip, importorskip) is a skipped point. A node id is split at the :: outside the brackets
+of its parameters (test_x[a::b] is one name).
+
+    python3 -m pytest --collect-only -p no:cacheprovider -p no:terminal -p pytest_proctor --proctor-files
+
+prints the files pytest collects, one per line, as its configuration has them (testpaths,
+python_files, collect_ignore, conftest.py), those that fail to collect too: proctor's discovery.
+
 With PROCTOR_COVERAGE=<file>: the lines each test runs, as LCOV with a record per test (TN: its node id)
 in that file (src/coverage.ts, lcov). On Python 3.12+ they come from sys.monitoring: a LINE event
 per line and context, disabled once seen until the context changes (about half the cost of
@@ -234,8 +245,77 @@ def _write_coverage(path):
         fh.write("\n".join(out) + "\n")
 
 
+def pytest_addoption(parser):
+    parser.addoption("--proctor-files", action="store_true", help="print the files pytest collects and stop (proctor's discovery)")
+
+
+_config = [None]
+
+
+def pytest_configure(config):
+    _config[0] = config
+    # a file that fails to collect fails its own point (pytest_collectreport); the others run
+    config.option.continue_on_collection_errors = True
+
+
+def _listing(config):
+    return config.getoption("proctor_files", False)
+
+
 def pytest_sessionstart(session):
-    _emit(["TAP version 14"])
+    if not _listing(session.config):
+        _emit(["TAP version 14"])
+
+
+_files = set()
+
+
+def pytest_collectreport(report):
+    """a file's collection: its errors and its skip are test points of the file (no test of it runs)"""
+    if not report.nodeid or "::" in report.nodeid:
+        return
+    _files.add(report.nodeid)
+    if report.passed or not report.nodeid.endswith(".py") or _listing(_config[0]):
+        return
+    global _count
+    _count += 1
+    location = f"{report.nodeid}:1:1"
+    if report.skipped:
+        lr = report.longrepr
+        reason = (lr[2] if isinstance(lr, tuple) and len(lr) == 3 else str(lr)).replace("Skipped: ", "", 1).replace("#", "\\#").replace("\n", " ")
+        _emit([f"ok {_count} - {report.nodeid} # SKIP {reason}".rstrip(), "  ---", f"  location: {_yaml_string(location)}", "  ..."])
+        return
+    text = report.longreprtext or "the file could not be collected"
+    first = next((l[1:].strip() for l in text.splitlines() if l.startswith("E ")), None) or text.strip().splitlines()[-1]
+    _emit([f"not ok {_count} - {report.nodeid}", "  ---", f"  location: {_yaml_string(location)}", f"  error: {_yaml_string(first)}", "  stack: |-", *("    " + l for l in text.splitlines()), "  ..."])
+
+
+def pytest_collection_finish(session):
+    if _listing(session.config):
+        files = sorted(_files | {i.nodeid.split("::")[0] for i in session.items})
+        _emit([f for f in files if f.endswith(".py")])
+        # listed: whether some fail to collect or not (their runs say so)
+        pytest.exit("listed", returncode=0)
+
+
+def _split_nodeid(nodeid):
+    """a node id's file and names: :: outside the brackets of a parameter set"""
+    parts, depth, cur, i = [], 0, "", 0
+    while i < len(nodeid):
+        c = nodeid[i]
+        if c == "[":
+            depth += 1
+        elif c == "]" and depth:
+            depth -= 1
+        if depth == 0 and nodeid.startswith("::", i):
+            parts.append(cur)
+            cur = ""
+            i += 2
+            continue
+        cur += c
+        i += 1
+    parts.append(cur)
+    return parts
 
 
 def pytest_runtest_logreport(report):
@@ -252,7 +332,7 @@ def pytest_runtest_logreport(report):
         return
     del _state[report.nodeid]
     path, lineno, _domain = report.location
-    parts = report.nodeid.split("::")
+    parts = _split_nodeid(report.nodeid)
     file, names = parts[0], parts[1:]
     location = f"{file}:{(lineno or 0) + 1}:1"
     global _count
@@ -294,6 +374,8 @@ def pytest_runtest_logreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
+    if _listing(session.config):
+        return
     _emit([f"1..{_count}"])
     if _cov is not None or _mon is not None:
         _write_coverage(os.environ["PROCTOR_COVERAGE"])
