@@ -144,6 +144,14 @@ function treeOf(root: number, table: Map<number, ProcRow>): number[] {
   return out;
 }
 
+/** The CPU time, in ms, of a process and everything below it so far (undefined without /proc). */
+export function treeCpuMs(root: number): number | undefined {
+  if (!procAvailable) return undefined;
+  const table = procTable();
+  if (!table.has(root)) return undefined;
+  return treeOf(root, table).reduce((n, p) => n + table.get(p)!.cpuMs, 0);
+}
+
 /** SIGKILL a process and everything below it (the wrapper shell alone would leave the runner behind). */
 export function killTree(root: number) {
   const pids = procAvailable ? treeOf(root, procTable()) : [root];

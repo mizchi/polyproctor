@@ -16,6 +16,12 @@ did not collect, the batch stops as pytest does (Interrupted: N errors during co
 them), session.proctor_gate saying N (src/pytest_proctor.py writes each test it collected as one
 that did not run). Without plan.json the gate stands for all the batches: they wait for its
 collected.json alone.
+
+Or the batches that start later start with the first, held (PROCTOR_HOLD=<file>): each collects its
+own files and says so, as any batch does, and then waits for the file, which the executor writes
+when the batch's turn comes, before it runs a test (no gate then: gate.json stands for none). A
+batch that stops at the gate does not wait. Nor does one whose executor (PROCTOR_HOLD_PID) is gone:
+it stops, as interrupted.
 """
 
 import json
@@ -88,8 +94,11 @@ def _answer(gate):
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session):
     gate = os.environ.get("PROCTOR_GATE")
+    if session.config.option.collectonly:
+        return None
     # (with --continue-on-collection-errors no error stops it)
-    if not gate or not os.path.isdir(gate) or session.config.option.collectonly or session.config.option.continue_on_collection_errors:
+    if not gate or not os.path.isdir(gate) or session.config.option.continue_on_collection_errors:
+        _hold(session)
         return None
     while True:
         errors = _answer(gate)
@@ -100,4 +109,24 @@ def pytest_runtestloop(session):
     if n:
         session.proctor_gate = n
         raise session.Interrupted(f"{n} error{'s' if n != 1 else ''} during collection")
+    _hold(session)
     return None
+
+
+def _hold(session):
+    """A held batch's wait for its turn (PROCTOR_HOLD), once the gate let it through."""
+    go = os.environ.get("PROCTOR_HOLD")
+    if not go:
+        return
+    pid = os.environ.get("PROCTOR_HOLD_PID")
+    looked = time.monotonic()
+    while not os.path.exists(go):
+        time.sleep(0.005)
+        if pid and time.monotonic() - looked > 1:
+            looked = time.monotonic()
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                raise session.Interrupted("the run that held this batch is gone")
+            except (OSError, ValueError):
+                pass

@@ -44,6 +44,8 @@
 | `cargo metadata` の答えを覚える | 読んだもの（manifest、config、target を探すファイルとディレクトリ）の大きさと時刻と一緒に `~/.cache/proctor` に置く。どの manifest にも `harness = false` がなければ、runner はバイナリを読まない | 1 パッケージで cargo test との差が約 85ms → 約 46ms（168〜173ms、cargo test は 122〜126ms）。本屋の pricing の discover が 41ms → 1ms | §61 |
 | ワークスペースも直に流す | パッケージごとに書き留めて流すのをやめ、cargo test が組むパッケージを全部 `-p` で渡す 1 回の cargo test を直に流す | 4 パッケージで 529ms → 217ms（cargo test は 158ms） | §61 |
 | 集める関所を batch に任せる | pytest と Playwright の batch が自分で集めて待ち合い、関所はまだ起動していない batch の分だけを集める | pytest の 4 つの batch（40 ファイル）で 614ms → 557ms。並べて起動すれば関所は走らない | §61 |
+| cargo test をそのまま流す | 関所のない batch は、runner も sh も挟まない cargo test を直に流す。流れてくる行に名前を付け、途中で終わったバイナリは `cargo-exit.c` がディレクトリに書いたもので終わってから直す | 1 パッケージで 193ms → 126ms（cargo test は 122ms）、ワークスペースで 250ms → 177ms（170ms）、本屋の pricing で 463ms → 394ms（394ms） | §62 |
+| 後の batch は集めてから待つ | 遅れて起動する pytest の batch を最初の batch と一緒に起動し、集めて待ち合ったところで止めておく。関所は走らず、集めるのは 1 回だけ | 本屋の analytics を 3 つの batch で 1 つずつ流して 2607ms → 2256ms（list は 2655ms → 2208ms） | §62 |
 | go list を組むのと並べる | 組むパッケージは、渡されたファイルのディレクトリから分かる。go list の約 100ms を組む時間に隠す | 本屋の shipping（テストごとのカバレッジ）が前の版と同じ時間（1777ms と 1735ms） | §58 |
 | pytest のカバレッジを sys.monitoring で | coverage.py の dynamic context をやめ、LINE イベントで取る（一度走った行はそのテストの間は止める）。LCOV は同じ | 本屋の全部を流す時間（カバレッジつき）が 11.2s → 9.1s（go-tap と合わせて。native-seq は 8.9s） | §42 |
 

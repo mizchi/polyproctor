@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { commandAdapter, treeKey, unitOfCase } from '../src/adapters.ts';
+import { commandAdapter, inferredGate, playwrightGateEnv, treeKey, unitOfCase } from '../src/adapters.ts';
 import { execute } from '../src/executor.ts';
 import { History } from '../src/history.ts';
 import type { Config, Unit } from '../src/model.ts';
@@ -22,6 +22,25 @@ test('command: templates for units, workers and the batch directory', () => {
   assert.ok(commandAdapter({ run: ['r'], format: 'tap' }, '/R').live);
   assert.equal(commandAdapter({ run: ['r'], format: 'junit' }, '/R').live, undefined);
   assert.equal(commandAdapter({ run: ['r'], format: 'tap', report: 'x.tap' }, '/R').live, undefined);
+});
+
+test('command: the inferred gate of any playwright test command, with proctor next to its reporters', () => {
+  const pw = join(root, 'src', 'playwright-gate.mjs');
+  // its own reporters (here junit, with spaced options): the gate lists, and the batches get proctor's next to theirs
+  const run = ['npx', 'playwright', 'test', '--reporter', 'junit', '--workers', '{workers}', '-j2', '--retries=0', '--project=chromium', '{units}'];
+  assert.deepEqual(inferredGate({ run, format: 'junit' }), ['npx', 'playwright', 'test', '--project=chromium', '{units}', `--reporter=${pw}`, '--list']);
+  assert.deepEqual(playwrightGateEnv({ run, format: 'junit' }), { PW_TEST_REPORTER: pw });
+  assert.equal(commandAdapter({ run, format: 'junit' }, '/R').invocation('/c', ['a.spec.ts'], 1, '/o').env?.PW_TEST_REPORTER, pw);
+  // proctor's TAP reporter waits there itself: no second one
+  const tap = ['{root}/node_modules/.bin/playwright', 'test', '--reporter={ppr}/src/playwright-tap-reporter.mjs', '--workers={workers}'];
+  assert.deepEqual(inferredGate({ run: tap, format: 'tap' }), ['{root}/node_modules/.bin/playwright', 'test', `--reporter=${pw}`, '--list']);
+  assert.equal(playwrightGateEnv({ run: tap, format: 'tap' }), undefined);
+  // none: a gate turned off or given, a command that names its own PW_TEST_REPORTER, one that lists, another runner
+  assert.equal(playwrightGateEnv({ run, format: 'junit', gate: false }), undefined);
+  assert.equal(inferredGate({ run, format: 'junit', env: { PW_TEST_REPORTER: 'mine' } }), undefined);
+  assert.equal(inferredGate({ run: [...run, '--list'], format: 'junit' }), undefined);
+  assert.equal(inferredGate({ run: ['vitest', 'run', '--reporter=junit'], format: 'junit' }), undefined);
+  assert.equal(commandAdapter({ run, format: 'junit', gate: ['x'] }, '/R').invocation('/c', ['a'], 1, '/o').env?.PW_TEST_REPORTER, undefined);
 });
 
 test('command: discovery by glob or command, cases to units', async () => {

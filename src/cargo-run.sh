@@ -11,8 +11,8 @@
 #
 # PROCTOR_CARGO_EXEC: it runs the binary as cargo hands it over, through the project's runner, one of
 # libtest with --test-threads=PROCTOR_CARGO_THREADS (or the one cargo gives, which the others do not
-# get: PROCTOR_CARGO_STRIP), and one of libtest that runs by itself with PROCTOR_CARGO_PRELOAD
-# (src/cargo-exit.c), which writes the name of the thread that ends it to PROCTOR_CARGO_EXEC/<binary>.exit.
+# get: PROCTOR_CARGO_STRIP), and one of libtest with PROCTOR_CARGO_PRELOAD (src/cargo-exit.c), which
+# writes which test's thread ends it to PROCTOR_CARGO_EXEC/<binary>.exit.
 # When it fails, the runner records it (PROCTOR_CARGO_EXEC/<binary>.*), says so in a line of its own
 # (which cargo-each.mjs takes out) and waits for PROCTOR_CARGO_EXEC/<binary>.go: nothing else runs
 # while cargo-each.mjs reads what the binary did.
@@ -100,12 +100,14 @@ else
   fi
 fi
 f=$x/${1##*/}
-if [ -n "$pre" ] && [ -z "$chain" ]; then
-  # the thread that ends it (src/cargo-exit.c), LD_PRELOAD as it was for what it runs
+if [ -n "$pre" ]; then
+  # the thread that ends it (src/cargo-exit.c, which waits for the binary through the project's
+  # runner), LD_PRELOAD as it was for what it runs
+  # shellcheck disable=SC2086
   if [ -n "${LD_PRELOAD+x}" ]; then
-    PROCTOR_CARGO_EXIT_LD=$LD_PRELOAD PROCTOR_CARGO_EXIT_FILE=$f.exit LD_PRELOAD="$pre $LD_PRELOAD" "$@"
+    PROCTOR_CARGO_EXIT_LD=$LD_PRELOAD PROCTOR_CARGO_EXIT_FILE=$f.exit PROCTOR_CARGO_EXIT_EXE=$1 LD_PRELOAD="$pre $LD_PRELOAD" $chain "$@"
   else
-    PROCTOR_CARGO_EXIT_FILE=$f.exit LD_PRELOAD=$pre "$@"
+    PROCTOR_CARGO_EXIT_FILE=$f.exit PROCTOR_CARGO_EXIT_EXE=$1 LD_PRELOAD=$pre $chain "$@"
   fi
 else
   # shellcheck disable=SC2086

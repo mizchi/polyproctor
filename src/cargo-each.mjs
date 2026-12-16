@@ -50,12 +50,12 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { cacheDir, cargoMetadata, kindOf, selectedPackages, testedTargets } from './cargo-meta.mjs';
+import { cacheDir, cargoMetadata, kindOf, sameFeatures, selectedPackages, testedTargets } from './cargo-meta.mjs';
 
 const say = (s) => process.stdout.write(s);
 /** a doc test's name (rustdoc's: its file, the item, its line) */
@@ -78,8 +78,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** what is known of the binaries of a directory (.proctor-harness.json there): whether each is libtest's, by its size and time */
 const harness = new Map();
 
-if (process.argv[2] === '--capture') capture(process.argv.slice(3));
-else await main();
+// run as a script (a batch, or our runner with --capture); imported, it gives fast and rewrite
+let script = false;
+try {
+  script = !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(SELF);
+} catch {}
+if (script && process.argv[2] === '--capture') capture(process.argv.slice(3));
+else if (script) await main();
 
 async function main() {
   const { values: a, positionals: units } = parseArgs({ allowPositionals: true, options: { threads: { type: 'string', default: '1' }, each: { type: 'boolean' }, coverage: { type: 'string' }, only: { type: 'string', multiple: true } } });
@@ -93,21 +98,12 @@ async function main() {
     say(`error: ${e.message}\n`);
     process.exit(101);
   }
-  /** a unit's package and target */
-  const targets = new Map();
-  for (const p of meta.packages) for (const t of p.targets) if (kindOf(t)) targets.set(relative(cwd, t.src_path), { pkg: p, t });
-  const mine = [];
-  for (const u of units) {
-    const x = targets.get(u);
-    if (!x) {
-      say(`error: no target of a package here has ${u} as its source\n`);
-      process.exit(101);
-    }
-    mine.push(x);
+  const sel = choose(meta, cwd, units);
+  if (sel.error) {
+    say(`error: ${sel.error}\n`);
+    process.exit(101);
   }
-  // every cargo of ours builds the packages cargo test builds from here (and the units'): cargo
-  // unifies the features of the packages it builds, so that one of them alone may build otherwise
-  const pkgs = [...new Map([...selectedPackages(meta, cwd), ...mine.map((x) => x.pkg)].map((p) => [p.id, p])).values()];
+  const { targets, mine, pkgs, everything } = sel;
   const work = mkdtempSync(join(tmpdir(), 'proctor-cargo-'));
   const done = (code) => {
     rmSync(work, { recursive: true, force: true });
@@ -125,7 +121,7 @@ async function main() {
     done(101);
   }
   // every binary is libtest's where no manifest says harness = false (else each binary says, isLibtest)
-  const libtest = pkgs.every((p) => !/^\s*harness\s*=\s*false/m.test(readFileSync(p.manifest_path, 'utf8')));
+  const libtest = allLibtest(pkgs);
   const ctx = { cwd, env, ours, work, targets, threads, meta, pkgs, libtest, pFlags: pkgs.flatMap((p) => ['-p', `${p.name}@${p.version}`]), ...namers(meta, pkgs, cwd), exit: threads > 1 ? exitPreload(cwd, env) : undefined };
   // the run's capture, for its batches (src/executor.ts): all their units, built
   const gateOut = process.env.PROCTOR_GATE_WRITE;
@@ -143,15 +139,14 @@ async function main() {
   for (const { pkg, t } of mine) {
     if (kindOf(t) !== 'lib' || !t.doctest) continue;
     const libSrc = relative(cwd, t.src_path);
-    // rustdoc matches a doc test's name as it shows it only in part (not --exact): its file and line
-    // make it the only one that has it
+    // (rustdoc takes a name only in parts: namedOnly)
     const names = onlyOf(libSrc)?.filter((n) => DOC_TEST.test(n));
     if (!names || names.length) docs.push({ pkg: `${pkg.name}@${pkg.version}`, crate: crateOf(t), names, libSrc });
   }
   let failed = false;
   // all that cargo test tests from here: one cargo test, its doc tests too; else the units' targets,
   // when those flags take no other target of the packages
-  const all = sameTargets(pkgs.flatMap(testedTargets), mine);
+  const all = everything;
   const flags = all ? [] : targetFlags(mine);
   if (!process.env.PROCTOR_GATE && !each && !a.only && (all || sameTargets(flagged(pkgs, flags), mine))) {
     if (all) docs.length = 0;
@@ -176,6 +171,114 @@ async function main() {
   }
   if (!(await docTests(ctx, docs, each, a.coverage))) failed = true;
   done(failed ? 101 : 0);
+}
+
+/**
+ * The units' packages and targets, and the packages every cargo of ours builds: those cargo test
+ * builds from here (and the units'), -p each (cargo unifies the features of the packages it builds,
+ * so that one of them alone may build otherwise); only the units' when they build the same alone
+ * (then target flags take none of the others'). everything: the units are all that cargo test tests.
+ */
+function choose(meta, cwd, units) {
+  const targets = new Map();
+  for (const p of meta.packages) for (const t of p.targets) if (kindOf(t)) targets.set(relative(cwd, t.src_path), { pkg: p, t });
+  const mine = [];
+  for (const u of units) {
+    const x = targets.get(u);
+    if (!x) return { error: `no target of a package here has ${u} as its source` };
+    mine.push(x);
+  }
+  const native = [...new Map([...selectedPackages(meta, cwd), ...mine.map((x) => x.pkg)].map((p) => [p.id, p])).values()];
+  const theirs = [...new Map(mine.map((x) => [x.pkg.id, x.pkg])).values()];
+  const everything = sameTargets(native.flatMap(testedTargets), mine);
+  const pkgs = !everything && theirs.length < native.length && sameFeatures(cwd, meta, native, theirs) ? theirs : native;
+  return { targets, mine, pkgs, everything };
+}
+
+/** every binary is libtest's where no manifest says harness = false (else each binary says, isLibtest) */
+function allLibtest(pkgs) {
+  return pkgs.every((p) => !/^\s*harness\s*=\s*false/m.test(readFileSync(p.manifest_path, 'utf8')));
+}
+
+// ---- fast: cargo test with nothing of ours in between ---------------------------------------------
+
+/**
+ * The batch as one cargo test with nothing of ours in it, where nothing needs this script (no
+ * --each, --only or coverage, no gate, every binary libtest's, the units all that cargo test tests
+ * from here or their target flags taking no other target and no doc test, sh, and src/cargo-exit.c
+ * for the binaries): sh runs cargo test --no-fail-fast -p .. [flags] -- --test-threads=K, its
+ * stderr with its stdout. src/cargo-exit.c comes to the binaries through cargo's environment; it acts
+ * in the test binaries alone (under the target directory, in a deps directory), and writes each
+ * one's arguments, directory and environment into out, and which test ended one early. names: the
+ * unit of a Running line (its source from the package, its binary) and of a Doc-tests line (the
+ * crate), as this script names them, for a parser of the stream as it comes. rewrite then gives the
+ * stream this script would have written. Undefined where it cannot be.
+ */
+export function fast(cwd, units, threads, out) {
+  if (!SH || !units.length) return undefined;
+  let meta;
+  try {
+    meta = cargoMetadata(cwd);
+  } catch {
+    return undefined;
+  }
+  const sel = choose(meta, cwd, units);
+  if (sel.error || !allLibtest(sel.pkgs)) return undefined;
+  const flags = sel.everything ? [] : targetFlags(sel.mine);
+  if (!sel.everything && (!sameTargets(flagged(sel.pkgs, flags), sel.mine) || sel.mine.some(({ t }) => kindOf(t) === 'lib' && t.doctest))) return undefined;
+  const pre = exitPreload(cwd, process.env);
+  if (!pre) return undefined;
+  const { srcOf, docSrc } = namers(meta, sel.pkgs, cwd);
+  try {
+    mkdirSync(out, { recursive: true });
+  } catch {
+    return undefined;
+  }
+  const was = process.env.LD_PRELOAD;
+  return {
+    argv: ['sh', '-c', 'exec "$@" 2>&1', 'sh', 'cargo', 'test', '--no-fail-fast', ...sel.pkgs.flatMap((p) => ['-p', `${p.name}@${p.version}`]), ...flags, '--', `--test-threads=${threads}`],
+    env: { LD_PRELOAD: was ? `${pre} ${was}` : pre, PROCTOR_CARGO_EXIT_DIR: out, PROCTOR_CARGO_EXIT_UNDER: meta.target_directory, ...(was !== undefined ? { PROCTOR_CARGO_EXIT_LD: was } : {}) },
+    names: { unit: (src, exe) => srcOf(src, resolve(cwd, exe)), doc: docSrc },
+  };
+}
+
+/**
+ * What this script would have written of a fast batch: cargo's Running lines naming the units, a
+ * library's doc tests under a Running line of the library, cargo's own words on a binary that failed
+ * out, and for a binary that ended before its tests did, its tests without a result skipped and its
+ * own failure (ending: from what src/cargo-exit.c recorded of it, in out). The stream as it is for
+ * any other batch.
+ */
+export async function rewrite(cwd, out, stdout, code, units, threads) {
+  const meta = cargoMetadata(cwd);
+  const sel = choose(meta, cwd, units);
+  if (sel.error) return stdout;
+  let work;
+  let ours;
+  const ctx = {
+    cwd,
+    env: process.env,
+    targets: sel.targets,
+    threads,
+    libtest: true,
+    ...namers(meta, sel.pkgs, cwd),
+    get work() {
+      return (work ??= mkdtempSync(join(tmpdir(), 'proctor-cargo-')));
+    },
+    get ours() {
+      return (ours ??= runners(cwd, this.work));
+    },
+  };
+  const w = rewriter(ctx, out, `--test-threads=${threads}`);
+  let text = '';
+  try {
+    for (const l of stdout.split('\n').slice(0, stdout.endsWith('\n') ? -1 : undefined)) text += await w.line(l);
+    text += await w.end();
+    if (!w.seen() && code !== 0) text += notBuilt(unbuilt(w.before()));
+  } finally {
+    if (work) rmSync(work, { recursive: true, force: true });
+  }
+  return text;
 }
 
 /** --only: a test of the unit before it (UNIT:NAME, the unit's .rs then a colon), or of every unit (NAME) */
@@ -331,7 +434,7 @@ function rebase(got, from, to) {
  * own (ending). cargo's own words on a binary that failed go too (as when the binaries run from here).
  */
 async function direct(ctx, all, flags, coverage) {
-  const { cwd, env, ours, work, targets, threads, pFlags, srcOf, docSrc, exit, libtest } = ctx;
+  const { env, ours, work, threads, pFlags, exit, libtest } = ctx;
   // --test-threads=K for the binaries of libtest and rustdoc's (the runner takes it from the others)
   const threadsArg = `--test-threads=${threads}`;
   const args = ['test', '--no-fail-fast', ...pFlags, ...flags, ...ours.flags, ...(all ? ['--', threadsArg] : [])];
@@ -350,6 +453,23 @@ async function direct(ctx, all, flags, coverage) {
     ...(exit ? { PROCTOR_CARGO_PRELOAD: exit } : {}),
     ...(doc ? { PROCTOR_CARGO_DOC: doc, PROCTOR_CARGO_DOC_TOP: '1', RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ''} -C instrument-coverage`.trim() } : {}),
   };
+  const w = rewriter(ctx, rec, threadsArg, ours.env);
+  const r = await cargoStream(args, runEnv, w.line);
+  say(await w.end());
+  if (doc) keepDocObjects(doc, coverage, 'all');
+  return { built: w.seen() || r.code === 0, ok: r.code === 0, notBuilt: unbuilt(w.before()) };
+}
+
+/**
+ * cargo test's stream as this script gives it, a line at a time (line, then end): a binary's Running
+ * line naming its unit, a library's doc tests under a Running line of the library, cargo's own words
+ * on a binary that failed out, and a binary that ended before its tests did (our runner's line, or
+ * cargo's exit status of it) as ending makes it, from what was recorded of it in rec (its arguments,
+ * directory and environment: our runner's, src/cargo-exit.c's; less our runner's env, keys). seen:
+ * whether a binary ran; before: what cargo wrote before (a build that failed).
+ */
+function rewriter(ctx, rec, threadsArg, keys = {}) {
+  const { cwd, env, targets, srcOf, docSrc, libtest } = ctx;
   let seg;
   let seen = false;
   let cargoSays = false;
@@ -361,13 +481,12 @@ async function direct(ctx, all, flags, coverage) {
     const r = { code: s.code, text: s.text, secs: ((performance.now() - s.t0) / 1000).toFixed(3) };
     if (!libtest && !isLibtest(s.exe)) return asLibtest(s.name, s.code === 0, r.secs, `the program exited with status ${s.code}\n${s.text.trim()}`);
     if (s.code === 0 || ended(s.text)) return '';
-    const c = captured(join(rec, basename(s.exe)), env, ours.env);
+    const c = captured(join(rec, basename(s.exe)), env, keys);
     if (c) c.args = c.args.filter((x) => x !== threadsArg);
-    const b = { exe: s.exe, name: s.name, runner: ours.chain(s.exe), ...(c ?? { args: [], cwd: dirname(targets.get(s.src)?.pkg.manifest_path ?? join(cwd, 'Cargo.toml')), env }) };
-    return ending(b, r, threads, work, [], undefined, threadOf(join(rec, `${basename(s.exe)}.exit`)));
+    const b = { exe: s.exe, name: s.name, runner: ctx.ours.chain(s.exe), ...(c ?? { args: [], cwd: dirname(targets.get(s.src)?.pkg.manifest_path ?? join(cwd, 'Cargo.toml')), env }) };
+    return ending(b, r, ctx.threads, ctx.work, [], undefined, threadOf(join(rec, `${basename(s.exe)}.exit`)));
   };
-  const r = await cargoStream(args, runEnv, async (l) => {
-    const m = RUNNING.exec(l);
+  const line = async (l) => {    const m = RUNNING.exec(l);
     if (m) {
       if (seg && m[1]) seg.text += m[1];
       const out = `${m[1] ? `${m[1]}\n` : ''}${await close()}`;
@@ -414,10 +533,8 @@ async function direct(ctx, all, flags, coverage) {
     if (seg) seg.text += `${l}\n`;
     else if (!seen) text += `${l}\n`;
     return `${l}\n`;
-  });
-  say(await close());
-  if (doc) keepDocObjects(doc, coverage, 'all');
-  return { built: seen || r.code === 0, ok: r.code === 0, notBuilt: unbuilt(text) };
+  };
+  return { line, end: close, seen: () => seen, before: () => text };
 }
 
 /** the binaries rustdoc ran (PROCTOR_CARGO_DOC: rustdoc does not keep them), into the coverage's objects (src/coverage.ts, readLlvm) */
@@ -446,12 +563,17 @@ async function docTests(ctx, docs, each, coverage) {
     const want = new Set(g.map((d) => d.crate));
     const skip = libs.filter((c) => !want.has(c));
     const rustdoc = skip.length ? rustdocOf(ctx, i) : undefined;
-    const p = !skip.length || rustdoc ? pFlags : g.flatMap((d) => ['-p', d.pkg]);
+    // without ours (no sh), the others' doc tests by their packages' directories (cargo test's features still)
+    const byDir = skip.length && !rustdoc ? docDirFilters(ctx, want, skip) : undefined;
+    const p = !skip.length || rustdoc || byDir ? pFlags : g.flatMap((d) => ['-p', d.pkg]);
     const args = ['test', '--no-fail-fast', ...p, '--doc'];
-    const tail = ['--', `--test-threads=${threads}`, ...g.flatMap((d) => d.names ?? [])];
     const skipping = rustdoc ? { RUSTDOC: rustdoc.path, PROCTOR_RUSTDOC: rustdoc.real, PROCTOR_RUSTDOC_SKIP: skip.join('\n') } : {};
+    const how = { skipDocs: rustdoc || byDir ? skip : [], hide: !!byDir };
+    const head = ['--', `--test-threads=${threads}`, ...(byDir ?? [])];
+    const names = g.flatMap((d) => d.names ?? []);
+    const tail = [...head, ...(names.length ? await namedOnly(ctx, [...args, ...head], { ...env, ...skipping }, names) : [])];
     if (!coverage) {
-      if ((await cargo([...args, ...tail], { ...env, ...skipping }, ctx, { skipDocs: rustdoc ? skip : [] })).code !== 0) ok = false;
+      if ((await cargo([...args, ...tail], { ...env, ...skipping }, ctx, how)).code !== 0) ok = false;
       continue;
     }
     const d = g[0];
@@ -467,12 +589,62 @@ async function docTests(ctx, docs, each, coverage) {
       PROCTOR_CARGO_NODE: process.execPath,
       ...(each ? {} : { PROCTOR_CARGO_DOC_TOP: '1' }),
     };
-    const r = await cargo([...args, ...ours.flags, ...tail], docEnv, ctx, { keep: true, skipDocs: rustdoc ? skip : [] });
+    const r = await cargo([...args, ...ours.flags, ...tail], docEnv, ctx, { keep: true, ...how });
     if (each) await docProfiles(r.text, dir, coverage, d, ours.chain(join(ctx.cwd, 'target', ours.triple ?? '')), work);
     else keepDocObjects(dir, coverage, d.pkg);
     if (r.code !== 0) ok = false;
   }
   return ok;
+}
+
+/*
+ * rustdoc splits the test arguments cargo hands it at spaces, and a doc test's name has them
+ * (crates/b/src/lib.rs - f (line 1)): libtest's filters there are parts of names without spaces,
+ * a test runs when one of them is in its name (else when there is none), unless one of --skip's is.
+ */
+
+/**
+ * The doc tests of the crates want and not of those skip, in one cargo test of all the packages:
+ * by their packages' directories from the workspace's (rustdoc names a doc test by its file from
+ * there): --skip the others' (crates/b/), else (the workspace's own package is one of them: its
+ * files have no directory of their own) only the crates' own. Undefined when the directories do not
+ * tell them apart (one within another's, a space in one).
+ */
+function docDirFilters({ meta, pkgs }, want, skip) {
+  const dirOf = new Map();
+  for (const p of pkgs) {
+    const d = relative(meta.workspace_root, dirname(p.manifest_path)).split(sep).join('/');
+    for (const t of p.targets) if (kindOf(t) === 'lib' && t.doctest) dirOf.set(crateOf(t), d ? `${d}/` : '');
+  }
+  const w = [...want].map((c) => dirOf.get(c));
+  const u = skip.map((c) => dirOf.get(c));
+  // whether a filter f is in some name of a crate in directory d: within d, or across its end
+  const hits = (f, d) => d.includes(f) || [...f].some((_, k) => k > 0 && d.endsWith(f.slice(0, k)));
+  const fine = (fs, others) => fs.every((f) => f && !/\s/.test(f) && !f.startsWith('../') && others.every((d) => d === undefined || !hits(f, d)));
+  if (w.some((d) => d === undefined) || u.some((d) => d === undefined)) return undefined;
+  if (fine(u, w)) return u.flatMap((d) => ['--skip', d]);
+  if (fine(w, u)) return w;
+  return undefined;
+}
+
+/**
+ * The selected doc tests (names) alone: the others that cargo test (args, with its filters) lists
+ * skipped, each by a part of its name that none of those has (its file, its item, its line). As
+ * the names' parts when it lists none (which would run more of them).
+ */
+async function namedOnly(ctx, args, env, names) {
+  const at = args.indexOf('--');
+  const listed = await cargo([...args.slice(0, at), '--', ...args.slice(at + 1).filter((x) => !x.startsWith('--test-threads=')), '--list'], env, ctx, { sink: () => {}, keep: true });
+  const all = listed.code === 0 ? listed.text.split('\n').flatMap((l) => (l.endsWith(': test') ? [l.slice(0, -': test'.length)] : [])) : [];
+  if (!all.length) return names;
+  const mine = new Set(names);
+  const skips = new Set();
+  for (const n of all) {
+    if (mine.has(n) || [...skips].some((x) => n.includes(x))) continue;
+    const part = n.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length).find((x) => names.every((m) => !m.includes(x)));
+    if (part) skips.add(part);
+  }
+  return [...skips].flatMap((x) => ['--skip', x]);
 }
 
 /**
@@ -834,9 +1006,9 @@ function capture(argv) {
   // --test-threads=K, ours: for libtest's binaries, not for the others
   const args = libtest ? [...argv, ...(t ? [`--test-threads=${t}`] : [])] : argv.filter((x, i) => i === 0 || x !== ours.PROCTOR_CARGO_STRIP);
   const f = join(ours.PROCTOR_CARGO_EXEC, basename(argv[0]));
-  // the thread that ends it (src/cargo-exit.c), where it runs by itself
-  const pre = libtest && !chain.length ? ours.PROCTOR_CARGO_PRELOAD : undefined;
-  const s = exec(args, pre ? withExit(pre, env, `${f}.exit`) : env);
+  // the thread that ends it (src/cargo-exit.c), through the project's runner too
+  const pre = libtest ? ours.PROCTOR_CARGO_PRELOAD : undefined;
+  const s = exec(args, pre ? withExit(pre, env, `${f}.exit`, argv[0]) : env);
   if (s !== 0) {
     record(f);
     writeSync(1, `${MARK}${s} ${basename(argv[0])}\n`);
@@ -848,30 +1020,48 @@ function capture(argv) {
 
 // ---- the test that ends a binary ----------------------------------------------------------------
 
-/** an environment that preloads src/cargo-exit.c's library (pre), its word in file */
-function withExit(pre, env, file) {
-  return { ...env, PROCTOR_CARGO_EXIT_FILE: file, LD_PRELOAD: env.LD_PRELOAD ? `${pre} ${env.LD_PRELOAD}` : pre, ...(env.LD_PRELOAD !== undefined ? { PROCTOR_CARGO_EXIT_LD: env.LD_PRELOAD } : {}) };
+/** an environment that preloads src/cargo-exit.c's library (pre) for the binary exe (not a runner on the way), its word in file */
+function withExit(pre, env, file, exe) {
+  return { ...env, PROCTOR_CARGO_EXIT_FILE: file, PROCTOR_CARGO_EXIT_EXE: resolve(exe), LD_PRELOAD: env.LD_PRELOAD ? `${pre} ${env.LD_PRELOAD}` : pre, ...(env.LD_PRELOAD !== undefined ? { PROCTOR_CARGO_EXIT_LD: env.LD_PRELOAD } : {}) };
 }
 
-/** the name of the thread that ended a binary (its first 15 bytes), as src/cargo-exit.c wrote it */
+/**
+ * the thread that ended a binary, as src/cargo-exit.c wrote it: the test's number in the order
+ * libtest starts them (-1: none), the name it was first given and the one it had (their first 15 bytes)
+ */
 function threadOf(file) {
+  let b;
   try {
-    return readFileSync(file, 'utf8') || undefined;
+    b = readFileSync(file);
   } catch {
     return undefined;
   }
+  const i = b.indexOf(10);
+  const j = i < 0 ? -1 : b.indexOf(10, i + 1);
+  if (j < 0) return undefined;
+  return { number: Number(b.subarray(0, i).toString()), first: b.subarray(i + 1, j), now: b.subarray(j + 1) };
+}
+
+/** whether a test's name begins with a thread's name (its bytes: the kernel cuts a name at 15, maybe within a character) */
+function named(name, bytes) {
+  if (!bytes?.length) return false;
+  const n = Buffer.from(name);
+  return n.length === bytes.length ? n.equals(bytes) : bytes.length === 15 && n.length > 15 && n.subarray(0, 15).equals(bytes);
 }
 
 /**
  * src/cargo-exit.c, built (cc), for the binaries of libtest to say which test's thread ended them:
- * on Linux, where they run here (no project's runner, no target but the host's, no sanitizer, which
- * wants its own library first), kept in the cache (src/cargo-meta.mjs) by its source. Undefined
- * where it cannot be: then a test that ends its binary is found by running the binary's tests again
- * one at a time (ending).
+ * on Linux, for binaries of this machine's kind (a target triple of its architecture and Linux: one
+ * of another would not load it; through the project's runner too, which passes it on), without a
+ * sanitizer (which wants its own library first), kept in the cache (src/cargo-meta.mjs) by its
+ * source. Undefined where it cannot be: then a test that ends its binary is found by running the
+ * binary's tests again one at a time (ending).
  */
 function exitPreload(cwd, env) {
   if (process.platform !== 'linux' || env.PROCTOR_CARGO_NO_EXIT) return undefined;
-  if (env.CARGO_BUILD_TARGET || configValue(cwd, ['build', 'target'])) return undefined;
+  const bt = env.CARGO_BUILD_TARGET?.split(/\s+/).filter(Boolean) ?? [configValue(cwd, ['build', 'target'])?.value].flat().filter(Boolean);
+  const arch = { x64: 'x86_64', arm64: 'aarch64', ia32: 'i686', ppc64: 'powerpc64le', riscv64: 'riscv64', loong64: 'loongarch64' }[process.arch] ?? process.arch;
+  if (!bt.every((t) => typeof t === 'string' && !t.endsWith('.json') && t.startsWith(`${arch}-`) && t.includes('-linux-'))) return undefined;
   if (/sanitizer/.test(`${env.RUSTFLAGS ?? ''} ${env.CARGO_ENCODED_RUSTFLAGS ?? ''}`)) return undefined;
   let src;
   try {
@@ -887,8 +1077,9 @@ function exitPreload(cwd, env) {
   try {
     mkdirSync(dir, { recursive: true });
     const tmp = `${so}.${process.pid}`;
-    const r = spawnSync('cc', ['-shared', '-fPIC', '-O2', '-o', tmp, EXIT_C], { stdio: 'ignore' });
-    if (r.status !== 0) return undefined;
+    // (dlsym: libdl where the C library does not hold it)
+    const cc = (more) => spawnSync('cc', ['-shared', '-fPIC', '-O2', '-o', tmp, EXIT_C, ...more], { stdio: 'ignore' }).status === 0;
+    if (!cc([]) && !cc(['-ldl'])) return undefined;
     renameSync(tmp, so);
     return so;
   } catch {
@@ -1074,12 +1265,22 @@ function cargoStream(args, env, onLine, sink = say) {
  * skips (skipDocs). With heads, the Running lines go there with their binaries; with keep, its lines
  * are kept (text).
  */
-async function cargo(args, env, { cwd, srcOf, docSrc }, { heads, sink = say, keep = false, skipDocs = [] } = {}) {
+async function cargo(args, env, { cwd, srcOf, docSrc }, { heads, sink = say, keep = false, skipDocs = [], hide = false } = {}) {
   const kept = [];
+  // (hide: a skipped library's doc tests ran, none of them: what libtest said of them, up to its result)
+  let hiding = false;
   const r = await cargoStream(
     args,
     env,
     (l) => {
+      if (hiding) {
+        if (/^\s*(?:Doc-tests|Running) /.test(l)) hiding = false;
+        else {
+          if (l.startsWith('test result: ')) hiding = 'end';
+          else if (hiding === 'end' && !l.trim()) hiding = false;
+          return '';
+        }
+      }
       const m = RUNNING.exec(l);
       if (m) {
         const exe = resolve(cwd, m[5]);
@@ -1091,7 +1292,10 @@ async function cargo(args, env, { cwd, srcOf, docSrc }, { heads, sink = say, kee
         return before;
       }
       const d = /^\s*Doc-tests (\S+)$/.exec(l);
-      if (d && skipDocs.includes(d[1])) return '';
+      if (d && skipDocs.includes(d[1])) {
+        hiding = hide;
+        return '';
+      }
       if (keep) kept.push(l);
       const lib = d && docSrc(d[1]);
       if (lib) return `     Running ${lib} (doc tests)\n`;
@@ -1228,13 +1432,29 @@ function started(text) {
  */
 async function ending(b, r, threads, work, sel = [], known, thread) {
   const quiet = { cwd: b.cwd, env: { ...b.env, LLVM_PROFILE_FILE: join(work, 'ending-%m-%p.profraw') }, quiet: true };
-  const listed = await run(b, [...b.args, ...sel, '--list', '--format', 'terse'], quiet);
+  // its tests (and benches, which libtest runs as tests here), as --list says
+  const list = async (more) => {
+    const l = await run(b, [...b.args, ...sel, ...more, '--list', '--format', 'terse'], quiet);
+    return l.code === 0 ? l.text.split('\n').flatMap((x) => { const m = /^(.*): (test|bench)$/.exec(x); return m ? [{ name: m[1], bench: m[2] === 'bench' }] : []; }) : undefined;
+  };
+  const all = (await list([])) ?? [];
   const done = new Set([...r.text.matchAll(RESULT)].map((m) => m[1]));
-  const left = listed.code === 0 ? listed.text.split('\n').flatMap((l) => (l.endsWith(': test') && !done.has(l.slice(0, -': test'.length)) ? [l.slice(0, -': test'.length)] : [])) : [];
-  // the test that started and did not end (one at a time), else the one whose thread ended it (its
-  // name's first 15 bytes: src/cargo-exit.c), else the one known (its own process ended)
-  const its = thread ? left.filter((n) => n === thread || (Buffer.byteLength(n) > 15 && n.startsWith(thread))) : [];
-  let culprit = started(r.text).at(-1) ?? (its.length === 1 ? its[0] : undefined) ?? (known && left.includes(known) ? known : undefined);
+  const left = all.filter((t) => !t.bench && !done.has(t.name)).map((t) => t.name);
+  // the test that started and did not end (one at a time), else the one whose thread ended it
+  // (src/cargo-exit.c: libtest starts a thread for each test it runs, in the order of --list less
+  // the ignored ones; the name the thread was given says it is that one), else the one known (its
+  // own process ended)
+  let culprit = started(r.text).at(-1) ?? (known && left.includes(known) ? known : undefined);
+  if (!started(r.text).length && thread && left.length) {
+    const args = [...b.args, ...sel];
+    const ignored = new Set(args.includes('--include-ignored') ? [] : ((await list(['--ignored'])) ?? []).map((t) => t.name));
+    const ran = all.map((t) => t.name).filter((n) => args.includes('--ignored') === ignored.has(n) || args.includes('--include-ignored'));
+    const at = thread.number >= 0 ? ran[thread.number] : undefined;
+    const fits = (n) => (thread.first.length ? named(n, thread.first) : named(n, thread.now));
+    const by = (bytes) => left.filter((n) => named(n, bytes));
+    const one = (xs) => (xs.length === 1 ? xs[0] : undefined);
+    culprit = (at !== undefined && left.includes(at) && fits(at) ? at : undefined) ?? one(by(thread.first)) ?? one(by(thread.now)) ?? culprit;
+  }
   if (!culprit && threads > 1 && left.length) {
     const again = await run(b, [...b.args, '--test-threads=1', '--exact', ...left], quiet);
     if (!ended(again.text)) culprit = started(again.text).at(-1);
@@ -1274,9 +1494,9 @@ async function whole(bins, { threads, work, exit }) {
     }
     const only = selected(b);
     const sel = only ? ['--exact', ...only] : [];
-    // the thread that ends it (src/cargo-exit.c), where it runs by itself
+    // the thread that ends it (src/cargo-exit.c), through the project's runner too
     const said = join(work, `${basename(b.exe)}.exit`);
-    const r = await run(b, [...b.args, `--test-threads=${threads}`, ...sel], { cwd: b.cwd, env: exit && !b.runner ? withExit(exit, b.env, said) : b.env }, true);
+    const r = await run(b, [...b.args, `--test-threads=${threads}`, ...sel], { cwd: b.cwd, env: exit ? withExit(exit, b.env, said, resolve(b.cwd, b.exe)) : b.env }, true);
     if (r.code !== 0) ok = false;
     if (!ended(r.text) && r.code !== 0) say(await ending(b, r, threads, work, sel, undefined, threadOf(said)));
     else if (!only && b.only) say(`test ${b.name} ... ok\n`);
@@ -1315,7 +1535,12 @@ async function eachTest(bins, threads, coverage, work) {
   // the binaries in cargo's order, their tests in their list's
   jobs.sort((x, y) => bins.indexOf(x.b) - bins.indexOf(y.b));
   for (const b of bins) b.left = jobs.filter((j) => j.b === b).length;
-  const show = (b) => say(`${b.head}\n${b.out.length ? b.out.join('') : NO_TESTS}`);
+  // a binary's output once it and those before it are done: cargo's order, whichever ends first
+  let next = 0;
+  const show = (b) => {
+    b.done = true;
+    for (; next < bins.length && bins[next].done; next++) say(`${bins[next].head}\n${bins[next].out.length ? bins[next].out.join('') : NO_TESTS}`);
+  };
   for (const b of bins) if (!b.left) show(b);
   const one = async (j) => {
     const { b, name } = j;

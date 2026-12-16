@@ -67,7 +67,7 @@ function lines(onLine: (line: string) => TestCase[], onEnd: () => TestCase[] = (
   };
 }
 
-export function parser(format: Format, suite: string, opts: { relative?: (path: string) => string; packages?: Set<string> } = {}): StreamParser {
+export function parser(format: Format, suite: string, opts: { relative?: (path: string) => string; packages?: Set<string>; cargo?: CargoNames } = {}): StreamParser {
   const rel = opts.relative ?? ((p: string) => p);
   switch (format) {
     case 'tap':
@@ -75,7 +75,7 @@ export function parser(format: Format, suite: string, opts: { relative?: (path: 
     case 'go-json':
       return goJsonParser(suite, opts.packages);
     case 'libtest':
-      return libtestParser(suite, rel);
+      return libtestParser(suite, rel, opts.cargo);
     case 'junit':
       return whole((t) => parseJunit(t, suite, rel));
     case 'ctrf':
@@ -298,7 +298,17 @@ export function libtestBinaryTimes(text: string): Map<string, { ms: number; ok: 
   return out;
 }
 
-function libtestParser(suite: string, rel: (p: string) => string): StreamParser {
+/**
+ * The units of cargo test's own words, where they are not its paths (a workspace's members: cargo
+ * names a binary's source from its package): unit(source, binary) of a Running line, doc(crate) of
+ * a Doc-tests line (the library's). Undefined: the path as cargo says it.
+ */
+export interface CargoNames {
+  unit(source: string, binary: string): string | undefined;
+  doc(crate: string): string | undefined;
+}
+
+function libtestParser(suite: string, rel: (p: string) => string, cargo?: CargoNames): StreamParser {
   let file: string | undefined;
   const held: TestCase[] = [];
   let capture: { name: string; text: string[] } | undefined;
@@ -332,7 +342,13 @@ function libtestParser(suite: string, rel: (p: string) => string): StreamParser 
       const r = CARGO_RUNNING.exec(line);
       if (r) {
         const out = flush();
-        file = rel(r[1]);
+        file = cargo?.unit(r[1], r[2]) ?? rel(r[1]);
+        return out;
+      }
+      const d = cargo && /^\s*Doc-tests (\S+)$/.exec(line);
+      if (d) {
+        const out = flush();
+        file = cargo.doc(d[1]) ?? file;
         return out;
       }
       if (line.startsWith('{')) return json(line);

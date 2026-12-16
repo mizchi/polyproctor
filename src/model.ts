@@ -60,9 +60,9 @@ export interface CommandSpec {
   /**
    * A first look at all the units of the suite's batches that they wait for (Adapter.gate), {units}
    * all of them, {out} its directory, before any of them runs a test: a build, say. A command that
-   * runs pytest with src/pytest_proctor.py (or src/pytest_gate.py), or Playwright with
-   * src/playwright-tap-reporter.mjs, has one without it: the same command, collecting (adapters.ts
-   * inferredGate); false turns that off.
+   * runs pytest with src/pytest_proctor.py (or src/pytest_gate.py), or `playwright test` (with
+   * its own reporters proctor's goes next to them, PW_TEST_REPORTER), has one without it: the same
+   * command, collecting (adapters.ts inferredGate); false turns that off.
    */
   gate?: string[] | false;
 }

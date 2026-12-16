@@ -9,11 +9,14 @@
 //   - the gate, `playwright test --list --reporter=<this file>` with PROCTOR_GATE_WRITE=<dir>, loads
 //     the files of the batches that had not started when the first did (<dir>/gate.json) and writes
 //     <dir>/collected.json;
-//   - when a file did not load, a batch writes each of its tests as one that did not run and ends
-//     with Playwright's status for it (1).
+//   - when a file did not load, a batch writes each of its tests as one that did not run
+//     (<dir>/stopped-<id>.json, which the executor reads when the batch's report does not say so)
+//     and ends with Playwright's status for it (1).
 //
 // As a reporter of its own (--reporter=json,<this file>) it writes the JSON report of such a run
-// (PLAYWRIGHT_JSON_OUTPUT_FILE); src/playwright-tap-reporter.mjs does the same with its TAP.
+// (PLAYWRIGHT_JSON_OUTPUT_FILE); src/playwright-tap-reporter.mjs does the same with its TAP. Next
+// to a command's own reporters (PW_TEST_REPORTER=<this file>, which Playwright adds to them: junit,
+// html, a project's own) the batch ends before they write: stopped-<id>.json is its report then.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -84,7 +87,16 @@ export class Gate {
     this.tell();
     let errors;
     while (!(errors = answer(this.gate))) Atomics.wait(pause, 0, 0, 5);
-    return errors.size || undefined;
+    if (!errors.size) return undefined;
+    // its tests did not run: what the executor takes as the batch's report when the runner's says nothing
+    const n = errors.size;
+    const tests = suite.allTests().map((t) => {
+      const path = t.titlePath();
+      const at = path.findIndex((x) => x && t.location.file.endsWith(x));
+      return { file: relative(process.cwd(), t.location.file), name: path.slice(at + 1) };
+    });
+    write(join(this.gate, `stopped-${this.me}.json`), { n, why: whyNot(n), tests });
+    return n;
   }
 
   onEnd() {

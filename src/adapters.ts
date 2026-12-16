@@ -9,11 +9,11 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, globSync, openSync, readFileSync, readdirSync, readSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
 import { LLVM_TARGET_DIR } from './coverage.ts';
-import type { StreamParser, TestCase } from './results.ts';
+import type { CargoNames, StreamParser, TestCase } from './results.ts';
 import { libtestBinaryTimes, parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
 
 const run = promisify(execFile);
@@ -80,6 +80,14 @@ export interface Invocation {
   env?: Record<string, string>;
 }
 
+/** A batch the runner runs with nothing of ours in between (Adapter.fast). */
+export interface FastInvocation extends Invocation {
+  /** a parser of its stream as it comes, in place of the adapter's */
+  live?(suite: string): StreamParser;
+  /** its output as invocation's would have been, once it has ended */
+  post?(stdout: string, code: number): Promise<string>;
+}
+
 /** a test a batch runs alone of its unit: its file (the unit) and its names from the outermost group */
 export interface SelectedTest {
   file: string;
@@ -106,6 +114,11 @@ export interface Adapter {
    * run all); tests: the same tests by file and names, for runners that take them one by one
    */
   invocation(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[]): Invocation;
+  /**
+   * The batch with nothing of ours between the runner and its tests, where it can be (the executor
+   * asks when no gate holds the suite's batches): undefined, and invocation runs it.
+   */
+  fast?(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[]): Promise<FastInvocation | undefined>;
   /** cases: the batch's cases, when the executor already has them (read from the stream) */
   parse(cwd: string, outDir: string, stdout: string, cases?: TestCase[], units?: string[]): UnitResult[];
   /** The batch's test cases, from the same report. */
@@ -133,6 +146,14 @@ export interface Adapter {
    * at all the units at once (a build, which the batches use).
    */
   batchesGate?: boolean;
+  /**
+   * With batchesGate: a batch waits, once it has collected and the gate let it through, until its
+   * file is there (PROCTOR_HOLD=file; PROCTOR_HOLD_PID, the executor's process). The batches that
+   * have not started when the first does then start with it, held, in place of a gate over their
+   * units: each collects once (src/pytest_gate.py). Not Playwright's: its global setup and web
+   * server come before its tests load.
+   */
+  holds?: boolean;
 }
 
 /** proctor's own directory, {ppr} in a command: its helpers (src/node-each.mjs, src/go-tap.mjs, the reporters and plugins) */
@@ -292,6 +313,7 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
         },
         gate: (_cwd, units) => ({ argv: ['python3', '-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider', '-p', 'pytest_gate', ...units], env: { PYTHONPATH: withOurPython() } }),
         batchesGate: true,
+        holds: true,
         parse(cwd, out) {
           const xml = readFileSync(join(out, 'junit.xml'), 'utf8');
           const acc = new Map<string, UnitResult>();
@@ -418,6 +440,7 @@ export function unitOfCase(file: string | undefined, units: string[]): string | 
 export function commandAdapter(spec: CommandSpec, root: string): Adapter {
   const vars = (cwd: string, k = 1, out = '') => ({ root, ppr: PKG, cwd, workers: String(k), out });
   const gate = inferredGate(spec);
+  const pwEnv = spec.gate ? undefined : playwrightGateEnv(spec);
   const reportFile = (cwd: string, out: string) => (spec.report ? resolve(cwd, expand(spec.report, vars(cwd, 1, out))) : undefined);
   const read = (cwd: string, out: string, stdout: string, suite: string) => {
     const f = reportFile(cwd, out);
@@ -448,7 +471,7 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
       const us = sel && tests?.length ? tests.map((t) => expand(sel.arg, { file: t.file, name: t.name.join(sel.join ?? ' ') })) : us0;
       const run = spec.run.filter((a) => grep !== undefined || !a.includes('{grep}'));
       const argv = run.includes('{units}') ? run.flatMap((a) => (a === '{units}' ? us : [expand(a, v)])) : [...run.map((a) => expand(a, v)), ...us];
-      return { argv, env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])) };
+      return { argv, env: { ...Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])), ...pwEnv } };
     },
     parse(cwd, out, stdout, cases, units = []) {
       const cs = cases ?? read(cwd, out, stdout, '');
@@ -469,7 +492,7 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
             const argv = g.includes('{units}') ? g.flatMap((a) => (a === '{units}' ? units : [expand(a, v)])) : [...g.map((a) => expand(a, v)), ...units];
             return { argv, env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])) };
           },
-          ...(spec.gate ? {} : { batchesGate: true }),
+          ...(spec.gate ? {} : { batchesGate: true, ...(pytestGated(spec.run) ? { holds: true } : {}) }),
         }
       : {}),
   };
@@ -485,11 +508,43 @@ export function inferredGate(spec: CommandSpec): string[] | undefined {
   if (spec.gate === false) return undefined;
   if (spec.gate) return spec.gate;
   const run = spec.run;
-  const plugin = run.some((a, i) => (a === 'pytest_proctor' || a === 'pytest_gate') && run[i - 1] === '-p') || run.some((a) => a === '-ppytest_proctor' || a === '-ppytest_gate');
-  if (plugin && run.some((a, i) => a === 'pytest' && run[i - 1] === '-m') && !run.includes('--collect-only')) return [...run, '--collect-only'];
-  const reporter = run.findIndex((a) => /^--reporter=.*playwright-tap-reporter\.mjs$/.test(a));
-  if (reporter >= 0 && run.includes('test') && !run.includes('--list')) return [...run.filter((a, i) => i !== reporter && !/^--(?:workers|retries)=/.test(a)), `--reporter=${PW_GATE}`, '--list'];
-  return undefined;
+  if (pytestGated(run)) return [...run, '--collect-only'];
+  if (!playwrightTest(run) || run.includes('--list')) return undefined;
+  // proctor's reporter in the command waits at the gate; any other gets it next to them (playwrightGateEnv)
+  if (!ownPlaywrightReporter(run) && !playwrightGateEnv(spec)) return undefined;
+  // the same run, listing: Playwright's --list with proctor's reporter, without the options of running
+  const out: string[] = [];
+  for (let i = 0; i < run.length; i++) {
+    const a = run[i];
+    if (/^--(?:reporter|workers|retries)=/.test(a) || /^-j\d+$/.test(a)) continue;
+    if (/^(?:--reporter|--workers|--retries|-j)$/.test(a)) {
+      i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return [...out, `--reporter=${PW_GATE}`, '--list'];
+}
+
+/** a command that runs pytest with proctor's plugin (python -m pytest -p pytest_proctor or pytest_gate), not collecting only */
+const pytestGated = (run: string[]) =>
+  (run.some((a, i) => (a === 'pytest_proctor' || a === 'pytest_gate') && run[i - 1] === '-p') || run.some((a) => a === '-ppytest_proctor' || a === '-ppytest_gate')) &&
+  run.some((a, i) => a === 'pytest' && run[i - 1] === '-m') &&
+  !run.includes('--collect-only');
+/** a command that runs `playwright test` (its bin, npx playwright, its cli.js) */
+const playwrightTest = (run: string[]) => run.some((a, i) => (/(?:^|[\\/])playwright(?:\.cmd)?$/.test(a) || /playwright[\\/]cli\.js$/.test(a)) && run[i + 1] === 'test');
+/** the command's reporter is proctor's, which waits at the gate itself */
+const ownPlaywrightReporter = (run: string[]) => run.some((a) => /^--reporter=.*(?:playwright-tap-reporter|playwright-gate)\.mjs$/.test(a));
+
+/**
+ * The environment that puts proctor's gate next to a Playwright command's own reporters
+ * (PW_TEST_REPORTER: Playwright adds it to the configured ones): for a command whose reporters are
+ * not proctor's, unless it names a reporter that way itself.
+ */
+export function playwrightGateEnv(spec: CommandSpec): Record<string, string> | undefined {
+  if (spec.gate === false || !playwrightTest(spec.run) || ownPlaywrightReporter(spec.run) || spec.run.includes('--list')) return undefined;
+  if (spec.env?.PW_TEST_REPORTER !== undefined || process.env.PW_TEST_REPORTER !== undefined) return undefined;
+  return { PW_TEST_REPORTER: PW_GATE };
 }
 
 const globbed = (glob: string | string[], cwd: string) => [...new Set((Array.isArray(glob) ? glob : [glob]).flatMap((g) => globSync(g, { cwd })))].sort();
@@ -528,10 +583,28 @@ export const exists = existsSync;
  */
 const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
 const CARGO_META = new URL('../src/cargo-meta.mjs', import.meta.url).href;
+type CargoFast = { argv: string[]; env: Record<string, string>; names: CargoNames };
+type CargoEach = { fast(cwd: string, units: string[], k: number, out: string): CargoFast | undefined; rewrite(cwd: string, out: string, stdout: string, code: number, units: string[], k: number): Promise<string> };
+let cargoEach: Promise<CargoEach> | undefined;
 export function cargoAdapter(suite?: SuiteSpec): Adapter {
   const llvm = suite?.coverage?.format === 'llvm' ? suite.coverage : undefined;
   return {
     perUnitOverheadPriorMs: 30, // a test binary's start
+    // cargo test alone, where src/cargo-each.mjs need not be between it and the binaries (its fast)
+    fast: llvm
+      ? undefined
+      : async (cwd, units, k, out, _grep, tests) => {
+          if (tests?.length) return undefined;
+          const m = await (cargoEach ??= import(pathToFileURL(CARGO_EACH).href) as Promise<CargoEach>);
+          const f = m.fast(cwd, units, k, out);
+          if (!f) return undefined;
+          return {
+            argv: f.argv,
+            env: { CARGO_TERM_COLOR: 'never', ...f.env },
+            live: (s) => parser('libtest', s, { relative: relTo(cwd), cargo: f.names }),
+            post: (stdout, code) => m.rewrite(cwd, out, stdout, code, units, k),
+          };
+        },
     async discover(cwd) {
       // what cargo test tests from here, from cargo metadata, kept while its sources stay (src/cargo-meta.mjs)
       const m = await import(CARGO_META);

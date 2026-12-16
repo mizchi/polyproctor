@@ -16,8 +16,8 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, cpSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, cpSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
 import { grepOf } from './affected.ts';
@@ -26,7 +26,7 @@ import type { Triage } from './verdict.ts';
 import { caseKey, verdictsOf } from './verdict.ts';
 import type { BatchCpu, CpuSample, Share } from './cpu.ts';
 import { mark } from './profile.ts';
-import { addShare, CpuSampler, ioStallMs, killTree, procAvailable, readWrappedCpuMs, shareOf, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
+import { addShare, CpuSampler, ioStallMs, killTree, procAvailable, readWrappedCpuMs, shareOf, treeCpuMs, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
 import type { History } from './history.ts';
 import type { Batch, Config, Plan, SuiteSpec } from './model.ts';
 import type { TestCase } from './results.ts';
@@ -266,6 +266,16 @@ export function ranAlone(batches: { startMs: number; endMs: number }[]): boolean
   return batches.map((a, i) => batches.every((b, j) => j === i || b.endMs <= a.startMs || b.startMs >= a.endMs));
 }
 
+/** the tests of a batch the gate stopped (src/playwright-gate.mjs), when it says so */
+function readStopped(f: string): { why: string; tests: { file: string; name: string[] }[] } | undefined {
+  try {
+    const r = JSON.parse(readFileSync(f, 'utf8'));
+    return Array.isArray(r?.tests) ? { why: String(r.why ?? 'the test did not run'), tests: r.tests } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function execute(o: ExecOptions): Promise<RunResult> {
   const t0 = performance.now();
   const epochMs = Date.now();
@@ -361,7 +371,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const adapter = o.adapters.get(s.name);
     const mine = o.plan.batches.filter((b) => b.suite === s.name);
     if (!adapter?.gate || mine.length < 2) continue;
-    const dir = join(o.runDir, 'gates', safeId(s.name));
+    const dir = resolve(o.runDir, 'gates', safeId(s.name));
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     const g: Gate = { dir, done: Promise.resolve(), planned: new Set(mine.map((b) => b.id)), spawned: new Set(), ...(adapter.batchesGate ? { later: true } : {}) };
@@ -369,7 +379,11 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (!g.later) startGate(s, g, [...new Set(mine.flatMap((b) => b.units.map((u) => u.path)))].sort());
     else writeFileSync(join(dir, 'plan.json'), JSON.stringify({ batches: mine.map((b) => safeId(b.id)) }));
   }
-  /** a planned batch of a suite whose batches gate themselves starts: once those starting with it have, the gate takes the others */
+  /**
+   * a planned batch of a suite whose batches gate themselves starts: once those starting with it
+   * have, the gate takes the others; or, where the batches can be held (Adapter.holds), the others
+   * start too, held until their turn (no gate: each collects its own units once)
+   */
   const spawnedIn = (s: SuiteSpec, b: Batch) => {
     const g = gates.get(s.name);
     if (!g?.later || !g.planned.has(b.id) || g.spawned.has(b.id)) return;
@@ -377,12 +391,34 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (g.spawned.size > 1) return;
     setTimeout(() => {
       const rest = o.plan.batches.filter((x) => g.planned.has(x.id) && !g.spawned.has(x.id));
+      const holds = !!o.adapters.get(s.name)!.holds;
       const tmp = join(g.dir, 'gate.json.tmp');
-      writeFileSync(tmp, JSON.stringify({ covers: rest.map((x) => safeId(x.id)) }));
+      writeFileSync(tmp, JSON.stringify({ covers: holds ? [] : rest.map((x) => safeId(x.id)) }));
       renameSync(tmp, join(g.dir, 'gate.json'));
-      if (rest.length) startGate(s, g, [...new Set(rest.flatMap((x) => x.units.map((u) => u.path)))].sort());
+      if (holds) for (const x of rest) holdBatch(x, g);
+      if (rest.length && !holds) startGate(s, g, [...new Set(rest.flatMap((x) => x.units.map((u) => u.path)))].sort());
       else writeFileSync(join(g.dir, 'exit'), '0');
     }, 0);
+  };
+  // the batches held from the start: their process, until their turn (runAttempt), killed if it never comes
+  type Held = { p: Prepared; proc: Proc; spawnMs: number; go: string; taken: boolean };
+  const held = new Map<string, Promise<Held>>();
+  const holdBatch = (b: Batch, g: Gate) => {
+    g.spawned.add(b.id);
+    const go = resolve(g.dir, `go-${safeId(b.id)}`);
+    o.log(`hold  ${b.id} units=${b.units.length}`);
+    const h = (async (): Promise<Held> => {
+      const p = await prepare(b, 0, go);
+      return { p, proc: launch(b, p), spawnMs: now(), go, taken: false };
+    })();
+    h.catch(() => {});
+    held.set(b.id, h);
+  };
+  const dropHeld = async () => {
+    for (const h of held.values()) {
+      const x = await h.catch(() => undefined);
+      if (x && !x.taken) x.proc.kill();
+    }
   };
 
   // ---- one batch, then its retries
@@ -413,7 +449,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     return first;
   };
 
-  const runAttempt = async (b: Batch, attempt: number): Promise<BatchRun> => {
+  /** a batch's process as it is to run: its command and environment, where it writes (hold: held until that file is there) */
+  const prepare = async (b: Batch, attempt: number, hold?: string) => {
     const s = suiteOf(b);
     const svc = await Promise.all((s.services ?? []).map((n) => running.get(n)!));
     const adapter = o.adapters.get(s.name)!;
@@ -424,20 +461,78 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const some = b.units.every((u) => u.tests?.length);
     const grep = some ? grepOf(b.units.flatMap((u) => u.tests!)) : undefined;
     const tests = some ? b.units.flatMap((u) => u.tests!.map((name) => ({ file: u.path, name }))) : undefined;
-    const inv = adapter.invocation(cwd, b.units.map((u) => u.path), b.workers, outDir, grep, tests);
+    // a batch waits for its suite's gate, a retry too (it is there by then: it uses the gate's build,
+    // and stops when the gate found an error); without one, the runner alone where it can be
+    const gate = gates.get(s.name);
+    const unitPaths = b.units.map((u) => u.path);
+    const fast = gate ? undefined : await adapter.fast?.(cwd, unitPaths, b.workers, outDir, grep, tests).catch(() => undefined);
+    const inv = fast ?? adapter.invocation(cwd, unitPaths, b.workers, outDir, grep, tests);
     const spanId = newSpanId();
     const env0 = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}) };
     // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
-    // a batch waits for its suite's gate, a retry too (it is there by then: it uses the gate's build,
-    // and stops when the gate found an error)
-    const gate = gates.get(s.name);
-    const env = { ...env0, PATH: pathFor(cwd, env0.PATH), TRACEPARENT: traceparent(traceId, spanId), ...textsHook(env0), ...(gate ? { PROCTOR_GATE: gate.dir, PROCTOR_GATE_ID: safeId(b.id) } : {}) };
+    const env = {
+      ...env0,
+      PATH: pathFor(cwd, env0.PATH),
+      TRACEPARENT: traceparent(traceId, spanId),
+      ...textsHook(env0),
+      ...(gate ? { PROCTOR_GATE: gate.dir, PROCTOR_GATE_ID: safeId(b.id) } : {}),
+      ...(hold ? { PROCTOR_HOLD: hold, PROCTOR_HOLD_PID: String(process.pid) } : {}),
+    };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
     const statFile = join(o.runDir, 'batches', `${b.id}.cpu-stat`);
     const argv = sampler ? wrapForCpu(inv.argv, statFile) : inv.argv;
+    return { s, adapter, cwd, outDir, tests, gate, unitPaths, fast, spanId, env, statFile, argv };
+  };
+  type Prepared = Awaited<ReturnType<typeof prepare>>;
+  /** a batch's process, its output kept as it comes (onData: whoever reads it as it comes, too) */
+  type Proc = { pid?: number; stdout: string; stderr: string; onData?: (d: string) => void; code: Promise<number>; kill: () => void };
+  const launch = (b: Batch, p: Prepared): Proc => {
+    mark(`spawn ${b.id}`);
+    const child = spawn(p.argv[0], p.argv.slice(1), { cwd: p.cwd, env: p.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc: Proc = { pid: child.pid, stdout: '', stderr: '', code: Promise.resolve(1), kill: () => (child.pid ? killTree(child.pid) : child.kill('SIGKILL')) };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => {
+      proc.stdout += d;
+      proc.onData?.(d);
+    });
+    child.stderr.on('data', (d) => (proc.stderr = (proc.stderr + d).slice(-8000)));
+    proc.code = new Promise((res) =>
+      child.on('close', (c) => {
+        mark(`exit ${b.id}`);
+        // the batches that wait for it at the gate do not any more
+        if (p.gate) writeFileSync(join(p.gate.dir, `exit-${safeId(b.id)}`), String(c ?? 1));
+        res(c ?? 1);
+      }),
+    );
+    return proc;
+  };
+
+  const runAttempt = async (b: Batch, attempt: number): Promise<BatchRun> => {
+    // a batch held from the start (holdRest) runs in the process it has; others start one now
+    const prepared = attempt || held.has(b.id) ? undefined : await prepare(b, attempt);
+    const h = attempt ? undefined : held.get(b.id);
+    let p: Prepared;
+    let proc: Proc;
+    let cpu0 = 0;
+    let heldMs: number | undefined;
+    if (h) {
+      const x = await h;
+      x.taken = true;
+      ({ p, proc } = x);
+      // (its CPU from here on: what it did held is not the batch's run)
+      if (sampler && proc.pid) cpu0 = treeCpuMs(proc.pid) ?? 0;
+      writeFileSync(x.go, '');
+      heldMs = now() - x.spawnMs;
+    } else {
+      p = prepared ?? (await prepare(b, attempt));
+      proc = launch(b, p);
+      if (!attempt) spawnedIn(p.s, b);
+    }
+    const { s, adapter, cwd, outDir, tests, gate, unitPaths, fast, spanId, statFile } = p;
+    if (proc.pid) sampler?.addBatch(b.id, proc.pid, s.services ?? [], b.workers);
     const startMs = now();
-    o.log(`start ${b.id} k=${b.workers} units=${b.units.length} est=${(b.estMs / 1000).toFixed(1)}s`);
-    const live = adapter.live?.(cwd, s.name, tests);
+    o.log(`start ${b.id} k=${b.workers} units=${b.units.length} est=${(b.estMs / 1000).toFixed(1)}s${heldMs !== undefined ? ` (held ${(heldMs / 1000).toFixed(1)}s)` : ''}`);
+    const live = fast?.live ? fast.live(s.name) : adapter.live?.(cwd, s.name, tests);
     const streamed: TestCase[] = [];
     let firstFailureMs: number | undefined;
     const caseDone = (cs0: TestCase[]) => {
@@ -448,43 +543,44 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
         o.onCase?.(c, b);
       }
     };
-    const { code, stdout, stderr } = await new Promise<{ code: number; stdout: string; stderr: string }>((res) => {
-      mark(`spawn ${b.id}`);
-      const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-      if (child.pid) sampler?.addBatch(b.id, child.pid, s.services ?? [], b.workers);
-      if (!attempt) spawnedIn(s, b);
-      let stdout = '';
-      let stderr = '';
-      child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (d: string) => {
-        stdout += d;
-        if (live) {
-          try {
-            caseDone(live.push(d));
-          } catch {
-            // a line the parser cannot read: the report at the end says what went wrong
-          }
+    if (live) {
+      const read = (d: string) => {
+        try {
+          caseDone(live.push(d));
+        } catch {
+          // a line the parser cannot read: the report at the end says what went wrong
         }
-      });
-      child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-8000)));
-      const timer = setTimeout(() => (child.pid ? killTree(child.pid) : child.kill('SIGKILL')), BATCH_TIMEOUT_MS);
-      child.on('close', (c) => {
-        mark(`exit ${b.id}`);
-        clearTimeout(timer);
-        // the batches that wait for it at the gate do not any more
-        if (gate) writeFileSync(join(gate.dir, `exit-${safeId(b.id)}`), String(c ?? 1));
-        res({ code: c ?? 1, stdout, stderr });
-      });
-    });
+      };
+      // (what a held batch wrote while it was, then the rest as it comes)
+      if (proc.stdout) read(proc.stdout);
+      proc.onData = read;
+    }
+    const timer = setTimeout(proc.kill, BATCH_TIMEOUT_MS);
+    const code = await proc.code;
+    clearTimeout(timer);
+    const { stdout, stderr } = proc;
     const endMs = now();
-    const cpu = sampler?.finishBatch(b.id, endMs - startMs, readWrappedCpuMs(statFile));
+    const wrapped = readWrappedCpuMs(statFile);
+    const cpu = sampler?.finishBatch(b.id, endMs - startMs, wrapped !== undefined ? Math.max(0, wrapped - cpu0) : undefined);
+    // the runner's own output, as the adapter's invocation would have written it
+    const text = fast?.post ? await fast.post(stdout, code).catch(() => stdout) : stdout;
     let cases: TestCase[] | undefined;
     try {
       if (live) {
         caseDone(live.end());
         cases = streamed;
+        if (text !== stdout && adapter.cases) {
+          // what the stream did not say (a binary that ended early: its tests without a result, its own failure)
+          const told = new Set(streamed.map(caseKey));
+          cases = adapter.cases(cwd, outDir, text, s.name).map((c) => (attempt ? { ...c, attempt } : c));
+          for (const c of cases) {
+            if (told.has(caseKey(c))) continue;
+            if (c.status === 'failed') firstFailureMs ??= endMs;
+            o.onCase?.(c, b);
+          }
+        }
       } else if (adapter.cases) {
-        cases = adapter.cases(cwd, outDir, stdout, s.name).map((c) => (attempt ? { ...c, attempt } : c));
+        cases = adapter.cases(cwd, outDir, text, s.name).map((c) => (attempt ? { ...c, attempt } : c));
         for (const c of cases) {
           if (c.status === 'failed') firstFailureMs ??= endMs;
           o.onCase?.(c, b);
@@ -493,12 +589,19 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     } catch {
       cases = live ? streamed : undefined;
     }
+    // a batch the gate stopped before its runner wrote a report (Playwright's own reporters, next to
+    // proctor's gate: src/playwright-gate.mjs): its tests, which did not run
+    const stopped = gate ? readStopped(join(gate.dir, `stopped-${safeId(b.id)}.json`)) : undefined;
+    if (stopped && !cases?.length) {
+      cases = stopped.tests.map((t) => ({ suite: s.name, file: t.file, name: t.name, status: 'skipped' as const, ms: 0, message: stopped.why, ...(attempt ? { attempt } : {}) }));
+      for (const c of cases) o.onCase?.(c, b);
+    }
     let units: UnitResult[] = [];
     let error: string | undefined;
     try {
-      units = adapter.parse(cwd, outDir, stdout, cases, b.units.map((u) => u.path));
+      units = adapter.parse(cwd, outDir, text, cases, unitPaths);
     } catch (e) {
-      error = `could not read the report: ${(e as Error).message}\n${stderr.slice(-2000)}`;
+      error = stopped ? `${stopped.why}\n${stderr.slice(-2000)}` : `could not read the report: ${(e as Error).message}\n${stderr.slice(-2000)}`;
     }
     if (code !== 0 && !error) error = stderr.slice(-2000);
     if (code !== 0 || error) firstFailureMs ??= endMs;
@@ -519,18 +622,22 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   // ---- strategies
   const results: BatchRun[] = [];
   const decide = (b: Batch, d: Omit<AdmissionDecision, 't' | 'batch'>) => decisions.push({ t: now(), batch: b.id, ...d });
-  if (o.plan.strategy === 'sequential') {
-    let prev: string | undefined;
-    for (const b of o.plan.batches) {
-      decide(b, { ...(prev ? { waitedFor: 'previous' as const } : {}), clearedBy: prev ? [prev] : [], admitted: coresOf(b), cap: Infinity, running: [] });
-      results.push(await runBatch(b));
-      prev = b.id;
+  try {
+    if (o.plan.strategy === 'sequential') {
+      let prev: string | undefined;
+      for (const b of o.plan.batches) {
+        decide(b, { ...(prev ? { waitedFor: 'previous' as const } : {}), clearedBy: prev ? [prev] : [], admitted: coresOf(b), cap: Infinity, running: [] });
+        results.push(await runBatch(b));
+        prev = b.id;
+      }
+    } else if (o.plan.strategy === 'parallel') {
+      o.plan.batches.forEach((b, i) => decide(b, { clearedBy: [], admitted: o.plan.batches.slice(0, i + 1).reduce((a, x) => a + coresOf(x), 0), cap: Infinity, running: o.plan.batches.slice(0, i).map((x) => x.id) }));
+      results.push(...(await Promise.all(o.plan.batches.map(runBatch))));
+    } else {
+      results.push(...(await listExecute(o, runBatch, suiteOf, running, decide)));
     }
-  } else if (o.plan.strategy === 'parallel') {
-    o.plan.batches.forEach((b, i) => decide(b, { clearedBy: [], admitted: o.plan.batches.slice(0, i + 1).reduce((a, x) => a + coresOf(x), 0), cap: Infinity, running: o.plan.batches.slice(0, i).map((x) => x.id) }));
-    results.push(...(await Promise.all(o.plan.batches.map(runBatch))));
-  } else {
-    results.push(...(await listExecute(o, runBatch, suiteOf, running, decide)));
+  } finally {
+    await dropHeld();
   }
 
   // a gate that no batch waits for any more (every batch and retry is done): it stops now

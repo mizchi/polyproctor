@@ -45,6 +45,7 @@ async function inBatches(dir: string, suite: SuiteSpec, batches: string[][], str
   const read = (f: string) => (existsSync(join(gate, f)) ? readFileSync(join(gate, f), 'utf8') : undefined);
   return {
     batches: r.batches.map((b) => ({ code: b.code, cases: (b.cases ?? []).map((c) => `${c.file} ${c.name.join('::')} ${c.status}${c.status === 'skipped' && c.message ? `: ${c.message}` : ''}`) })),
+    runs: r.batches,
     gate: read('exit'),
     // the batches the gate looked at for the others (when they gate themselves)
     covers: read('gate.json') && JSON.parse(read('gate.json')!).covers,
@@ -86,10 +87,10 @@ test('gate: a file of another batch that does not collect stops every batch, as 
   assert.deepEqual(junit.covers, []);
   assert.deepEqual(junit.batches.map((b) => b.code), [2, 2]);
   assert.deepEqual(junit.batches[0].cases, []);
-  // one after the other: the gate collects the second's files, which it collects again
+  // one after the other: the second starts with the first, held, and collects its own files (no gate)
   const seq = await inBatches(dir, { name: 'py', adapter: 'pytest', cwd: '.' } as SuiteSpec, units, 'sequential');
-  assert.deepEqual(seq.covers, ['b1']);
-  assert.equal(seq.gate, '2', seq.out);
+  assert.deepEqual(seq.covers, []);
+  assert.equal(seq.gate, '0', seq.out);
   assert.deepEqual(seq.batches.map((b) => b.code), [2, 2]);
   // with src/pytest_proctor.py (TAP), its tests did not run; the gate is the command's, collecting
   const command = {
@@ -105,19 +106,30 @@ test('gate: a file of another batch that does not collect stops every batch, as 
   for (const strategy of ['parallel', 'sequential'] as const) {
     const tap = await inBatches(dir, { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec, units, strategy);
     assert.deepEqual(tap.batches.map((b) => [b.code, b.cases]), stopped, strategy);
-    assert.deepEqual(tap.covers, strategy === 'parallel' ? [] : ['b1']);
+    assert.deepEqual(tap.covers, []);
   }
   // two that do not collect, in two batches (and the gate's): pytest's count of them all
   writeFileSync(join(dir, 'test_bad2.py'), 'import nope2\n');
   const two = await inBatches(dir, { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec, [['test_ok.py'], ['test_bad.py'], ['test_bad2.py']], 'sequential');
   assert.deepEqual(two.batches[0].cases, ['test_ok.py test_a skipped: the test did not run: 2 errors during collection', 'test_ok.py test_b skipped: the test did not run: 2 errors during collection']);
-  // collected: each batch runs its own
-  writeFileSync(join(dir, 'test_bad.py'), 'def test_x():\n    pass\n');
+  // collected: each batch runs its own, each file collected once (the held one's too); a held batch
+  // runs when its turn comes, its time from then
+  const imports = join(dir, 'imports.log');
+  const once = (name: string) => `open(${JSON.stringify(imports)}, "a").write("${name}\\n")\n`;
+  writeFileSync(join(dir, 'test_ok.py'), `${once('ok')}import time\n\ndef test_a():\n    time.sleep(0.5)\n\ndef test_b():\n    pass\n`);
+  writeFileSync(join(dir, 'test_bad.py'), `${once('bad')}def test_x():\n    pass\n`);
   writeFileSync(join(dir, 'test_bad2.py'), '');
   for (const strategy of ['parallel', 'sequential'] as const) {
+    writeFileSync(imports, '');
     const fine = await inBatches(dir, { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec, units, strategy);
     assert.equal(fine.gate, '0');
     assert.deepEqual(fine.batches.map((b) => [b.code, b.cases]), [[0, ['test_ok.py test_a passed', 'test_ok.py test_b passed']], [0, ['test_bad.py test_x passed']]]);
+    assert.deepEqual(readFileSync(imports, 'utf8').split('\n').filter(Boolean).sort(), ['bad', 'ok'], strategy);
+    if (strategy === 'sequential') {
+      const [b0, b1] = fine.runs;
+      assert.ok(b1.startMs >= b0.endMs, `${b1.startMs} ${b0.endMs}`);
+      assert.ok(b1.endMs - b1.startMs < 400, `${b1.endMs - b1.startMs}`);
+    }
   }
 });
 
@@ -142,7 +154,23 @@ test('gate: a file of another batch that does not load stops every batch, as one
       [1, [`tests/a.spec.ts a1 skipped: ${why}`, `tests/a.spec.ts g::a2 skipped: ${why}`]],
       [1, ['tests/bad.spec.ts bad.spec.ts failed']],
     ], strategy);
+    // (Playwright is not held: its global setup and web server come before its tests load)
     assert.deepEqual(tap.covers, strategy === 'parallel' ? [] : ['b1']);
+  }
+  // a command with Playwright's own reporter (junit): proctor's gate goes next to it (PW_TEST_REPORTER)
+  const junit = {
+    run: ['{root}/node_modules/.bin/playwright', 'test', '--reporter=junit', '--retries=0', '--workers={workers}', '{units}'],
+    env: { PLAYWRIGHT_JUNIT_OUTPUT_NAME: '{out}/junit.xml' },
+    report: '{out}/junit.xml',
+    discover: { glob: 'tests/*.spec.ts' },
+    format: 'junit',
+  };
+  for (const strategy of ['parallel', 'sequential'] as const) {
+    const j = await inBatches(dir, { name: 'pu', adapter: 'command', cwd: '.', command: junit } as SuiteSpec, units, strategy);
+    assert.equal(j.batches[0].code, 1, j.out);
+    assert.deepEqual(j.batches[0].cases, [`tests/a.spec.ts a1 skipped: ${why}`, `tests/a.spec.ts g::a2 skipped: ${why}`], strategy);
+    assert.equal(j.batches[1].code, 1);
+    assert.deepEqual(j.covers, strategy === 'parallel' ? [] : ['b1']);
   }
   // the playwright adapter (its JSON report)
   const json = await inBatches(dir, { name: 'pj', adapter: 'playwright', cwd: '.' } as SuiteSpec, units, 'sequential');
@@ -153,4 +181,7 @@ test('gate: a file of another batch that does not load stops every batch, as one
   const fine = await inBatches(dir, { name: 'pw', adapter: 'command', cwd: '.', command } as SuiteSpec, units, 'sequential');
   assert.equal(fine.gate, '0', fine.out);
   assert.deepEqual(fine.batches.map((b) => [b.code, b.cases]), [[0, ['tests/a.spec.ts a1 passed', 'tests/a.spec.ts g::a2 passed']], [0, ['tests/bad.spec.ts b1 passed']]]);
+  const fineJ = await inBatches(dir, { name: 'pu', adapter: 'command', cwd: '.', command: junit } as SuiteSpec, units, 'sequential');
+  assert.equal(fineJ.gate, '0', fineJ.out);
+  assert.deepEqual(fineJ.batches.map((b) => [b.code, b.cases.length]), [[0, 2], [0, 1]]);
 });
