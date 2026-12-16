@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -193,6 +193,50 @@ test('causes: the places a failure names: V8, Python, OCaml, pytest, Go and Rust
   assert.deepEqual(stackFrames("thread 'takes' panicked at src/lib.rs:7:9:\nassertion failed", resolve), [{ file: 'src/lib.rs', line: 7, column: 9 }]);
   // a file not of the project: none
   assert.deepEqual(stackFrames('at f (file:///usr/lib/node_modules/x/index.js:1:1)', resolve), []);
+});
+
+test('causes: frames whose paths hold spaces, Windows paths, and generated code moved onto its sources', () => {
+  const known = new Set(['my dir/src/cart.mjs', 'my dir/tests/t.py', 'pkg dir/stock.go', 'src/lib.rs', 'src/a.ts', 'my dir/notes.txt']);
+  const resolve = (p: string) => {
+    const r = decodeURIComponent(p.replace(/^file:\/\/\/R\//, '').replace(/^\/R\//, '').replace(/^C:\/R\//, ''));
+    return known.has(r) ? r : undefined;
+  };
+  const rows = [
+    '    at reserve (/R/my dir/src/cart.mjs:6:26)',
+    '    at /R/my dir/src/cart.mjs:13:10',
+    '    at async run (file:///R/my%20dir/src/cart.mjs:20:3)',
+    'my dir/tests/t.py:5: AssertionError',
+    '\t/R/pkg dir/stock.go:12 +0x1d',
+    "thread 'takes' panicked at src/lib.rs:7:9:",
+    '    at f (C:\\R\\my dir\\src\\cart.mjs:30:1)',
+    'see /R/my dir/notes.txt:4 for more',
+  ].join('\n');
+  assert.deepEqual(stackFrames(rows, resolve), [
+    { file: 'my dir/src/cart.mjs', line: 6, column: 26 },
+    { file: 'my dir/src/cart.mjs', line: 13, column: 10 },
+    { file: 'my dir/src/cart.mjs', line: 20, column: 3 },
+    { file: 'my dir/tests/t.py', line: 5 },
+    { file: 'pkg dir/stock.go', line: 12 },
+    { file: 'src/lib.rs', line: 7, column: 9 },
+    { file: 'my dir/src/cart.mjs', line: 30, column: 1 },
+    { file: 'my dir/notes.txt', line: 4 },
+  ]);
+  // dist/a.js, built from src/a.ts (its map beside it): the place in src/a.ts
+  const dir = mkdtempSync(join(tmpdir(), 'ppr-frames-'));
+  mkdirSync(join(dir, 'dist'));
+  mkdirSync(join(dir, 'src'));
+  // generated line 1 col 0 -> source line 3 col 2 (0-based: 2, 2); "AAEE" = [0, 0, 2, 2]
+  writeFileSync(join(dir, 'dist/a.js.map'), JSON.stringify({ version: 3, sources: ['../src/a.ts'], mappings: 'AAEE' }));
+  writeFileSync(join(dir, 'dist/a.js'), 'throw new Error("x");\n//# sourceMappingURL=a.js.map\n');
+  writeFileSync(join(dir, 'src/a.ts'), '// a\n\n  throw new Error("x");\n');
+  const inDir = (p: string) => {
+    const r = p.startsWith(dir) ? p.slice(dir.length + 1) : p;
+    return ['dist/a.js', 'src/a.ts'].includes(r) ? r : undefined;
+  };
+  const read = (f: string) => readFileSync(join(dir, f), 'utf8');
+  assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/a.js:1:7)`, inDir, { read, root: dir }), [{ file: 'src/a.ts', line: 3, column: 3 }]);
+  // without the texts: where it ran
+  assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/a.js:1:7)`, inDir), [{ file: 'dist/a.js', line: 1, column: 7 }]);
 });
 
 // fixtures/flaky/node/src/cart.mjs: the stale read (`stock - 1`) is the cause, the throw in reserve

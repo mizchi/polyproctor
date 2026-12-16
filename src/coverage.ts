@@ -44,7 +44,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -102,6 +102,22 @@ function readOf(root: string, cwd: string, p: string): string | undefined {
 const addRead = (cov: Coverage, f: string | undefined) => {
   if (f !== undefined) (cov.reads ??= new Set()).add(f);
 };
+const realOr = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+/** reads (absolute paths, real ones too: the kernel's) as the coverages' reads, from the root (its real path too) */
+function readsInto(root: string, cwd: string): (cs: Coverage[], reads?: string[]) => Coverage[] {
+  let real: string | undefined;
+  const fromRoot = (p: string) => readOf(root, cwd, p) ?? readOf((real ??= realOr(root)), cwd, p);
+  return (cs, reads) => {
+    for (const c of cs) for (const p of reads ?? []) addRead(c, fromRoot(p));
+    return cs;
+  };
+}
 
 /** [start, end) character offsets, sorted and disjoint */
 export type Span = [number, number];
@@ -119,6 +135,15 @@ function charOffsets(b: Buffer): (byte: number) => number {
   }
   m[b.length] = c;
   return (x) => m[Math.min(Math.max(x, 0), b.length)];
+}
+
+/** a file's line starts as byte offsets, and its byte offsets as characters (undefined: not there) */
+function byteStarts(p: string): { lines: number[]; chars: (byte: number) => number } | undefined {
+  const b = existsSync(p) ? readFileSync(p) : undefined;
+  if (!b) return undefined;
+  const lines = [0];
+  for (let i = 0; i < b.length; i++) if (b[i] === 10) lines.push(i + 1);
+  return { lines, chars: charOffsets(b) };
 }
 
 export const coverageId = (c: Coverage) => `${c.suite}:${c.unit ?? ''}${c.name.length ? ` > ${c.name.join(' > ')}` : ''}`;
@@ -820,9 +845,13 @@ export function readGoProfile(text: string, o: ReadOptions): Coverage[] {
   return [cov];
 }
 
-/** a directory of go profiles (*.out): those in it the unit's, and a Coverage per subdirectory with its test.json (src/go-tap.mjs) */
+/**
+ * a directory of go profiles (*.out): those in it the unit's, and a Coverage per subdirectory with
+ * its test.json (src/go-tap.mjs), and the files the test read (reads.txt: from its test log)
+ */
 export function readGoDir(dir: string, o: ReadOptions): Coverage[] {
   const out: Coverage[] = [];
+  const withReads = readsInto(o.root, o.cwd ?? o.root);
   const groups = [dir, ...readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)).sort()];
   for (const g of groups) {
     const sidecar = join(g, 'test.json');
@@ -831,7 +860,8 @@ export function readGoDir(dir: string, o: ReadOptions): Coverage[] {
     const test = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { file?: string; name?: string[] }) : undefined;
     const unit = test?.file ?? o.unit;
     const text = profiles.map((f) => readFileSync(join(g, f), 'utf8')).join('\n');
-    out.push(...readGoProfile(text, { ...o, ...(unit !== undefined ? { unit } : {}), ...(test?.name ? { name: test.name } : {}) }));
+    const reads = existsSync(join(g, 'reads.txt')) ? readFileSync(join(g, 'reads.txt'), 'utf8').split('\n').filter(Boolean) : undefined;
+    out.push(...withReads(readGoProfile(text, { ...o, ...(unit !== undefined ? { unit } : {}), ...(test?.name ? { name: test.name } : {}) }), reads));
   }
   return out;
 }
@@ -911,13 +941,7 @@ export function readBisect(dir: string, o: ReadOptions): Coverage[] {
   const starts = new Map<string, { lines: number[]; chars: (byte: number) => number } | undefined>();
   // a file's line starts, as byte offsets, and its byte offsets as characters
   const lineStarts = (f: string) => {
-    if (!starts.has(f)) {
-      const p = join(cwd, f);
-      const b = existsSync(p) ? readFileSync(p) : undefined;
-      const s = b ? [0] : undefined;
-      if (b) for (let i = 0; i < b.length; i++) if (b[i] === 10) s!.push(i + 1);
-      starts.set(f, b ? { lines: s!, chars: charOffsets(b) } : undefined);
-    }
+    if (!starts.has(f)) starts.set(f, byteStarts(join(cwd, f)));
     return starts.get(f);
   };
   const lineOf = (s: number[], off: number) => {
@@ -1054,12 +1078,19 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
     }
     return ids.get(f) || undefined;
   };
-  const jobs: { files: string[]; merged: string; bin: string; out: string; test?: { file?: string; name?: string[] } }[] = [];
+  const jobs: { files: string[]; merged: string; bin: string; out: string; json?: string; test?: { file?: string; name?: string[] }; reads?: string[] }[] = [];
   const groups = [dir, ...readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)).sort()];
   for (const g of groups) {
     const sidecar = join(g, 'test.json');
     if (g !== dir && !existsSync(sidecar)) continue;
     const test = g === dir ? undefined : (JSON.parse(readFileSync(sidecar, 'utf8')) as { file?: string; name?: string[] });
+    // the files its binaries read (src/cargo-exit.c: reads-<pid>.txt, the binary's path first), by the binary's build id
+    const reads = new Map<string, string[]>();
+    for (const f of readdirSync(g).filter((x) => /^reads-\d+\.txt$/.test(x))) {
+      const [exe, ...paths] = readFileSync(join(g, f), 'utf8').split('\n').filter(Boolean);
+      const id = (exe && existsSync(exe) ? elfBuildId(exe) : undefined) ?? '';
+      reads.set(id, [...(reads.get(id) ?? []), ...paths]);
+    }
     const byId = new Map<string, string[]>();
     for (const f of readdirSync(g).filter((x) => x.endsWith('.profraw')).sort()) {
       const id = idOf(join(g, f));
@@ -1068,21 +1099,39 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
     for (const [id, files] of byId) {
       const bin = objectOf(id);
       if (!bin) continue; // a build script's, a proc macro's
-      jobs.push({ files, merged: join(g, `${id}.profdata`), bin, out: join(g, `${id}.lcov`), ...(test ? { test } : {}) });
+      // (a test's: all its process read)
+      const read = test ? [...reads.values()].flat() : reads.get(id);
+      jobs.push({ files, merged: join(g, `${id}.profdata`), bin, out: join(g, `${id}.lcov`), ...(o.pieces ? { json: join(g, `${id}.json`) } : {}), ...(test ? { test } : {}), ...(read?.length ? { reads: read } : {}) });
     }
   }
   // merged and exported several at once (src/llvm-export.mjs)
   if (jobs.length)
     execFileSync(process.execPath, [fileURLToPath(new URL('../src/llvm-export.mjs', import.meta.url))], {
-      input: JSON.stringify({ profdata, cov: llvmTool('llvm-cov'), ignore: '/(\\.cargo/registry|\\.rustup|rustc)/', jobs: jobs.map((j) => ({ files: j.files, merged: j.merged, bin: j.bin, out: j.out })) }),
+      input: JSON.stringify({ profdata, cov: llvmTool('llvm-cov'), ignore: '/(\\.cargo/registry|\\.rustup|rustc)/', jobs: jobs.map((j) => ({ files: j.files, merged: j.merged, bin: j.bin, out: j.out, ...(j.json ? { json: j.json } : {}) })) }),
       stdio: ['pipe', 'ignore', 'pipe'],
       maxBuffer: 64 << 20,
     });
   const out: Coverage[] = [];
+  const withReads = readsInto(o.root, cwd);
+  const keep = includer(o);
+  const starts = new Map<string, ReturnType<typeof byteStarts>>();
+  // with o.pieces, LLVM's regions (llvm-cov export's JSON: its segments) as the pieces of the lines
+  const withPieces = (cs: Coverage[], json?: string) => {
+    if (!json || !existsSync(json)) return cs;
+    const ps = llvmPieces(readFileSync(json, 'utf8'), (f) => {
+      const fromCwd = isAbsolute(f) ? relative(cwd, f) : f;
+      if (!keep(fromCwd)) return undefined;
+      if (!starts.has(fromCwd)) starts.set(fromCwd, byteStarts(join(cwd, fromCwd)));
+      const s = starts.get(fromCwd);
+      return s ? { file: relative(o.root, join(cwd, fromCwd)), ...s } : undefined;
+    });
+    if (ps.size) for (const c of cs) c.pieces = ps;
+    return cs;
+  };
   for (const j of jobs) {
     const lcov = readFileSync(j.out, 'utf8');
     if (j.test) {
-      out.push(...readLcov(lcov, { ...o, ...(j.test.file !== undefined ? { unit: j.test.file } : {}), name: j.test.name ?? [], units: undefined }));
+      out.push(...withPieces(withReads(readLcov(lcov, { ...o, ...(j.test.file !== undefined ? { unit: j.test.file } : {}), name: j.test.name ?? [], units: undefined }), j.reads), j.json));
       continue;
     }
     // its unit: the one among its sources, a library's last (a test binary of tests/x.rs runs src/lib.rs too)
@@ -1090,10 +1139,44 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
     const units = (o.units ?? []).filter((u) => sources.includes(u)).sort((a, b) => Number(/(^|\/)lib\.rs$/.test(a)) - Number(/(^|\/)lib\.rs$/.test(b)));
     const unit = units[0] ?? o.unit;
     if (o.units && unit === undefined) continue;
-    out.push(...readLcov(lcov, { ...o, ...(unit !== undefined ? { unit } : {}), units: undefined }));
+    out.push(...withPieces(withReads(readLcov(lcov, { ...o, ...(unit !== undefined ? { unit } : {}), units: undefined }), j.reads), j.json));
   }
   return out;
 }
+
+/**
+ * The pieces of the lines (Coverage.pieces) from llvm-cov export's JSON: each segment with a count
+ * that is not a gap begins a piece, at its line and byte column (1-based), and ran when its count
+ * is not 0 (one that resumes a region after a region within it ends too); a segment without a count
+ * ends one. file: a source's path as the root has it, its line starts as bytes and its characters,
+ * or undefined for one not kept.
+ */
+export function llvmPieces(text: string, file: (path: string) => { file: string; lines: number[]; chars: (byte: number) => number } | undefined): Map<string, Piece[]> {
+  const out = new Map<string, Piece[]>();
+  let j: { data?: { files?: { filename: string; segments?: [number, number, number, boolean, boolean, boolean][] }[] }[] };
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return out;
+  }
+  for (const d of j.data ?? [])
+    for (const f of d.files ?? []) {
+      const s = file(f.filename);
+      if (!s) continue;
+      const at = new Map<number, boolean>();
+      for (const [line, col, count, hasCount, , gap] of f.segments ?? []) {
+        if (!hasCount || gap || line < 1 || line > s.lines.length) continue;
+        const off = s.chars(s.lines[line - 1] + col - 1);
+        at.set(off, count > 0 || (at.get(off) ?? false));
+      }
+      if (!at.size) continue;
+      const was = out.get(s.file);
+      if (was) for (const [off, ran] of was) at.set(off, ran || (at.get(off) ?? false));
+      out.set(s.file, [...at].sort((a, b) => a[0] - b[0]));
+    }
+  return out;
+}
+
 
 /**
  * The binary ids in a raw LLVM profile's header (versions 8 to 10: the header's fields, then the

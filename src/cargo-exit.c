@@ -26,6 +26,13 @@
  * directory and environment (cwd, env), once for every process of it. In the binary it takes itself out of the environment
  * at once: LD_PRELOAD as it was ($PROCTOR_CARGO_EXIT_LD, or none), so the processes the tests start
  * do not load it, and the tests see what they would have.
+ *
+ * With $PROCTOR_CARGO_READS (a directory), the binary also says the files it reads, for coverage's
+ * map (src/coverage.ts, readLlvm): each regular file it opens to read (open, open64, openat,
+ * openat64, fopen, fopen64; not to write, create or truncate), its real path (the kernel's, of the
+ * file it opened), once, a line each, in $PROCTOR_CARGO_READS/reads-<pid>.txt after a first line
+ * with the binary's own path. Not its children's (they do not load it), nor what the C library
+ * opens for itself.
  * Built once (cc -shared -fPIC) and kept beside cargo metadata's copies (src/cargo-meta.mjs).
  */
 #define _GNU_SOURCE
@@ -34,6 +41,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,6 +124,133 @@ int pthread_setname_np(pthread_t t, const char *name) {
 static void put(int fd, const char *s) {
   ssize_t n = write(fd, s, strlen(s));
   (void)n;
+}
+
+/* ---- the files the binary reads ($PROCTOR_CARGO_READS) ---- */
+
+static int reads = -1;
+/* the paths said, by their hash (FNV-1a; 0: free): one is said again only when the table is full there */
+#define SEEN 16384
+static unsigned long long seen[SEEN];
+
+static int said_before(const char *s, size_t n) {
+  unsigned long long h = 1469598103934665603ULL;
+  for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 1099511628211ULL;
+  if (!h) h = 1;
+  for (unsigned i = 0; i < 64; i++) {
+    unsigned long long *slot = &seen[(h + i) % SEEN];
+    unsigned long long was = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (was == h) return 1;
+    if (was) continue;
+    if (__atomic_compare_exchange_n(slot, &was, h, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
+    if (was == h) return 1;
+  }
+  return 0;
+}
+
+/* the file of fd, opened with flags, said when it is a regular file opened to read */
+static void opened(int fd, int flags) {
+  if (reads < 0 || fd < 0 || (flags & O_ACCMODE) == O_WRONLY || (flags & (O_CREAT | O_TRUNC))) return;
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return;
+  char link[32], path[PATH_MAX + 1];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(link, path, PATH_MAX - 1);
+  if (n <= 0 || path[0] != '/') return;
+  path[n++] = '\n';
+  if (said_before(path, (size_t)n)) return;
+  ssize_t w = write(reads, path, (size_t)n);
+  (void)w;
+}
+
+/* fopen's mode as open's flags (as much as opened looks at) */
+static int mode_flags(const char *mode) {
+  if (!mode) return O_WRONLY;
+  int plus = strchr(mode, '+') != 0;
+  if (mode[0] == 'r') return plus ? O_RDWR : O_RDONLY;
+  return (plus ? O_RDWR : O_WRONLY) | O_CREAT;
+}
+
+typedef int (*open_fn)(const char *, int, ...);
+typedef int (*openat_fn)(int, const char *, int, ...);
+typedef FILE *(*fopen_fn)(const char *, const char *);
+
+/* open's mode, when its flags say there is one */
+#define MODE(flags, last)                                  \
+  mode_t mode = 0;                                         \
+  if ((flags) & (O_CREAT | O_TMPFILE)) {                   \
+    va_list ap;                                            \
+    va_start(ap, last);                                    \
+    mode = (mode_t)va_arg(ap, int);                        \
+    va_end(ap);                                            \
+  }
+
+int open(const char *path, int flags, ...) {
+  static open_fn real;
+  if (!real) real = (open_fn)dlsym(RTLD_NEXT, "open");
+  MODE(flags, flags);
+  int fd = real(path, flags, mode);
+  opened(fd, flags);
+  return fd;
+}
+
+int open64(const char *path, int flags, ...) {
+  static open_fn real;
+  if (!real) real = (open_fn)dlsym(RTLD_NEXT, "open64");
+  MODE(flags, flags);
+  int fd = real(path, flags, mode);
+  opened(fd, flags);
+  return fd;
+}
+
+int openat(int dir, const char *path, int flags, ...) {
+  static openat_fn real;
+  if (!real) real = (openat_fn)dlsym(RTLD_NEXT, "openat");
+  MODE(flags, flags);
+  int fd = real(dir, path, flags, mode);
+  opened(fd, flags);
+  return fd;
+}
+
+int openat64(int dir, const char *path, int flags, ...) {
+  static openat_fn real;
+  if (!real) real = (openat_fn)dlsym(RTLD_NEXT, "openat64");
+  MODE(flags, flags);
+  int fd = real(dir, path, flags, mode);
+  opened(fd, flags);
+  return fd;
+}
+
+FILE *fopen(const char *path, const char *m) {
+  static fopen_fn real;
+  if (!real) real = (fopen_fn)dlsym(RTLD_NEXT, "fopen");
+  FILE *f = real(path, m);
+  if (f) opened(fileno(f), mode_flags(m));
+  return f;
+}
+
+FILE *fopen64(const char *path, const char *m) {
+  static fopen_fn real;
+  if (!real) real = (fopen_fn)dlsym(RTLD_NEXT, "fopen64");
+  FILE *f = real(path, m);
+  if (f) opened(fileno(f), mode_flags(m));
+  return f;
+}
+
+/* the binary's reads into dir/reads-<pid>.txt, after its own path */
+static void start_reads(const char *dir) {
+  char f[PATH_MAX], self[PATH_MAX + 1];
+  if ((size_t)snprintf(f, sizeof f, "%s/reads-%d.txt", dir, (int)getpid()) >= sizeof f) return;
+  ssize_t n = readlink("/proc/self/exe", self, PATH_MAX - 1);
+  if (n <= 0) return;
+  self[n++] = '\n';
+  static open_fn real;
+  if (!real) real = (open_fn)dlsym(RTLD_NEXT, "open");
+  int fd = real ? real(f, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644) : -1;
+  if (fd < 0) return;
+  ssize_t w = write(fd, self, (size_t)n);
+  (void)w;
+  reads = fd;
 }
 
 static void tell(void) {
@@ -323,6 +458,8 @@ __attribute__((constructor)) static void proctor_exit_init(void) {
     if (skip && skipped(self, name, skip, getenv("PROCTOR_CARGO_EXIT_WS"))) _exit(0);
     snprintf(base, sizeof base, "%s/%s", dir, name);
   }
+  const char *rd = getenv("PROCTOR_CARGO_READS");
+  if (rd) start_reads(rd);
   const char *f = getenv("PROCTOR_CARGO_EXIT_FILE");
   if (f && strlen(f) < sizeof file) strcpy(file, f);
   else if (base[0] && strlen(base) + 5 < sizeof file) snprintf(file, sizeof file, "%s.exit", base);
@@ -337,6 +474,7 @@ __attribute__((constructor)) static void proctor_exit_init(void) {
   unsetenv("PROCTOR_CARGO_EXIT_SKIP");
   unsetenv("PROCTOR_CARGO_EXIT_WS");
   unsetenv("PROCTOR_CARGO_EXIT_DOC");
+  unsetenv("PROCTOR_CARGO_READS");
   if (base[0]) record(base);
   if (!file[0]) return;
   atexit(tell);

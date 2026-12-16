@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { type Adapter, cargoAdapter } from '../src/adapters.ts';
+import { causesOf, keyId, keyText, lineKeysOf } from '../src/causes.ts';
 import { readLlvm } from '../src/coverage.ts';
 import { parseAll } from '../src/results.ts';
 
@@ -394,6 +395,103 @@ test('cargo: coverage per doc test, each in a profile of its own (edition 2021 a
       }
     }
   }
+});
+
+test('cargo: the files the tests read, with their coverage: each test\'s alone, a binary\'s whole, and with cargo test alone', { skip: (!hasCargo || process.platform !== 'linux') && 'no cargo' }, async () => {
+  const dir = workspace({
+    'Cargo.toml': '[package]\nname = "alpha"\nversion = "0.1.0"\nedition = "2021"\n',
+    'data/a.txt': 'a',
+    'data/b.txt': 'b',
+    'src/lib.rs': [
+      'pub fn one() -> i32 { 1 }',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    #[test]',
+      '    fn reads_a() { assert_eq!(std::fs::read_to_string("data/a.txt").unwrap(), "a"); }',
+      '    #[test]',
+      '    fn reads_b() { let mut s = String::new(); std::io::Read::read_to_string(&mut std::fs::File::open("data/b.txt").unwrap(), &mut s).unwrap(); assert_eq!(s, "b"); }',
+      '    #[test]',
+      '    fn writes() { std::fs::write(std::env::temp_dir().join(format!("alpha-{}", std::process::id())), "x").unwrap(); assert_eq!(super::one(), 1); }',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  const readsOf = (cov: string) =>
+    readLlvm(cov, { suite: 'r', root: dir, cwd: dir, units: ['src/lib.rs'] } as never)
+      .map((c) => [c.name.join('::'), [...(c.reads ?? [])].filter((f) => !f.startsWith('target')).sort()])
+      .sort();
+  for (const perTest of [true, false]) {
+    const a = cargoAdapter({ name: 'r', adapter: 'cargo', cwd: '.', coverage: { format: 'llvm', path: 'coverage', perTest } } as never);
+    for (const k of [1, 2]) {
+      const out = join(dir, `out-${perTest}-${k}`);
+      const inv = a.invocation(dir, ['src/lib.rs'], k, out);
+      const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+      assert.equal(r.status, 0, r.stdout);
+      const got = readsOf(join(out, 'coverage'));
+      // each test the files it read (not those it wrote); the binary all of them
+      if (perTest) assert.deepEqual(got, [['tests::reads_a', ['data/a.txt']], ['tests::reads_b', ['data/b.txt']], ['tests::writes', []]], `per test, k=${k}`);
+      else assert.deepEqual(got, [['', ['data/a.txt', 'data/b.txt']]], `whole, k=${k}`);
+    }
+    if (perTest) continue;
+    // selected tests: the binaries run from here (as in a batch with others)
+    const out = join(dir, 'out-some');
+    const inv = a.invocation(dir, ['src/lib.rs'], 2, out, undefined, [{ file: 'src/lib.rs', name: ['tests', 'reads_a'] }, { file: 'src/lib.rs', name: ['tests', 'writes'] }]);
+    const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+    assert.equal(r.status, 0, r.stdout);
+    assert.deepEqual(readsOf(join(out, 'coverage')), [['', ['data/a.txt']]], 'some');
+    // cargo test alone (fast): src/cargo-exit.c through cargo's environment
+    const f = await viaFast(a, dir, ['src/lib.rs'], 2);
+    assert.ok(f, 'fast with coverage');
+    assert.equal(f.r.status, 0, f.text);
+    assert.deepEqual(readsOf(join(f.out, 'coverage')), [['', ['data/a.txt', 'data/b.txt']]], 'fast');
+  }
+});
+
+test('cargo: the pieces of a line by LLVM\'s regions: the branch the failing test takes is the cause', { skip: (!hasCargo || process.platform !== 'linux') && 'no cargo' }, () => {
+  const LIB = [
+    '/// 日本: a line before, not ASCII',
+    'pub fn pick(c: bool) -> i32 { let s = "日本"; if c { s.len() as i32 } else { 3 } }',
+    '#[cfg(test)]',
+    'mod tests {',
+    '    #[test]',
+    '    fn takes_then() { assert_eq!(super::pick(true), 6); }',
+    '    #[test]',
+    '    fn takes_else() { assert_eq!(super::pick(false), 2); }',
+    '}',
+    '',
+  ].join('\n');
+  const dir = workspace({ 'Cargo.toml': pkg('alpha'), 'src/lib.rs': LIB });
+  const a = cargoAdapter({ name: 'r', adapter: 'cargo', cwd: '.', coverage: { format: 'llvm', path: 'coverage', perTest: true } } as never);
+  const out = join(dir, 'out');
+  const inv = a.invocation(dir, ['src/lib.rs'], 1, out);
+  const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+  assert.notEqual(r.status, 0, r.stdout);
+  const covs = readLlvm(join(out, 'coverage'), { suite: 'r', root: dir, cwd: dir, units: ['src/lib.rs'], pieces: true } as never);
+  const line = LIB.split('\n')[1];
+  const lineAt = LIB.indexOf(line);
+  // each test's pieces of pick's line: the then arm ran in one, the else arm in the other (by characters, not bytes)
+  const ran = (name: string) => {
+    const c = covs.find((x) => x.name.join('::') === `tests::${name}`)!;
+    const ps = (c.pieces?.get('src/lib.rs') ?? []).filter(([at]) => at >= lineAt && at < lineAt + line.length);
+    return { c, on: ps.filter(([, on]) => on).map(([at]) => line.slice(at - lineAt, at - lineAt + 6)) };
+  };
+  const then = ran('takes_then');
+  const other = ran('takes_else');
+  assert.ok(then.on.includes('s.len('), then.on.join(' | '));
+  assert.ok(!then.on.includes('3 } }'), then.on.join(' | '));
+  assert.ok(other.on.includes('3 } }'), other.on.join(' | '));
+  assert.ok(!other.on.includes('s.len('), other.on.join(' | '));
+  // cause lines: the else arm, the failing test's own
+  const text = (f: string) => (f === 'src/lib.rs' ? LIB : undefined);
+  // (pick's line alone: the tests' own lines are each its own)
+  const lib = () => new Map([['src/lib.rs', new Set([2])]]);
+  const all = [
+    { ok: false, keys: lineKeysOf(lib(), text, other.c.pieces) },
+    { ok: true, keys: lineKeysOf(lib(), text, then.c.pieces) },
+  ];
+  const keys = new Map(all.flatMap((x) => x.keys).map((k) => [keyId(k), k]));
+  const c = causesOf(all.map((x) => ({ ok: x.ok, keys: x.keys.map(keyId) })), keys);
+  assert.deepEqual(c.lines.slice(0, 1).map((l) => keyText(l).slice(keyText(l).indexOf('▸'), keyText(l).indexOf('▸') + 6)), ['▸3 } }']);
 });
 
 test('cargo: a library and a binary of one package, the tests of each by its unit', { skip: !hasCargo && 'no cargo' }, () => {

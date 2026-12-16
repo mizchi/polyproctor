@@ -100,7 +100,7 @@ import { mark, profileReport } from './profile.ts';
 mark('cli: modules loaded');
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
@@ -843,7 +843,8 @@ function projectPath(cwd: string): (p: string) => string | undefined {
     } else abs = isAbsolute(p) ? p : [join(cwd, p), join(root, p)].find((x) => existsSync(x));
     if (!abs || !existsSync(abs)) return undefined;
     const r = relative(root, abs);
-    return r.startsWith('..') || isAbsolute(r) ? undefined : r;
+    // (the project's names, with / on Windows too)
+    return r.startsWith('..') || isAbsolute(r) ? undefined : r.split(sep).join('/');
   };
 }
 
@@ -877,7 +878,7 @@ function recordSpectra(st: Setup, runId: string, runDir: string) {
       if (!wanted(k)) continue;
       const keys = lineKeysOf(c.lines, text, c.pieces, others);
       // a failing attempt's stack: where it failed, of the lines it ran (src/causes.ts)
-      const stack = k.status === 'failed' ? stackKeys(keys, stackFrames(`${k.message ?? ''}\n${k.details ?? ''}`, projectPath(cwd)), text) : undefined;
+      const stack = k.status === 'failed' ? stackKeys(keys, stackFrames(`${k.message ?? ''}\n${k.details ?? ''}`, projectPath(cwd), { read: text, root }), text) : undefined;
       rows.push({ testId, variantHash: vh, attempt: k.attempt ?? 0, ok: k.status === 'passed', keys, ...(stack?.length ? { stack } : {}) });
     }
     if (rows.length) db.recordSpectra(runId, rows);

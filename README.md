@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§64). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§65). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -251,7 +251,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§64). The ma
   - The expected finish time now includes times when failing, how much units fail together, and retries.
 - **Launching the runners from outside adds 1–7%** (§16).
   - Most of it was loading TypeScript. Compiling to JS with oxc-based tools cut it down.
-- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§64).
+- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§65).
   - The units come from `go list`, `cargo metadata` and pytest's own collection, so build constraints, workspaces, doc tests, `harness = false` and pytest's config are those of the runner.
   - cargo's test binaries run through its target runner, in the directory and with the environment cargo gives them. When each test runs alone (coverage per test), the runner only records them, and ppr runs the tests there.
   - Over 16 examples the tests and their results matched those of the runners run directly. Go and Python took the same time as before; cargo 85–90ms more.
@@ -262,6 +262,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§64). The ma
   - A cargo batch with no gate runs as `cargo test` with nothing of ppr's in between (§62): about 4ms over cargo test run directly (7ms for a workspace). A small preloaded library records each test binary's arguments and environment, and numbers the threads in the order libtest starts the tests, so the test that ended a binary is known through a project's runner too, without a rerun. pytest batches that start later start with the first, collect their own files and wait for their turn, so each file is collected once (about 15% faster over 3 batches). Playwright's gate goes next to any reporter, and `cargo metadata`'s cache looks at file contents.
   - That direct `cargo test` now also covers `harness = false` packages, machines without the preloaded library, retries of selected tests, whole-run coverage and part of a library with doc tests (§63): 74ms against cargo-each's 156ms on a `harness = false` example (cargo test: 65ms). Binaries the target flags pick beyond the batch's units end before `main`, and the thread numbering skips threads `main` starts before libtest. Without `sh`, doc tests are picked by their listed names, not by directory. Later Playwright batches are held too (before global setup, when there is one), as many as fit in memory, about 17% faster over 3 batches; every batch's time leaves out its waits, so held batches and the first one show the same overhead.
   - Selecting doc tests or a binary's own name, a target that shares a unit's crate name, and machines without the preloaded library now run as direct `cargo test` too (§64): 55ms against cargo-each's 98ms with a same-named target (cargo test: 45ms). Gated batches and coverage per test stay on cargo-each: measured, a gated batch gains nothing (49ms against 52ms). Held Playwright batches load their files apart once for all of them (about 14% faster on one core), and Playwright's clock is set back by each wait, so `globalTimeout` does not count it. How many batches are held leaves room for what the running ones are yet to take, and held ones let go of their memory when it runs short.
+  - Held Playwright batches with only a `globalTimeout` load their files once (§65): Playwright's timer for it is put off by each wait, 4230 to 3520ms over 3 batches on one core. Only the first batch of a suite clears `test-results`, so no batch clears what another put there. With coverage, the files Rust tests open (seen by the preloaded library) and those Go tests open (go's test log) go into the map as they do for node and pytest, at no measurable cost, and cargo's cause lines are split within lines by LLVM's regions.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
 - **The false alarms of the watch over quarantined tests are held down at four levels** (§19–§27).
@@ -282,11 +283,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§64). The ma
 - It cannot tell a line that is both where a test fails and its cause (a raise in py) from a symptom line.
 - The cases of the expected finish time keep how much units fail together as one number, ρ (§44). There is no correlation per pair of units.
 - Next, it would:
-  - count cargo test's cause lines within lines, by LLVM regions.
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §64, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (154 items).
+- Every limit that remains as of §65, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (152 items).
 
 ## Map of documents (in Japanese)
 
@@ -297,8 +297,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§64). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§64), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §64 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§65), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §65 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

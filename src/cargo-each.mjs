@@ -122,7 +122,7 @@ async function main() {
   }
   // every binary is libtest's where no manifest says harness = false (else each binary says, isLibtest)
   const libtest = allLibtest(pkgs);
-  const ctx = { cwd, env, ours, work, targets, threads, meta, pkgs, libtest, pFlags: pkgs.flatMap((p) => ['-p', `${p.name}@${p.version}`]), ...namers(meta, pkgs, cwd), exit: threads > 1 ? exitPreload(cwd, env) : undefined };
+  const ctx = { cwd, env, ours, work, targets, threads, meta, pkgs, libtest, pFlags: pkgs.flatMap((p) => ['-p', `${p.name}@${p.version}`]), ...namers(meta, pkgs, cwd), ...preloads(cwd, env, threads, a.coverage) };
   // the run's capture, for its batches (src/executor.ts): all their units, built
   const gateOut = process.env.PROCTOR_GATE_WRITE;
   if (gateOut) {
@@ -167,7 +167,7 @@ async function main() {
     }
     if (cap.lost) failed = true;
     const bins = cap.bins.filter((b) => units.includes(b.src) && runs(b.src)).map((b) => ({ ...b, only: testsOf(b.src) }));
-    if (!(await (each ? eachTest(bins, threads, a.coverage, work) : whole(bins, ctx)))) failed = true;
+    if (!(await (each ? eachTest(bins, threads, a.coverage, work, ctx.reads) : whole(bins, ctx)))) failed = true;
   }
   if (!(await docTests(ctx, docs, each, a.coverage))) failed = true;
   done(failed ? 101 : 0);
@@ -329,7 +329,10 @@ export function fast(cwd, units, threads, out, { tests, coverage, env: base = pr
       ...(was !== undefined ? { PROCTOR_CARGO_EXIT_LD: was } : {}),
       ...(skip.length ? { PROCTOR_CARGO_EXIT_SKIP: skip.join('\n'), PROCTOR_CARGO_EXIT_WS: meta.workspace_root } : {}),
       ...(docDir ? { PROCTOR_CARGO_EXIT_DOC: docDir } : {}),
+      // the files the binaries read, beside their profiles
+      ...(coverage ? { PROCTOR_CARGO_READS: coverage } : {}),
     });
+    if (coverage) mkdirSync(coverage, { recursive: true });
   }
   // when each line came, for the times of what this script makes of a binary (its Running line to the next)
   const times = new Map();
@@ -559,12 +562,13 @@ function rebase(got, from, to) {
  * own (ending). cargo's own words on a binary that failed go too (as when the binaries run from here).
  */
 async function direct(ctx, all, flags, coverage) {
-  const { env, ours, work, threads, pFlags, exit, libtest } = ctx;
+  const { env, ours, work, threads, pFlags, exit, reads, libtest } = ctx;
   // --test-threads=K for the binaries of libtest and rustdoc's (the runner takes it from the others)
   const threadsArg = `--test-threads=${threads}`;
   const args = ['test', '--no-fail-fast', ...pFlags, ...flags, ...ours.flags, ...(all ? ['--', threadsArg] : [])];
   const rec = join(work, 'direct');
   mkdirSync(rec);
+  if (reads && coverage) mkdirSync(coverage, { recursive: true });
   const doc = all && coverage ? join(work, 'doc') : undefined;
   if (doc) mkdirSync(doc);
   const runEnv = {
@@ -575,7 +579,9 @@ async function direct(ctx, all, flags, coverage) {
     ...(all ? { PROCTOR_CARGO_STRIP: threadsArg } : { PROCTOR_CARGO_THREADS: String(threads) }),
     PROCTOR_CARGO_NODE: process.execPath,
     ...(libtest ? { PROCTOR_CARGO_LIBTEST: '1' } : {}),
-    ...(exit ? { PROCTOR_CARGO_PRELOAD: exit } : {}),
+    ...(exit || reads ? { PROCTOR_CARGO_PRELOAD: exit ?? reads } : {}),
+    // the files the binaries read, beside their profiles
+    ...(reads && coverage ? { PROCTOR_CARGO_READS: coverage } : {}),
     ...(doc ? { PROCTOR_CARGO_DOC: doc, PROCTOR_CARGO_DOC_TOP: '1', RUSTDOCFLAGS: `${process.env.RUSTDOCFLAGS ?? ''} -C instrument-coverage`.trim() } : {}),
   };
   const w = rewriter(ctx, rec, threadsArg, ours.env);
@@ -1253,9 +1259,30 @@ function capture(argv) {
 
 // ---- the test that ends a binary ----------------------------------------------------------------
 
-/** an environment that preloads src/cargo-exit.c's library (pre) for the binary exe (not a runner on the way), its word in file */
-function withExit(pre, env, file, exe) {
-  return { ...env, PROCTOR_CARGO_EXIT_FILE: file, PROCTOR_CARGO_EXIT_EXE: resolve(exe), LD_PRELOAD: env.LD_PRELOAD ? `${pre} ${env.LD_PRELOAD}` : pre, ...(env.LD_PRELOAD !== undefined ? { PROCTOR_CARGO_EXIT_LD: env.LD_PRELOAD } : {}) };
+/**
+ * an environment that preloads src/cargo-exit.c's library (pre) for the binary exe (not a runner on
+ * the way): its word in file (the thread that ended it), where file is given; the files it reads in
+ * the directory reads (reads-<pid>.txt), where that is
+ */
+function withExit(pre, env, file, exe, reads) {
+  return {
+    ...env,
+    ...(file ? { PROCTOR_CARGO_EXIT_FILE: file } : {}),
+    ...(reads ? { PROCTOR_CARGO_READS: reads } : {}),
+    PROCTOR_CARGO_EXIT_EXE: resolve(exe),
+    LD_PRELOAD: env.LD_PRELOAD ? `${pre} ${env.LD_PRELOAD}` : pre,
+    ...(env.LD_PRELOAD !== undefined ? { PROCTOR_CARGO_EXIT_LD: env.LD_PRELOAD } : {}),
+  };
+}
+
+/**
+ * src/cargo-exit.c's library for a run: exit, for the thread that ends a binary of libtest when it
+ * runs several tests at once (threads > 1); reads, for the files the binaries read with coverage
+ * (the map's: src/coverage.ts, readLlvm)
+ */
+function preloads(cwd, env, threads, coverage) {
+  const pre = threads > 1 || coverage ? exitPreload(cwd, env) : undefined;
+  return { exit: threads > 1 ? pre : undefined, reads: coverage ? pre : undefined, coverage };
 }
 
 /**
@@ -1735,7 +1762,7 @@ function selected(b) {
  * Whole: each binary in cargo's order with libtest's --test-threads=K and the selected tests, its
  * output as it comes. Whether every binary passed.
  */
-async function whole(bins, { threads, work, exit }) {
+async function whole(bins, { threads, work, exit, reads, coverage }) {
   let ok = true;
   for (const b of bins) {
     say(`${b.head}\n`);
@@ -1753,7 +1780,10 @@ async function whole(bins, { threads, work, exit }) {
     const sel = only ? ['--exact', ...only] : [];
     // the thread that ends it (src/cargo-exit.c), through the project's runner too
     const said = join(work, `${basename(b.exe)}.exit`);
-    const r = await run(b, [...b.args, `--test-threads=${threads}`, ...sel], { cwd: b.cwd, env: exit ? withExit(exit, b.env, said, resolve(b.cwd, b.exe)) : b.env }, true);
+    const pre = exit ?? reads;
+    if (reads) mkdirSync(coverage, { recursive: true });
+    const env = pre ? withExit(pre, b.env, exit ? said : undefined, resolve(b.cwd, b.exe), reads ? coverage : undefined) : b.env;
+    const r = await run(b, [...b.args, `--test-threads=${threads}`, ...sel], { cwd: b.cwd, env }, true);
     if (r.code !== 0) ok = false;
     if (!ended(r.text) && r.code !== 0) say(await ending(b, r, threads, work, sel, undefined, threadOf(said)));
     else if (!only && b.only) say(`test ${b.name} ... ok\n`);
@@ -1768,7 +1798,7 @@ async function whole(bins, { threads, work, exit }) {
  * results (the test it ends in known from its own), and the tests without a result there keep no
  * profile. Whether every test passed.
  */
-async function eachTest(bins, threads, coverage, work) {
+async function eachTest(bins, threads, coverage, work, reads) {
   let n = coverage ? readdirOr(coverage).filter((d) => /^\d{4}$/.test(d)).length : 0;
   let ok = true;
   const jobs = [];
@@ -1807,6 +1837,8 @@ async function eachTest(bins, threads, coverage, work) {
       mkdirSync(j.dir, { recursive: true });
       writeFileSync(join(j.dir, 'test.json'), JSON.stringify({ file: b.src, name: name.split('::') }));
       env = { ...env, LLVM_PROFILE_FILE: join(j.dir, '%m-%p.profraw') };
+      // the files the test reads, beside its profile
+      if (reads) env = withExit(reads, env, undefined, resolve(b.cwd, b.exe), j.dir);
     }
     const r = await run(b, j.program ? b.args : ['--exact', name, '--test-threads=1', ...b.args], { cwd: b.cwd, env });
     j.failed = r.code !== 0;

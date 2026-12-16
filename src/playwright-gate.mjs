@@ -22,20 +22,22 @@
 // PROCTOR_HOLD_PID, the executor's process), waits for it once the gate let it through (onBegin),
 // its files loaded, as pytest's (src/pytest_gate.py). A run that sets up before it loads its files
 // (a global setup or teardown, a web server, a plugin) waits before that (onConfigure): its setup
-// is not to run beside the batches that run; so does one with a globalTimeout, whose timer
-// Playwright sets after onConfigure (and before onBegin). Its files are then loaded apart first, as the gate
+// is not to run beside the batches that run. Its files are then loaded apart first, as the gate
 // loads them (playwright test --list, which sets nothing up), and said as its own: the files of all
 // the held batches at once (<dir>/gate.json's held), by the first of them to get there
 // (<dir>/apart.lock), whose answer the others take (<dir>/apart.json). Each wait (the gate's, its
 // turn's) goes to <dir>/waits-<id>.json, when and with what CPU: what the executor takes out of the
 // batch's time; and Playwright's clock is set back by it (playwright-core's time origin), so that
-// the run's globalTimeout, which Playwright counts from before onConfigure, is not spent waiting.
+// the run's globalTimeout, which Playwright counts from before onConfigure, is not spent waiting;
+// the timer Playwright sets for it once onConfigure returns (before onBegin) is taken as it is set
+// and put off by each wait after (a Node timer's own refresh), so a held batch with a globalTimeout
+// and no setup waits once its files are loaded too, and loads them once.
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, promises as fsp, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ME = fileURLToPath(import.meta.url);
@@ -65,6 +67,38 @@ function setBack(ms) {
     const iso = m?.exports?.iso;
     if (typeof iso?.setTimeOrigin === 'function' && typeof iso.timeOrigin === 'function') iso.setTimeOrigin(iso.timeOrigin() + ms);
   }
+}
+
+/** whether a Node timer can be put off (its _idleTimeout, then refresh) */
+const canPutOff = (() => {
+  const t = setTimeout(() => {}, 1);
+  clearTimeout(t);
+  return typeof t?._idleTimeout === 'number' && typeof t?.refresh === 'function';
+})();
+
+/**
+ * the timer Playwright sets for a run's globalTimeout (ms), synchronously once onConfigure returns
+ * (its task runner's timeout watcher): the first setTimeout of about that delay (less what it took
+ * to get there) before a microtask runs, then setTimeout is itself again. Its timer and when it was
+ * set, or nothing.
+ */
+function takeTimer(ms) {
+  const got = {};
+  const set = globalThis.setTimeout;
+  const back = () => {
+    if (globalThis.setTimeout === take) globalThis.setTimeout = set;
+  };
+  function take(fn, delay, ...rest) {
+    const t = set.call(this, fn, delay, ...rest);
+    if (!got.timer && typeof delay === 'number' && delay <= ms && delay > ms - 5000) {
+      Object.assign(got, { timer: t, at: Date.now(), delay });
+      back();
+    }
+    return t;
+  }
+  globalThis.setTimeout = take;
+  queueMicrotask(back);
+  return got;
 }
 
 /** whether a process is there */
@@ -169,7 +203,17 @@ export class Gate {
       this.waits.push({ from, to, cpuMs: (u.user + u.system) / 1000 + childrenCpuMs() - k });
       if (this.gate && this.me && existsSync(this.gate)) write(join(this.gate, `waits-${this.me}.json`), this.waits);
       setBack(to - from);
+      this.putOff(to - from);
     }
+  }
+
+  /** the run's globalTimeout timer (taken as Playwright set it) put off by a wait of ms */
+  putOff(ms) {
+    const t = this.timer?.timer;
+    if (!t || !(ms > 0) || t._destroyed) return;
+    this.timer.delay += ms;
+    t._idleTimeout = Math.max(1, this.timer.at + this.timer.delay - Date.now());
+    t.refresh();
   }
 
   /** a held batch's wait for its turn (its file): the run ends when the executor that held it is gone */
@@ -195,15 +239,94 @@ export class Gate {
   }
 
   /**
-   * before the run sets up: a held batch whose run sets up, or has a globalTimeout (whose timer
-   * Playwright sets once this returns: Playwright's clock set back by the wait, it does not count
-   * it), loads its files apart and waits for its turn here
+   * before the run sets up: a held batch whose run sets up loads its files apart and waits for its
+   * turn here. One with a globalTimeout takes the timer Playwright sets for it once this returns,
+   * to put it off by its waits after; where a Node timer cannot be put off, it waits here too
+   * (Playwright's clock set back by the wait, the timer set after does not count it).
    */
   onConfigure(config) {
-    if (!this.hold || this.out || !this.gate || !this.me || !existsSync(this.gate) || !(setsUp(config) || config?.globalTimeout > 0)) return;
+    if (this.out || !this.gate || !this.me || !existsSync(this.gate)) return;
+    this.holdHere(config);
+    this.clearOnce(config);
+  }
+
+  holdHere(config) {
+    if (!this.hold) return;
+    const timed = config?.globalTimeout > 0;
+    if (timed && canPutOff && !setsUp(config)) {
+      this.timer = takeTimer(config.globalTimeout);
+      return;
+    }
+    if (!(setsUp(config) || timed)) return;
     // (when they cannot be loaded apart, it waits once they are loaded, as any held batch; loading
     // them apart is the gate's work, not the batch's run: out of its time as its waits)
     if (this.waited(() => this.loadHeld())) this.turn();
+  }
+
+  /**
+   * the run's output (each project's outputDir: test-results) cleared once for the suite's batches,
+   * as one run of Playwright clears it, not by each batch as it starts (which takes what those that
+   * run already put there: traces, screenshots): by the first to get here (output.lock, its pid),
+   * Playwright's own clear let through; the others' clear waits for that one's (output.done, or the
+   * first gone) and leaves the output as it is. (A batch held before its run sets up gets here after
+   * its turn: the first to clear is one that runs.)
+   */
+  clearOnce(config) {
+    const dirs = new Set((config?.projects ?? []).map((p) => p?.outputDir).filter((d) => typeof d === 'string' && d).map((d) => resolve(d)));
+    if (!dirs.size || typeof fsp?.rm !== 'function') return;
+    const lock = join(this.gate, 'output.lock');
+    const done = join(this.gate, 'output.done');
+    let fd;
+    try {
+      fd = openSync(lock, 'wx');
+    } catch {}
+    const first = fd !== undefined;
+    const said = () => {
+      if (!existsSync(done)) write(done, { pid: process.pid });
+    };
+    if (first) {
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      this.cleared = said;
+      process.once('exit', said);
+    }
+    const rm = fsp.rm;
+    const back = () => {
+      if (fsp.rm === take) fsp.rm = rm;
+    };
+    this.unclear = back;
+    const clearing = [];
+    // the first's clear, once it is through; the others', once the first's is
+    const theirs = (path, rest) =>
+      new Promise((res) => {
+        let looked = Date.now();
+        const look = () => {
+          if (existsSync(done)) return res();
+          if (Date.now() - looked >= 1000) {
+            looked = Date.now();
+            let pid = 0;
+            try {
+              pid = Number(readFileSync(lock, 'utf8')) || 0;
+            } catch {}
+            if (pid && !alive(pid) && !existsSync(done)) return res(rm(path, ...rest));
+          }
+          setTimeout(look, 5);
+        };
+        look();
+      });
+    const take = (path, ...rest) => {
+      const at = typeof path === 'string' ? resolve(path) : undefined;
+      if (!at || !dirs.has(at)) return rm(path, ...rest);
+      dirs.delete(at);
+      if (!dirs.size) back();
+      if (!first) return theirs(path, rest);
+      const r = rm(path, ...rest);
+      clearing.push(r);
+      // (Playwright clears them all at once: said when they all are)
+      if (clearing.length === 1) queueMicrotask(() => Promise.allSettled(clearing).then(said));
+      return r;
+    };
+    fsp.rm = take;
   }
 
   /**
@@ -276,6 +399,9 @@ export class Gate {
 
   onBegin(config, suite) {
     this.rootDir = config?.rootDir;
+    // (the clear is behind: Playwright clears before it loads)
+    this.unclear?.();
+    this.cleared?.();
     // a file that did not load: Playwright begins with no test (and says why after): it runs none, so it need not wait
     if (this.out || !this.gate || !existsSync(this.gate) || !suite.allTests().length) return undefined;
     this.tell();

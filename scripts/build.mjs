@@ -1,23 +1,36 @@
 // src/*.ts -> dist/*.js with oxc-transform (types removed, ./x.ts imports rewritten to ./x.js, a source
 // map beside each file). Only the files whose source changed are transformed again: bin/ppr.mjs calls
-// build() before every run, so a stale dist/ never runs.
+// build() before every run, so a stale dist/ never runs. A source changed when its content did: the
+// digest of each one built is kept in dist/.sources.json (about 1ms to read and digest them all), so
+// neither a clock that went back nor a file rewritten with its old time leaves dist/ stale.
 //
 //   node scripts/build.mjs [--check]     build (or with --check, exit 1 when dist/ is stale)
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const src = join(root, 'src');
 const dist = join(root, 'dist');
 
-/** the sources whose dist file is missing or older */
+const stampsFile = join(dist, '.sources.json');
+const digest = (text) => createHash('sha1').update(text).digest('hex');
+const stamps = () => {
+  try {
+    return JSON.parse(readFileSync(stampsFile, 'utf8'));
+  } catch {
+    return {};
+  }
+};
+
+/** the sources whose dist file is missing or was built from other content */
 export function stale() {
+  const built = stamps();
   const out = [];
   for (const f of readdirSync(src)) {
     if (!f.endsWith('.ts') || f.endsWith('.d.ts')) continue;
-    const js = join(dist, f.replace(/\.ts$/, '.js'));
-    if (!existsSync(js) || statSync(js).mtimeMs < statSync(join(src, f)).mtimeMs) out.push(f);
+    if (built[f] !== digest(readFileSync(join(src, f))) || !existsSync(join(dist, f.replace(/\.ts$/, '.js')))) out.push(f);
   }
   return out;
 }
@@ -26,13 +39,16 @@ export async function build(files = stale()) {
   if (!files.length) return [];
   const { transform } = await import('oxc-transform');
   mkdirSync(dist, { recursive: true });
+  const built = stamps();
   await Promise.all(
     files.map(async (f) => {
-      const r = await transform(join(src, f), readFileSync(join(src, f), 'utf8'), { sourcemap: true, typescript: { rewriteImportExtensions: 'rewrite' } });
+      const text = readFileSync(join(src, f), 'utf8');
+      const r = await transform(join(src, f), text, { sourcemap: true, typescript: { rewriteImportExtensions: 'rewrite' } });
       if (r.errors.length) throw new Error(`${f}: ${r.errors.map((e) => e.message).join('; ')}`);
       const name = f.replace(/\.ts$/, '.js');
       writeFileSync(join(dist, `${name}.map`), JSON.stringify({ ...r.map, sources: [`../src/${f}`] }));
       writeFileSync(join(dist, name), `${r.code}\n//# sourceMappingURL=${name}.map\n`);
+      built[f] = digest(text);
     }),
   );
   // a source that is gone takes its dist file with it
@@ -41,6 +57,9 @@ export async function build(files = stale()) {
     const base = f.replace(/\.js(\.map)?$/, '');
     if (base !== f && !have.has(`${base}.ts`)) unlinkSync(join(dist, f));
   }
+  for (const f of Object.keys(built)) if (!have.has(f)) delete built[f];
+  // (written after the files: a build cut short leaves its sources stale)
+  writeFileSync(stampsFile, JSON.stringify(built));
   return files;
 }
 

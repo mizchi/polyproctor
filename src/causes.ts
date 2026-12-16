@@ -34,8 +34,10 @@
 // those the stack names come last; the score itself stays as it is.
 
 import { createHash } from 'node:crypto';
+import { dirname, join, resolve as resolvePath } from 'node:path';
 import { isBlockFile, ownerOf, titledBlocks } from './blocks.ts';
 import type { Piece } from './coverage.ts';
+import { decodeMappings, mapOfText } from './sourcemap.ts';
 
 /** a line of a file, as cause lines key it */
 export interface LineKey {
@@ -127,21 +129,91 @@ export interface Frame {
  * N` (Python, OCaml), `x:N` and `x:N:C` (V8, pytest, Go, Rust, MoonBit), as paths or file:// URLs.
  * resolve makes a path relative to the root (undefined: not a file of the project). Not the test's
  * own location, which a reporter adds to every case (`location:`).
+ *
+ * A path may hold spaces where the frame's form bounds it: V8's `at f (PATH:N:C)` and `at PATH:N:C`,
+ * Go's panic frames (a tab, PATH:N), pytest's `PATH:N: ` at the start of a line, Rust's `panicked at
+ * PATH:N:C`; elsewhere, words before a path are tried as part of it, the longest a file of the
+ * project. Windows paths (`C:\x\y.js:3:9`, backslashes) are paths too. With read (a file's text) and
+ * root (the project's directory), a place in generated code (a build, a bundle, run without
+ * --enable-source-maps) is moved onto its source through the file's source map, where it has one.
  */
-export function stackFrames(text: string, resolve: (path: string) => string | undefined): Frame[] {
+export function stackFrames(text: string, resolve: (path: string) => string | undefined, o: { read?: (file: string) => string | undefined; root?: string } = {}): Frame[] {
   const out = new Map<string, Frame>();
+  const maps = new Map<string, ((line: number, column: number) => Frame | undefined) | undefined>();
+  const mapped = (f: Frame): Frame => {
+    if (!o.read || !o.root || f.column === undefined) return f;
+    if (!maps.has(f.file)) maps.set(f.file, originOf(f.file, o.read, o.root, resolve));
+    return maps.get(f.file)?.(f.line, f.column) ?? f;
+  };
   const add = (path: string, line: string, column?: string) => {
-    const file = resolve(path);
-    if (file === undefined) return;
-    const f: Frame = { file, line: Number(line), ...(column !== undefined ? { column: Number(column) } : {}) };
+    const file = resolve(path.replace(/\\/g, '/'));
+    if (file === undefined) return false;
+    const f = mapped({ file, line: Number(line), ...(column !== undefined ? { column: Number(column) } : {}) });
     out.set(`${f.file}:${f.line}:${f.column ?? ''}`, f);
+    return true;
   };
   for (const row of text.split('\n')) {
     if (/^\s*location:/.test(row)) continue;
-    for (const m of row.matchAll(/File "([^"]+)", line (\d+)/g)) add(m[1], m[2]);
-    for (const m of row.matchAll(/((?:file:\/\/)?[\w./@+-]*\.[A-Za-z]\w{0,5}):(\d+)(?::(\d+))?/g)) add(m[1], m[2], m[3]);
+    // the forms that bound a path (it may hold spaces), and the parts of the row they took
+    const taken: [number, number][] = [];
+    const bound = (re: RegExp) => {
+      const m = re.exec(row);
+      if (m && add(m[1], m[2], m[3])) taken.push([m.index, m.index + m[0].length]);
+    };
+    for (const m of row.matchAll(/File "([^"]+)", line (\d+)/g)) if (add(m[1], m[2])) taken.push([m.index, m.index + m[0].length]);
+    bound(/\bat (?:.*?) \((.+):(\d+):(\d+)\)\s*$/);
+    if (!/\)\s*$/.test(row)) bound(/^\s*at (?:async )?(.+?):(\d+):(\d+)\s*$/);
+    bound(/^\t(.+\.go):(\d+)(?: \+0x[0-9a-f]+)?\s*$/);
+    bound(/^(.+?\.py):(\d+): /);
+    bound(/panicked at (?:'.*', )?(.+?):(\d+):(\d+)/);
+    for (const m of row.matchAll(/((?:file:\/\/)?(?:[A-Za-z]:[\\/])?[\w./\\@+%~-]*\.[A-Za-z]\w{0,5}):(\d+)(?::(\d+))?/g)) {
+      const at = m.index;
+      if (taken.some(([a, b]) => at < b && a < at + m[0].length)) continue;
+      // words just before it, as part of its path (a directory with spaces): the longest that is a file of the project
+      const before = row.slice(0, at);
+      let done = false;
+      if (before.endsWith(' ') && !/^(?:file:|[A-Za-z]:)/.test(m[1])) {
+        const parts = before.split(' ');
+        for (let k = Math.max(0, parts.length - 7); k < parts.length - 1 && !done; k++) {
+          const lead = parts.slice(k).join(' ').replace(/^.*[(['"]/, '');
+          if (lead.trim() && !/^\s/.test(lead)) done = add(`${lead}${m[1]}`, m[2], m[3]);
+        }
+      }
+      if (!done) add(m[1], m[2], m[3]);
+    }
   }
   return [...out.values()];
+}
+
+/**
+ * A generated file's places back on their sources: by the source map it names at its end (inline,
+ * or a file beside it), its sources relative to the map's place; undefined where it has none.
+ */
+function originOf(file: string, read: (file: string) => string | undefined, root: string, resolve: (path: string) => string | undefined): ((line: number, column: number) => Frame | undefined) | undefined {
+  const t = read(file);
+  const m = t === undefined ? undefined : mapOfText(t, join(root, file));
+  if (!m) return undefined;
+  const sections = m.data.sections ?? [{ offset: { line: 0, column: 0 }, map: m.data }];
+  const at = m.at ?? join(root, file);
+  const decoded = sections.map((s) => ({ ...s, lines: decodeMappings(s.map.mappings ?? '') }));
+  return (line, column) => {
+    const l = line - 1;
+    const c = column - 1;
+    // the last section that starts at or before the place
+    const s = decoded.filter((x) => x.offset.line < l || (x.offset.line === l && x.offset.column <= c)).at(-1);
+    if (!s) return undefined;
+    const sl = l - s.offset.line;
+    const sc = sl === 0 ? c - s.offset.column : c;
+    const segs = s.lines[sl] ?? [];
+    let seg: [number, number, number, number] | undefined;
+    for (const x of segs) if (x[0] <= sc) seg = x;
+    if (!seg) return undefined;
+    const src = s.map.sources?.[seg[1]];
+    if (src == null) return undefined;
+    const path = src.startsWith('file:') ? src : resolvePath(dirname(at), s.map.sourceRoot ?? '', src);
+    const f = resolve(path);
+    return f === undefined ? undefined : { file: f, line: seg[2] + 1, column: seg[3] + 1 };
+  };
 }
 
 /**

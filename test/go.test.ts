@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { adapterFor } from '../src/adapters.ts';
+import { readGoDir } from '../src/coverage.ts';
 import type { TestCase } from '../src/results.ts';
 import { parseAll } from '../src/results.ts';
 
@@ -155,6 +156,47 @@ test('go-tap: failures as go test fails them, and the package that fails by itse
   assert.deepEqual(again.cases.map((c) => c.slice(1, 3)), [['TestFine', 'passed'], ['example.com/m/m', 'failed']]);
   const fixed = module({ 'm/m_test.go': 'package m\n\nimport "testing"\n\nfunc TestMain(m *testing.M) { m.Run() }\nfunc TestFine(t *testing.T) {}\n' });
   assert.deepEqual(tap(fixed, ['--grep=example\\.com/m/m', 'm/m_test.go']).cases.map((c) => c.slice(0, 3)), [['m/m_test.go', 'TestFine', 'passed'], ['m/m_test.go', 'example.com/m/m', 'passed']]);
+});
+
+test('go-tap: the files each test reads, with its coverage (go\'s test log)', { skip: !hasGo && 'no go' }, () => {
+  const dir = module({
+    'golden/quote.txt': 'q\n',
+    'p/testdata/a.txt': 'a\n',
+    'p/p.go': 'package p\n\nfunc One() int { return 1 }\n',
+    'p/p_test.go': [
+      'package p',
+      '',
+      'import (',
+      '\t"os"',
+      '\t"testing"',
+      ')',
+      '',
+      'func TestReadsA(t *testing.T) {',
+      '\tif b, err := os.ReadFile("testdata/a.txt"); err != nil || string(b) != "a\\n" {',
+      '\t\tt.Fatal(err)',
+      '\t}',
+      '}',
+      'func TestReadsGolden(t *testing.T) {',
+      '\tf, err := os.Open("../golden/quote.txt")',
+      '\tif err != nil {',
+      '\t\tt.Fatal(err)',
+      '\t}',
+      '\tf.Close()',
+      '\tos.ReadDir("testdata")',
+      '\tos.Stat("nothere")',
+      '}',
+      'func TestNone(t *testing.T) { _ = One() }',
+      '',
+    ].join('\n'),
+  });
+  const covDir = join(dir, 'cov');
+  const r = tap(dir, ['--concurrency=2', `--coverage=${covDir}`, 'p/p_test.go']);
+  assert.equal(r.status, 0, r.out);
+  const got = readGoDir(covDir, { suite: 'g', root: dir, cwd: dir } as never)
+    .map((c) => [c.name.join('/'), [...(c.reads ?? [])].sort()])
+    .sort();
+  // the files it opened (not a directory, nor what it only looked at)
+  assert.deepEqual(got, [['TestNone', []], ['TestReadsA', ['p/testdata/a.txt']], ['TestReadsGolden', ['golden/quote.txt']]]);
 });
 
 test('go adapter: packages with tests, cases by their package, the selected tests by -run', { skip: !hasGo && 'no go' }, async () => {

@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§64）
+# 結果: 実験の記録（§1〜§65）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -5052,6 +5052,86 @@ pytest の suite（本屋の analytics、13 ファイル、72 件）を、3 つ�
     - 待っているあいだにメモリーが足りなくなると、順番が最後の batch を放し、その batch は順番が来てから集め直す。
 - `test/cpu.test.ts`: サンプラーが、batch の木の一番多かった RSS を覚える（64MB を取るプロセス）。
 
+## 65. 残る限界を直す: Playwright の出力と時計、Rust と Go の読むファイル、行の中の LLVM の領域（2026-12-16）
+
+[limits.md](limits.md)（§64 の時点の 154 項目）から 8 つを直した。issue では [#1](https://github.com/mizchi/polyproctor/issues/1)、[#6](https://github.com/mizchi/polyproctor/issues/6)、[#7](https://github.com/mizchi/polyproctor/issues/7)、[#9](https://github.com/mizchi/polyproctor/issues/9) の項目だ。直したものは limits.md から除き、§65 の時点の一覧にした。括弧の番号（1 の 11 など）は、§64 の時点の一覧と issue のものだ。
+
+**直したこと**
+
+1. globalTimeout だけ（setup なし）の Playwright の設定でも、待つ batch は setup の前（onConfigure）で待ち、ファイルを 2 回読み込んでいた（limits 1 の 11）。Playwright は globalTimeout のタイマーを onConfigure のあとに掛けるので、onBegin で待つとタイマーが待ちを数えた。
+   - 待つ batch は、onConfigure で `setTimeout` を一度だけ包み、Playwright が次に掛ける globalTimeout ほどの長さのタイマーを受け取る（次のマイクロタスクで元に戻す）。
+   - onBegin で待ったら、そのタイマーを待った分だけ延ばす（Node のタイマーの `_idleTimeout` と `refresh()`）。Playwright の `disarm` は同じタイマーを消すので、そのまま効く。
+   - 時計を戻す（`setTimeOrigin`）のも前のとおり続ける。後始末の段の締め切りも、待ちを数えない。
+   - タイマーを延ばせない Node では、前のとおり onConfigure で待つ。
+   - setup のある設定は、setup を流す batch と並べないために、今も onConfigure で待つ（2 回読み込むのはこちらだけになった）。
+2. Playwright の batch は、どれも同じ outputDir（`test-results`）を使い、後から始まった batch の「出力を消す」段が、前の batch の trace やスクリーンショットを消しえた（1 の 12）。
+   - suite の batch のうち最初に onConfigure に来たものが `output.lock` を取り、Playwright 自身の「出力を消す」段をそのまま通す。消し終わったら `output.done` を書く。
+   - ほかの batch の「出力を消す」段は、`output.done` を待ってから何も消さずに進む（`fs.promises.rm` を、各 project の outputDir のときだけ包む）。最初の batch が先に終わってしまったら（pid を 1 秒ごとに見る）、自分で消す。
+   - 1 回の `playwright test` と同じく、前の実行の出力は消え、この実行の batch 全部の出力が残る。
+   - setup の前で待つ batch は、順番が来てから lock を見る。消すのは、いつも走る batch だ。
+3. 履歴のない suite では、走っている batch のこれからのメモリーの伸びを数えなかった（1 の 13）。
+   - 前に走ったことがなければ、ワーカー 1 つあたり 256MB とみる（`RUN_RSS_PRIOR_MB`）。§64 の測定（Playwright の batch で 220〜280MB）に合わせた。
+4. Rust と Go のテストが読むファイルを記録していなかった（1 の 9）。
+   - Rust: カバレッジを取るとき、`src/cargo-exit.c` が、テストのバイナリの中で `open`、`open64`、`openat`、`openat64`、`fopen`、`fopen64` を包む。読むために開いた普通のファイル（書く、作る、切り詰めるものを除く）の本当のパスを、1 回ずつ `reads-<pid>.txt` に書く（1 行目はバイナリのパス）。
+     - テストごとのカバレッジ（cargo-each の --each）では、テストのプロファイルの隣に書く。readLlvm がそのテストの読んだファイルにする。
+     - バイナリ全体のカバレッジ（fast、直接の cargo test、関所のある batch）では、カバレッジのディレクトリに書く。readLlvm が、バイナリの build id でそのバイナリの unit に付ける。
+   - Go: go-tap のテストごとのカバレッジで、テストのバイナリに `-test.testlogfile` を渡す（go test がキャッシュのために使う記録だ）。`open` の行のうちファイルであるものを、`chdir` の行をたどってパッケージのディレクトリから絶対パスにし、`reads.txt` に書く。readGoDir がそのテストの読んだファイルにする。
+   - 読んだファイルは、node と pytest のもの（§42）と同じく map に入り、そのファイルの変更はそのテストを選ぶ。golden のファイルを入力の規則で suite 全体に流さなくてよくなる。
+5. cargo test の原因の行は、lcov の行で読み、1 行の中の分岐を分けなかった（1 の 8、9 の 25）。
+   - 原因を読むとき（`pieces`）、`llvm-cov export -format=text -skip-functions` も出し、各ファイルの segments を行の部分にする。数のある、gap でない segment が部分の始まりで、数が 0 でなければ走った。中の領域が終わって外の領域に戻るところも始まりだ。
+   - LLVM の列は 1 から数えるバイトの位置なので（rustc で確かめた。`"日本"` のあとの `s.len` は 58 列で、文字では 52 列）、文字の位置に直す。
+6. `bin/ppr.mjs` は、ソースの更新時刻で `dist/` の古さを判断していた（6 の 1）。
+   - ソースごとの sha1 を `dist/.sources.json` に書き、中身で比べる。32 ファイルを読んで比べるのに約 1ms。更新時刻が古いだけなら組み直さず、中身が変われば更新時刻が古くても組み直す。
+7. import の行の規則が `require` を見ない（7 の 21）のは、直すものではなかった。
+   - V8 は `require(...)` の行を、走った行として数える。一番上の `require` はファイルを読み込んだテスト全部に、関数の中の `require` はその関数を呼んだテストにだけ入る。そのため、規則がなくても、変更は届くテストに届く。
+   - 規則が要るのは、V8 が数えない静的な import と re-export の文だけだ。テストで確かめた（下）。
+8. スタックの読みが、空白を含むパス、Windows のパス、変換したコードの行を扱わなかった（9 の 33）。
+   - 形がパスの終わりを決める枠は、空白を含むパスも読む。V8 の `at f (PATH:N:C)` と `at PATH:N:C`、Go の panic の枠（タブ、`PATH:N`）、pytest の行頭の `PATH:N: `、Rust の `panicked at PATH:N:C` だ。
+   - ほかの形では、パスの前の語（6 つまで）をパスの一部として試し、プロジェクトのファイルになる一番長いものを取る。
+   - `C:\x\y.js:3:9` のような Windows のパスも読み、`\` は `/` に直す。
+   - 変換したコード（build、bundle を `--enable-source-maps` なしで流したとき）の場所は、ファイルの source map（末尾が指すもの。inline も隣のファイルも、sections も）で元のソースに移す。
+
+**結果**
+
+後の batch を待たせたとき。Playwright の suite（6 ファイル、18 件、globalTimeout 60s、setup なし）を 3 つの batch に分け、1 つずつ流した（executor ごと、6 回の中央値、1 コア（taskset））。
+
+| | §64 | 今 |
+|---|---:|---:|
+| 3 つの batch | 4230ms | 3520ms |
+
+- 約 17% 速い。待つ batch の別の読み込み（`playwright test --list`）がなくなった分だ。
+
+読むファイルの記録の費用。テスト 20 件の crate（どのテストもファイルを 1 つ読む）を、テストごとのカバレッジで流した（k=4、6 回の中央値）。
+
+| | 記録なし | 記録あり |
+|---|---:|---:|
+| 20 件、テストごとのプロセス | 209ms | 205ms |
+
+- 差はばらつきの中だ。
+
+LLVM の領域を読む費用。同じ 20 件のプロファイルを readLlvm で読んだ（5 回の中央値、裏で全テストが走っていた）。
+
+| | 行だけ | 行と領域 |
+|---|---:|---:|
+| 20 件 | 167ms | 243ms |
+
+- 領域は原因の行を読むときにだけ読む（`ppr causes`、`attemptCoverage`）。map を学ぶ読み込みは、前のとおり行だけだ。
+
+**テスト**
+
+- 266 件が通る（7 件増えた）。lint の警告は前と同じ 18。
+- `test/gate.test.ts`:
+  - Playwright の 3 つの batch（最初の batch は 2.5s かかる）。globalTimeout（2s）だけの設定でも、どのファイルも 1 回だけ読み込まれ、2s 以上待っても時間切れにならない。タイマーを延ばさないと落ちる。
+  - Playwright の 3 つの batch で、どのテストも自分の出力にファイルを残す。1 つずつ（待たせない）、待たせる、並べるの 3 通りで、前の実行の出力は消え、3 つのファイルが全部残る。前のコードでは、待たせないときに最後の batch のファイルしか残らない。
+  - 履歴のない suite で、走っている batch を 256MB と数え、使えるメモリーが 1000MB なら 1 つだけ待たせる。
+- `test/cargo.test.ts`:
+  - テストが読むファイル。テストごと（k=1、2）は各テストが読んだファイルだけ、書いたファイルは入らない。バイナリ全体（直接の cargo test、テストを選んだとき、fast）はバイナリの読んだもの全部。
+  - 1 行に then と else のある関数（その前に ASCII でない文字）。テストごとの領域で、then を走ったテストと else を走ったテストが分かれ、原因の行は落ちたテストの else の部分になる。
+- `test/go.test.ts`: go-tap のテストごとのカバレッジで、各テストが開いたファイル（ディレクトリと、Stat しただけのものは除く）。
+- `test/causes.test.ts`: 空白を含むパス（V8、pytest、Go、Rust、前の語）、Windows のパス、file URL の `%20`、`dist/a.js` の場所を source map で `src/a.ts` に移すこと。
+- `test/affected.test.ts`: `require` の行。一番上の `require` は読み込んだテストに入り、呼ばない関数の中の `require` は入らない（V8 の数のまま）。
+- `test/build.test.ts`（新しい）: 更新時刻が古いだけでは古いとみず、中身が変われば更新時刻が古くても古いとみる。
+
 ## 節ごとの結論
 
 
@@ -5119,4 +5199,5 @@ pytest の suite（本屋の analytics、13 ファイル、72 件）を、3 つ�
 - **cargo test をそのまま流し、後の batch は集めてから待つ**（62）。関所のない cargo の batch は、間に何も挟まない cargo test になった。cargo test との差は、1 パッケージで約 4ms、ワークスペースで約 7ms だ（§61 は約 70ms）。早く終わったバイナリは、テストのバイナリに読ませたライブラリが書き留めたものと、スレッドを作った順の番号から決める。プロジェクトの runner を通しても、名前の頭が同じでも、流し直さない。pytest では、後の batch も一緒に起動して、自分で集めてから順番を待つので、どのファイルも 1 回だけ集められる（3 つの batch で約 15% 速い）。Playwright の関所はどの reporter のコマンドにも付き、metadata のキャッシュは中身で見る。
 - **cargo test を直に流す場合を広げ、Playwright の後の batch も待たせる**（63）。`harness = false`、`src/cargo-exit.c` のないとき、テストを選ぶとき、まとめて取るカバレッジ、doc test のある lib の一部も、間に何も挟まない cargo test で流す（`harness = false` の例で cargo-each の 156ms から 74ms、cargo test は 65ms）。flag が選びすぎたバイナリは main の前で終わる。バイナリを終わらせたテストは、main が先に作ったスレッドがあっても番号で決まる。sh のない環境の doc tests は、ディレクトリでなく名前で選ぶ。Playwright の後の batch も、読み込んでから（setup のある設定では setup の前で）順番を待ち、待たせるのはメモリーに入る数だけだ（3 つの batch で約 17% 速い）。どの batch の時間からも待った時間を引くので、待った batch も最初の batch も、overhead が同じくらいになった。
 - **cargo test を直に流す場合をさらに広げ、待たせる batch のメモリーと時計を合わせる**（64）。doc test やバイナリと同じ名前のテストを選ぶとき、unit と同じ crate の名前の別の target があるとき、`src/cargo-exit.c` のないときも、間に何も挟まない cargo test で流す（同じ名前の target で cargo-each の 98ms から 55ms、cargo test は 45ms）。関所のある batch とテストごとのカバレッジは、測って cargo-each のままにした。待たせる Playwright の batch は、別の読み込みを全部で 1 回にし（1 コアで約 14% 速い）、Playwright の時計を待った分だけ戻すので、globalTimeout が待ちを数えない。待たせる数は、走っている batch がこれから増やすメモリーを引いて決め、足りなくなったら待っている batch を放す。残る限界は [limits.md](limits.md) にまとめた。
-- 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、cargo test の原因の行を LLVM の領域（segments）で行の中まで数える、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、Go と Rust のテストが読むファイル（42）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること、Playwright の batch ごとに outputDir を分ける（64）。ほかは [limits.md](limits.md)
+- **Playwright の出力と時計、Rust と Go の読むファイル、行の中の LLVM の領域**（65）。globalTimeout だけの Playwright の設定では、待つ batch がファイルを読み込んでから待ち、Playwright の globalTimeout のタイマーを待った分だけ延ばす（3 つの batch で 4230ms から 3520ms）。suite の batch の出力（`test-results`）は最初の batch が 1 回だけ消し、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストのバイナリが開いたファイル（`src/cargo-exit.c`）と Go のテストの記録（`-test.testlogfile`）から、テストが読んだファイルを map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の segments で行の中の分岐まで分ける。`dist/` の古さは中身で見る。スタックは空白を含むパス、Windows のパス、source map のある変換したコードも読む。`require` の行は、V8 が数えるので規則が要らなかった。
+- 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

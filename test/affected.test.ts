@@ -3,10 +3,12 @@ import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { commandAdapter } from '../src/adapters.ts';
 import type { CoverageMap, MapFile } from '../src/affected.ts';
 import { codeHunks, codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
 import type { Coverage, Span } from '../src/coverage.ts';
+import { readV8 } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 
 test('diff: hunks for a change, an insertion, a deletion, two apart', () => {
@@ -260,6 +262,22 @@ test('touches: an import or re-export, for every test that loaded the module', (
   assert.equal(touches('m.mjs', loaded, src, src.replace('a + b', 'a - b')), undefined);
   // only in JS and TS
   assert.equal(touches('m.py', loaded, 'import os\n', 'import sys\n'), undefined);
+});
+
+test('touches: require is code V8 counts: at the top of a module, every test that loaded it; in a function, those that called it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ppr-require-'));
+  const src = ["const b = require('./b.cjs');", 'function lazy() {', "  const c = require('./c.cjs');", '  return c.v;', '}', 'module.exports = { f: () => b.v + 1, lazy };', ''].join('\n');
+  writeFileSync(join(dir, 'a.cjs'), src);
+  writeFileSync(join(dir, 'b.cjs'), 'module.exports = { v: 1 };\n');
+  writeFileSync(join(dir, 'c.cjs'), 'module.exports = { v: 2 };\n');
+  writeFileSync(join(dir, 't.cjs'), "const a = require('./a.cjs');\nrequire('node:assert').equal(a.f(), 2);\n");
+  const r = spawnSync(process.execPath, ['t.cjs'], { cwd: dir, env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0, String(r.stderr));
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, unit: 't.cjs', name: ['t'] });
+  const lines = [...c.lines.get('a.cjs')!];
+  const f: MapFile = { hash: '', lines };
+  assert.deepEqual(touches('a.cjs', f, src, src.replace("'./b.cjs'", "'./b2.cjs'")), [1]);
+  assert.equal(touches('a.cjs', f, src, src.replace("'./c.cjs'", "'./c2.cjs'")), undefined);
 });
 
 // a project: two sources, two test files, a page no coverage names

@@ -227,7 +227,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§64）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§65）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -249,7 +249,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - 落ちるときの時間と、一緒に落ちる度合いと、リトライを期待終了時間に入れた。
 - **ランナーを外から起動しても、上乗せは 1〜7%**（§16）。
   - 大半は TypeScript の読み込みだった。oxc 系の道具で JS にして縮めた。
-- **go test、cargo test、pytest は、ppr を通しても、それぞれで流すのと同じに流れる**（§58〜§64）。
+- **go test、cargo test、pytest は、ppr を通しても、それぞれで流すのと同じに流れる**（§58〜§65）。
   - unit は `go list`、`cargo metadata`、pytest 自身の集め方で集める。ビルド制約、ワークスペース、doc tests、`harness = false`、pytest の設定は、ランナーのとおりだ。
   - cargo のテストのバイナリは、cargo の target runner を通して、cargo が走らせる場所と環境で走る。テストを 1 件ずつ流すとき（テストごとのカバレッジ）は、runner は書き留めるだけで、ppr がそこでテストを流す。
   - 16 の例で、テストとその結果が、ランナーを直接走らせたときと同じだった。時間は Go と Python が前と同じ、cargo は 85〜90ms 増えた。
@@ -260,6 +260,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - 関所のない cargo の batch は、間に ppr の何も挟まない `cargo test` で流す（§62）。cargo test を直接流すのとの差は約 4ms（ワークスペースで約 7ms）だ。テストのバイナリに読ませる小さなライブラリが、バイナリの引数と環境を書き留め、libtest がテストを始める順にスレッドへ番号を付ける。だからプロジェクトの runner を通しても、バイナリを終わらせたテストが流し直さずに分かる。pytest では、後から起動する batch も最初の batch と一緒に起動し、自分のファイルを集めてから順番を待つ。どのファイルも 1 回だけ集められる（3 つの batch で約 15% 速い）。Playwright の関所はどの reporter の横にも入り、`cargo metadata` のキャッシュはファイルの中身で見る。
   - 間に何も挟まない `cargo test` で流すものを広げた（§63）。`harness = false` のパッケージ、テストのバイナリに読ませるライブラリがないとき、テストを選ぶリトライ、まとめて取るカバレッジ、doc test のある lib の一部も、そのまま流す（`harness = false` の例で、cargo-each の 156ms が 74ms。cargo test は 65ms）。flag が unit より多く選んだバイナリは main の前で終わり、main が libtest より先に作ったスレッドは番号から除く。`sh` がなければ、doc tests をディレクトリでなく名前で選ぶ。Playwright の後の batch も待たせ（global setup があればその前で）、待たせるのはメモリーに入る数だけだ（3 つの batch で約 17% 速い）。どの batch の時間からも待った時間を引くので、待った batch と最初の batch の overhead が同じくらいになった。
   - doc test やバイナリと同じ名前のテストを選ぶとき、unit と同じ crate の名前の target があるとき、テストのバイナリに読ませるライブラリのないときも、そのまま `cargo test` で流す（§64。同じ名前の target で、cargo-each の 98ms が 55ms。cargo test は 45ms）。関所のある batch とテストごとのカバレッジは cargo-each のままにした。関所のある batch は、測っても速くならなかった（49ms と 52ms）。待たせる Playwright の batch は、別の読み込みを全部で 1 回にし（1 コアで約 14% 速い）、Playwright の時計を待った分だけ戻すので、`globalTimeout` が待ちを数えない。待たせる数は、走っている batch がこれから使うメモリーを引いて決め、足りなくなれば待っている batch がメモリーを放す。
+  - globalTimeout だけの設定の待たせる Playwright の batch は、ファイルを 1 回だけ読み込む（§65）。Playwright の globalTimeout のタイマーを待った分だけ延ばすので、1 コアで 3 つの batch が 4230ms から 3520ms になった。`test-results` は suite の最初の batch だけが消すので、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストが開いたファイル（読ませたライブラリが見る）と Go のテストが開いたファイル（go のテストの記録）を、node や pytest と同じく map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の領域で行の中まで分ける。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
 - **隔離中のテストの見張りの誤報は、4 つの順に抑える**（§19〜§27）。
@@ -280,11 +281,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - 落ちたところが原因でもある行（py の raise）を、症状の行と見分けられない。
 - 期待終了時間の場合分けは、一緒に落ちる度合いを 1 つの数 ρ で持つ（§44）。unit の組ごとの相関は持たない。
 - 次にやるなら:
-  - cargo test の原因の行を LLVM の領域で行の中まで数える。
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §64 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（154 項目）。
+- §65 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（152 項目）。
 
 ## 文書の地図
 
@@ -295,8 +295,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§64）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §64 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§65）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §65 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

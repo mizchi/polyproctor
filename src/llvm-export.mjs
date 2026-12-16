@@ -5,8 +5,9 @@
 // coverage took to read.
 //
 //   node src/llvm-export.mjs < jobs.json
-//   jobs: { profdata, cov, ignore, jobs: [{ files: [profraw...], merged, bin, out }] }
-// Each job's LCOV goes to its out file; exit 1 with the failing job's error on stderr.
+//   jobs: { profdata, cov, ignore, jobs: [{ files: [profraw...], merged, bin, out, json? }] }
+// Each job's LCOV goes to its out file, and with json its export as JSON too (llvm-cov's regions:
+// the segments of each file, no functions); exit 1 with the failing job's error on stderr.
 
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -23,6 +24,7 @@ async function worker() {
     try {
       await run(profdata, ['merge', '-sparse', ...j.files, '-o', j.merged]);
       await run('/bin/sh', ['-c', '"$0" export -format=lcov -instr-profile="$1" -ignore-filename-regex="$2" "$3" > "$4"', cov, j.merged, ignore, j.bin, j.out]);
+      if (j.json) await run('/bin/sh', ['-c', '"$0" export -format=text -skip-functions -instr-profile="$1" -ignore-filename-regex="$2" "$3" > "$4"', cov, j.merged, ignore, j.bin, j.json]);
     } catch (e) {
       failed = `${j.bin}: ${e.stderr || e.message}`;
     }

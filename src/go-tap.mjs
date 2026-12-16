@@ -22,7 +22,9 @@
 // package's binary runs its tests in one process (-test.run '^(A|B)$' -test.v), its result lines
 // read back per test; with --coverage each test runs alone (-test.run '^Name$') and writes its
 // profile (-test.coverprofile) to DIR/NNNN/cover.out beside DIR/NNNN/test.json, the test it belongs
-// to (src/coverage.ts, go). Up to N processes at a time (default 1). A test point per test as it
+// to (src/coverage.ts, go), and the files it opened that are files (go's test log, -test.testlogfile,
+// as go test's cache reads it: its open lines, from the directory its chdir lines leave it in) to
+// DIR/NNNN/reads.txt, a real path a line (not what it opens otherwise than through package os). Up to N processes at a time (default 1). A test point per test as it
 // ends: duration_ms, location, error (its first file.go:N: line, else the output); a skipped test's
 // point says SKIP.
 //
@@ -36,9 +38,9 @@
 // there keep no profile.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const { values: a, positionals } = parseArgs({
@@ -54,6 +56,33 @@ const { values: a, positionals } = parseArgs({
   },
 });
 const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
+
+/** the files a test opened that are files (its test log's open lines, from dir, its package's, and where its chdir lines go), real, into covDir/reads.txt */
+function keepReads(covDir, dir) {
+  const log = join(covDir, 'testlog.txt');
+  let text;
+  try {
+    text = readFileSync(log, 'utf8');
+  } catch {
+    return;
+  }
+  rmSync(log, { force: true });
+  let at = dir;
+  const out = new Set();
+  for (const l of text.split('\n')) {
+    const sp = l.indexOf(' ');
+    if (sp < 0) continue;
+    const what = l.slice(0, sp);
+    const p = l.slice(sp + 1);
+    if (what === 'chdir') at = resolve(at, p);
+    else if (what === 'open')
+      try {
+        const f = realpathSync(resolve(at, p));
+        if (statSync(f).isFile()) out.add(f);
+      } catch {}
+  }
+  if (out.size) writeFileSync(join(covDir, 'reads.txt'), `${[...out].join('\n')}\n`);
+}
 const go = process.env.PROCTOR_GO ?? 'go';
 const N = Math.max(1, Number(a.concurrency) || 1);
 const goFlags = a['go-flag'] ?? [];
@@ -309,9 +338,10 @@ if (a.coverage) {
     mkdirSync(t.covDir, { recursive: true });
     const t0 = performance.now();
     // the binary runs in its package's directory, as go test runs it
-    const r = await run(built.get(t.dir).bin, ['-test.run', `^${t.name}$`, '-test.count=1', '-test.v', ...asGoTest, `-test.coverprofile=${join(t.covDir, 'cover.out')}`], t.dir || '.');
+    const r = await run(built.get(t.dir).bin, ['-test.run', `^${t.name}$`, '-test.count=1', '-test.v', ...asGoTest, `-test.coverprofile=${join(t.covDir, 'cover.out')}`, `-test.testlogfile=${join(t.covDir, 'testlog.txt')}`], t.dir || '.');
     const wall = performance.now() - t0;
     if (existsSync(join(t.covDir, 'cover.out'))) writeFileSync(join(t.covDir, 'test.json'), JSON.stringify({ file: t.file, name: [t.name] }));
+    keepReads(t.covDir, resolve(t.dir || '.'));
     const { points, clean } = results([t], r);
     solo.set(t, { ...points[0], t, wall, clean });
     left.set(t.dir, left.get(t.dir) - 1);

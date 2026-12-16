@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -161,15 +161,17 @@ test('gate: held batches leave room for what the running ones are to take, and l
   const suite = { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec;
   const units = [['test_a.py'], ['test_b.py'], ['test_c.py']];
   const passed = [[0, ['test_a.py test_a passed']], [0, ['test_b.py test_b passed']], [0, ['test_c.py test_c passed']]];
-  // 1000 MB available, 200 MB a held one: half of it holds both
+  // 2000 MB available, 200 MB a held one, the running one to take 256 MB (no run has said): half of the rest holds both
   const history = (runMb?: number) => {
     const h = new History(join(dir, `history-${runMb}.json`));
     h.observeHeldRss('tap', 200);
     if (runMb) h.observeRunRss('tap', runMb);
     return h;
   };
-  const both = await inBatches(dir, suite, units, 'sequential', { history: history(), memAvailableMb: () => 1000 });
+  const both = await inBatches(dir, suite, units, 'sequential', { history: history(), memAvailableMb: () => 2000 });
   assert.deepEqual(both.covers, []);
+  // 1000 MB: the running one's 256 MB leave room for one
+  assert.deepEqual((await inBatches(dir, suite, units, 'sequential', { history: history(), memAvailableMb: () => 1000 })).covers, ['b2']);
   assert.deepEqual(both.batches.map((b) => [b.code, b.cases]), passed);
   // the first, running, took 600 MB before: what it is yet to take leaves room for one
   const logs: string[] = [];
@@ -184,7 +186,7 @@ test('gate: held batches leave room for what the running ones are to take, and l
   let low = false;
   const released = await inBatches(dir, suite, units, 'sequential', {
     history: history(),
-    memAvailableMb: () => (low ? 0 : 1000),
+    memAvailableMb: () => (low ? 0 : 2000),
     heldReserveMb: 100,
     log: (l) => {
       logs.push(l);
@@ -287,7 +289,36 @@ test('gate: a file of another batch that does not load stops every batch, as one
   assert.ok(!readFileSync(log, 'utf8').includes('run a1'));
 });
 
-test('gate: held Playwright batches, three: the files of those held loaded apart once for all where the run sets up; a held batch\'s globalTimeout does not count its wait', { skip: !hasPlaywright && 'no playwright' }, async () => {
+test('gate: Playwright batches clear their output once for all, as one run does: none takes what another put there', { skip: !hasPlaywright && 'no playwright' }, async () => {
+  const dir = files({});
+  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
+  mkdirSync(join(dir, 'tests'));
+  // each test leaves a file in its output (as a trace or a screenshot), after a while (so that the
+  // batches that start after it, sequentially or together, have cleared theirs by then)
+  for (const x of ['a', 'b', 'c']) writeFileSync(join(dir, `tests/${x}.spec.ts`), `import { test } from '@playwright/test';\nimport { writeFileSync } from 'node:fs';\ntest('${x}1', async () => { await new Promise((r) => setTimeout(r, 300)); writeFileSync(test.info().outputPath('${x}.txt'), '${x}'); });\n`);
+  writeFileSync(join(dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 'tests' });\n`);
+  const command = {
+    run: ['{root}/node_modules/.bin/playwright', 'test', '--reporter={ppr}/src/playwright-tap-reporter.mjs', '--retries=0', '--workers={workers}', '{units}'],
+    discover: { glob: 'tests/*.spec.ts' },
+    format: 'tap',
+  };
+  // (and Playwright's .last-run.json, the last batch's)
+  const left = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort() : []);
+  // one after another, none held (each starts once the one before has put its file there), held
+  // (they start with the first), together
+  for (const [strategy, heldMemoryMb] of [['sequential', 0], ['sequential', undefined], ['parallel', undefined]] as const) {
+    rmSync(join(dir, 'run'), { recursive: true, force: true });
+    // what an earlier run left: cleared
+    mkdirSync(join(dir, 'test-results'), { recursive: true });
+    writeFileSync(join(dir, 'test-results/old.txt'), 'old');
+    const h = await inBatches(dir, { name: 'pw', adapter: 'command', cwd: '.', command } as SuiteSpec, [['tests/a.spec.ts'], ['tests/b.spec.ts'], ['tests/c.spec.ts']], strategy, { heldMemoryMb });
+    const how = `${strategy}, held memory ${heldMemoryMb}`;
+    assert.deepEqual(h.batches.map((b) => b.code), [0, 0, 0], `${how}: ${h.out}`);
+    assert.deepEqual(left(join(dir, 'test-results')), ['a.txt', 'b.txt', 'c.txt'], how);
+  }
+});
+
+test('gate: held Playwright batches, three: the files of those held loaded apart once for all where the run sets up; a held batch\'s globalTimeout does not count its wait, and it loads its files once', { skip: !hasPlaywright && 'no playwright' }, async () => {
   const dir = files({});
   symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
   const log = join(dir, 'pw.log');
@@ -314,15 +345,15 @@ test('gate: held Playwright batches, three: the files of those held loaded apart
     assert.deepEqual(h.batches.map((b) => [b.code, b.cases]), [[0, ['tests/a.spec.ts a1 passed']], [0, ['tests/b.spec.ts b1 passed']], [0, ['tests/c.spec.ts c1 passed']]], `${how}: ${h.out}`);
     assert.ok(h.runs.slice(1).every((r) => (r.waitedMs ?? 0) >= 2000), how);
     const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    if (!setup && !timeout) {
-      // held once loaded: each file loaded once
+    if (!setup) {
+      // held once loaded (its globalTimeout's timer put off by the wait): each file loaded once
       assert.deepEqual([...lines].sort(), ['load a', 'load b', 'load c', 'run a1', 'run b1', 'run c1'], lines.join(', '));
       continue;
     }
-    // held before the run sets up (or its globalTimeout's timer): one listing for both held
-    // batches, then each its own setup and load at its turn
+    // held before the run sets up: one listing for both held batches, then each its own setup
+    // and load at its turn
     assert.equal(lines.filter((l) => l === 'list').length, 1, `${how}: ${lines.join(', ')}`);
-    assert.equal(lines.filter((l) => l === 'setup').length, setup ? 3 : 0, `${how}: ${lines.join(', ')}`);
+    assert.equal(lines.filter((l) => l === 'setup').length, 3, `${how}: ${lines.join(', ')}`);
     for (const x of ['b', 'c']) assert.equal(lines.filter((l) => l === `load ${x}`).length, 2, `${how}: ${lines.join(', ')}`);
     assert.ok(lines.indexOf('load c') < lines.indexOf('run a1'), `${how}: ${lines.join(', ')}`);
   }

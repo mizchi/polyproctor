@@ -203,6 +203,8 @@ const WATCH_RETRIES_MAX = 10;
 export const HELD_RSS_PRIOR_MB = 256;
 /** the share of the machine's available memory the held batches may take */
 export const HELD_MEMORY_SHARE = 0.5;
+/** the memory a running batch takes per worker, before a run of its suite has said (Playwright's some 250 MB) */
+export const RUN_RSS_PRIOR_MB = 256;
 /** below this share of the machine's memory available (HELD_RESERVE_MIN_MB at least), held batches let go of theirs */
 export const HELD_RESERVE_SHARE = 0.05;
 export const HELD_RESERVE_MIN_MB = 256;
@@ -451,13 +453,14 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     }, 0);
   };
   // the batches running (their process), each to take as much memory as one of its suite did before
-  // (src/history.ts runRss, per worker): what they are yet to take is not there for the held ones
+  // (src/history.ts runRss, per worker; RUN_RSS_PRIOR_MB before a run has said): what they are yet
+  // to take is not there for the held ones
   const memAvail = o.memAvailableMb ?? memAvailableMb;
   const runningNow = new Map<string, { pid: number; suite: string; workers: number }>();
   const growthMb = () => {
     let mb = 0;
     for (const [id, r] of runningNow) {
-      const peak = (o.history?.runRssMb?.(o.variant(r.suite)) ?? 0) * r.workers;
+      const peak = (o.history?.runRssMb?.(o.variant(r.suite)) ?? RUN_RSS_PRIOR_MB) * r.workers;
       if (peak > 0) mb += Math.max(0, peak - (sampler?.rssMb(id) ?? treeRssMb(r.pid) ?? 0));
     }
     return mb;

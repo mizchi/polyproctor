@@ -50,6 +50,8 @@
 | Playwright の後の batch も待たせる | 読み込んでから順番を待つ。global setup や web server のある設定では setup の前で待ち、ファイルは別に読み込む。待たせるのはメモリーに入る数だけ | 3 つの batch を 1 つずつ流して 4029ms → 3330ms（setup ありで約 4.6s → 約 4.1s） | §63 |
 | 選ぶときと同じ名前の target も直に流す | doc test を選ぶときは ppr の rustdoc が名前の一覧から外し、同じ crate の名前の target はソースの root で終わらせる。`src/cargo-exit.c` がなければ `src/cargo-run.sh` が同じことをする | doc test 1 つを選んで 237ms → 206ms（`-- sub` の cargo test は 145ms）、同じ名前の target で 98ms → 55ms（`cargo-exit.c` なしで 62ms、cargo test は 45ms） | §64 |
 | 待つ batch の別の読み込みを 1 回に | setup のある設定で待つ batch のファイルを、最初に来た batch がまとめて読み込み、ほかはその答えを使う | 3 つの batch を 1 コアで 1 つずつ流して約 4.1s → 約 3.5s（4 コアではばらつきの中） | §64 |
+| globalTimeout だけの設定でも読み込みを 1 回に | setup のない設定では、待つ batch も onBegin で待つ。待った分は、Playwright の globalTimeout の timer を先に延ばす（`putOff`） | 3 つの batch を 1 コアで 1 つずつ流して 4230ms → 3520ms | §65 |
+| テストの読むファイルを、流しながら記録する | cargo のテストは LD_PRELOAD の `cargo-exit.c` が open を挟み、1 つのファイルを 1 回だけ書く。go のテストは `-test.testlogfile` の行から | 20 件のテストを 1 件ずつ（k=4）流して 209ms → 205ms（ばらつきの中） | §65 |
 | go list を組むのと並べる | 組むパッケージは、渡されたファイルのディレクトリから分かる。go list の約 100ms を組む時間に隠す | 本屋の shipping（テストごとのカバレッジ）が前の版と同じ時間（1777ms と 1735ms） | §58 |
 | pytest のカバレッジを sys.monitoring で | coverage.py の dynamic context をやめ、LINE イベントで取る（一度走った行はそのテストの間は止める）。LCOV は同じ | 本屋の全部を流す時間（カバレッジつき）が 11.2s → 9.1s（go-tap と合わせて。native-seq は 8.9s） | §42 |
 
