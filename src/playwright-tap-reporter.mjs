@@ -13,7 +13,7 @@
 // load, and when one did not, writes each of its tests as one that did not run and ends.
 
 import { relative } from 'node:path';
-import { Gate, whyNot } from './playwright-gate.mjs';
+import { begun, Gate, whyNot } from './playwright-gate.mjs';
 
 const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/#/g, '\\#').replace(/\n/g, ' ');
 const yamlString = (s) => JSON.stringify(String(s));
@@ -24,15 +24,30 @@ export default class TapReporter {
   constructor() {
     this.n = 0;
     this.gate = new Gate();
+    // the errors before onBegin (Playwright's v2 reporters get them as they come): after its header
+    this.early = [];
+  }
+
+  version() {
+    return 'v2';
   }
 
   printsToStdio() {
     return true;
   }
 
-  onBegin(config, suite) {
+  onConfigure(config) {
+    this.config = config;
+    this.gate.onConfigure(config);
+  }
+
+  onBegin(a, b) {
+    const [config, suite] = begun(this, a, b);
     process.stdout.write('TAP version 14\n');
     this.rootDir = config?.rootDir;
+    const early = this.early;
+    this.early = undefined;
+    for (const e of early) this.onError(e);
     const n = this.gate.onBegin(config, suite);
     if (!n) return;
     for (const t of suite.allTests()) this.point(t, { duration: 0 }, 'skipped', whyNot(n));
@@ -41,6 +56,11 @@ export default class TapReporter {
   }
 
   onError(error) {
+    if (this.early) {
+      this.gate.onError(error);
+      this.early.push(error);
+      return;
+    }
     this.gate.onError(error);
     const at = error?.location;
     if (!at?.file) return;

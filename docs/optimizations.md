@@ -46,6 +46,8 @@
 | 集める関所を batch に任せる | pytest と Playwright の batch が自分で集めて待ち合い、関所はまだ起動していない batch の分だけを集める | pytest の 4 つの batch（40 ファイル）で 614ms → 557ms。並べて起動すれば関所は走らない | §61 |
 | cargo test をそのまま流す | 関所のない batch は、runner も sh も挟まない cargo test を直に流す。流れてくる行に名前を付け、途中で終わったバイナリは `cargo-exit.c` がディレクトリに書いたもので終わってから直す | 1 パッケージで 193ms → 126ms（cargo test は 122ms）、ワークスペースで 250ms → 177ms（170ms）、本屋の pricing で 463ms → 394ms（394ms） | §62 |
 | 後の batch は集めてから待つ | 遅れて起動する pytest の batch を最初の batch と一緒に起動し、集めて待ち合ったところで止めておく。関所は走らず、集めるのは 1 回だけ | 本屋の analytics を 3 つの batch で 1 つずつ流して 2607ms → 2256ms（list は 2655ms → 2208ms） | §62 |
+| 挟まずに流せる場合を広げる | `harness = false`（`RUST_TEST_THREADS`）、テストのバイナリに読ませるライブラリのないとき（終わったバイナリだけ cargo を通して書き留め直す）、テストを選ぶとき、まとめて取るカバレッジ、doc test のある lib の一部（あとに `cargo test --doc`）も fast で流す。flag が選びすぎたバイナリは main の前で終える | `harness = false` の例で 156ms → 74ms（cargo test は 65ms）、ワークスペースの doc test のある lib だけで 210ms → 162ms | §63 |
+| Playwright の後の batch も待たせる | 読み込んでから順番を待つ。global setup や web server のある設定では setup の前で待ち、ファイルは別に読み込む。待たせるのはメモリーに入る数だけ | 3 つの batch を 1 つずつ流して 4029ms → 3330ms（setup ありで約 4.6s → 約 4.1s） | §63 |
 | go list を組むのと並べる | 組むパッケージは、渡されたファイルのディレクトリから分かる。go list の約 100ms を組む時間に隠す | 本屋の shipping（テストごとのカバレッジ）が前の版と同じ時間（1777ms と 1735ms） | §58 |
 | pytest のカバレッジを sys.monitoring で | coverage.py の dynamic context をやめ、LINE イベントで取る（一度走った行はそのテストの間は止める）。LCOV は同じ | 本屋の全部を流す時間（カバレッジつき）が 11.2s → 9.1s（go-tap と合わせて。native-seq は 8.9s） | §42 |
 

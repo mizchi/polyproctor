@@ -275,11 +275,11 @@ const firstLine = (s: string) => s.split('\n').find((l) => l.trim())?.trim();
 // A failed case waits for its binary's result line, which comes after its captured output, so that it
 // carries the panic message; a passing one is out as soon as libtest says so.
 
-const CARGO_RUNNING = /^\s*Running (?:unittests )?(\S+) \(([^)]*)\)/;
+const CARGO_RUNNING = /^\s*Running (?:unittests )?(.+?) \(([^)]*)\)\s*$/;
 // a name, then what libtest and rustdoc say of the test (should panic, compile fail), then its result
 const LIBTEST_LINE = /^test (.+?)(?: - (?:should panic|compile fail|compile|no_run))* \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
 /** a doc test's name (rustdoc's: its file, the item, its line), one name: its :: are the item's */
-const DOC_TEST = /^\S+\.rs - .* \(line \d+\)$/;
+const DOC_TEST = /^.+?\.rs - .* \(line \d+\)$/;
 const LIBTEST_RESULT = /^test result: (ok|FAILED)\. .*finished in ([\d.]+)s/;
 
 /** the binary times of a cargo test output: source file -> ms of libtest's "finished in" */
@@ -300,16 +300,21 @@ export function libtestBinaryTimes(text: string): Map<string, { ms: number; ok: 
 
 /**
  * The units of cargo test's own words, where they are not its paths (a workspace's members: cargo
- * names a binary's source from its package): unit(source, binary) of a Running line, doc(crate) of
- * a Doc-tests line (the library's). Undefined: the path as cargo says it.
+ * names a binary's source from its package): unit(source, binary) of a Running line (undefined: the
+ * path as cargo says it), doc(crate) of a Doc-tests line (the library's; undefined: doc tests that
+ * are not the batch's, nothing of them is read). plain(binary): a binary without libtest, whose output
+ * is not read (what it was comes after the run).
  */
 export interface CargoNames {
   unit(source: string, binary: string): string | undefined;
   doc(crate: string): string | undefined;
+  plain?(binary: string): boolean;
 }
 
 function libtestParser(suite: string, rel: (p: string) => string, cargo?: CargoNames): StreamParser {
   let file: string | undefined;
+  // a binary without libtest, or doc tests that are not the batch's: nothing to read until the next
+  let away = false;
   const held: TestCase[] = [];
   let capture: { name: string; text: string[] } | undefined;
   const captured = new Map<string, string>();
@@ -343,14 +348,18 @@ function libtestParser(suite: string, rel: (p: string) => string, cargo?: CargoN
       if (r) {
         const out = flush();
         file = cargo?.unit(r[1], r[2]) ?? rel(r[1]);
+        away = !!cargo?.plain?.(r[2]);
         return out;
       }
       const d = cargo && /^\s*Doc-tests (\S+)$/.exec(line);
       if (d) {
         const out = flush();
-        file = cargo.doc(d[1]) ?? file;
+        const lib = cargo.doc(d[1]);
+        away = lib === undefined;
+        if (lib !== undefined) file = lib;
         return out;
       }
+      if (away) return [];
       if (line.startsWith('{')) return json(line);
       const head = /^---- (.+?) stdout ----$/.exec(line);
       if (head) {

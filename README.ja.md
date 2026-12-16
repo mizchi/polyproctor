@@ -227,7 +227,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§62）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§63）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -249,7 +249,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - 落ちるときの時間と、一緒に落ちる度合いと、リトライを期待終了時間に入れた。
 - **ランナーを外から起動しても、上乗せは 1〜7%**（§16）。
   - 大半は TypeScript の読み込みだった。oxc 系の道具で JS にして縮めた。
-- **go test、cargo test、pytest は、ppr を通しても、それぞれで流すのと同じに流れる**（§58〜§62）。
+- **go test、cargo test、pytest は、ppr を通しても、それぞれで流すのと同じに流れる**（§58〜§63）。
   - unit は `go list`、`cargo metadata`、pytest 自身の集め方で集める。ビルド制約、ワークスペース、doc tests、`harness = false`、pytest の設定は、ランナーのとおりだ。
   - cargo のテストのバイナリは、cargo の target runner を通して、cargo が走らせる場所と環境で走る。テストを 1 件ずつ流すとき（テストごとのカバレッジ）は、runner は書き留めるだけで、ppr がそこでテストを流す。
   - 16 の例で、テストとその結果が、ランナーを直接走らせたときと同じだった。時間は Go と Python が前と同じ、cargo は 85〜90ms 増えた。
@@ -258,6 +258,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - batch に分けた suite も、ランナーを 1 回で流したときと同じに止まる（§60）。初めに関所が 1 回だけ、組むか（cargo）集める（pytest）。全部の batch がその答えを待つので、1 つの組めないパッケージや集められないファイルで全部が止まる。cargo のパッケージが 1 つなら cargo test をそのまま流し、cargo test を直接流すのとの差は約 90ms で、前より速い。doc test は profile の中の名前で見分けるので、テストごとのカバレッジでも k 件ずつ流せる。`go` アダプターは、落ちたバイナリの終わりの状態を出す。
   - pytest と Playwright の batch は、自分で集めた答えを書き、テストを流す前にほかの batch の答えを待つ（§61）。関所はまだ起動していない batch の分だけを集めるので、並べて起動すれば走らない。cargo は、どの cargo test にも cargo test が組むパッケージを全部渡すので、ワークスペースの feature も cargo test と同じになる。ワークスペースも 1 回の cargo test で直に流し、`cargo metadata` の答えを覚えるので、cargo test を直接流すのとの差は約 46ms（ワークスペースで約 60ms）になった。Linux では、バイナリを終わらせたテストを、exit を呼んだスレッドの名前で決める。
   - 関所のない cargo の batch は、間に ppr の何も挟まない `cargo test` で流す（§62）。cargo test を直接流すのとの差は約 4ms（ワークスペースで約 7ms）だ。テストのバイナリに読ませる小さなライブラリが、バイナリの引数と環境を書き留め、libtest がテストを始める順にスレッドへ番号を付ける。だからプロジェクトの runner を通しても、バイナリを終わらせたテストが流し直さずに分かる。pytest では、後から起動する batch も最初の batch と一緒に起動し、自分のファイルを集めてから順番を待つ。どのファイルも 1 回だけ集められる（3 つの batch で約 15% 速い）。Playwright の関所はどの reporter の横にも入り、`cargo metadata` のキャッシュはファイルの中身で見る。
+  - 間に何も挟まない `cargo test` で流すものを広げた（§63）。`harness = false` のパッケージ、テストのバイナリに読ませるライブラリがないとき、テストを選ぶリトライ、まとめて取るカバレッジ、doc test のある lib の一部も、そのまま流す（`harness = false` の例で、cargo-each の 156ms が 74ms。cargo test は 65ms）。flag が unit より多く選んだバイナリは main の前で終わり、main が libtest より先に作ったスレッドは番号から除く。`sh` がなければ、doc tests をディレクトリでなく名前で選ぶ。Playwright の後の batch も待たせ（global setup があればその前で）、待たせるのはメモリーに入る数だけだ（3 つの batch で約 17% 速い）。どの batch の時間からも待った時間を引くので、待った batch と最初の batch の overhead が同じくらいになった。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
 - **隔離中のテストの見張りの誤報は、4 つの順に抑える**（§19〜§27）。
@@ -292,7 +293,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§62）。行った順。数字、表、生データへの道筋 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§63）。行った順。数字、表、生データへの道筋 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

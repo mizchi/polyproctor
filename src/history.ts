@@ -193,6 +193,8 @@ export interface HistoryData {
   failShares?: Record<string, number>;
   /** how units fail together beyond their risks: the sums of rho's estimate (see the top of the file) */
   coFail?: { num: number; den: number };
+  /** the memory (MB) a batch held until its turn takes (src/executor.ts), by variant: the most of a run's, an EWMA over runs */
+  heldRss?: Record<string, { mb: number; n: number }>;
 }
 
 const ALPHA = 0.5; // weight of the newest observation
@@ -498,6 +500,17 @@ export class History {
   selfRateAt(variant: string, k: number): number {
     const points = Object.entries(this.data.selfRates?.[variant] ?? {}).map(([x, v]) => [Number(x), v.r] as const);
     return points.length ? interpolate(points, k) : 1;
+  }
+  observeHeldRss(variant: string, mb: number) {
+    const s = (this.data.heldRss ??= {})[variant];
+    if (!s) this.data.heldRss[variant] = { mb, n: 1 };
+    else {
+      s.mb = ALPHA * mb + (1 - ALPHA) * s.mb;
+      s.n++;
+    }
+  }
+  heldRssMb(variant: string): number | undefined {
+    return this.data.heldRss?.[variant]?.mb;
   }
   observeService(name: string, ms: number, cold = false) {
     this.ewma(this.data.services, name, ms, false, cold);

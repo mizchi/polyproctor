@@ -5,9 +5,11 @@
  * the order of --list less the ignored ones, and named after the test (its first 15 bytes, the
  * kernel's). So each thread the main thread starts is given the next number, a thread started by
  * another takes that one's (a test's own threads are the test's), and the name a thread is first
- * given is kept (a test may name its thread again). When a thread but the main one ends the binary,
- * its number, its first name and its name go to $PROCTOR_CARGO_EXIT_FILE, a line each. The main
- * thread's exit (libtest's own end) says nothing.
+ * given is kept (a test may name its thread again), for each number too (a thread main started
+ * before libtest's are not a test's: src/cargo-each.mjs lines the names up with the tests). When a
+ * thread but the main one ends the binary, its number, its first name and its name go to
+ * $PROCTOR_CARGO_EXIT_FILE, a line each, then the first name of each number's thread, a line each.
+ * The main thread's exit (libtest's own end) says nothing.
  *
  * Through the project's runner it waits for the binary: it acts only in the program named by
  * $PROCTOR_CARGO_EXIT_EXE (where it is set), and leaves the environment to the others (a runner
@@ -16,7 +18,11 @@
  * directory ($PROCTOR_CARGO_EXIT_UNDER/.../deps/<binary>), not in cargo, rustc, rustdoc or a build
  * script: there it writes $PROCTOR_CARGO_EXIT_DIR/<binary>.exit, and records the binary's
  * arguments, directory and environment (<binary>.argv, .cwd, .env, as src/cargo-run.sh does), for
- * what is found of a binary that ended early. In the binary it takes itself out of the environment
+ * what is found of a binary that ended early. A binary $PROCTOR_CARGO_EXIT_SKIP names (its crate's
+ * name, a line each: one the target flags take that is not the batch's) ends at once, before its main,
+ * with nothing to say. With $PROCTOR_CARGO_EXIT_DOC, a doc test's binary (rustdoc's rust_out, which
+ * rustdoc does not keep) is kept for coverage: $PROCTOR_CARGO_EXIT_DOC/<its inode>/object, with its
+ * directory and environment (cwd, env), once for every process of it. In the binary it takes itself out of the environment
  * at once: LD_PRELOAD as it was ($PROCTOR_CARGO_EXIT_LD, or none), so the processes the tests start
  * do not load it, and the tests see what they would have.
  * Built once (cc -shared -fPIC) and kept beside cargo metadata's copies (src/cargo-meta.mjs).
@@ -31,13 +37,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 static char file[4096];
 static int next;
 static __thread int mine = -1;
+static __thread int own;
 static __thread char first[16];
+/* each number's first name (the threads main started), as far as it goes */
+#define NAMES 16384
+static char names[NAMES][16];
 
 typedef int (*create_fn)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 typedef int (*setname_fn)(pthread_t, const char *);
@@ -46,12 +57,14 @@ struct start {
   void *(*run)(void *);
   void *arg;
   int number;
+  int own;
 };
 
 static void *started(void *p) {
   struct start s = *(struct start *)p;
   free(p);
   mine = s.number;
+  own = s.own;
   return s.run(s.arg);
 }
 
@@ -62,7 +75,8 @@ int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*run)(void *), 
   if (!s) return real(t, a, run, arg);
   s->run = run;
   s->arg = arg;
-  s->number = syscall(SYS_gettid) == getpid() ? __atomic_fetch_add(&next, 1, __ATOMIC_SEQ_CST) : mine;
+  s->own = syscall(SYS_gettid) == getpid();
+  s->number = s->own ? __atomic_fetch_add(&next, 1, __ATOMIC_SEQ_CST) : mine;
   int r = real(t, a, started, s);
   if (r != 0) free(s);
   return r;
@@ -71,7 +85,10 @@ int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*run)(void *), 
 int pthread_setname_np(pthread_t t, const char *name) {
   static setname_fn real;
   if (!real) real = (setname_fn)dlsym(RTLD_NEXT, "pthread_setname_np");
-  if (file[0] && !first[0] && pthread_equal(t, pthread_self())) strncpy(first, name, sizeof first - 1);
+  if (file[0] && !first[0] && pthread_equal(t, pthread_self())) {
+    strncpy(first, name, sizeof first - 1);
+    if (own && mine >= 0 && mine < NAMES) strncpy(names[mine], name, sizeof names[0] - 1);
+  }
   return real ? real(t, name) : 0;
 }
 
@@ -100,6 +117,11 @@ static void tell(void) {
   put(fd, first);
   put(fd, "\n");
   put(fd, name);
+  int n0 = __atomic_load_n(&next, __ATOMIC_SEQ_CST);
+  for (int k = 0; k < n0 && k < NAMES; k++) {
+    put(fd, "\n");
+    put(fd, names[k]);
+  }
   close(fd);
 }
 
@@ -128,6 +150,56 @@ static const char *test_binary(const char *under, char *self, size_t n) {
   char *name = strrchr(self, '/');
   if (strncmp(self, root, r) != 0 || self[r] != '/' || !name || name - self < 5 || strncmp(name - 5, "/deps", 5) != 0) return 0;
   return name + 1;
+}
+
+/* whether the binary is one of those named (its crate: its file's name less cargo's -<16 hex digits>) */
+static int skipped(const char *bin, const char *list) {
+  size_t n = strlen(bin);
+  if (n > 17 && bin[n - 17] == '-' && strspn(bin + n - 16, "0123456789abcdef") == 16) n -= 17;
+  for (const char *l = list; *l;) {
+    const char *e = strchr(l, '\n');
+    size_t k = e ? (size_t)(e - l) : strlen(l);
+    if (k == n && strncmp(l, bin, n) == 0) return 1;
+    if (!e) break;
+    l = e + 1;
+  }
+  return 0;
+}
+
+/* a doc test's binary, kept once (by its inode) with its directory and environment: DOC/<inode>/{object,cwd,env} */
+static void keep_doc(const char *doc) {
+  struct stat st;
+  char d[PATH_MAX], f[PATH_MAX + 16], buf[65536];
+  if (stat("/proc/self/exe", &st) != 0) return;
+  snprintf(d, sizeof d, "%s/%lu-%lu", doc, (unsigned long)st.st_dev, (unsigned long)st.st_ino);
+  if (mkdir(d, 0755) != 0) return;
+  int in = open("/proc/self/exe", O_RDONLY), out;
+  snprintf(f, sizeof f, "%s/object.tmp", d);
+  if (in >= 0 && (out = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0755)) >= 0) {
+    ssize_t n;
+    while ((n = read(in, buf, sizeof buf)) > 0)
+      if (write(out, buf, n) != n) break;
+    close(out);
+    char g[PATH_MAX + 16];
+    snprintf(g, sizeof g, "%s/object", d);
+    rename(f, g);
+  }
+  if (in >= 0) close(in);
+  snprintf(f, sizeof f, "%s/cwd", d);
+  if (getcwd(buf, sizeof buf) && (out = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+    put(out, buf);
+    put(out, "\n");
+    close(out);
+  }
+  snprintf(f, sizeof f, "%s/env", d);
+  if ((out = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+    extern char **environ;
+    for (char **e = environ; *e; e++) {
+      ssize_t w = write(out, *e, strlen(*e) + 1);
+      (void)w;
+    }
+    close(out);
+  }
 }
 
 /* what src/cargo-run.sh records of a binary: <base>.argv (NUL after each), .cwd, .env (NUL after each) */
@@ -165,13 +237,25 @@ __attribute__((constructor)) static void proctor_exit_init(void) {
   const char *exe = getenv("PROCTOR_CARGO_EXIT_EXE");
   const char *dir = getenv("PROCTOR_CARGO_EXIT_DIR");
   const char *under = getenv("PROCTOR_CARGO_EXIT_UNDER");
+  const char *doc = getenv("PROCTOR_CARGO_EXIT_DOC");
   char self[PATH_MAX], base[PATH_MAX];
   const char *name = 0;
   base[0] = 0;
   if (exe) {
     if (!is_it(exe)) return;
   } else if (dir && under) {
-    if (!(name = test_binary(under, self, sizeof self))) return;
+    if (!(name = test_binary(under, self, sizeof self))) {
+      /* rustdoc's binary of doc tests (a merged one runs once for each of them) */
+      ssize_t k = readlink("/proc/self/exe", self, sizeof self - 1);
+      if (doc && k > 0) {
+        self[k] = 0;
+        const char *b = strrchr(self, '/');
+        if (b && strncmp(b + 1, "rust_out", 8) == 0 && (b[9] == 0 || strcmp(b + 9, ".exe") == 0)) keep_doc(doc);
+      }
+      return;
+    }
+    const char *skip = getenv("PROCTOR_CARGO_EXIT_SKIP");
+    if (skip && skipped(name, skip)) _exit(0);
     snprintf(base, sizeof base, "%s/%s", dir, name);
   }
   const char *f = getenv("PROCTOR_CARGO_EXIT_FILE");
@@ -185,6 +269,8 @@ __attribute__((constructor)) static void proctor_exit_init(void) {
   unsetenv("PROCTOR_CARGO_EXIT_EXE");
   unsetenv("PROCTOR_CARGO_EXIT_DIR");
   unsetenv("PROCTOR_CARGO_EXIT_UNDER");
+  unsetenv("PROCTOR_CARGO_EXIT_SKIP");
+  unsetenv("PROCTOR_CARGO_EXIT_DOC");
   if (base[0]) record(base);
   if (!file[0]) return;
   atexit(tell);

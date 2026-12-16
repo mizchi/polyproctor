@@ -25,7 +25,7 @@ function files(fs: Record<string, string>): string {
 }
 
 /** a suite's units in batches of their own, all at once (or one after another), through the executor (with its gate) */
-async function inBatches(dir: string, suite: SuiteSpec, batches: string[][], strategy: 'parallel' | 'sequential' = 'parallel') {
+async function inBatches(dir: string, suite: SuiteSpec, batches: string[][], strategy: 'parallel' | 'sequential' = 'parallel', more: { heldMemoryMb?: number } = {}) {
   const config: Config = { cores: batches.length, services: [], suites: [suite] };
   const plan = {
     strategy,
@@ -39,7 +39,7 @@ async function inBatches(dir: string, suite: SuiteSpec, batches: string[][], str
   const runDir = join(dir, 'run');
   const r = await execute({
     root: dir, runId: 'r', runDir, config, plan, history: new History(join(dir, 'history.json')), adapters: new Map<string, Adapter>([[suite.name, adapterFor(suite, root)]]),
-    variant: (s) => s, learn: false, env: {}, log: () => {}, measureCpu: false,
+    variant: (s) => s, learn: false, env: {}, log: () => {}, measureCpu: false, ...more,
   });
   const gate = join(runDir, 'gates', suite.name);
   const read = (f: string) => (existsSync(join(gate, f)) ? readFileSync(join(gate, f), 'utf8') : undefined);
@@ -129,8 +129,19 @@ test('gate: a file of another batch that does not collect stops every batch, as 
       const [b0, b1] = fine.runs;
       assert.ok(b1.startMs >= b0.endMs, `${b1.startMs} ${b0.endMs}`);
       assert.ok(b1.endMs - b1.startMs < 400, `${b1.endMs - b1.startMs}`);
+      // its overhead from its start, its own collection in it as in the first's, less its wait for its turn
+      assert.ok((b1.waitedMs ?? 0) >= 400, `${b1.waitedMs}`);
+      assert.ok(b1.residualMs >= 0 && b1.residualMs < b1.endMs - b0.startMs - 400, `${b1.residualMs}`);
+      if (process.platform === 'linux') assert.ok((b1.heldRssMb ?? 0) > 1, `${b1.heldRssMb}`);
     }
   }
+  // no memory to hold them: the gate collects for the batches that have not started
+  writeFileSync(imports, '');
+  const capped = await inBatches(dir, { name: 'tap', adapter: 'command', cwd: '.', command } as SuiteSpec, units, 'sequential', { heldMemoryMb: 0 });
+  assert.deepEqual(capped.covers, ['b1']);
+  assert.equal(capped.gate, '0');
+  assert.deepEqual(capped.batches.map((b) => [b.code, b.cases]), [[0, ['test_ok.py test_a passed', 'test_ok.py test_b passed']], [0, ['test_bad.py test_x passed']]]);
+  assert.equal(capped.runs[1].heldRssMb, undefined);
 });
 
 test('gate: a file of another batch that does not load stops every batch, as one Playwright run does', { skip: !hasPlaywright && 'no playwright' }, async () => {
@@ -154,8 +165,8 @@ test('gate: a file of another batch that does not load stops every batch, as one
       [1, [`tests/a.spec.ts a1 skipped: ${why}`, `tests/a.spec.ts g::a2 skipped: ${why}`]],
       [1, ['tests/bad.spec.ts bad.spec.ts failed']],
     ], strategy);
-    // (Playwright is not held: its global setup and web server come before its tests load)
-    assert.deepEqual(tap.covers, strategy === 'parallel' ? [] : ['b1']);
+    // (held, the second loads its own files: no gate)
+    assert.deepEqual(tap.covers, []);
   }
   // a command with Playwright's own reporter (junit): proctor's gate goes next to it (PW_TEST_REPORTER)
   const junit = {
@@ -170,11 +181,11 @@ test('gate: a file of another batch that does not load stops every batch, as one
     assert.equal(j.batches[0].code, 1, j.out);
     assert.deepEqual(j.batches[0].cases, [`tests/a.spec.ts a1 skipped: ${why}`, `tests/a.spec.ts g::a2 skipped: ${why}`], strategy);
     assert.equal(j.batches[1].code, 1);
-    assert.deepEqual(j.covers, strategy === 'parallel' ? [] : ['b1']);
+    assert.deepEqual(j.covers, []);
   }
   // the playwright adapter (its JSON report)
   const json = await inBatches(dir, { name: 'pj', adapter: 'playwright', cwd: '.' } as SuiteSpec, units, 'sequential');
-  assert.equal(json.gate, '1', json.out);
+  assert.equal(json.gate, '0', json.out);
   assert.deepEqual(json.batches.map((b) => [b.code, b.cases]), [[1, [`tests/a.spec.ts a1 skipped: ${why}`, `tests/a.spec.ts g::a2 skipped: ${why}`]], [1, []]]);
   // it loads: each batch runs its own
   writeFileSync(join(dir, 'tests/bad.spec.ts'), "import { test } from '@playwright/test';\ntest('b1', () => {});\n");
@@ -184,4 +195,38 @@ test('gate: a file of another batch that does not load stops every batch, as one
   const fineJ = await inBatches(dir, { name: 'pu', adapter: 'command', cwd: '.', command: junit } as SuiteSpec, units, 'sequential');
   assert.equal(fineJ.gate, '0', fineJ.out);
   assert.deepEqual(fineJ.batches.map((b) => [b.code, b.cases.length]), [[0, 2], [0, 1]]);
+  // held: the second loads its files while the first runs, and runs them when its turn comes; a run
+  // that sets up (a global setup) waits before its setup, its files loaded apart first
+  const log = join(dir, 'pw.log');
+  const note = (x: string) => `require('node:fs').appendFileSync(${JSON.stringify(log)}, ${x} + '\\n');`;
+  writeFileSync(join(dir, 'tests/a.spec.ts'), `import { test } from '@playwright/test';\nif (!process.env.TEST_WORKER_INDEX) ${note("'load a'")}\ntest('a1', async () => { await new Promise((r) => setTimeout(r, 500)); ${note("'run a1'")} });\n`);
+  writeFileSync(join(dir, 'tests/bad.spec.ts'), `import { test } from '@playwright/test';\nif (!process.env.TEST_WORKER_INDEX) ${note("'load b'")}\ntest('b1', () => { ${note("'run b1'")} });\n`);
+  writeFileSync(join(dir, 'setup.ts'), `export default async () => { ${note("'setup'")} };\n`);
+  for (const setup of [false, true]) {
+    writeFileSync(join(dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 'tests'${setup ? ", globalSetup: './setup.ts'" : ''} });\n`);
+    writeFileSync(log, '');
+    const h = await inBatches(dir, { name: 'pw', adapter: 'command', cwd: '.', command } as SuiteSpec, units, 'sequential');
+    assert.deepEqual(h.covers, []);
+    assert.deepEqual(h.batches.map((b) => [b.code, b.cases]), [[0, ['tests/a.spec.ts a1 passed']], [0, ['tests/bad.spec.ts b1 passed']]], h.out);
+    const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const [b0, b1] = h.runs;
+    assert.ok(b1.startMs >= b0.endMs && b1.endMs - b1.startMs < b0.endMs - b0.startMs, `${JSON.stringify([b0.startMs, b0.endMs, b1.startMs, b1.endMs])}`);
+    assert.ok((b1.waitedMs ?? 0) >= 400, `${b1.waitedMs}`);
+    if (!setup) {
+      // each file loaded once (and in the worker that runs it)
+      assert.deepEqual([...lines].sort(), ['load a', 'load b', 'run a1', 'run b1'], lines.join(', '));
+      continue;
+    }
+    // the second's setup after the first's tests, then its tests; its files loaded apart, then again
+    const second = lines.lastIndexOf('setup');
+    assert.deepEqual(lines.filter((l) => l === 'setup').length, 2, lines.join(', '));
+    assert.ok(second > lines.indexOf('run a1') && lines.indexOf('run b1') > second, lines.join(', '));
+    assert.deepEqual(lines.filter((l) => l === 'load b').length, 2, lines.join(', '));
+  }
+  // one that sets up, whose files do not load: the first stops, as one run
+  writeFileSync(join(dir, 'tests/bad.spec.ts'), "import { test } from '@playwright/test';\nthrow new Error('boom at load');\ntest('b1', () => {});\n");
+  writeFileSync(log, '');
+  const bad = await inBatches(dir, { name: 'pw', adapter: 'command', cwd: '.', command } as SuiteSpec, units, 'sequential');
+  assert.deepEqual(bad.batches.map((b) => [b.code, b.cases]), [[1, [`tests/a.spec.ts a1 skipped: ${why}`]], [1, ['tests/bad.spec.ts bad.spec.ts failed']]], bad.out);
+  assert.ok(!readFileSync(log, 'utf8').includes('run a1'));
 });

@@ -26,7 +26,7 @@ import type { Triage } from './verdict.ts';
 import { caseKey, verdictsOf } from './verdict.ts';
 import type { BatchCpu, CpuSample, Share } from './cpu.ts';
 import { mark } from './profile.ts';
-import { addShare, CpuSampler, ioStallMs, killTree, procAvailable, readWrappedCpuMs, shareOf, treeCpuMs, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
+import { addShare, CpuSampler, ioStallMs, killTree, memAvailableMb, procAvailable, readWrappedCpuMs, shareOf, treeRssMb, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
 import type { History } from './history.ts';
 import type { Batch, Config, Plan, SuiteSpec } from './model.ts';
 import type { TestCase } from './results.ts';
@@ -70,6 +70,10 @@ export interface BatchRun {
   attempt?: number;
   /** the retries that followed this batch, in order (src/verdict.ts adds their cases up) */
   retries?: BatchRun[];
+  /** ms it waited (at the gate, for its turn when held) between its start and its end, which its overhead and CPU leave out */
+  waitedMs?: number;
+  /** held until its turn: the memory (MB) it took then */
+  heldRssMb?: number;
 }
 
 /**
@@ -162,6 +166,8 @@ export interface ExecOptions {
   learnAloneShare?: boolean;
   /** Extra env for every child, e.g. PROCTOR_CHROMIUM for suites that launch their own browser. */
   env: Record<string, string>;
+  /** the memory (MB) the batches held until their turn may take, all suites' (default: a share of what the machine has, HELD_MEMORY_SHARE) */
+  heldMemoryMb?: number;
   log: (line: string) => void;
   /** measure CPU per batch through /proc (default: when available) */
   measureCpu?: boolean;
@@ -184,6 +190,10 @@ export interface ExecOptions {
 const BATCH_TIMEOUT_MS = 10 * 60_000;
 /** retries a watched test may get past its suite's (the triage decides sooner: src/flaky.ts) */
 const WATCH_RETRIES_MAX = 10;
+/** the memory a batch held until its turn takes, before a run has said (a Playwright run that loaded its files: some 150 MB; pytest's less) */
+export const HELD_RSS_PRIOR_MB = 256;
+/** the share of the machine's available memory the held batches may take */
+export const HELD_MEMORY_SHARE = 0.5;
 // The measured rate stays accurate under heavy contention (weights within a few % at
 // rates 0.3-0.5); below this there is no data.
 const MIN_RATE_FOR_WEIGHT = 0.25;
@@ -274,6 +284,27 @@ function readStopped(f: string): { why: string; tests: { file: string; name: str
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A batch's waits (src/pytest_gate.py, src/playwright-gate.mjs: [{from, to, cpuMs}], epoch ms) within
+ * [fromMs, toMs] of the run's clock (epochMs its start): how long, and the CPU they took.
+ */
+export function readWaits(f: string, epochMs: number, fromMs: number, toMs: number): { ms: number; cpuMs: number } {
+  let ms = 0;
+  let cpuMs = 0;
+  try {
+    const ws = JSON.parse(readFileSync(f, 'utf8'));
+    for (const w of Array.isArray(ws) ? ws : []) {
+      const a = Math.max(fromMs, Number(w.from) - epochMs);
+      const b = Math.min(toMs, Number(w.to) - epochMs);
+      if (Number.isFinite(a) && Number.isFinite(b) && b > a) ms += b - a;
+      if (Number.isFinite(Number(w.cpuMs))) cpuMs += Math.max(0, Number(w.cpuMs));
+    }
+  } catch {
+    // none written
+  }
+  return { ms, cpuMs };
 }
 
 export async function execute(o: ExecOptions): Promise<RunResult> {
@@ -391,15 +422,29 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (g.spawned.size > 1) return;
     setTimeout(() => {
       const rest = o.plan.batches.filter((x) => g.planned.has(x.id) && !g.spawned.has(x.id));
-      const holds = !!o.adapters.get(s.name)!.holds;
+      // as many held as the memory takes (the first to run first), the gate for the others
+      const room = o.adapters.get(s.name)!.holds ? heldRoom(s, rest.length) : 0;
+      const holding = rest.slice(0, room);
+      const covered = rest.slice(room);
       const tmp = join(g.dir, 'gate.json.tmp');
-      writeFileSync(tmp, JSON.stringify({ covers: holds ? [] : rest.map((x) => safeId(x.id)) }));
+      writeFileSync(tmp, JSON.stringify({ covers: covered.map((x) => safeId(x.id)) }));
       renameSync(tmp, join(g.dir, 'gate.json'));
-      if (holds) for (const x of rest) holdBatch(x, g);
-      if (rest.length && !holds) startGate(s, g, [...new Set(rest.flatMap((x) => x.units.map((u) => u.path)))].sort());
+      for (const x of holding) holdBatch(x, g);
+      if (covered.length) startGate(s, g, [...new Set(covered.flatMap((x) => x.units.map((u) => u.path)))].sort());
       else writeFileSync(join(g.dir, 'exit'), '0');
     }, 0);
   };
+  // the memory the held batches take (MB, those not taken yet), and how many more of a suite's fit
+  let heldMb = 0;
+  const heldRoom = (s: SuiteSpec, n: number) => {
+    const per = Math.max(1, o.history?.heldRssMb?.(o.variant(s.name)) ?? HELD_RSS_PRIOR_MB);
+    const mem = o.heldMemoryMb ?? memAvailableMb() * HELD_MEMORY_SHARE;
+    const room = Math.max(0, Math.min(n, Math.floor((mem - heldMb) / per)));
+    heldMb += room * per;
+    perHeld.set(s.name, per);
+    return room;
+  };
+  const perHeld = new Map<string, number>();
   // the batches held from the start: their process, until their turn (runAttempt), killed if it never comes
   type Held = { p: Prepared; proc: Proc; spawnMs: number; go: string; taken: boolean };
   const held = new Map<string, Promise<Held>>();
@@ -465,10 +510,11 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     // and stops when the gate found an error); without one, the runner alone where it can be
     const gate = gates.get(s.name);
     const unitPaths = b.units.map((u) => u.path);
-    const fast = gate ? undefined : await adapter.fast?.(cwd, unitPaths, b.workers, outDir, grep, tests).catch(() => undefined);
+    const base = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)) };
+    const fast = gate ? undefined : await adapter.fast?.(cwd, unitPaths, b.workers, outDir, grep, tests, { ...base, PATH: pathFor(cwd, base.PATH) }).catch(() => undefined);
     const inv = fast ?? adapter.invocation(cwd, unitPaths, b.workers, outDir, grep, tests);
     const spanId = newSpanId();
-    const env0 = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)), ...(inv.env ?? {}) };
+    const env0 = { ...base, ...(inv.env ?? {}) };
     // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
     const env = {
       ...env0,
@@ -513,19 +559,23 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const h = attempt ? undefined : held.get(b.id);
     let p: Prepared;
     let proc: Proc;
-    let cpu0 = 0;
     let heldMs: number | undefined;
+    let heldRssMb: number | undefined;
+    // (its time from its process's start: what it waited for, held or at the gate, is taken out at the end)
+    let spawnMs: number;
     if (h) {
       const x = await h;
       x.taken = true;
       ({ p, proc } = x);
-      // (its CPU from here on: what it did held is not the batch's run)
-      if (sampler && proc.pid) cpu0 = treeCpuMs(proc.pid) ?? 0;
+      heldRssMb = proc.pid ? treeRssMb(proc.pid) : undefined;
+      heldMb = Math.max(0, heldMb - (perHeld.get(p.s.name) ?? 0));
       writeFileSync(x.go, '');
+      spawnMs = x.spawnMs;
       heldMs = now() - x.spawnMs;
     } else {
       p = prepared ?? (await prepare(b, attempt));
       proc = launch(b, p);
+      spawnMs = now();
       if (!attempt) spawnedIn(p.s, b);
     }
     const { s, adapter, cwd, outDir, tests, gate, unitPaths, fast, spanId, statFile } = p;
@@ -561,7 +611,10 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const { stdout, stderr } = proc;
     const endMs = now();
     const wrapped = readWrappedCpuMs(statFile);
-    const cpu = sampler?.finishBatch(b.id, endMs - startMs, wrapped !== undefined ? Math.max(0, wrapped - cpu0) : undefined);
+    // its time and CPU less its waits (the gate's, its turn's: src/pytest_gate.py, src/playwright-gate.mjs)
+    const waits = gate ? readWaits(join(gate.dir, `waits-${safeId(b.id)}.json`), epochMs, spawnMs, endMs) : { ms: 0, cpuMs: 0 };
+    const busyMs = Math.max(0, endMs - spawnMs - waits.ms);
+    const cpu = sampler?.finishBatch(b.id, busyMs, wrapped !== undefined ? Math.max(0, wrapped - waits.cpuMs) : undefined);
     // the runner's own output, as the adapter's invocation would have written it
     const text = fast?.post ? await fast.post(stdout, code).catch(() => stdout) : stdout;
     let cases: TestCase[] | undefined;
@@ -605,7 +658,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     }
     if (code !== 0 && !error) error = stderr.slice(-2000);
     if (code !== 0 || error) firstFailureMs ??= endMs;
-    const residualMs = endMs - startMs - lptMakespan(units.map((u) => u.ms), b.workers);
+    const residualMs = busyMs - lptMakespan(units.map((u) => u.ms), b.workers);
     mark(`parsed ${b.id}`);
     if (adapter.outDirInCwd) {
       // the runner insisted on writing inside the project: keep a copy, leave the project clean
@@ -615,8 +668,23 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const cpuNote =
       (cpu?.demandCores !== undefined ? `, wanted ${cpu.demandCores.toFixed(2)} cores, CPU share ${(cpu.share ?? 1).toFixed(2)}` : '') +
       (isCold(cpu?.ioStallMs, endMs - startMs) ? `, cold: machine stalled on I/O ${((cpu!.ioStallMs! / (endMs - startMs)) * 100).toFixed(0)}% of the time` : '');
-    o.log(`done  ${b.id} in ${((endMs - startMs) / 1000).toFixed(1)}s exit=${code} (overhead ${(residualMs / 1000).toFixed(1)}s${cpuNote})`);
-    return { batch: b, startMs, endMs, code, units, residualMs, error, cpu, spanId, ...(cases ? { cases } : {}), ...(firstFailureMs !== undefined ? { firstFailureMs } : {}), ...(attempt ? { attempt } : {}) };
+    o.log(`done  ${b.id} in ${((endMs - startMs) / 1000).toFixed(1)}s exit=${code} (overhead ${(residualMs / 1000).toFixed(1)}s${waits.ms >= 50 ? `, waited ${(waits.ms / 1000).toFixed(1)}s` : ''}${cpuNote})`);
+    return {
+      batch: b,
+      startMs,
+      endMs,
+      code,
+      units,
+      residualMs,
+      error,
+      cpu,
+      spanId,
+      ...(cases ? { cases } : {}),
+      ...(firstFailureMs !== undefined ? { firstFailureMs } : {}),
+      ...(attempt ? { attempt } : {}),
+      ...(waits.ms > 0 ? { waitedMs: waits.ms } : {}),
+      ...(heldRssMb !== undefined ? { heldRssMb } : {}),
+    };
   };
 
   // ---- strategies
@@ -868,6 +936,10 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
     for (const [v, share] of runAlone) if (!runSolo.has(v)) o.history.observeAloneShare(v, share);
   }
   if (o.learn) {
+    // the memory a held batch takes, the most of this run's (the executor holds as many as it has room for)
+    const rss = new Map<string, number>();
+    for (const r of results) if (r.heldRssMb !== undefined && r.heldRssMb > 0) rss.set(o.variant(r.batch.suite), Math.max(rss.get(o.variant(r.batch.suite)) ?? 0, r.heldRssMb));
+    for (const [v, mb] of rss) o.history.observeHeldRss(v, mb);
     const ns = results.map((_, i) => concurrentWorkers(results, i));
     // The delay of crowded batches beyond the correction, against the units' solo durations, by
     // the suites they share a service with (src/history.ts). Warm batches that shared the machine.

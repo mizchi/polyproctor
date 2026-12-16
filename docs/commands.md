@@ -74,7 +74,7 @@ node probes/watch-online-mc.ts                           # 1000 回の実行を�
 node src/go-tap.mjs --list [--go-flag -tags=x]   # go test ./... が組むテストのファイル（go list。Go の suite の discover、58）
 node src/go-tap.mjs [--coverage DIR] [--go-flag F] [--test-flag -short] [--grep RE] FILE ...  # そのファイルのテストを go test と同じに流し、TAP 14 を書く（58。結果は go test -json と同じ、パッケージの点、59）
 python3 -m pytest --collect-only -p no:cacheprovider -p no:terminal -p pytest_proctor --proctor-files  # pytest が集めるファイル（PYTHONPATH=src。pytest の suite の discover、58）
-node src/cargo-each.mjs [--each] [--coverage DIR] [--only UNIT:NAME] -- UNIT ...  # cargo アダプターの cargo test（パッケージごと、doc tests も。58。全部を組んでから流す、プロジェクトの runner を通す、PROCTOR_CARGO_RUNNER=node で sh なし、59。パッケージが 1 つなら cargo test をそのまま流す、PROCTOR_GATE_WRITE で関所、PROCTOR_GATE で関所の答えを使う、60。cargo test が組むパッケージを全部 -p で渡す、ワークスペースも直に流す、cargo metadata の答えを ~/.cache/proctor に覚える、61。sh のない環境の別の doc tests はディレクトリの filter で、--each はバイナリを cargo の順に書く、62。関所のない batch の cargo test は、ppr が cargo-each を通さず直に流す）
+node src/cargo-each.mjs [--each] [--coverage DIR] [--only UNIT:NAME] -- UNIT ...  # cargo アダプターの cargo test（パッケージごと、doc tests も。58。全部を組んでから流す、プロジェクトの runner を通す、PROCTOR_CARGO_RUNNER=node で sh なし、59。パッケージが 1 つなら cargo test をそのまま流す、PROCTOR_GATE_WRITE で関所、PROCTOR_GATE で関所の答えを使う、60。cargo test が組むパッケージを全部 -p で渡す、ワークスペースも直に流す、cargo metadata の答えを ~/.cache/proctor に覚える、61。sh のない環境の別の doc tests はディレクトリの filter で、--each はバイナリを cargo の順に書く、62。関所のない batch の cargo test は、ppr が cargo-each を通さず直に流す。sh のない環境の別の doc tests は cargo test --list の名前で選ぶ、63）
 npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
 npm run lint                                    # oxlint
 npm test                                        # 単体テスト

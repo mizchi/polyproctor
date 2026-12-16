@@ -54,7 +54,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, freemem } from 'node:os';
 
 export const procAvailable = existsSync('/proc/self/schedstat') && existsSync('/proc/self/stat');
 
@@ -150,6 +150,33 @@ export function treeCpuMs(root: number): number | undefined {
   const table = procTable();
   if (!table.has(root)) return undefined;
   return treeOf(root, table).reduce((n, p) => n + table.get(p)!.cpuMs, 0);
+}
+
+/** The resident memory, in MB, of a process and everything below it (undefined without /proc). */
+export function treeRssMb(root: number): number | undefined {
+  if (!procAvailable) return undefined;
+  const table = procTable();
+  if (!table.has(root)) return undefined;
+  let kb = 0;
+  for (const p of treeOf(root, table)) {
+    try {
+      kb += Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync(`/proc/${p}/status`, 'utf8'))?.[1] ?? 0);
+    } catch {
+      // the process exited
+    }
+  }
+  return kb / 1024;
+}
+
+/** The memory, in MB, the machine can give without swapping (MemAvailable; free memory without /proc). */
+export function memAvailableMb(): number {
+  try {
+    const m = /^MemAvailable:\s+(\d+) kB/m.exec(readFileSync('/proc/meminfo', 'utf8'));
+    if (m) return Number(m[1]) / 1024;
+  } catch {
+    // no /proc
+  }
+  return freemem() / (1 << 20);
 }
 
 /** SIGKILL a process and everything below it (the wrapper shell alone would leave the runner behind). */

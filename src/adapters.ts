@@ -116,9 +116,10 @@ export interface Adapter {
   invocation(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[]): Invocation;
   /**
    * The batch with nothing of ours between the runner and its tests, where it can be (the executor
-   * asks when no gate holds the suite's batches): undefined, and invocation runs it.
+   * asks when no gate holds the suite's batches; env: the batch's environment, less the
+   * invocation's): undefined, and invocation runs it.
    */
-  fast?(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[]): Promise<FastInvocation | undefined>;
+  fast?(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[], env?: Record<string, string | undefined>): Promise<FastInvocation | undefined>;
   /** cases: the batch's cases, when the executor already has them (read from the stream) */
   parse(cwd: string, outDir: string, stdout: string, cases?: TestCase[], units?: string[]): UnitResult[];
   /** The batch's test cases, from the same report. */
@@ -150,8 +151,10 @@ export interface Adapter {
    * With batchesGate: a batch waits, once it has collected and the gate let it through, until its
    * file is there (PROCTOR_HOLD=file; PROCTOR_HOLD_PID, the executor's process). The batches that
    * have not started when the first does then start with it, held, in place of a gate over their
-   * units: each collects once (src/pytest_gate.py). Not Playwright's: its global setup and web
-   * server come before its tests load.
+   * units, as many as the memory takes (the gate for the others): each collects once
+   * (src/pytest_gate.py). Playwright's (src/playwright-gate.mjs) wait so too, or, where the run sets
+   * up before it loads its files (a global setup, a web server), before that, their files loaded
+   * apart (playwright test --list) first.
    */
   holds?: boolean;
 }
@@ -234,6 +237,7 @@ export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapte
         },
         gate: (_cwd, units) => ({ argv: [bin(root, 'playwright'), 'test', '--list', `--reporter=${PW_GATE}`, ...units] }),
         batchesGate: true,
+        holds: true,
         parse(cwd, out) {
           const r = JSON.parse(readFileSync(join(out, 'playwright.json'), 'utf8'));
           const acc = new Map<string, UnitResult>();
@@ -492,7 +496,7 @@ export function commandAdapter(spec: CommandSpec, root: string): Adapter {
             const argv = g.includes('{units}') ? g.flatMap((a) => (a === '{units}' ? units : [expand(a, v)])) : [...g.map((a) => expand(a, v)), ...units];
             return { argv, env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([n, x]) => [n, expand(x, v)])) };
           },
-          ...(spec.gate ? {} : { batchesGate: true, ...(pytestGated(spec.run) ? { holds: true } : {}) }),
+          ...(spec.gate ? {} : { batchesGate: true, ...(pytestGated(spec.run) || playwrightTest(spec.run) ? { holds: true } : {}) }),
         }
       : {}),
   };
@@ -583,26 +587,30 @@ export const exists = existsSync;
  */
 const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
 const CARGO_META = new URL('../src/cargo-meta.mjs', import.meta.url).href;
-type CargoFast = { argv: string[]; env: Record<string, string>; names: CargoNames };
-type CargoEach = { fast(cwd: string, units: string[], k: number, out: string): CargoFast | undefined; rewrite(cwd: string, out: string, stdout: string, code: number, units: string[], k: number): Promise<string> };
+type CargoFast = { argv: string[]; env: Record<string, string>; names: CargoNames; post(stdout: string, code: number): Promise<string> };
+type CargoEach = { fast(cwd: string, units: string[], k: number, out: string, o: { tests?: SelectedTest[]; coverage?: string; env?: Record<string, string | undefined> }): CargoFast | undefined };
 let cargoEach: Promise<CargoEach> | undefined;
 export function cargoAdapter(suite?: SuiteSpec): Adapter {
   const llvm = suite?.coverage?.format === 'llvm' ? suite.coverage : undefined;
+  // with coverage: built instrumented, in a target directory of its own, the profiles in the batch's
+  const covEnv = (cwd: string, out: string): Record<string, string> =>
+    llvm ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C instrument-coverage`.trim(), CARGO_TARGET_DIR: join(cwd, LLVM_TARGET_DIR), LLVM_PROFILE_FILE: join(out, llvm.path, '%m-%p.profraw') } : {};
   return {
     perUnitOverheadPriorMs: 30, // a test binary's start
-    // cargo test alone, where src/cargo-each.mjs need not be between it and the binaries (its fast)
-    fast: llvm
+    // cargo test alone, where src/cargo-each.mjs need not be between it and the binaries (its fast;
+    // not with coverage per test, a process each)
+    fast: llvm?.perTest
       ? undefined
-      : async (cwd, units, k, out, _grep, tests) => {
-          if (tests?.length) return undefined;
+      : async (cwd, units, k, out, _grep, tests, env) => {
           const m = await (cargoEach ??= import(pathToFileURL(CARGO_EACH).href) as Promise<CargoEach>);
-          const f = m.fast(cwd, units, k, out);
+          const cov = covEnv(cwd, out);
+          const f = m.fast(cwd, units, k, out, { tests, ...(llvm ? { coverage: join(out, llvm.path) } : {}), env: { ...(env ?? process.env), CARGO_TERM_COLOR: 'never', ...cov } });
           if (!f) return undefined;
           return {
             argv: f.argv,
-            env: { CARGO_TERM_COLOR: 'never', ...f.env },
+            env: { CARGO_TERM_COLOR: 'never', ...cov, ...f.env },
             live: (s) => parser('libtest', s, { relative: relTo(cwd), cargo: f.names }),
-            post: (stdout, code) => m.rewrite(cwd, out, stdout, code, units, k),
+            post: f.post,
           };
         },
     async discover(cwd) {
@@ -612,10 +620,7 @@ export function cargoAdapter(suite?: SuiteSpec): Adapter {
       return [...new Set(m.selectedPackages(meta, cwd).flatMap((p: unknown) => m.testedTargets(p).map((t: { src_path: string }) => relative(cwd, t.src_path))))].sort() as string[];
     },
     invocation(cwd, units, k, out, _grep, tests) {
-      const cov: Record<string, string> = llvm
-        ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C instrument-coverage`.trim(), CARGO_TARGET_DIR: join(cwd, LLVM_TARGET_DIR), LLVM_PROFILE_FILE: join(out, llvm.path, '%m-%p.profraw') }
-        : {};
-      const env = { CARGO_TERM_COLOR: 'never', ...cov };
+      const env = { CARGO_TERM_COLOR: 'never', ...covEnv(cwd, out) };
       // a test of its unit's binary
       const only = (tests ?? []).map((t) => `--only=${t.file ? `${t.file}:` : ''}${t.name.join('::')}`);
       // a process per test: coverage per test

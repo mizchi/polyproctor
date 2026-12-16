@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§62). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§63). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -251,7 +251,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§62). The ma
   - The expected finish time now includes times when failing, how much units fail together, and retries.
 - **Launching the runners from outside adds 1–7%** (§16).
   - Most of it was loading TypeScript. Compiling to JS with oxc-based tools cut it down.
-- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§62).
+- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§63).
   - The units come from `go list`, `cargo metadata` and pytest's own collection, so build constraints, workspaces, doc tests, `harness = false` and pytest's config are those of the runner.
   - cargo's test binaries run through its target runner, in the directory and with the environment cargo gives them. When each test runs alone (coverage per test), the runner only records them, and ppr runs the tests there.
   - Over 16 examples the tests and their results matched those of the runners run directly. Go and Python took the same time as before; cargo 85–90ms more.
@@ -260,6 +260,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§62). The ma
   - A suite split into batches stops as one run of its runner would (§60). A gate builds (cargo) or collects (pytest) once at the start, and every batch waits for its answer, so one build or collection error stops them all. A single cargo package runs as a plain `cargo test`: about 90ms over cargo test run directly, and faster than before. Doc tests are told apart by name in the profiles, so they run k at a time with coverage per test. The `go` adapter says a failed binary's exit status.
   - pytest and Playwright batches write what they collected themselves and wait for the other batches' answers before their tests run (§61). The gate collects only for the batches not yet started, so when all start together it does not run. Every cargo test gets all the packages cargo test would build, so a workspace's features are those of cargo test. A workspace also runs as one plain cargo test, and `cargo metadata`'s answer is kept, so the gap to cargo test run directly is about 46ms (about 60ms for a workspace). On Linux, the test that ended a binary is the one whose thread called exit.
   - A cargo batch with no gate runs as `cargo test` with nothing of ppr's in between (§62): about 4ms over cargo test run directly (7ms for a workspace). A small preloaded library records each test binary's arguments and environment, and numbers the threads in the order libtest starts the tests, so the test that ended a binary is known through a project's runner too, without a rerun. pytest batches that start later start with the first, collect their own files and wait for their turn, so each file is collected once (about 15% faster over 3 batches). Playwright's gate goes next to any reporter, and `cargo metadata`'s cache looks at file contents.
+  - That direct `cargo test` now also covers `harness = false` packages, machines without the preloaded library, retries of selected tests, whole-run coverage and part of a library with doc tests (§63): 74ms against cargo-each's 156ms on a `harness = false` example (cargo test: 65ms). Binaries the target flags pick beyond the batch's units end before `main`, and the thread numbering skips threads `main` starts before libtest. Without `sh`, doc tests are picked by their listed names, not by directory. Later Playwright batches are held too (before global setup, when there is one), as many as fit in memory, about 17% faster over 3 batches; every batch's time leaves out its waits, so held batches and the first one show the same overhead.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
 - **The false alarms of the watch over quarantined tests are held down at four levels** (§19–§27).
@@ -294,7 +295,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§62). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§62), in the order done: numbers, tables, paths to raw data |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§63), in the order done: numbers, tables, paths to raw data |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

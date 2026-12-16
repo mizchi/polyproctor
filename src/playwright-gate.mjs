@@ -17,9 +17,23 @@
 // (PLAYWRIGHT_JSON_OUTPUT_FILE); src/playwright-tap-reporter.mjs does the same with its TAP. Next
 // to a command's own reporters (PW_TEST_REPORTER=<this file>, which Playwright adds to them: junit,
 // html, a project's own) the batch ends before they write: stopped-<id>.json is its report then.
+//
+// A batch that starts with the first, held (PROCTOR_HOLD=<file>, written when its turn comes;
+// PROCTOR_HOLD_PID, the executor's process), waits for it once the gate let it through (onBegin),
+// its files loaded, as pytest's (src/pytest_gate.py). A run that sets up before it loads its files
+// (a global setup or teardown, a web server, a plugin) waits before that (onConfigure): its setup
+// is not to run beside the batches that run. Its files are then loaded apart first, as the gate
+// loads them (playwright test --list, which sets nothing up), and said as its own. Each wait (the
+// gate's, its turn's) goes to <dir>/waits-<id>.json, when and with what CPU: what the executor
+// takes out of the batch's time.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ME = fileURLToPath(import.meta.url);
 
 const read = (f) => {
   try {
@@ -33,6 +47,17 @@ const write = (f, data) => {
   renameSync(`${f}.${process.pid}`, f);
 };
 const pause = new Int32Array(new SharedArrayBuffer(4));
+
+/** the CPU (ms) of this process's children that ended (/proc/self/stat: cutime, cstime); 0 without /proc */
+function childrenCpuMs() {
+  try {
+    const f = readFileSync('/proc/self/stat', 'utf8');
+    const rest = f.slice(f.lastIndexOf(')') + 2).split(' ');
+    return (Number(rest[13]) + Number(rest[14])) * 10;
+  } catch {
+    return 0;
+  }
+}
 
 /** the files that did not load, once every planned batch is accounted for; undefined until then */
 function answer(gate) {
@@ -55,17 +80,108 @@ function answer(gate) {
 }
 
 /**
+ * Whether a run sets up before it loads its tests: a global setup or teardown, a web server, a
+ * plugin (not Playwright's own git information), as its configuration says (Playwright's whole
+ * configuration, behind the one reporters see); yes when that cannot be read.
+ */
+export function setsUp(config) {
+  const sym = config && Object.getOwnPropertySymbols(config).find((x) => x.description === 'configInternalSymbol');
+  const c = sym ? config[sym] : undefined;
+  if (!c || !Array.isArray(c.globalSetups) || !Array.isArray(c.webServers) || !Array.isArray(c.plugins)) return true;
+  return c.globalSetups.length > 0 || (c.globalTeardowns?.length ?? 0) > 0 || c.webServers.length > 0 || c.plugins.some((p) => !/gitCommitInfo/.test(p.factory?.name ?? ''));
+}
+
+/** the run's command line (playwright's cli, test, its options), listing with this reporter, as the gate does (src/adapters.ts, inferredGate) */
+export function listArgs(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (/^--(?:reporter|workers|retries)=/.test(a) || /^-j\d+$/.test(a) || a === '--list') continue;
+    if (/^(?:--reporter|--workers|--retries|-j)$/.test(a)) {
+      i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return [...out, `--reporter=${ME}`, '--list'];
+}
+
+/**
  * The gate's part in a reporter: onBegin(config, suite) says whether the run goes on (undefined)
  * or how many files did not load (the batch stops: stop() then ends it); onError and onEnd note the
- * batch's own files that did not load.
+ * batch's own files that did not load. onConfigure: a held batch's turn, when its run sets up.
  */
 export class Gate {
   constructor() {
     this.gate = process.env.PROCTOR_GATE;
     this.me = process.env.PROCTOR_GATE_ID;
     this.out = process.env.PROCTOR_GATE_WRITE;
+    this.hold = process.env.PROCTOR_HOLD;
+    this.holdPid = process.env.PROCTOR_HOLD_PID;
     this.errors = new Set();
     this.said = false;
+    this.waits = [];
+  }
+
+  /** a wait of the batch (or its gate's work): when (epoch ms) and its CPU (its children's too), for the executor (waits-<id>.json) */
+  waited(fn) {
+    const from = Date.now();
+    const c = process.cpuUsage();
+    const k = childrenCpuMs();
+    try {
+      return fn();
+    } finally {
+      const u = process.cpuUsage(c);
+      this.waits.push({ from, to: Date.now(), cpuMs: (u.user + u.system) / 1000 + childrenCpuMs() - k });
+      if (this.gate && this.me && existsSync(this.gate)) write(join(this.gate, `waits-${this.me}.json`), this.waits);
+    }
+  }
+
+  /** a held batch's wait for its turn (its file): the run ends when the executor that held it is gone */
+  turn() {
+    const go = this.hold;
+    if (!go) return;
+    this.hold = undefined;
+    this.waited(() => {
+      let looked = Date.now();
+      while (!existsSync(go)) {
+        Atomics.wait(pause, 0, 0, 5);
+        if (!this.holdPid || Date.now() - looked < 1000) continue;
+        looked = Date.now();
+        try {
+          process.kill(Number(this.holdPid), 0);
+        } catch (e) {
+          if (e?.code !== 'ESRCH') continue;
+          process.stderr.write('the run that held this batch is gone\n');
+          process.exit(1);
+        }
+      }
+    });
+  }
+
+  /** before the run sets up: a held batch whose run sets up loads its files apart and waits for its turn here */
+  onConfigure(config) {
+    if (!this.hold || this.out || !this.gate || !this.me || !existsSync(this.gate) || !setsUp(config)) return;
+    // (when they cannot be loaded apart, it waits once they are loaded, as any held batch; loading
+    // them apart is the gate's work, not the batch's run: out of its time as its waits)
+    if (this.waited(() => this.loadApart())) this.turn();
+  }
+
+  /** the batch's files loaded as the gate loads them (no setup), said as its own; whether they were */
+  loadApart() {
+    const dir = mkdtempSync(join(tmpdir(), 'proctor-pw-'));
+    try {
+      const env = { ...process.env, PROCTOR_GATE_WRITE: dir };
+      for (const k of ['PROCTOR_GATE', 'PROCTOR_GATE_ID', 'PROCTOR_HOLD', 'PROCTOR_HOLD_PID', 'PW_TEST_REPORTER', 'PLAYWRIGHT_JSON_OUTPUT_FILE']) delete env[k];
+      spawnSync(process.execPath, [...process.execArgv, ...listArgs(process.argv.slice(1))], { cwd: process.cwd(), env, stdio: 'ignore' });
+      const said = read(join(dir, 'collected.json'));
+      if (!said) return false;
+      for (const e of said.errors ?? []) this.errors.add(e);
+      this.tell();
+      return true;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   /** a file that did not load (an error with a place, before any test ran) */
@@ -86,8 +202,13 @@ export class Gate {
     if (this.out || !this.gate || !existsSync(this.gate) || !suite.allTests().length) return undefined;
     this.tell();
     let errors;
-    while (!(errors = answer(this.gate))) Atomics.wait(pause, 0, 0, 5);
-    if (!errors.size) return undefined;
+    this.waited(() => {
+      while (!(errors = answer(this.gate))) Atomics.wait(pause, 0, 0, 5);
+    });
+    if (!errors.size) {
+      this.turn();
+      return undefined;
+    }
     // its tests did not run: what the executor takes as the batch's report when the runner's says nothing
     const n = errors.size;
     const tests = suite.allTests().map((t) => {
@@ -140,17 +261,34 @@ function skippedReport(config, suite, n) {
   return { config: { rootDir: config.rootDir }, suites: [...files.values()], errors: [], stats: { expected: 0, unexpected: 0, flaky: 0, skipped: suite.allTests().length } };
 }
 
+/**
+ * The configuration and the suite of onBegin, as Playwright gives them to a reporter of its v2
+ * (onConfigure(config), then onBegin(suite): the configuration before the run sets up) or, where it
+ * does not know them, of its first (onBegin(config, suite)).
+ */
+export const begun = (r, a, b) => (b ? [a, b] : [r.config, a]);
+
 /** the reporter of the gate (--list) and of a batch whose report is Playwright's JSON */
 export default class GateReporter {
   constructor() {
     this.g = new Gate();
   }
 
+  version() {
+    return 'v2';
+  }
+
   printsToStdio() {
     return false;
   }
 
-  onBegin(config, suite) {
+  onConfigure(config) {
+    this.config = config;
+    this.g.onConfigure(config);
+  }
+
+  onBegin(a, b) {
+    const [config, suite] = begun(this, a, b);
     const n = this.g.onBegin(config, suite);
     if (!n) return;
     const f = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;

@@ -22,6 +22,9 @@ own files and says so, as any batch does, and then waits for the file, which the
 when the batch's turn comes, before it runs a test (no gate then: gate.json stands for none). A
 batch that stops at the gate does not wait. Nor does one whose executor (PROCTOR_HOLD_PID) is gone:
 it stops, as interrupted.
+
+Each wait (the gate's, its turn's) goes to <dir>/waits-<id>.json, when (epoch ms) and with what
+CPU: what the executor takes out of the batch's time.
 """
 
 import json
@@ -31,6 +34,19 @@ import time
 import pytest
 
 _errors = []
+_waits = []
+
+
+def _waited(wait):
+    """A wait of the batch (wait() does it), noted for the executor."""
+    t, c = time.time(), time.process_time()
+    try:
+        return wait()
+    finally:
+        _waits.append({"from": t * 1000, "to": time.time() * 1000, "cpuMs": (time.process_time() - c) * 1000})
+        gate, me = os.environ.get("PROCTOR_GATE"), os.environ.get("PROCTOR_GATE_ID")
+        if gate and me and os.path.isdir(gate):
+            _write(os.path.join(gate, f"waits-{me}.json"), _waits)
 
 
 def pytest_collectreport(report):
@@ -100,11 +116,14 @@ def pytest_runtestloop(session):
     if not gate or not os.path.isdir(gate) or session.config.option.continue_on_collection_errors:
         _hold(session)
         return None
-    while True:
-        errors = _answer(gate)
-        if errors is not None:
-            break
-        time.sleep(0.005)
+    def answered():
+        while True:
+            errors = _answer(gate)
+            if errors is not None:
+                return errors
+            time.sleep(0.005)
+
+    errors = _waited(answered)
     n = len(errors | set(_errors))
     if n:
         session.proctor_gate = n
@@ -119,14 +138,18 @@ def _hold(session):
     if not go:
         return
     pid = os.environ.get("PROCTOR_HOLD_PID")
-    looked = time.monotonic()
-    while not os.path.exists(go):
-        time.sleep(0.005)
-        if pid and time.monotonic() - looked > 1:
-            looked = time.monotonic()
-            try:
-                os.kill(int(pid), 0)
-            except ProcessLookupError:
-                raise session.Interrupted("the run that held this batch is gone")
-            except (OSError, ValueError):
-                pass
+
+    def turn():
+        looked = time.monotonic()
+        while not os.path.exists(go):
+            time.sleep(0.005)
+            if pid and time.monotonic() - looked > 1:
+                looked = time.monotonic()
+                try:
+                    os.kill(int(pid), 0)
+                except ProcessLookupError:
+                    raise session.Interrupted("the run that held this batch is gone")
+                except (OSError, ValueError):
+                    pass
+
+    _waited(turn)
