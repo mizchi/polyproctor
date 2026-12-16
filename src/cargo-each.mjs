@@ -52,7 +52,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { cacheDir, cargoMetadata, kindOf, sameFeatures, selectedPackages, testedTargets } from './cargo-meta.mjs';
@@ -210,14 +210,17 @@ function allLibtest(pkgs) {
  * test tests from here (no flags, the doc tests too), else their target flags; then a library's doc
  * tests (--doc goes with no other target) are a cargo test of their own after it, when the first
  * built (as cargo test, nothing runs when a package does not build), with our rustdoc skipping the
- * other libraries' (src/cargo-rustdoc.sh). tests: one unit's selected tests (libtest's --exact),
- * none of them a doc test or the binary's own name. src/cargo-exit.c, where it can be, comes to the
- * binaries through cargo's environment; it acts in the test binaries alone (under the target
- * directory, in a deps directory), writes each one's arguments, directory and environment into out
- * and which test ended one early, ends at once a binary the flags take that is not the batch's (by
- * its crate's name, which no unit's shares), and with coverage keeps rustdoc's binaries (out/doc).
- * Without it, the flags take the units' targets alone, no doc test runs with coverage, and a binary
- * that ended early is found again (rewrite). names: the unit of a Running line (its source from the
+ * other libraries' (src/cargo-rustdoc.sh). tests: one unit's selected tests (libtest's --exact);
+ * a library's doc tests among them run alone (our rustdoc runs the names it lists, the others
+ * skipped), and the binary's own name runs the binary whole. src/cargo-exit.c, where it can be,
+ * comes to the binaries through cargo's environment; it acts in the test binaries alone (under the
+ * target directory, in a deps directory), writes each one's arguments, directory and environment
+ * into out and which test ended one early, ends at once a binary the flags take that is not the
+ * batch's (by its crate's name, and by its source's root, from the binary's dep-info, where a unit
+ * shares the name), and with coverage keeps rustdoc's binaries (out/doc). Without it,
+ * src/cargo-run.sh does as much as cargo's runner (target.<triple>.runner, before the project's
+ * own: runners), and a binary that ended early runs again from its record (its tests one at a time,
+ * no cargo) for the test it ended in; where no runner of ours can go first, undefined. names: the unit of a Running line (its source from the
  * package, its binary), of a Doc-tests line (the crate; none for a library whose doc tests are not
  * the batch's), and whether a binary is libtest's, as this script names them, for a parser of the
  * stream as it comes; each line's time is kept. post then gives the stream this script would have
@@ -235,64 +238,96 @@ export function fast(cwd, units, threads, out, { tests, coverage, env: base = pr
   const sel = choose(meta, cwd, units, base);
   if (sel.error) return undefined;
   const libtest = allLibtest(sel.pkgs);
+  // selected tests (one unit's): its binary's by libtest's --exact, the binary whole where its own
+  // name is one (its failure's retry: then it says when it passes), its library's doc tests by name
+  // (our rustdoc skips the others, PROCTOR_RUSTDOC_ONLY)
+  const selected = !!tests?.length;
   let only;
-  if (tests?.length) {
+  let docNames = [];
+  let unitRuns = true;
+  let wholeOk;
+  if (selected) {
     if (units.length !== 1 || tests.some((t) => t.file !== units[0])) return undefined;
-    only = tests.map((t) => t.name.join('::'));
-    if (only.some((n) => DOC_TEST.test(n) || n === sel.mine[0].t.name)) return undefined;
+    const [{ t }] = sel.mine;
+    const names = tests.map((x) => x.name.join('::'));
+    const isLib = kindOf(t) === 'lib';
+    docNames = isLib && t.doctest ? names.filter((n) => DOC_TEST.test(n)) : [];
+    const own = names.filter((n) => !isLib || !DOC_TEST.test(n));
+    unitRuns = own.length > 0;
+    if (own.includes(t.name)) wholeOk = units[0];
+    else only = own;
   }
-  const all = sel.everything && !only;
+  const all = sel.everything && !selected;
   const flags = all ? [] : targetFlags(sel.mine);
   const pre = exitPreload(cwd, base);
-  const extra = all ? [] : flagged(sel.pkgs, flags).filter((t) => !sel.mine.some((x) => x.t === t));
-  if (extra.length && (!pre || extra.some((t) => sel.mine.some((x) => crateOf(x.t) === crateOf(t))))) return undefined;
-  const docs = all || only ? [] : sel.mine.filter(({ t }) => kindOf(t) === 'lib' && t.doctest);
-  if (coverage && (all || docs.length) && !pre) return undefined;
+  const extra = all || !unitRuns ? [] : flagged(sel.pkgs, flags).filter((t) => !sel.mine.some((x) => x.t === t));
+  const docs = all ? [] : selected ? (docNames.length ? sel.mine : []) : sel.mine.filter(({ t }) => kindOf(t) === 'lib' && t.doctest);
+  const libDocs = docs.filter(({ t }) => kindOf(t) === 'lib' && t.doctest);
   const { srcOf, docSrc } = namers(meta, sel.pkgs, cwd);
   try {
     mkdirSync(out, { recursive: true });
   } catch {
     return undefined;
   }
+  // without src/cargo-exit.c, our runner does its part (src/cargo-run.sh, PROCTOR_CARGO_FAST): it
+  // records each binary, ends those not the batch's, keeps rustdoc's with coverage
+  const ours = pre ? undefined : runners(cwd, out, base);
+  if (ours?.error) return undefined;
   const pFlags = sel.pkgs.flatMap((p) => ['-p', `${p.name}@${p.version}`]);
+  const runFlags = ours?.flags ?? [];
   const threadsArgs = libtest ? [`--test-threads=${threads}`] : [];
-  const tail = [...threadsArgs, ...(only ? ['--exact', ...only] : [])];
-  const first = ['cargo', 'test', '--no-fail-fast', ...pFlags, ...flags, ...(tail.length ? ['--', ...tail] : [])];
+  const tail = [...threadsArgs, ...(only?.length ? ['--exact', ...only] : [])];
+  const first = ['cargo', 'test', '--no-fail-fast', ...pFlags, ...flags, ...runFlags, ...(tail.length ? ['--', ...tail] : [])];
   const env = libtest ? {} : { RUST_TEST_THREADS: String(threads) };
-  // a library's doc tests, after: the others' skipped by our rustdoc
-  const want = new Set(docs.map(({ t }) => crateOf(t)));
-  const skipDocs = docs.length ? sel.pkgs.flatMap((p) => p.targets.filter((t) => kindOf(t) === 'lib' && t.doctest && !want.has(crateOf(t))).map(crateOf)) : [];
-  let argv = ['sh', '-c', 'exec "$@" 2>&1', 'sh', ...first];
-  if (docs.length) {
-    const second = ['cargo', 'test', '--no-fail-fast', ...pFlags, '--doc', ...(threadsArgs.length ? ['--', ...threadsArgs] : [])];
-    const q = (xs) => xs.map((x) => `'${x.replaceAll("'", `'\\''`)}'`).join(' ');
+  // a library's doc tests, after: the others' skipped by our rustdoc, the selected ones alone
+  const want = new Set(libDocs.map(({ t }) => crateOf(t)));
+  const skipDocs = libDocs.length ? sel.pkgs.flatMap((p) => p.targets.filter((t) => kindOf(t) === 'lib' && t.doctest && !want.has(crateOf(t))).map(crateOf)) : [];
+  const q = (xs) => xs.map((x) => `'${x.replaceAll("'", `'\\''`)}'`).join(' ');
+  const second = ['cargo', 'test', '--no-fail-fast', ...pFlags, '--doc', ...runFlags, ...(threadsArgs.length ? ['--', ...threadsArgs] : [])];
+  let argv = ['sh', '-c', 'exec "$@" 2>&1', 'sh', ...(unitRuns ? first : second)];
+  if (libDocs.length && unitRuns) {
     const log = join(out, 'first.log');
     const st = join(out, 'first.code');
     // (the doc tests when the first built: a binary ran)
     argv = ['sh', '-c', `{ ${q(first)}; echo $? > ${q([st])}; } 2>&1 | tee ${q([log])}; c=$(cat ${q([st])}); grep -Eq '^ {4,}Running ' ${q([log])} || exit $c; ${q(second)} 2>&1; d=$?; [ "$c" = 0 ] && exit $d; exit $c`];
-    if (skipDocs.length) {
-      const rustdoc = join(out, 'rustdoc.sh');
-      copyFileSync(RUSTDOC_SH, rustdoc);
-      chmodSync(rustdoc, 0o755);
-      const set = configValue(cwd, ['build', 'rustdoc'], base);
-      Object.assign(env, { RUSTDOC: rustdoc, PROCTOR_RUSTDOC: base.RUSTDOC ?? (set ? (/[\\/]/.test(set.value) ? resolve(set.base, set.value) : set.value) : 'rustdoc'), PROCTOR_RUSTDOC_SKIP: skipDocs.join('\n') });
-    }
   }
-  const docDir = coverage && (all || docs.length) ? join(out, 'doc') : undefined;
+  if (libDocs.length && (skipDocs.length || docNames.length)) {
+    const rustdoc = join(out, 'rustdoc.sh');
+    copyFileSync(RUSTDOC_SH, rustdoc);
+    chmodSync(rustdoc, 0o755);
+    const set = configValue(cwd, ['build', 'rustdoc'], base);
+    Object.assign(env, {
+      RUSTDOC: rustdoc,
+      PROCTOR_RUSTDOC: base.RUSTDOC ?? (set ? (/[\\/]/.test(set.value) ? resolve(set.base, set.value) : set.value) : 'rustdoc'),
+      ...(skipDocs.length ? { PROCTOR_RUSTDOC_SKIP: skipDocs.join('\n') } : {}),
+      ...(docNames.length ? { PROCTOR_RUSTDOC_ONLY: docNames.join('\n'), PROCTOR_RUSTDOC_ONLY_IN: [...want].join('\n') } : {}),
+    });
+  }
+  const docDir = coverage && (all || libDocs.length) ? join(out, 'doc') : undefined;
   if (docDir) {
     mkdirSync(docDir, { recursive: true });
     env.RUSTDOCFLAGS = `${base.RUSTDOCFLAGS ?? ''} -C instrument-coverage`.trim();
   }
   // the binaries' environment, as the batch gives it (a binary found again: rewrite)
   const binEnv = { ...base, ...env };
-  if (pre) {
+  // a binary the flags take that is not the batch's, by its crate's name; by its root where a unit's crate has that name too
+  const shares = (t) => sel.mine.some((x) => crateOf(x.t) === crateOf(t));
+  const skip = [...new Set(extra.map((t) => (shares(t) ? `${crateOf(t)}\t${realpathSync(t.src_path)}` : crateOf(t))))];
+  if (ours) {
+    Object.assign(env, ours.env, ours.restore, {
+      PROCTOR_CARGO_FAST: out,
+      PROCTOR_CARGO_NODE: process.execPath,
+      ...(skip.length ? { PROCTOR_CARGO_FAST_SKIP: skip.join('\n'), PROCTOR_CARGO_FAST_WS: meta.workspace_root } : {}),
+      ...(docDir ? { PROCTOR_CARGO_DOC: docDir, PROCTOR_CARGO_DOC_TOP: '1' } : {}),
+    });
+  } else {
     const was = base.LD_PRELOAD;
     Object.assign(env, {
       LD_PRELOAD: was ? `${pre} ${was}` : pre,
       PROCTOR_CARGO_EXIT_DIR: out,
       PROCTOR_CARGO_EXIT_UNDER: base.CARGO_TARGET_DIR ? resolve(cwd, base.CARGO_TARGET_DIR) : meta.target_directory,
       ...(was !== undefined ? { PROCTOR_CARGO_EXIT_LD: was } : {}),
-      ...(extra.length ? { PROCTOR_CARGO_EXIT_SKIP: [...new Set(extra.map(crateOf))].join('\n') } : {}),
+      ...(skip.length ? { PROCTOR_CARGO_EXIT_SKIP: skip.join('\n'), PROCTOR_CARGO_EXIT_WS: meta.workspace_root } : {}),
       ...(docDir ? { PROCTOR_CARGO_EXIT_DOC: docDir } : {}),
     });
   }
@@ -310,7 +345,7 @@ export function fast(cwd, units, threads, out, { tests, coverage, env: base = pr
     },
     ...(libtest ? {} : { plain: (exe) => !isLibtest(resolve(cwd, exe)) }),
   };
-  const post = (stdout, code) => rewrite(cwd, out, stdout, code, units, threads, { times, endAt: performance.now(), skipDocs, coverage, docDir, env: binEnv });
+  const post = (stdout, code) => rewrite(cwd, out, stdout, code, units, threads, { times, endAt: performance.now(), skipDocs, coverage, docDir, env: binEnv, wholeOk });
   return { argv, env, names, post };
 }
 
@@ -324,7 +359,7 @@ export function fast(cwd, units, threads, out, { tests, coverage, env: base = pr
  * again, recording). A binary's time: from its Running line to the next line of cargo's (times, as
  * they came; endAt, the end). The stream as it is for any other batch.
  */
-export async function rewrite(cwd, out, stdout, code, units, threads, { times, endAt, skipDocs = [], coverage, docDir, env = process.env } = {}) {
+export async function rewrite(cwd, out, stdout, code, units, threads, { times, endAt, skipDocs = [], coverage, docDir, env = process.env, wholeOk } = {}) {
   const meta = cargoMetadata(cwd, env);
   const sel = choose(meta, cwd, units, env);
   if (sel.error) return stdout;
@@ -340,6 +375,7 @@ export async function rewrite(cwd, out, stdout, code, units, threads, { times, e
     libtest: allLibtest(sel.pkgs),
     mine: new Set(sel.mine.map(({ t }) => relative(cwd, t.src_path))),
     skipDocs,
+    wholeOk,
     ...namers(meta, sel.pkgs, cwd),
     at: (key) => times?.get(key) ?? performance.now(),
     endAt,
@@ -573,7 +609,8 @@ function rewriter(ctx, rec, threadsArg, keys = {}) {
     seg = undefined;
     const r = { code: s.code, text: s.text, secs: (Math.max(0, t1 - s.t0) / 1000).toFixed(3) };
     if (!libtest && !isLibtest(s.exe)) return asLibtest(s.name, s.code === 0, r.secs, `the program exited with status ${s.code}\n${s.text.trim()}`);
-    if (s.code === 0 || ended(s.text)) return '';
+    // (run whole for its own name: a retry of its failure, which says when it passes, as whole does)
+    if (s.code === 0 || ended(s.text)) return ctx.wholeOk === s.src ? `test ${s.name} ... ok\n` : '';
     let c = captured(join(rec, basename(s.exe)), env, keys);
     if (!c && ctx.recapture) c = await ctx.recapture(s.src);
     if (c) c.args = c.args.filter((x) => x !== threadsArg);
@@ -687,7 +724,7 @@ async function docTests(ctx, docs, each, coverage) {
     const own = pkgs.filter((p) => g.some((d) => d.pkg === `${p.name}@${p.version}`));
     const alone = !!skip.length && !rustdoc && sameFeatures(ctx.cwd, ctx.meta, pkgs, own, env);
     const all = ['test', '--no-fail-fast', ...pFlags, '--doc'];
-    const bySkips = skip.length && !rustdoc && !alone && !names.length ? await docSkips(ctx, all, runEnv, want) : undefined;
+    const bySkips = skip.length && !rustdoc && !alone && !names.length ? (docDirs(ctx, want, skip) ?? (await docSkips(ctx, all, runEnv, want))) : undefined;
     const among = !skip.length || !!rustdoc || (!alone && (!!bySkips || names.length > 0));
     const args = among ? all : ['test', '--no-fail-fast', ...own.flatMap((p) => ['-p', `${p.name}@${p.version}`]), '--doc'];
     const how = { skipDocs: among ? skip : [], hide: among && !rustdoc };
@@ -711,6 +748,82 @@ async function docTests(ctx, docs, each, coverage) {
  * (crates/b/src/lib.rs - f (line 1)): libtest's filters there are parts of names without spaces,
  * a test runs when one of them is in its name (else when there is none), unless one of --skip's is.
  */
+
+/**
+ * The doc tests of the crates want and not of those skip, in one cargo test of all the packages, by
+ * their packages' directories from the workspace's (rustdoc names a doc test by its file from there):
+ * --skip the others' (crates/b/), else (the workspace's own package is one of them: its files have
+ * no directory of their own) only the crates' own as filters. Only where every name is known to
+ * hold its crate's directory and none another's (docNames); undefined else: then by their listed
+ * names (docSkips).
+ */
+function docDirs({ meta, pkgs }, want, skip) {
+  const dirOf = new Map();
+  for (const p of pkgs) {
+    const d = relative(meta.workspace_root, dirname(p.manifest_path));
+    for (const t of p.targets) if (kindOf(t) === 'lib' && t.doctest) dirOf.set(crateOf(t), { dir: d ? `${d}${sep}` : '', t });
+  }
+  const w = [...want].map((c) => dirOf.get(c));
+  const u = skip.map((c) => dirOf.get(c));
+  if ([...w, ...u].some((x) => !x)) return undefined;
+  // (a filter in a name of a crate: within its directory, or across that directory's end)
+  const hits = (f, d) => d.includes(f) || [...f].some((_, k) => k > 0 && d.endsWith(f.slice(0, k)));
+  const fine = (fs, others) =>
+    fs.every((x) => x.dir && !/\s/.test(x.dir) && !x.dir.startsWith('..')) &&
+    fs.every((x) => docNames(meta.workspace_root, x.t, [])) &&
+    others.every((o) => fs.every((x) => !hits(x.dir, o.dir)) && docNames(meta.workspace_root, o.t, fs.map((x) => x.dir)));
+  if (fine(u, w)) return u.flatMap((x) => ['--skip', x.dir]);
+  if (fine(w, u)) return w.map((x) => x.dir);
+  return undefined;
+}
+
+/**
+ * Whether the names of a library's doc tests are known to be within its directory and to hold none
+ * of others (directories from the workspace's): rustdoc names a doc test by the file its comment is
+ * in, from the workspace's directory, a module's file by a #[path] from its file's directory, and a
+ * file include! takes by the path it gives (absolute from OUT_DIR, say). So its sources (those of
+ * its root's directory, and of each #[path]) take no file by include! but by a relative path of
+ * literal text, and none by an absolute #[path]; and no name they make holds one of others.
+ */
+function docNames(ws, t, others) {
+  const seen = new Set();
+  const files = [];
+  const walk = (d) => {
+    for (const e of readdirOr(d)) {
+      const f = join(d, e);
+      let st;
+      try {
+        st = statSync(f);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) walk(f);
+      else if (e.endsWith('.rs')) files.push(f);
+    }
+  };
+  walk(dirname(t.src_path));
+  for (let i = 0; i < files.length; i++) {
+    const f = resolve(files[i]);
+    if (seen.has(f)) continue;
+    seen.add(f);
+    let text;
+    try {
+      text = readFileSync(f, 'utf8');
+    } catch {
+      return false;
+    }
+    const here = relative(ws, dirname(f));
+    for (const m of text.matchAll(/#\s*\[\s*path\s*=\s*"([^"]*)"|\binclude!\s*\(\s*(?:"([^"]*)"\s*\))?/g)) {
+      const lit = m[1] ?? m[2];
+      if (lit === undefined || isAbsolute(lit)) return false;
+      // (rustdoc keeps the path as it is: crates/a/src/../../shared/x.rs)
+      const name = `${here}${sep}${lit}`;
+      if (others.some((o) => name.includes(o))) return false;
+      if (m[1] !== undefined) files.push(resolve(dirname(f), lit));
+    }
+  }
+  return true;
+}
 
 /**
  * The doc tests of the crates want alone, in one cargo test of all the packages (args: its cargo

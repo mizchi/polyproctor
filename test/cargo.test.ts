@@ -568,15 +568,19 @@ test('cargo: a workspace as cargo test builds it from here (its features), two t
     assert.ok(f.streamed.every((c) => f.cases.includes(c)), f.streamed.join('\n'));
     assert.doesNotMatch(f.text, /error: test failed|process didn't exit successfully|targets? failed/);
     // beta's library alone, its doc tests too: alpha and gamma build (beta's features), their
-    // libraries' binaries end at once (src/cargo-exit.c), their doc tests are not run; without
-    // src/cargo-exit.c the flags take more than the units: not alone
+    // libraries' binaries end at once (src/cargo-exit.c; without it, our runner), their doc tests
+    // are not run
     const lib = await viaFast(a, dir, ['crates/b/src/lib.rs'], 1, { WANT_F: '1' });
     assert.ok(lib, 'fast, a library with doc tests among some units');
     assert.equal(lib.r.status, 0, lib.text);
     assert.deepEqual(lib.cases, ['crates/b/src/lib.rs in_lib passed', 'crates/b/src/lib.rs crates/b/src/lib.rs - b (line 1) passed'], lib.text);
     assert.deepEqual([...lib.text.matchAll(/Running (?:unittests )?(\S+)/g)].map((m) => m[1]), ['crates/b/src/lib.rs', 'crates/b/src/lib.rs'], lib.text);
     assert.deepEqual(lib.streamed, lib.cases);
-    assert.equal(await viaFast(a, dir, ['crates/b/src/lib.rs'], 1, { PROCTOR_CARGO_NO_EXIT: '1' }), undefined);
+    const nx = await viaFast(a, dir, ['crates/b/src/lib.rs'], 1, { WANT_F: '1', PROCTOR_CARGO_NO_EXIT: '1' });
+    assert.ok(nx, 'fast without src/cargo-exit.c: through our runner');
+    assert.equal(nx.r.status, 0, nx.text);
+    assert.deepEqual(nx.cases, lib.cases, nx.text);
+    assert.deepEqual(nx.streamed, nx.cases);
   }
   // beta alone, without sh too: its doc tests as cargo test builds them (gamma with f)
   for (const runner of ['sh', 'node']) {
@@ -651,4 +655,118 @@ test('cargo: without sh, some libraries\' doc tests among all as cargo test buil
     assert.equal(d.r.status, 0, `${runner}: ${d.r.stdout}`);
     assert.deepEqual(d.cases, ['crates/b/tests/it.rs in_b passed', 'crates/d/src/lib.rs crates/d/src/lib.rs - d (line 1) passed'], `${runner}: ${d.r.stdout}`);
   }
+});
+
+/** cargo on PATH as it is, each of its command lines written to a file (log) */
+function loggedCargo(log: string): string {
+  const real = spawnSync('sh', ['-c', 'command -v cargo'], { encoding: 'utf8' }).stdout.trim();
+  const bin = mkdtempSync(join(tmpdir(), 'proctor-bin-'));
+  writeFileSync(join(bin, 'cargo'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`);
+  spawnSync('chmod', ['+x', join(bin, 'cargo')]);
+  writeFileSync(log, '');
+  return `${bin}:${process.env.PATH}`;
+}
+
+test('cargo fast: selected doc tests alone (our rustdoc), a binary whole by its own name, a test of another package\'s tests/it.rs ended at once by its root, without src/cargo-exit.c through our runner (one cargo test)', { skip: (!hasCargo || process.platform !== 'linux') && 'no cargo' }, async () => {
+  const doc = (body: string, name: string) => `/// \`\`\`\n/// ${body};\n/// \`\`\`\npub fn ${name}() {}\n`;
+  const dir = workspace({
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
+    // alpha turns on gamma's f: cargo test builds every package (beta's tests/it.rs too, which panics)
+    'crates/a/Cargo.toml': pkg('alpha', '[dependencies]\ngamma = { path = "../c", features = ["f"] }\n'),
+    'crates/a/src/lib.rs': `${doc('assert!(true)', 'add')}${doc('assert!(true)', 'add_more')}${doc('assert!(true)', 'sub')}#[test]\nfn t1() {}\n#[test]\nfn t2() {}\n`,
+    'crates/a/tests/it.rs': '#[test]\nfn in_a() {}\n',
+    'crates/a/tests/quits.rs': '#[test]\nfn a() {}\n#[test]\nfn b_exits() { std::process::exit(3) }\n#[test]\nfn c() { std::thread::sleep(std::time::Duration::from_millis(200)) }\n',
+    'crates/b/Cargo.toml': pkg('beta', '[dependencies]\ngamma = { path = "../c" }\n'),
+    'crates/b/src/lib.rs': '',
+    'crates/b/tests/it.rs': '#[test]\nfn in_b() { panic!("beta ran") }\n',
+    'crates/c/Cargo.toml': pkg('gamma', '[features]\nf = []\n'),
+    'crates/c/src/lib.rs': 'pub fn f_on() -> bool { cfg!(feature = "f") }\n',
+  });
+  const a = cargoAdapter();
+  for (const env of [{}, { PROCTOR_CARGO_NO_EXIT: '1' }] as Record<string, string>[]) {
+    const how = JSON.stringify(env);
+    const it = await viaFast(a, dir, ['crates/a/tests/it.rs'], 1, env);
+    assert.ok(it, `fast ${how}`);
+    assert.equal(it.r.status, 0, it.text);
+    assert.deepEqual(it.cases, ['crates/a/tests/it.rs in_a passed'], it.text);
+    assert.doesNotMatch(it.r.stdout, /beta ran|in_b/);
+    // a doc test and a test of the library, selected (a retry): those alone
+    const sel = await viaFast(a, dir, ['crates/a/src/lib.rs'], 1, env, [
+      { file: 'crates/a/src/lib.rs', name: ['crates/a/src/lib.rs - sub (line 9)'] },
+      { file: 'crates/a/src/lib.rs', name: ['t2'] },
+    ]);
+    assert.ok(sel, `fast, selected ${how}`);
+    assert.equal(sel.r.status, 0, sel.text);
+    assert.deepEqual(sel.cases, ['crates/a/src/lib.rs t2 passed', 'crates/a/src/lib.rs crates/a/src/lib.rs - sub (line 9) passed'], sel.text);
+    // doc tests alone: the library's binary does not run (add's skipped by "1)", the one part of its name not in add_more's)
+    const docs = await viaFast(a, dir, ['crates/a/src/lib.rs'], 1, env, [{ file: 'crates/a/src/lib.rs', name: ['crates/a/src/lib.rs - add_more (line 5)'] }]);
+    assert.ok(docs, `fast, doc tests ${how}`);
+    assert.deepEqual(docs.cases, ['crates/a/src/lib.rs crates/a/src/lib.rs - add_more (line 5) passed'], docs.text);
+    assert.doesNotMatch(docs.r.stdout, /Running unittests/);
+    // the binary's own name: the binary whole, which says when it passes (no doc tests)
+    const whole = await viaFast(a, dir, ['crates/a/src/lib.rs'], 1, env, [{ file: 'crates/a/src/lib.rs', name: ['alpha'] }]);
+    assert.ok(whole, `fast, whole ${how}`);
+    assert.deepEqual(whole.cases, ['crates/a/src/lib.rs t1 passed', 'crates/a/src/lib.rs t2 passed', 'crates/a/src/lib.rs alpha passed'], whole.text);
+  }
+  // without src/cargo-exit.c the binary that ended is found from what our runner recorded: one cargo test
+  const log = join(dir, 'cargo.log');
+  const PATH = loggedCargo(log);
+  const q = await viaFast(a, dir, ['crates/a/tests/quits.rs'], 2, { PROCTOR_CARGO_NO_EXIT: '1', PATH });
+  assert.ok(q, 'fast, no cargo-exit.c');
+  assert.equal(q.r.status, 101, q.text);
+  assert.ok(q.cases.includes('crates/a/tests/quits.rs b_exits skipped: the test did not finish: the test binary exited with status 3'), q.text);
+  assert.ok(q.cases.includes('crates/a/tests/quits.rs quits failed'), q.text);
+  const calls = readFileSync(log, 'utf8').trim().split('\n').filter((l) => l.startsWith('test '));
+  assert.equal(calls.length, 1, calls.join('\n'));
+});
+
+test('cargo: without sh, a library\'s doc tests among all by the others\' directories (--skip), no listing, where no name can hold another\'s', { skip: !hasCargo && 'no cargo' }, () => {
+  const doc = (body: string, name: string) => `/// \`\`\`\n/// ${body};\n/// \`\`\`\npub fn ${name}() {}\n`;
+  const dir = workspace({
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
+    'crates/a/Cargo.toml': pkg('alpha', '[dependencies]\ngamma = { path = "../c", features = ["f"] }\n'),
+    'crates/a/src/lib.rs': `${doc('panic!("alpha")', 'a')}pub mod m;\n`,
+    'crates/a/src/m.rs': doc('panic!("alpha m")', 'm'),
+    'crates/b/Cargo.toml': pkg('beta', '[dependencies]\ngamma = { path = "../c" }\n'),
+    'crates/b/src/lib.rs': doc('assert!(gamma::f_on())', 'b'),
+    'crates/c/Cargo.toml': pkg('gamma', '[features]\nf = []\n'),
+    'crates/c/src/lib.rs': 'pub fn f_on() -> bool { cfg!(feature = "f") }\n',
+  });
+  const a = cargoAdapter();
+  const log = join(dir, 'cargo.log');
+  const PATH = loggedCargo(log);
+  const inv = a.invocation(dir, ['crates/b/src/lib.rs'], 1, join(dir, 'out'));
+  const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env, PATH, PROCTOR_CARGO_RUNNER: 'node' } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.deepEqual(a.cases!(dir, '', r.stdout, 'r').map(shown), ['crates/b/src/lib.rs crates/b/src/lib.rs - b (line 1) passed'], r.stdout);
+  const calls = readFileSync(log, 'utf8').trim().split('\n').filter((l) => l.includes('--doc'));
+  assert.equal(calls.length, 1, calls.join('\n'));
+  assert.match(calls[0], /--skip crates\/a\/ --skip crates\/c\//);
+});
+
+test('cargo: src/cargo-exit.c names the threads past 16384 (the table grows)', { skip: (process.platform !== 'linux' || spawnSync('cc', ['--version']).status !== 0) && 'no cc' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-exit-'));
+  const so = join(dir, 'exit.so');
+  assert.equal(spawnSync('cc', ['-shared', '-fPIC', '-O2', '-o', so, join(import.meta.dirname, '../src/cargo-exit.c')]).status, 0);
+  writeFileSync(
+    join(dir, 'p.c'),
+    [
+      '#define _GNU_SOURCE',
+      '#include <pthread.h>',
+      '#include <stdio.h>',
+      '#include <stdlib.h>',
+      'static void *one(void *p) { char n[16]; snprintf(n, sizeof n, "t%ld", (long)p); pthread_setname_np(pthread_self(), n); if ((long)p == 20000) exit(3); return 0; }',
+      'int main(void) { for (long i = 0; i <= 20000; i++) { pthread_t t; if (pthread_create(&t, 0, one, (void *)i)) return 1; pthread_join(t, 0); } return 0; }',
+    ].join('\n'),
+  );
+  const exe = join(dir, 'p');
+  assert.equal(spawnSync('cc', ['-O2', '-o', exe, join(dir, 'p.c'), '-lpthread']).status, 0);
+  const said = join(dir, 'said');
+  const r = spawnSync(exe, [], { env: { ...process.env, LD_PRELOAD: so, PROCTOR_CARGO_EXIT_EXE: exe, PROCTOR_CARGO_EXIT_FILE: said } });
+  assert.equal(r.status, 3);
+  const lines = readFileSync(said, 'utf8').split('\n');
+  assert.deepEqual(lines.slice(0, 3), ['20000', 't20000', 't20000']);
+  // then each number's first name
+  assert.equal(lines.length, 3 + 20001);
+  assert.deepEqual([lines[3], lines[3 + 16384], lines[3 + 20000]], ['t0', 't16384', 't20000']);
 });

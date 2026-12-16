@@ -85,9 +85,23 @@ const ticksToMs = (t: number) => (t * 1000) / CLK_TCK();
 export function statFields(line: string): string[] {
   return line.slice(line.lastIndexOf(')') + 2).trim().split(/\s+/);
 }
-// statFields(...)[i] is field i + 3 of proc(5): ppid = 4, utime = 14, stime = 15, cutime = 16, cstime = 17
+// statFields(...)[i] is field i + 3 of proc(5): ppid = 4, utime = 14, stime = 15, cutime = 16, cstime = 17, rss = 24
 const PPID = 1;
 const UTIME = 11;
+const RSS = 21;
+/** kB per page of stat's rss: VmRSS over statm's resident pages of this process, once, to a power of two (4 without /proc) */
+let pageKb: number | undefined;
+function pageKbOf(): number {
+  if (pageKb !== undefined) return pageKb;
+  try {
+    const kb = Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]);
+    const pages = Number(readFileSync('/proc/self/statm', 'utf8').split(' ')[1]);
+    if (kb > 0 && pages > 0) return (pageKb = 2 ** Math.round(Math.log2(kb / pages)));
+  } catch {
+    // no /proc
+  }
+  return (pageKb = 4);
+}
 
 /** utime + stime + cutime + cstime of one process, in ms. */
 export function cpuMsOfStat(line: string): number {
@@ -114,6 +128,8 @@ export function readWrappedCpuMs(statFile: string): number | undefined {
 interface ProcRow {
   ppid: number;
   cpuMs: number;
+  /** resident memory, kB */
+  rssKb: number;
 }
 
 function procTable(): Map<number, ProcRow> {
@@ -123,7 +139,7 @@ function procTable(): Map<number, ProcRow> {
     try {
       const line = readFileSync(`/proc/${name}/stat`, 'utf8');
       const f = statFields(line);
-      rows.set(Number(name), { ppid: Number(f[PPID]), cpuMs: cpuMsOfStat(line) });
+      rows.set(Number(name), { ppid: Number(f[PPID]), cpuMs: cpuMsOfStat(line), rssKb: Number(f[RSS]) * pageKbOf() });
     } catch {
       // the process exited between readdir and read
     }
@@ -301,6 +317,8 @@ export interface BatchCpu {
   aloneShareTicks?: Share;
   /** CPU-weighted share over the life from per-thread totals: sum c_i^2 / (c_i + q_i) / sum c_i */
   threadShare?: number;
+  /** the most resident memory (MB) of its tree at a tick */
+  peakRssMb?: number;
 }
 
 export interface CpuSample {
@@ -359,6 +377,9 @@ interface TrackedBatch {
   aloneShare: Share;
   serviceCpuMs: number;
   io0?: number;
+  /** resident memory (MB) of its tree at the last tick, and the most at any */
+  rssMb?: number;
+  peakRssMb?: number;
 }
 
 const MIN_SAMPLED_MS = 100;
@@ -425,7 +446,12 @@ export class CpuSampler {
       if (cpu + wait > 0) tcw += (cpu * cpu) / (cpu + wait);
     }
     const threadShare = share !== undefined && tc > 0 ? tcw / tc : undefined;
-    return { cpuMs, serviceCpuMs: b.serviceCpuMs, sampledCpuMs, sampledWaitMs, share, demandCores, ioStallMs: ioStall, sched: b.own, serviceSched: b.svc, aloneSched: b.alone, aloneServiceSched: b.aloneSvc, shareTicks: b.share, aloneShareTicks: b.aloneShare, threadShare };
+    return { cpuMs, serviceCpuMs: b.serviceCpuMs, sampledCpuMs, sampledWaitMs, share, demandCores, ioStallMs: ioStall, sched: b.own, serviceSched: b.svc, aloneSched: b.alone, aloneServiceSched: b.aloneSvc, shareTicks: b.share, aloneShareTicks: b.aloneShare, threadShare, ...(b.peakRssMb !== undefined ? { peakRssMb: b.peakRssMb } : {}) };
+  }
+
+  /** a running batch's resident memory (MB) at the last tick */
+  rssMb(id: string): number | undefined {
+    return this.batches.get(id)?.rssMb;
   }
 
   tick() {
@@ -440,6 +466,10 @@ export class CpuSampler {
 
     for (const [id, b] of this.batches) {
       const x = sampleTree(b.root, table, b.threads);
+      if (table.has(b.root)) {
+        b.rssMb = treeOf(b.root, table).reduce((a, p) => a + table.get(p)!.rssKb, 0) / 1024;
+        b.peakRssMb = Math.max(b.peakRssMb ?? 0, b.rssMb);
+      }
       own.set(id, x);
       svc.set(id, ZERO_SCHED);
       wanted += x.c + x.q;

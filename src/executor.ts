@@ -16,7 +16,8 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, cpSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
@@ -166,8 +167,16 @@ export interface ExecOptions {
   learnAloneShare?: boolean;
   /** Extra env for every child, e.g. PROCTOR_CHROMIUM for suites that launch their own browser. */
   env: Record<string, string>;
-  /** the memory (MB) the batches held until their turn may take, all suites' (default: a share of what the machine has, HELD_MEMORY_SHARE) */
+  /**
+   * the memory (MB) the batches held until their turn may take, all suites' (at most, and by
+   * default, a share, HELD_MEMORY_SHARE, of what the machine has less what the batches running
+   * then are to grow by: what each took before, src/history.ts runRss)
+   */
   heldMemoryMb?: number;
+  /** while batches are held, the memory (MB) the machine is to keep: below it, held ones let go of theirs (default: HELD_RESERVE_SHARE of its memory, HELD_RESERVE_MIN_MB at least) */
+  heldReserveMb?: number;
+  /** the memory (MB) the machine can give now (default: MemAvailable, src/cpu.ts) */
+  memAvailableMb?: () => number;
   log: (line: string) => void;
   /** measure CPU per batch through /proc (default: when available) */
   measureCpu?: boolean;
@@ -194,6 +203,11 @@ const WATCH_RETRIES_MAX = 10;
 export const HELD_RSS_PRIOR_MB = 256;
 /** the share of the machine's available memory the held batches may take */
 export const HELD_MEMORY_SHARE = 0.5;
+/** below this share of the machine's memory available (HELD_RESERVE_MIN_MB at least), held batches let go of theirs */
+export const HELD_RESERVE_SHARE = 0.05;
+export const HELD_RESERVE_MIN_MB = 256;
+/** how often, while batches are held, the executor looks at the memory available (ms) */
+const HELD_CHECK_MS = 250;
 // The measured rate stays accurate under heavy contention (weights within a few % at
 // rates 0.3-0.5); below this there is no data.
 const MIN_RATE_FOR_WEIGHT = 0.25;
@@ -427,18 +441,34 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       const holding = rest.slice(0, room);
       const covered = rest.slice(room);
       const tmp = join(g.dir, 'gate.json.tmp');
-      writeFileSync(tmp, JSON.stringify({ covers: covered.map((x) => safeId(x.id)) }));
+      // (held: each one's units, for a held batch to load them all apart at once, src/playwright-gate.mjs)
+      writeFileSync(tmp, JSON.stringify({ covers: covered.map((x) => safeId(x.id)), held: Object.fromEntries(holding.map((x) => [safeId(x.id), x.units.map((u) => u.path)])) }));
       renameSync(tmp, join(g.dir, 'gate.json'));
       for (const x of holding) holdBatch(x, g);
+      if (holding.length) watchHeld();
       if (covered.length) startGate(s, g, [...new Set(covered.flatMap((x) => x.units.map((u) => u.path)))].sort());
       else writeFileSync(join(g.dir, 'exit'), '0');
     }, 0);
+  };
+  // the batches running (their process), each to take as much memory as one of its suite did before
+  // (src/history.ts runRss, per worker): what they are yet to take is not there for the held ones
+  const memAvail = o.memAvailableMb ?? memAvailableMb;
+  const runningNow = new Map<string, { pid: number; suite: string; workers: number }>();
+  const growthMb = () => {
+    let mb = 0;
+    for (const [id, r] of runningNow) {
+      const peak = (o.history?.runRssMb?.(o.variant(r.suite)) ?? 0) * r.workers;
+      if (peak > 0) mb += Math.max(0, peak - (sampler?.rssMb(id) ?? treeRssMb(r.pid) ?? 0));
+    }
+    return mb;
   };
   // the memory the held batches take (MB, those not taken yet), and how many more of a suite's fit
   let heldMb = 0;
   const heldRoom = (s: SuiteSpec, n: number) => {
     const per = Math.max(1, o.history?.heldRssMb?.(o.variant(s.name)) ?? HELD_RSS_PRIOR_MB);
-    const mem = o.heldMemoryMb ?? memAvailableMb() * HELD_MEMORY_SHARE;
+    const grows = growthMb();
+    const mem = Math.min(o.heldMemoryMb ?? Infinity, (memAvail() - grows) * HELD_MEMORY_SHARE);
+    if (grows > 0) o.log(`hold  ${s.name}: the running batches to grow by ${grows.toFixed(0)} MB`);
     const room = Math.max(0, Math.min(n, Math.floor((mem - heldMb) / per)));
     heldMb += room * per;
     perHeld.set(s.name, per);
@@ -446,20 +476,54 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   };
   const perHeld = new Map<string, number>();
   // the batches held from the start: their process, until their turn (runAttempt), killed if it never comes
-  type Held = { p: Prepared; proc: Proc; spawnMs: number; go: string; taken: boolean };
+  // (released: it let go of its memory, below, and starts afresh at its turn)
+  type Held = { p: Prepared; proc: Proc; spawnMs: number; go: string; taken: boolean; released?: boolean; gate: Gate };
   const held = new Map<string, Promise<Held>>();
+  const heldNow = new Map<string, Held>();
   const holdBatch = (b: Batch, g: Gate) => {
     g.spawned.add(b.id);
     const go = resolve(g.dir, `go-${safeId(b.id)}`);
     o.log(`hold  ${b.id} units=${b.units.length}`);
     const h = (async (): Promise<Held> => {
       const p = await prepare(b, 0, go);
-      return { p, proc: launch(b, p), spawnMs: now(), go, taken: false };
+      const x: Held = { p, proc: launch(b, p), spawnMs: now(), go, taken: false, gate: g };
+      heldNow.set(b.id, x);
+      return x;
     })();
     h.catch(() => {});
     held.set(b.id, h);
   };
+  // While batches are held, the memory the machine has: when it runs short (the running batches
+  // took more than they did before, or others than the run's), the held batch whose turn is the
+  // furthest, once it has answered the gate (collected-<id>.json: the others do not wait for it),
+  // lets go of its memory. It starts afresh when its turn comes.
+  const reserveMb = o.heldReserveMb ?? Math.max(HELD_RESERVE_MIN_MB, (totalmem() / 2 ** 20) * HELD_RESERVE_SHARE);
+  let heldCheck: ReturnType<typeof setInterval> | undefined;
+  const releaseHeld = () => {
+    const waiting = [...held.keys()].filter((id) => !heldNow.get(id)?.taken && !heldNow.get(id)?.released);
+    if (!waiting.length) {
+      clearInterval(heldCheck);
+      heldCheck = undefined;
+      return;
+    }
+    const avail = memAvail();
+    if (avail >= reserveMb) return;
+    for (const b of [...o.plan.batches].reverse()) {
+      const x = heldNow.get(b.id);
+      if (!x || x.taken || x.released || !existsSync(join(x.gate.dir, `collected-${safeId(b.id)}.json`))) continue;
+      x.released = true;
+      x.proc.kill();
+      heldMb = Math.max(0, heldMb - (perHeld.get(x.p.s.name) ?? 0));
+      o.log(`release ${b.id}: ${avail.toFixed(0)} MB available, below ${reserveMb.toFixed(0)} MB`);
+      return;
+    }
+  };
+  const watchHeld = () => {
+    heldCheck ??= setInterval(releaseHeld, HELD_CHECK_MS);
+    heldCheck.unref?.();
+  };
   const dropHeld = async () => {
+    clearInterval(heldCheck);
     for (const h of held.values()) {
       const x = await h.catch(() => undefined);
       if (x && !x.taken) x.proc.kill();
@@ -554,17 +618,18 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   };
 
   const runAttempt = async (b: Batch, attempt: number): Promise<BatchRun> => {
-    // a batch held from the start (holdRest) runs in the process it has; others start one now
-    const prepared = attempt || held.has(b.id) ? undefined : await prepare(b, attempt);
+    // a batch held from the start (holdRest) runs in the process it has; others start one now (and
+    // one that let go of its memory, released, its turn come)
     const h = attempt ? undefined : held.get(b.id);
+    const prepared = attempt || h ? undefined : await prepare(b, attempt);
+    const x = h ? await h : undefined;
     let p: Prepared;
     let proc: Proc;
     let heldMs: number | undefined;
     let heldRssMb: number | undefined;
     // (its time from its process's start: what it waited for, held or at the gate, is taken out at the end)
     let spawnMs: number;
-    if (h) {
-      const x = await h;
+    if (x && !x.released) {
       x.taken = true;
       ({ p, proc } = x);
       heldRssMb = proc.pid ? treeRssMb(proc.pid) : undefined;
@@ -580,6 +645,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     }
     const { s, adapter, cwd, outDir, tests, gate, unitPaths, fast, spanId, statFile } = p;
     if (proc.pid) sampler?.addBatch(b.id, proc.pid, s.services ?? [], b.workers);
+    if (proc.pid) runningNow.set(b.id, { pid: proc.pid, suite: s.name, workers: b.workers });
     const startMs = now();
     o.log(`start ${b.id} k=${b.workers} units=${b.units.length} est=${(b.estMs / 1000).toFixed(1)}s${heldMs !== undefined ? ` (held ${(heldMs / 1000).toFixed(1)}s)` : ''}`);
     const live = fast?.live ? fast.live(s.name) : adapter.live?.(cwd, s.name, tests);
@@ -608,6 +674,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const timer = setTimeout(proc.kill, BATCH_TIMEOUT_MS);
     const code = await proc.code;
     clearTimeout(timer);
+    runningNow.delete(b.id);
     const { stdout, stderr } = proc;
     const endMs = now();
     const wrapped = readWrappedCpuMs(statFile);
@@ -940,6 +1007,10 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
     const rss = new Map<string, number>();
     for (const r of results) if (r.heldRssMb !== undefined && r.heldRssMb > 0) rss.set(o.variant(r.batch.suite), Math.max(rss.get(o.variant(r.batch.suite)) ?? 0, r.heldRssMb));
     for (const [v, mb] of rss) o.history.observeHeldRss(v, mb);
+    // and the most one took as it ran, per worker (what those running are to take when others are held)
+    const peak = new Map<string, number>();
+    for (const r of results) if (r.cpu?.peakRssMb) peak.set(o.variant(r.batch.suite), Math.max(peak.get(o.variant(r.batch.suite)) ?? 0, r.cpu.peakRssMb / Math.max(1, r.batch.workers)));
+    for (const [v, mb] of peak) o.history.observeRunRss(v, mb);
     const ns = results.map((_, i) => concurrentWorkers(results, i));
     // The delay of crowded batches beyond the correction, against the units' solo durations, by
     // the suites they share a service with (src/history.ts). Warm batches that shared the machine.

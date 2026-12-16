@@ -195,6 +195,8 @@ export interface HistoryData {
   coFail?: { num: number; den: number };
   /** the memory (MB) a batch held until its turn takes (src/executor.ts), by variant: the most of a run's, an EWMA over runs */
   heldRss?: Record<string, { mb: number; n: number }>;
+  /** the most memory (MB) a batch of the variant took while it ran, per worker (the executor counts it for those that run when it holds others) */
+  runRss?: Record<string, { mb: number; n: number }>;
 }
 
 const ALPHA = 0.5; // weight of the newest observation
@@ -511,6 +513,17 @@ export class History {
   }
   heldRssMb(variant: string): number | undefined {
     return this.data.heldRss?.[variant]?.mb;
+  }
+  observeRunRss(variant: string, mbPerWorker: number) {
+    const s = (this.data.runRss ??= {})[variant];
+    if (!s) this.data.runRss[variant] = { mb: mbPerWorker, n: 1 };
+    else {
+      s.mb = ALPHA * mbPerWorker + (1 - ALPHA) * s.mb;
+      s.n++;
+    }
+  }
+  runRssMb(variant: string): number | undefined {
+    return this.data.runRss?.[variant]?.mb;
   }
   observeService(name: string, ms: number, cold = false) {
     this.ewma(this.data.services, name, ms, false, cold);

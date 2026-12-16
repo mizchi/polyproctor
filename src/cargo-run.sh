@@ -49,6 +49,63 @@ record() {
   shift
   { pwd > "$f.cwd" && printf '%s\0' "$@" > "$f.argv" && envs > "$f.env"; } || return 1
 }
+# the crate's root of binary $1 (its first source in rustc's dep-info beside it, from the
+# workspace's directory $2 where it is not absolute), real
+root() {
+  r=$(awk 'NR == 1 {
+      for (i = 1; i < length($0); i++) if (substr($0, i, 2) == ": " && substr($0, i - 1, 1) != "\\") break
+      p = ""
+      for (i += 2; i <= length($0); i++) {
+        ch = substr($0, i, 1)
+        if (ch == "\\" && substr($0, i + 1, 1) == " ") { p = p " "; i++ }
+        else if (ch == " ") break
+        else p = p ch
+      }
+      print p
+      exit
+    }' "$1.d" 2> /dev/null) || return 1
+  [ -n "$r" ] || return 1
+  case $r in /*) ;; *) r=$2/$r ;; esac
+  (cd "${r%/*}" 2> /dev/null && printf '%s/%s\n' "$(pwd -P)" "${r##*/}")
+}
+if [ -n "$PROCTOR_CARGO_FAST" ]; then
+  # cargo test with nothing of ours but this (src/cargo-each.mjs fast, where src/cargo-exit.c cannot
+  # be): a binary PROCTOR_CARGO_FAST_SKIP names, as cargo-exit.c's PROCTOR_CARGO_EXIT_SKIP does, ends
+  # at once; the others are recorded as cargo-exit.c records them (PROCTOR_CARGO_FAST/<binary>.*) and
+  # run, through the project's runner; rustdoc's (rust_out) run as they come below, kept with
+  # coverage (PROCTOR_CARGO_DOC)
+  fd=$PROCTOR_CARGO_FAST
+  sk=$PROCTOR_CARGO_FAST_SKIP
+  ws=$PROCTOR_CARGO_FAST_WS
+  unset PROCTOR_CARGO_FAST PROCTOR_CARGO_FAST_SKIP PROCTOR_CARGO_FAST_WS
+  b=${1##*/}
+  case $b in
+  rust_out | rust_out.exe) ;;
+  *)
+    unset PROCTOR_CARGO_DOC PROCTOR_CARGO_DOC_TOP PROCTOR_CARGO_NODE PROCTOR_CARGO_RESTORE
+    c=$(printf '%s\n' "${b%.exe}" | sed 's/-[0-9a-f]\{16\}$//')
+    tab=$(printf '\t')
+    mine=
+    while IFS= read -r e; do
+      case $e in
+      "$c") exit 0 ;;
+      "$c$tab"*)
+        [ -n "$mine" ] || mine=$(root "$1" "$ws") || mine=-
+        [ "$mine" = "${e#*"$tab"}" ] && exit 0
+        ;;
+      esac
+    done << SKIPS
+$sk
+SKIPS
+    record "$fd/$b" "$@" || exit 101
+    set -f
+    IFS='
+'
+    # shellcheck disable=SC2086 # an argument a line, no globs
+    exec $chain "$@"
+    ;;
+  esac
+fi
 if [ -n "$PROCTOR_CARGO_CAPTURE" ]; then
   record "$PROCTOR_CARGO_CAPTURE/${1##*/}" "$@" || exit 101
   exit 0

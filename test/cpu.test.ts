@@ -39,6 +39,25 @@ test('the wrapper passes the exit code through and measures the CPU of the whole
   assert.ok(cpu.demandCores! > 0.2 && cpu.demandCores! < 1.6, `cores ${cpu.demandCores}`);
 });
 
+test('the sampler keeps the most memory a batch\'s tree took at a tick', { skip: !procAvailable }, async () => {
+  // a grandchild takes some 64 MB for ~500ms
+  const take = `const b = Buffer.alloc(64 << 20, 1); setTimeout(() => b.length, 500);`;
+  const t0 = performance.now();
+  const sampler = new CpuSampler(() => performance.now() - t0, 50);
+  sampler.start();
+  const child = spawn('sh', ['-c', `"${process.execPath}" -e "${take}"; exit 0`], { stdio: 'ignore' });
+  sampler.addBatch('x', child.pid!, [], 1);
+  let seen = 0;
+  const t = setInterval(() => (seen = Math.max(seen, sampler.rssMb('x') ?? 0)), 50);
+  await once(child, 'exit');
+  clearInterval(t);
+  const cpu = sampler.finishBatch('x', performance.now() - t0, undefined);
+  sampler.stop();
+  assert.ok(cpu.peakRssMb! > 64 && cpu.peakRssMb! < 400, `peak ${cpu.peakRssMb}`);
+  assert.ok(seen > 64 && seen <= cpu.peakRssMb!, `seen ${seen}`);
+  assert.equal(sampler.rssMb('x'), undefined);
+});
+
 test('I/O pressure reads as a cumulative time in ms', { skip: !existsSync('/proc/pressure/io') }, () => {
   const a = ioStallMs()!;
   const b = ioStallMs()!;

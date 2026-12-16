@@ -22,13 +22,18 @@
 // PROCTOR_HOLD_PID, the executor's process), waits for it once the gate let it through (onBegin),
 // its files loaded, as pytest's (src/pytest_gate.py). A run that sets up before it loads its files
 // (a global setup or teardown, a web server, a plugin) waits before that (onConfigure): its setup
-// is not to run beside the batches that run. Its files are then loaded apart first, as the gate
-// loads them (playwright test --list, which sets nothing up), and said as its own. Each wait (the
-// gate's, its turn's) goes to <dir>/waits-<id>.json, when and with what CPU: what the executor
-// takes out of the batch's time.
+// is not to run beside the batches that run; so does one with a globalTimeout, whose timer
+// Playwright sets after onConfigure (and before onBegin). Its files are then loaded apart first, as the gate
+// loads them (playwright test --list, which sets nothing up), and said as its own: the files of all
+// the held batches at once (<dir>/gate.json's held), by the first of them to get there
+// (<dir>/apart.lock), whose answer the others take (<dir>/apart.json). Each wait (the gate's, its
+// turn's) goes to <dir>/waits-<id>.json, when and with what CPU: what the executor takes out of the
+// batch's time; and Playwright's clock is set back by it (playwright-core's time origin), so that
+// the run's globalTimeout, which Playwright counts from before onConfigure, is not spent waiting.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +52,30 @@ const write = (f, data) => {
   renameSync(`${f}.${process.pid}`, f);
 };
 const pause = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Playwright's clock set back by ms (playwright-core's, each copy this process loaded: its time
+ * origin later, its monotonic time earlier, the wall clock they make the same): Playwright's
+ * deadlines, the globalTimeout's first, do not count a wait of ours. Nothing where it is not there.
+ */
+function setBack(ms) {
+  if (!(ms > 0)) return;
+  for (const [k, m] of Object.entries(createRequire(import.meta.url).cache)) {
+    if (!/playwright-core[\\/]lib[\\/]coreBundle\.js$/.test(k)) continue;
+    const iso = m?.exports?.iso;
+    if (typeof iso?.setTimeOrigin === 'function' && typeof iso.timeOrigin === 'function') iso.setTimeOrigin(iso.timeOrigin() + ms);
+  }
+}
+
+/** whether a process is there */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code !== 'ESRCH';
+  }
+}
 
 /** the CPU (ms) of this process's children that ended (/proc/self/stat: cutime, cstime); 0 without /proc */
 function childrenCpuMs() {
@@ -91,19 +120,23 @@ export function setsUp(config) {
   return c.globalSetups.length > 0 || (c.globalTeardowns?.length ?? 0) > 0 || c.webServers.length > 0 || c.plugins.some((p) => !/gitCommitInfo/.test(p.factory?.name ?? ''));
 }
 
-/** the run's command line (playwright's cli, test, its options), listing with this reporter, as the gate does (src/adapters.ts, inferredGate) */
-export function listArgs(argv) {
+/**
+ * the run's command line (playwright's cli, test, its options), listing with this reporter, as the
+ * gate does (src/adapters.ts, inferredGate); with files, those for its own (mine: its units)
+ */
+export function listArgs(argv, files) {
   const out = [];
+  const mine = new Set(files?.mine ?? []);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (/^--(?:reporter|workers|retries)=/.test(a) || /^-j\d+$/.test(a) || a === '--list') continue;
+    if (/^--(?:reporter|workers|retries)=/.test(a) || /^-j\d+$/.test(a) || a === '--list' || mine.has(a)) continue;
     if (/^(?:--reporter|--workers|--retries|-j)$/.test(a)) {
       i++;
       continue;
     }
     out.push(a);
   }
-  return [...out, `--reporter=${ME}`, '--list'];
+  return [...out, ...(files?.all ?? []), `--reporter=${ME}`, '--list'];
 }
 
 /**
@@ -132,8 +165,10 @@ export class Gate {
       return fn();
     } finally {
       const u = process.cpuUsage(c);
-      this.waits.push({ from, to: Date.now(), cpuMs: (u.user + u.system) / 1000 + childrenCpuMs() - k });
+      const to = Date.now();
+      this.waits.push({ from, to, cpuMs: (u.user + u.system) / 1000 + childrenCpuMs() - k });
       if (this.gate && this.me && existsSync(this.gate)) write(join(this.gate, `waits-${this.me}.json`), this.waits);
+      setBack(to - from);
     }
   }
 
@@ -159,21 +194,64 @@ export class Gate {
     });
   }
 
-  /** before the run sets up: a held batch whose run sets up loads its files apart and waits for its turn here */
+  /**
+   * before the run sets up: a held batch whose run sets up, or has a globalTimeout (whose timer
+   * Playwright sets once this returns: Playwright's clock set back by the wait, it does not count
+   * it), loads its files apart and waits for its turn here
+   */
   onConfigure(config) {
-    if (!this.hold || this.out || !this.gate || !this.me || !existsSync(this.gate) || !setsUp(config)) return;
+    if (!this.hold || this.out || !this.gate || !this.me || !existsSync(this.gate) || !(setsUp(config) || config?.globalTimeout > 0)) return;
     // (when they cannot be loaded apart, it waits once they are loaded, as any held batch; loading
     // them apart is the gate's work, not the batch's run: out of its time as its waits)
-    if (this.waited(() => this.loadApart())) this.turn();
+    if (this.waited(() => this.loadHeld())) this.turn();
   }
 
-  /** the batch's files loaded as the gate loads them (no setup), said as its own; whether they were */
-  loadApart() {
+  /**
+   * the held batches' files loaded apart once, by the first to get here (apart.lock, its pid), for
+   * all of them (gate.json's held: each one's units), their answer in apart.json; the others take
+   * it (or load their own when that one is gone). Whether they were loaded.
+   */
+  loadHeld() {
+    const held = read(join(this.gate, 'gate.json'))?.held;
+    if (!held?.[this.me] || Object.keys(held).length < 2) return this.loadApart();
+    const lock = join(this.gate, 'apart.lock');
+    const done = join(this.gate, 'apart.json');
+    let fd;
+    try {
+      fd = openSync(lock, 'wx');
+    } catch {}
+    if (fd !== undefined) {
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      const ok = this.loadApart({ mine: held[this.me], all: [...new Set(Object.values(held).flat())] });
+      write(done, { ok, errors: [...this.errors] });
+      return ok;
+    }
+    let looked = Date.now();
+    while (!existsSync(done)) {
+      Atomics.wait(pause, 0, 0, 5);
+      if (Date.now() - looked < 1000) continue;
+      looked = Date.now();
+      let pid = 0;
+      try {
+        pid = Number(readFileSync(lock, 'utf8')) || 0;
+      } catch {}
+      if (pid && !alive(pid) && !existsSync(done)) return this.loadApart();
+    }
+    const a = read(done);
+    if (!a?.ok) return false;
+    for (const e of a.errors ?? []) this.errors.add(e);
+    this.tell();
+    return true;
+  }
+
+  /** the batch's files (or files: those for its own) loaded as the gate loads them (no setup), said as its own; whether they were */
+  loadApart(files) {
     const dir = mkdtempSync(join(tmpdir(), 'proctor-pw-'));
     try {
       const env = { ...process.env, PROCTOR_GATE_WRITE: dir };
       for (const k of ['PROCTOR_GATE', 'PROCTOR_GATE_ID', 'PROCTOR_HOLD', 'PROCTOR_HOLD_PID', 'PW_TEST_REPORTER', 'PLAYWRIGHT_JSON_OUTPUT_FILE']) delete env[k];
-      spawnSync(process.execPath, [...process.execArgv, ...listArgs(process.argv.slice(1))], { cwd: process.cwd(), env, stdio: 'ignore' });
+      spawnSync(process.execPath, [...process.execArgv, ...listArgs(process.argv.slice(1), files)], { cwd: process.cwd(), env, stdio: 'ignore' });
       const said = read(join(dir, 'collected.json'));
       if (!said) return false;
       for (const e of said.errors ?? []) this.errors.add(e);

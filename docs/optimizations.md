@@ -48,6 +48,8 @@
 | 後の batch は集めてから待つ | 遅れて起動する pytest の batch を最初の batch と一緒に起動し、集めて待ち合ったところで止めておく。関所は走らず、集めるのは 1 回だけ | 本屋の analytics を 3 つの batch で 1 つずつ流して 2607ms → 2256ms（list は 2655ms → 2208ms） | §62 |
 | 挟まずに流せる場合を広げる | `harness = false`（`RUST_TEST_THREADS`）、テストのバイナリに読ませるライブラリのないとき（終わったバイナリだけ cargo を通して書き留め直す）、テストを選ぶとき、まとめて取るカバレッジ、doc test のある lib の一部（あとに `cargo test --doc`）も fast で流す。flag が選びすぎたバイナリは main の前で終える | `harness = false` の例で 156ms → 74ms（cargo test は 65ms）、ワークスペースの doc test のある lib だけで 210ms → 162ms | §63 |
 | Playwright の後の batch も待たせる | 読み込んでから順番を待つ。global setup や web server のある設定では setup の前で待ち、ファイルは別に読み込む。待たせるのはメモリーに入る数だけ | 3 つの batch を 1 つずつ流して 4029ms → 3330ms（setup ありで約 4.6s → 約 4.1s） | §63 |
+| 選ぶときと同じ名前の target も直に流す | doc test を選ぶときは ppr の rustdoc が名前の一覧から外し、同じ crate の名前の target はソースの root で終わらせる。`src/cargo-exit.c` がなければ `src/cargo-run.sh` が同じことをする | doc test 1 つを選んで 237ms → 206ms（`-- sub` の cargo test は 145ms）、同じ名前の target で 98ms → 55ms（`cargo-exit.c` なしで 62ms、cargo test は 45ms） | §64 |
+| 待つ batch の別の読み込みを 1 回に | setup のある設定で待つ batch のファイルを、最初に来た batch がまとめて読み込み、ほかはその答えを使う | 3 つの batch を 1 コアで 1 つずつ流して約 4.1s → 約 3.5s（4 コアではばらつきの中） | §64 |
 | go list を組むのと並べる | 組むパッケージは、渡されたファイルのディレクトリから分かる。go list の約 100ms を組む時間に隠す | 本屋の shipping（テストごとのカバレッジ）が前の版と同じ時間（1777ms と 1735ms） | §58 |
 | pytest のカバレッジを sys.monitoring で | coverage.py の dynamic context をやめ、LINE イベントで取る（一度走った行はそのテストの間は止める）。LCOV は同じ | 本屋の全部を流す時間（カバレッジつき）が 11.2s → 9.1s（go-tap と合わせて。native-seq は 8.9s） | §42 |
 
@@ -139,3 +141,4 @@
 | 下界での局所探索（シャード） | 学習の前（事前分布だけ）にだけ効いた（4〜5%） | §17 |
 | 混んだ実行からの f | 最大 0.24 ずれ、その誤差が基準の時間にも入った | §8、§9 |
 | 見張りのレーンを PR 番号 mod L で、または大きい L に固定して渡す | PR 番号では同じレーンの PR が同時に走り、4 本同時でラウンドあたり 0.20 の二重を修復に頼った。L を 4 に固定すると、1 本ずつ走る時期にも見張りを続けられるのは 4 本あとだけで、故障を落とすまでの p90 が 7 ラウンドになった（CI の番号から学ぶと 4） | §25 |
+| 関所のある cargo の batch も、間に何も挟まない cargo test で流す | 関所のある batch は、関所が組んだバイナリを cargo を通さずに流す（cargo-each）。cargo test にすると 49ms が 52ms になり、速くならない。cargo-each のままにした | §64 |

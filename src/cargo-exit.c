@@ -18,9 +18,10 @@
  * directory ($PROCTOR_CARGO_EXIT_UNDER/.../deps/<binary>), not in cargo, rustc, rustdoc or a build
  * script: there it writes $PROCTOR_CARGO_EXIT_DIR/<binary>.exit, and records the binary's
  * arguments, directory and environment (<binary>.argv, .cwd, .env, as src/cargo-run.sh does), for
- * what is found of a binary that ended early. A binary $PROCTOR_CARGO_EXIT_SKIP names (its crate's
- * name, a line each: one the target flags take that is not the batch's) ends at once, before its main,
- * with nothing to say. With $PROCTOR_CARGO_EXIT_DOC, a doc test's binary (rustdoc's rust_out, which
+ * what is found of a binary that ended early. A binary $PROCTOR_CARGO_EXIT_SKIP names (one the target flags take
+ * that is not the batch's: its crate's name, a line each; where a unit's crate has that name too, the
+ * name, a tab and the crate's root, which rustc's dep-info beside the binary gives, from
+ * $PROCTOR_CARGO_EXIT_WS, the workspace's directory) ends at once, before its main, with nothing to say. With $PROCTOR_CARGO_EXIT_DOC, a doc test's binary (rustdoc's rust_out, which
  * rustdoc does not keep) is kept for coverage: $PROCTOR_CARGO_EXIT_DOC/<its inode>/object, with its
  * directory and environment (cwd, env), once for every process of it. In the binary it takes itself out of the environment
  * at once: LD_PRELOAD as it was ($PROCTOR_CARGO_EXIT_LD, or none), so the processes the tests start
@@ -46,9 +47,28 @@ static int next;
 static __thread int mine = -1;
 static __thread int own;
 static __thread char first[16];
-/* each number's first name (the threads main started), as far as it goes */
-#define NAMES 16384
-static char names[NAMES][16];
+/* each number's first name (the threads main started): chunks of CHUNK names, each made when a
+   number first needs it (CHUNKS of them: 2^28 threads) */
+#define CHUNK 4096
+#define CHUNKS 65536
+static char (*chunks[CHUNKS])[16];
+
+/* the place of a number's name, made if it is not there (0: past them all, or no memory) */
+static char *name_at(int n, int make) {
+  if (n < 0 || n / CHUNK >= CHUNKS) return 0;
+  char(*c)[16] = __atomic_load_n(&chunks[n / CHUNK], __ATOMIC_ACQUIRE);
+  if (!c && make) {
+    char(*fresh)[16] = calloc(CHUNK, 16);
+    if (!fresh) return 0;
+    char(*none)[16] = 0;
+    if (__atomic_compare_exchange_n(&chunks[n / CHUNK], &none, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) c = fresh;
+    else {
+      free(fresh);
+      c = none;
+    }
+  }
+  return c ? c[n % CHUNK] : 0;
+}
 
 typedef int (*create_fn)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 typedef int (*setname_fn)(pthread_t, const char *);
@@ -87,7 +107,8 @@ int pthread_setname_np(pthread_t t, const char *name) {
   if (!real) real = (setname_fn)dlsym(RTLD_NEXT, "pthread_setname_np");
   if (file[0] && !first[0] && pthread_equal(t, pthread_self())) {
     strncpy(first, name, sizeof first - 1);
-    if (own && mine >= 0 && mine < NAMES) strncpy(names[mine], name, sizeof names[0] - 1);
+    char *at = own ? name_at(mine, 1) : 0;
+    if (at) strncpy(at, name, 15);
   }
   return real ? real(t, name) : 0;
 }
@@ -118,9 +139,10 @@ static void tell(void) {
   put(fd, "\n");
   put(fd, name);
   int n0 = __atomic_load_n(&next, __ATOMIC_SEQ_CST);
-  for (int k = 0; k < n0 && k < NAMES; k++) {
+  for (int k = 0; k < n0; k++) {
+    const char *at = name_at(k, 0);
     put(fd, "\n");
-    put(fd, names[k]);
+    if (at) put(fd, at);
   }
   close(fd);
 }
@@ -152,14 +174,57 @@ static const char *test_binary(const char *under, char *self, size_t n) {
   return name + 1;
 }
 
-/* whether the binary is one of those named (its crate: its file's name less cargo's -<16 hex digits>) */
-static int skipped(const char *bin, const char *list) {
+/* the crate's root of the binary self: the first source of rustc's dep-info beside it (self.d), from
+   the workspace's directory (ws) where it is not absolute, real; 0 when it cannot be read */
+static int root_of(const char *self, const char *ws, char *out) {
+  char f[PATH_MAX + 4], head[PATH_MAX * 2], src[PATH_MAX];
+  snprintf(f, sizeof f, "%s.d", self);
+  int fd = open(f, O_RDONLY);
+  if (fd < 0) return 0;
+  ssize_t n = read(fd, head, sizeof head - 1);
+  close(fd);
+  if (n <= 0) return 0;
+  head[n] = 0;
+  /* target: first ... (a space in a path is "\ ", the target's colon is the first unescaped ": ") */
+  char *p = head;
+  while (*p && *p != '\n' && !(p[0] == ':' && p[1] == ' ' && (p == head || p[-1] != '\\'))) p++;
+  if (p[0] != ':') return 0;
+  p += 2;
+  size_t k = 0;
+  if (*p != '/') {
+    if (!ws || strlen(ws) + 1 >= sizeof src) return 0;
+    k = strlen(ws);
+    memcpy(src, ws, k);
+    src[k++] = '/';
+  }
+  for (; *p && *p != '\n' && k < sizeof src - 1; p++) {
+    if (p[0] == '\\' && p[1] == ' ') src[k++] = *++p;
+    else if (*p == ' ') break;
+    else src[k++] = *p;
+  }
+  src[k] = 0;
+  return realpath(src, out) != 0;
+}
+
+/* whether the binary is one of those named: its crate (its file's name less cargo's -<16 hex
+   digits>), a line each, or a crate's name, a tab and its root (real), for one of two crates that
+   share a name: then by its root (root_of) */
+static int skipped(const char *self, const char *bin, const char *list, const char *ws) {
   size_t n = strlen(bin);
   if (n > 17 && bin[n - 17] == '-' && strspn(bin + n - 16, "0123456789abcdef") == 16) n -= 17;
+  char root[PATH_MAX];
+  int known = -1;
   for (const char *l = list; *l;) {
     const char *e = strchr(l, '\n');
     size_t k = e ? (size_t)(e - l) : strlen(l);
-    if (k == n && strncmp(l, bin, n) == 0) return 1;
+    const char *tab = memchr(l, '\t', k);
+    size_t c = tab ? (size_t)(tab - l) : k;
+    if (c == n && strncmp(l, bin, n) == 0) {
+      if (!tab) return 1;
+      if (known < 0) known = root_of(self, ws, root);
+      size_t r = k - c - 1;
+      if (known && strlen(root) == r && strncmp(root, tab + 1, r) == 0) return 1;
+    }
     if (!e) break;
     l = e + 1;
   }
@@ -255,7 +320,7 @@ __attribute__((constructor)) static void proctor_exit_init(void) {
       return;
     }
     const char *skip = getenv("PROCTOR_CARGO_EXIT_SKIP");
-    if (skip && skipped(name, skip)) _exit(0);
+    if (skip && skipped(self, name, skip, getenv("PROCTOR_CARGO_EXIT_WS"))) _exit(0);
     snprintf(base, sizeof base, "%s/%s", dir, name);
   }
   const char *f = getenv("PROCTOR_CARGO_EXIT_FILE");
@@ -270,6 +335,7 @@ __attribute__((constructor)) static void proctor_exit_init(void) {
   unsetenv("PROCTOR_CARGO_EXIT_DIR");
   unsetenv("PROCTOR_CARGO_EXIT_UNDER");
   unsetenv("PROCTOR_CARGO_EXIT_SKIP");
+  unsetenv("PROCTOR_CARGO_EXIT_WS");
   unsetenv("PROCTOR_CARGO_EXIT_DOC");
   if (base[0]) record(base);
   if (!file[0]) return;
