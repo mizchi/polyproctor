@@ -417,14 +417,37 @@ function partialOf(b: Bytes): { rejectedSpans?: string; errorMessage?: string } 
   return { ...(rejected !== undefined ? { rejectedSpans: String(BigInt.asIntN(64, rejected)) } : {}), ...(message ? { errorMessage: Buffer.from(message).toString('utf8') } : {}) };
 }
 
+/**
+ * the RetryInfo in a google.rpc.Status (grpc's grpc-status-details-bin): undefined without one, else
+ * its retry_delay in ms (none when it gives no delay)
+ */
+export function retryInfoOf(b: Bytes): { ms?: number } | undefined {
+  try {
+    for (const [n, w, v] of protobufFields(b)) {
+      if (n !== 3 || w !== 2) continue;
+      const any = protobufFields(v as Bytes);
+      const type = any.find(([k, t]) => k === 1 && t === 2)?.[2] as Bytes | undefined;
+      if (!type || Buffer.from(type).toString() !== 'type.googleapis.com/google.rpc.RetryInfo') continue;
+      const value = any.find(([k, t]) => k === 2 && t === 2)?.[2] as Bytes | undefined;
+      const delay = value && (protobufFields(value).find(([k, t]) => k === 1 && t === 2)?.[2] as Bytes | undefined);
+      if (!delay) return {};
+      const d = protobufFields(delay);
+      const secs = BigInt.asIntN(64, (d.find(([k, t]) => k === 1 && t === 0)?.[2] as bigint | undefined) ?? 0n);
+      const nanos = BigInt.asIntN(32, (d.find(([k, t]) => k === 2 && t === 0)?.[2] as bigint | undefined) ?? 0n);
+      return { ms: Math.max(0, Number(secs) * 1000 + Number(nanos) / 1e6) };
+    }
+  } catch {}
+  return undefined;
+}
+
 // ---- sending -----------------------------------------------------------------------------------
 
 const RETRYABLE = new Set([429, 502, 503, 504]);
-// what the spec retries of grpc's codes: CANCELLED, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, ABORTED,
-// OUT_OF_RANGE, UNAVAILABLE, DATA_LOSS
+// what the spec retries of grpc's codes: CANCELLED, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED (only with a
+// RetryInfo: the server says it recovers), ABORTED, OUT_OF_RANGE, UNAVAILABLE, DATA_LOSS
 const GRPC_RETRYABLE = new Set([1, 4, 8, 10, 11, 14, 15]);
 
-interface Answer { status: number; retryAfter?: string; text: string; body: Buffer; type?: string }
+interface Answer { status: number; retryAfter?: string; text: string; body: Buffer; type?: string; retry?: { ms?: number } }
 
 type Request = (typeof import('node:http'))['request'];
 type Tls = { ca?: Buffer; cert?: Buffer; key?: Buffer };
@@ -494,9 +517,10 @@ function tunnel(proxy: URL, target: URL, tls: Tls, ms: number, alpn?: string[]):
 async function post(url: URL, headers: Record<string, string>, data: string | Uint8Array, ms: number, tls: Tls, proxy?: URL): Promise<Answer> {
   const https = url.protocol === 'https:';
   // (https brings tls and crypto): loaded only to send, as a builtin: a first import() is some 20ms
-  const request = https ? (builtin<typeof import('node:https')>('node:https').request as Request) : builtin<typeof import('node:http')>('node:http').request;
+  // http through a proxy: the request to the proxy, with the URL whole (over TLS to an https:// proxy); https: a tunnel
+  const toTls = https || (proxy && proxy.protocol === 'https:');
+  const request = toTls ? (builtin<typeof import('node:https')>('node:https').request as Request) : builtin<typeof import('node:http')>('node:http').request;
   const started = Date.now();
-  // http through a proxy: the request to the proxy, with the URL whole; https: a tunnel
   const socket = proxy && https ? await tunnel(proxy, url, tls, ms) : undefined;
   return new Promise((done, fail) => {
     const opts = {
@@ -506,7 +530,7 @@ async function post(url: URL, headers: Record<string, string>, data: string | Ui
       ...(socket ? { createConnection: () => socket } : {}),
     };
     const req = proxy && !https
-      ? request({ ...opts, host: proxy.hostname, port: proxy.port || 80, path: url.href, headers: { ...opts.headers, host: url.host } }, onRes)
+      ? request({ ...opts, host: proxy.hostname, port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80), path: url.href, headers: { ...opts.headers, host: url.host } }, onRes)
       : request(url, opts, onRes);
     function onRes(res: import('node:http').IncomingMessage) {
       const chunks: Buffer[] = [];
@@ -555,11 +579,15 @@ async function grpcCall(url: URL, headers: Record<string, string>, frame: Uint8A
     const req = client.request({ ':method': 'POST', ':path': '/opentelemetry.proto.collector.trace.v1.TraceService/Export', 'content-type': 'application/grpc', te: 'trailers', 'grpc-timeout': `${left}m`, ...headers });
     let status: number | undefined;
     let message = '';
+    let retry: { ms?: number } | undefined;
     let http = 0;
     const chunks: Buffer[] = [];
     const take = (h: import('node:http2').IncomingHttpHeaders) => {
       if (h['grpc-status'] !== undefined) status = Number(h['grpc-status']);
       if (h['grpc-message'] !== undefined) message = decodeURIComponent(String(h['grpc-message']));
+      // the status's details (base64), a RetryInfo among them
+      const details = h['grpc-status-details-bin'];
+      if (details !== undefined) retry = retryInfoOf(Buffer.from(String(details), 'base64'));
     };
     req.on('response', (h) => {
       http = Number(h[':status'] ?? 0);
@@ -573,7 +601,7 @@ async function grpcCall(url: URL, headers: Record<string, string>, frame: Uint8A
       // the answer's message after its 5 bytes (not compressed: none was asked for)
       const body = b.length >= 5 && b[0] === 0 ? b.subarray(5, 5 + b.readUInt32BE(1)) : Buffer.alloc(0);
       if (status === undefined) end(undefined, { status: -1, text: `HTTP ${http} without a grpc-status`, body });
-      else end(undefined, { status, text: message, body });
+      else end(undefined, { status, text: message, body, ...(retry ? { retry } : {}) });
     });
     req.end(frame);
   });
@@ -590,7 +618,8 @@ async function grpcCall(url: URL, headers: Record<string, string>, frame: Uint8A
  * and the client's certificate and key (_CLIENT_CERTIFICATE, _CLIENT_KEY), PEM files. Through the
  * proxy HTTPS_PROXY or HTTP_PROXY names, unless NO_PROXY names the host (proxyFor). It retries what
  * the spec retries (429, 502, 503, 504, grpc's UNAVAILABLE and the like, and no response), at the
- * Retry-After the server gives, else backing off, up to 5 times within the timeout. Nothing is sent
+ * Retry-After the server gives (grpc: its RetryInfo's delay), else backing off, up to 5 times within
+ * the timeout. The proxy may be https:// (TLS to it, with the CA and certificates the receiver's). Nothing is sent
  * without an endpoint, with OTEL_SDK_DISABLED=true or OTEL_TRACES_EXPORTER=none. What it says is
  * undefined when the spans were taken, or why not.
  */
@@ -660,7 +689,8 @@ export async function exportOtlp(body: string, env: NodeJS.ProcessEnv = process.
       }
       if (grpc) {
         why = r.status < 0 ? r.text : `grpc status ${r.status}${r.text ? `: ${r.text.slice(0, 200)}` : ''}`;
-        if (!GRPC_RETRYABLE.has(r.status)) break;
+        if (!GRPC_RETRYABLE.has(r.status) || (r.status === 8 && !r.retry)) break;
+        after = r.retry?.ms;
       } else {
         why = `HTTP ${r.status}${r.text && !/protobuf/.test(r.type ?? '') ? `: ${r.text.slice(0, 200)}` : ''}`;
         if (!RETRYABLE.has(r.status)) break;

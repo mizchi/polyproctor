@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§68）
+# 結果: 実験の記録（§1〜§69）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -5360,6 +5360,69 @@ IIFE とオブジェクトのブロック。IIFE の中に 2 つの関数（1 �
 - `test/comments.test.ts`、`test/affected.test.ts`: YAML の block scalar の行のコメント、HTML の引用符のない値と DOCTYPE、shell の `$(...)` の中のコメントと `case`、backquote の中の引用符。block scalar の行のコメントだけの変更は、何も選ばない。
 - `test/blocks.test.ts`: IIFE、AMD の `define`、`Object.assign`、`module.exports` のメンバーのブロック、V8 が流した行からのブロック、関数の本体は入れ物でないこと、新しい関数とメソッド。
 
+## 69. 残る限界を直す: SQL、C、make、Dockerfile、INI、.env の走査、node:test の親の外のサブテスト、gRPC の RetryInfo と TLS のプロキシ（2026-12-17）
+
+[limits.md](limits.md)（§68 の時点の 160 項目）の 4 つを直し、調べる中で見つけた走査の不具合を 2 つ直した。issue では [#6](https://github.com/mizchi/polyproctor/issues/6)、[#7](https://github.com/mizchi/polyproctor/issues/7)、[#11](https://github.com/mizchi/polyproctor/issues/11) の項目だ。limits.md では、直した分をそれぞれの項目に書き、新しい限界を 3 つ足して、§69 の時点の一覧にした（163 項目）。括弧の番号（7 の 22 など）は、§68 の時点の一覧のものだ。
+
+**直したこと**
+
+1. 走査を持たない形式は、行全体のコメントだけを外すか（SQL、C）、どの変更も変更とみた（Dockerfile、Makefile、INI、.env）（7 の 22）。`src/comments.ts` に 6 つの走査を足した。
+   - SQL（`.sql`）。
+     - `--` は、続く `-` の後ろが空白か行の終わりのときだけコメントにする（MySQL の規則）。PostgreSQL では `x--1` の `--1` もコメントだが、ここではコードとみる。`/* */` は入れ子にしない（MySQL の読み方）。PostgreSQL の入れ子のコメントは、最初の `*/` の後ろをコードとみる。どちらも保守的な側だ。
+     - 文字列と名前: `'...'` と `"..."`（`''` と `""`）、`` `...` ``（MySQL の名前）、1 行の中の `[...]`（SQL Server の名前）、`E'...'`（backslash の escape）、`$tag$...$tag$`（PostgreSQL の dollar quote）。
+     - 奇数個の backslash の後の引用符（`'C:\'`）は、PostgreSQL では文字列を閉じ、MySQL では閉じない。どちらか分からないので、ファイルのコメントは分からないとする（どの変更も変更とみる）。
+     - 関数（`CREATE FUNCTION ... AS $$`）と `DO` の本体は、文の `LANGUAGE` が plpgsql か sql なら（`DO` は既定で plpgsql）、SQL として読む。本体の中の `--` もコメントだ。ほかの言語の本体（plpython など）と、ただの dollar quote の文字列は、文字列のままだ。
+     - 道具が読むコメントはコードとみる: MySQL の `/*!` と最適化のヒント（`/*+`、`--+`）、マイグレーションの道具（goose の `-- +goose Up`、sql-migrate、dbmate の `-- migrate:up`、Liquibase の `--changeset`）、sqlc の `-- name:`、HugSQL の `-- :name`。
+   - C と C++（`.c`、`.h`、`.cc`、`.cpp` など）。`//` は、行の終わりの backslash で次の行に続く。`'...'`（数の桁の区切りの `1'000` は文字にしない）、`"..."`、raw string の `R"d(...)d"`（`u8`、`L`、`u`、`U` の付いたものも）。GCC が読む fallthrough のコメントはコードとみる。
+   - make（`Makefile`、`GNUmakefile`、`.mk`）。GNU make の `find_char_unquote` と同じに読む。
+     - `#` はどこでもコメントを始める。ただし `$(...)` と `${...}` の中、`$#` のような 1 文字の名前、`\#` は除く。コメントの行の終わりの奇数個の backslash で、次の行もコメントになる。
+     - tab で始まるレシピの行とその続きの行、`define` から `endef` までは、そのままの文字列（シェルや変数の中身）とみる。
+     - 代入の行の、空白の後のコメント（`X = a # b`）はコードとみる。その空白が値に入るからだ（X は `a ` になる）。
+     - `.RECIPEPREFIX` のあるファイルは、レシピの行が分からないので、コメントも分からないとする。
+   - Dockerfile（`Dockerfile`、`Dockerfile.*`、`*.dockerfile`、`Containerfile`）。
+     - 行の始め（空白の後）の `#` がコメントだ。続く命令（`RUN a \` の次の行）の中でもそうだ。Docker は、命令を組み立てる前にコメントの行を外す。
+     - ヒアドキュメント（`RUN <<EOF`）の中の行は、シェルやファイルの中身なので、コードとみる。parser の指示（`# syntax=`、`# escape=`、`# check=`）もコードとみる。
+   - INI（`.ini`、`.cfg`、`.editorconfig`、`.flake8`、`.pylintrc`、`.coveragerc`、`.gitconfig`、`.npmrc`）。行の始めの `#` と `;` だけをコメントにする。値の後ろの `#` は、configparser の既定では値の一部だからだ。
+   - .env（`.env`、`.env.*`、`*.env`）。
+     - 行の始めか空白の後の `#` がコメントで、引用符の値（複数行も）の中は除く。
+     - `KEY=a#b` の `#b` は、読む道具で違う（node の dotenv はコメント、docker compose は値）ので、コードとみる。`'...'` の中の奇数個の backslash の後の引用符も道具で違うので、コメントは分からないとする。
+   - これらのファイルが入力（inputs）なら、コメントだけの変更（後ろのコメントも）は suite を流さなくなった。
+2. 走査の不具合を 2 つ直した（7 の 24）。どちらも、文字列やコードの変更をコメントの変更とみる側で、保守的でなかった。
+   - 走査の結果の memo の鍵が、言語の行コメントの記号（`#`、`//`）だった。そのため、Python、YAML、TOML、shell のあいだと、Go、Rust、MoonBit、SCSS のあいだで、同じテキストの結果を取り違えた。たとえば `a#b` を先に Python のファイルとして読むと、YAML のファイルでも `#b` がコメントになった。鍵を走査ごとにした。
+   - shell の 1 行に 2 つのヒアドキュメント（`cat <<A <<B`）があると、2 つ目の本体をふつうの行として読み、その中の `#` の行をコメントとみた。今は、行の中の `<<` を全部集めて、本体を順に読む。Dockerfile の `RUN <<A <<B` も同じだ。
+3. `--test-name-pattern` は、親が合わないサブテストを流さない（6 の 5）。node 22 でも、`test()` の親の名前が合わなければ親の本体を流さないので、サブテストが作られない。`describe` の中は、メンバーだけで流れる。
+   - node-each（`src/node-each.mjs`）は、1 つ目のプロセスの後で、`--grep` の名前のうち、そのテストもその下のテストも流れなかったものを探す。名前は、grepOf の書く形から読み戻す。
+   - その名前の先頭の語（空白まで）のうち、ファイルに文字列のリテラル（`'outer'`、`"outer"`、`` `outer` ``）としてあるものを親とみる。1 つ目で流れた親（その下のテストが流れた）は除く。
+   - 親を `^名前$` のパターンにして、同じファイルを 2 つ目のプロセスで流す。node は合う親のサブテストを全部流すので、選んだサブテストの兄弟も流れる（流すテストが増える、保守的な側だ）。
+4. OTLP の grpc は、答えの RetryInfo（待つ時間の指示）を読まなかった。TLS でつなぐプロキシ（`https://` のプロキシ）は確かめていなかった（11 の 3）。
+   - grpc の答えの `grpc-status-details-bin`（google.rpc.Status の protobuf、base64）から RetryInfo の `retry_delay` を読み、その時間だけ待って送り直す（`retryInfoOf`）。
+   - RESOURCE_EXHAUSTED は、仕様のとおり、RetryInfo があるとき（受け手が直ると言うとき）だけ送り直す。前は、いつも送り直した。
+   - `https://` のプロキシを確かめたところ、http の受け手への要求（URL ごと）を、プロキシに平文で送っていた。`https://` のプロキシには届かない。今は TLS で送る。プロキシへの TLS には、受け手の CA とクライアントの証明書を使う（Go の net/http と同じだ）。
+
+**結果**
+
+走査の速さ。生成した SQL（2000 個のテーブルと plpgsql の関数）と Makefile（2000 個の規則）を、7 回ずつ読んだ。
+
+| ファイル | 大きさ | 行 | コメント | 中央値 | 最小 |
+|---|---:|---:|---:|---:|---:|
+| SQL | 394KiB | 16001 | 6000 | 23.0ms | 16.1ms |
+| Makefile | 178KiB | 8001 | 2000 | 5.6ms | 3.6ms |
+
+- SQL は、関数の本体をもう一度 SQL として読む分もかかる。
+
+node-each の 2 つ目のプロセス。一番上のテストと、`test()` の親の下に 2 つのサブテストのあるファイルを、`--grep` で 7 回ずつ流した。一番上のテストだけを選ぶと 129ms、サブテストを 1 つ選ぶと 182ms だった（中央値）。差の 53ms が 2 つ目のプロセスの分だ。前は、サブテストを選んでも何も流れなかった。
+
+**テスト**
+
+- 285 件が通る（2 件増えた）。lint の警告は前と同じ 18。
+- `test/comments.test.ts`:
+  - SQL（`--` と空白、`x--2`、引用符と名前、指示、`E'...'`、分からない引用符、plpgsql の本体と `DO`、ほかの言語の本体）。
+  - C（続く `//`、桁の区切り、文字、raw string、fallthrough）と make（`$(...)`、`$#`、`\#`、続くコメント、レシピ、`define`、代入の行のコメント、`.RECIPEPREFIX`）。
+  - Dockerfile（続く命令の中のコメント、1 行の 2 つのヒアドキュメント、指示）、INI、.env、shell の 2 つのヒアドキュメント、Python と YAML の同じテキスト。
+- `test/affected.test.ts`: Dockerfile と SQL が入力のとき、コメントだけの変更は何も選ばない。ヒアドキュメントや文字列の中の変更は、suite 全体を流す。
+- `test/node-each.test.ts`: `test()` の親の下のサブテストを選ぶと、親とそのサブテストが流れ、カバレッジもそれぞれに付く。describe の中のメンバーは、それだけが流れる。親の見つからない名前では、2 つ目のプロセスを起こさない。
+- `test/otlp.test.ts`: grpc の RetryInfo の時間だけ待つ（base64 の詰め物なしでも）。RESOURCE_EXHAUSTED は、RetryInfo がなければ送り直さず、あれば送り直す。RetryInfo の読み方。`https://` のプロキシ（http の受け手には URL ごと、https の受け手には CONNECT、CA が署名しないプロキシの証明書では送らない）。
+
 ## 節ごとの結論
 
 
@@ -5431,4 +5494,5 @@ IIFE とオブジェクトのブロック。IIFE の中に 2 つの関数（1 �
 - **Playwright の last-run、pytest の import の行、コメントの走査、worker の env、OTLP の送信**（66）。Playwright の `.last-run.json` は全部の batch の結果を合わせたものになり、`--last-failed` は前の batch で落ちたテストも流す。pytest の import のときの行は、そのファイルを読み込むテストにだけ入る（本屋の analytics で、受け取るテストが延べ 792 から 449）。Go のテストが書いたファイルは、読んだファイルから外す。CSS、HTML、XML、YAML、TOML、shell のコメントも文字列と分けて読み、Python の文字列や YAML の block scalar の中の `#` の行を、コメントとして外していた不具合を直した。env を渡した worker でもフックが動き、カバレッジが書かれる。OTLP は、`OTEL_EXPORTER_OTLP_*` があれば OTLP/HTTP で送る（待ちは約 0〜6ms）
 - **Go の行の中の分岐、pytest と go の開始時刻、失敗の理由のまとめ方、隣の source map**（67）。Go の原因の行は、coverprofile の block で行を部分に分け、1 行の if と else のどちらを通って落ちたかを出す。pytest と go-tap（テストごと）は、テストの開始時刻を TAP に書き、unit の時間と OTLP の span が本当の時刻になる。失敗の理由のクラスタは、UUID、一時ディレクトリのパス、ランダムな id、曜日と月も伏せ、毎回変わる文字列で落ちる pytest のテストのうち、5 回で 5 つのクラスタに分かれていた 4 件が、1 つ（3 件）と 2 つ（1 件）になる。前の版の DB は、開くときとマージで作り直す。スタックは、注釈のないファイルでも隣の `.map` で戻す
 - **node:test と go と cargo の開始時刻、OTLP の protobuf と gRPC とプロキシ、走査の読み違い、IIFE とオブジェクトのブロック**（68）。node:test はテストのプロセスに渡すフックの diagnostic から、go のパッケージ単位は `=== RUN` の行（並列のテストは `=== CONT`）から、cargo-each は libtest の行から、テストの開始時刻を取る。ファイルごとのプロセスで、後のファイルのテストが前のファイルの終わりの時刻に並ぶことがなくなった。OTLP は既定で http/protobuf で送り（JSON の 46% の大きさ、10000 個の span で 18.5ms）、grpc とプロキシの変数も使う。YAML、HTML、shell の走査の読み違いを直し、shell の `"..."` の中の backquote で文字列の変更をコメントの変更とみていた不具合を直した。IIFE、AMD の `define`、`Object.assign(X.prototype, {...})` などのメンバーもブロックになり、呼ばない関数とメソッドの変更は、それを流さないテストの新しいコードにならない
+- **SQL、C、make、Dockerfile、INI、.env の走査、node:test の親の外のサブテスト、gRPC の RetryInfo と TLS のプロキシ**（69）。6 つの形式のコメントを字句で読み、入力のそれらのファイルのコメントだけの変更では suite を流さない。方言や道具で読み方が違うところ（SQL と .env の backslash の後の引用符）は、コメントを分からないとする。走査の memo が同じコメントの記号の言語のあいだで結果を取り違えていた不具合と、1 行の 2 つ目のヒアドキュメントを読み違えていた不具合を直した。node-each は、`test()` の親の下のサブテストを選ぶと、親を 2 つ目のプロセスで流す（前は何も流れなかった）。grpc は RetryInfo の時間だけ待ち、RESOURCE_EXHAUSTED は RetryInfo があるときだけ送り直す。`https://` のプロキシにも送れる
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

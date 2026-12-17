@@ -2,15 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type IncomingHttpHeaders } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createSecureServer as createSecureHttp2Server, createServer as createHttp2Server, type ServerHttp2Stream } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
 import { connect as netConnect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
 import { gunzipSync } from 'node:zlib';
-import { exportOtlp, protobufFields, proxyFor, tracesToProtobuf } from '../src/otlp.ts';
+import { exportOtlp, protobufFields, proxyFor, retryInfoOf, tracesToProtobuf } from '../src/otlp.ts';
 
 interface Got { url: string; headers: IncomingHttpHeaders; body: Buffer }
 
@@ -33,6 +34,20 @@ async function receiver(answers: [number, Record<string, string>?, string?][]) {
 }
 
 const body = JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ name: 'run' }] }] }] });
+
+const varint = (n: number) => {
+  const out: number[] = [];
+  for (; n > 127; n = Math.floor(n / 128)) out.push((n & 127) | 128);
+  out.push(n);
+  return Buffer.from(out);
+};
+const field = (tag: number, b: Buffer) => Buffer.concat([Buffer.from([tag]), varint(b.length), b]);
+/** a google.rpc.Status of code with a RetryInfo (its delay: seconds and nanos; none without them), as grpc-status-details-bin carries it */
+const statusWithRetry = (code: number, delay?: [number, number]) =>
+  Buffer.concat([
+    Buffer.from([0x08, code]),
+    field(0x1a, Buffer.concat([field(0x0a, Buffer.from('type.googleapis.com/google.rpc.RetryInfo')), field(0x12, delay ? field(0x0a, Buffer.concat([Buffer.from([0x08]), varint(delay[0]), Buffer.from([0x10]), varint(delay[1])])) : Buffer.alloc(0))])),
+  ]);
 const openssl = spawnSync('openssl', ['version']).status === 0;
 
 test('exportOtlp: POSTs the traces as JSON (http/json) to the endpoint the OTEL_EXPORTER_OTLP_* variables give, with their headers', async () => {
@@ -90,16 +105,17 @@ test('exportOtlp: binary protobuf by default (http/protobuf), its answer read as
 
 test('exportOtlp: grpc (TraceService/Export over HTTP/2): the message framed, its status in the trailers, retried as the spec says', async () => {
   const got: { path: string; headers: IncomingHttpHeaders; body: Buffer }[] = [];
-  const answers: [number, string?, Buffer?][] = [[14, 'try later'], [0, undefined, Buffer.from([0x0a, 0x02, 0x08, 0x01])], [3, 'bad'], [0]];
+  // (an answer: its status, message, reply, and the status's details)
+  const answers: [number, string?, Buffer?, Buffer?][] = [[14, 'try later', undefined, statusWithRetry(14, [1, 500_000_000])], [0, undefined, Buffer.from([0x0a, 0x02, 0x08, 0x01])], [3, 'bad'], [0], [8, 'full'], [8, 'full', undefined, statusWithRetry(8, [0, 250_000_000])], [0]];
   const server = createHttp2Server();
   server.on('stream', (stream: ServerHttp2Stream, headers) => {
     const chunks: Buffer[] = [];
     stream.on('data', (c: Buffer) => chunks.push(c));
     stream.on('end', () => {
       got.push({ path: String(headers[':path']), headers: headers as IncomingHttpHeaders, body: Buffer.concat(chunks) });
-      const [status, message, reply] = answers[Math.min(got.length - 1, answers.length - 1)];
+      const [status, message, reply, details] = answers[Math.min(got.length - 1, answers.length - 1)];
       stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
-      stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': String(status), ...(message ? { 'grpc-message': encodeURIComponent(message) } : {}) }));
+      stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': String(status), ...(message ? { 'grpc-message': encodeURIComponent(message) } : {}), ...(details ? { 'grpc-status-details-bin': details.toString('base64').replace(/=+$/, '') } : {}) }));
       const m = reply ?? Buffer.alloc(0);
       const prefix = Buffer.alloc(5);
       prefix.writeUInt32BE(m.length, 1);
@@ -114,7 +130,8 @@ test('exportOtlp: grpc (TraceService/Export over HTTP/2): the message framed, it
     // UNAVAILABLE, then a partial success: the endpoint without a scheme, insecure
     assert.equal(await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: `127.0.0.1:${port}`, OTEL_EXPORTER_OTLP_INSECURE: 'true', OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc', OTEL_EXPORTER_OTLP_HEADERS: 'x-team=ci' }, wait), `OTLP sent to http://127.0.0.1:${port}: 1 spans rejected`);
     assert.equal(got.length, 2);
-    assert.equal(waits.length, 1);
+    // at the delay its RetryInfo gives (the details unpadded base64, as grpc sends them)
+    assert.deepEqual(waits, [1500]);
     assert.equal(got[0].path, '/opentelemetry.proto.collector.trace.v1.TraceService/Export');
     assert.equal(got[0].headers['content-type'], 'application/grpc');
     assert.equal(got[0].headers['x-team'], 'ci');
@@ -130,6 +147,17 @@ test('exportOtlp: grpc (TraceService/Export over HTTP/2): the message framed, it
     assert.equal(got[3].headers['grpc-encoding'], 'gzip');
     assert.equal(got[3].body[0], 1);
     assert.deepEqual(spanNames(gunzipSync(got[3].body.subarray(5))), ['run']);
+    // RESOURCE_EXHAUSTED: retried only with a RetryInfo (the server says it recovers), at its delay
+    const env = { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`, OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc' };
+    assert.equal(await exportOtlp(body, env, wait), `OTLP not sent to http://127.0.0.1:${port}: grpc status 8: full`);
+    assert.equal(got.length, 5);
+    assert.equal(await exportOtlp(body, env, wait), undefined);
+    assert.equal(got.length, 7);
+    assert.deepEqual(waits, [1500, 250]);
+    // a RetryInfo without a delay (the back-off's), none, a status that does not parse
+    assert.deepEqual(retryInfoOf(statusWithRetry(8)), {});
+    assert.equal(retryInfoOf(Buffer.from([0x08, 0x08])), undefined);
+    assert.equal(retryInfoOf(Buffer.from([0x1a, 0x05, 0x0a])), undefined);
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -146,14 +174,15 @@ test('exportOtlp: through the proxy HTTP_PROXY or HTTPS_PROXY names, unless NO_P
   assert.equal(proxyFor(new URL('https://otlp.example.com'), { https_proxy: 'proxy:3128' })?.href, 'http://proxy:3128/');
   // an http receiver through the proxy: the request to the proxy with the URL whole, and its credentials
   const got: { url: string; auth?: string; host?: string; method: string }[] = [];
-  const proxy = createServer((req, res) => {
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     got.push({ url: req.url!, auth: req.headers['proxy-authorization'], host: req.headers.host, method: req.method! });
     req.resume();
     req.on('end', () => res.end('{}'));
-  });
+  };
+  const proxy = createServer(onRequest);
   // and https by CONNECT: the tunnel to the receiver here, whatever the host
   const tlsTo: string[] = [];
-  proxy.on('connect', (req, socket) => {
+  const onConnect = (req: IncomingMessage, socket: Duplex) => {
     got.push({ url: req.url!, auth: req.headers['proxy-authorization'], method: req.method! });
     if (!tlsPort) {
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -167,7 +196,8 @@ test('exportOtlp: through the proxy HTTP_PROXY or HTTPS_PROXY names, unless NO_P
     to.on('close', () => socket.destroy());
     socket.on('close', () => to.destroy());
     tlsTo.push(req.url!);
-  });
+  };
+  proxy.on('connect', onConnect);
   let tlsPort = 0;
   await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
   const at = `127.0.0.1:${(proxy.address() as AddressInfo).port}`;
@@ -181,7 +211,8 @@ test('exportOtlp: through the proxy HTTP_PROXY or HTTPS_PROXY names, unless NO_P
     assert.equal(got[1].url, 'otlp.example.com:4318');
     if (!openssl) return;
     const dir = mkdtempSync(join(tmpdir(), 'otlp-proxy-'));
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem'), '-days', '1', '-subj', '/CN=otlp.example.com', '-addext', 'subjectAltName=DNS:otlp.example.com'], { stdio: 'ignore' });
+    // (the receiver's certificate, the https:// proxy's too: its address)
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem'), '-days', '1', '-subj', '/CN=otlp.example.com', '-addext', 'subjectAltName=DNS:otlp.example.com,IP:127.0.0.1'], { stdio: 'ignore' });
     const paths: string[] = [];
     const server = createHttpsServer({ key: readFileSync(join(dir, 'k.pem')), cert: readFileSync(join(dir, 'c.pem')) }, (req, res) => {
       paths.push(req.url!);
@@ -195,6 +226,26 @@ test('exportOtlp: through the proxy HTTP_PROXY or HTTPS_PROXY names, unless NO_P
       assert.equal(await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com:4318', HTTPS_PROXY: `http://${at}`, OTEL_EXPORTER_OTLP_CERTIFICATE: join(dir, 'c.pem') }, wait), undefined);
       assert.deepEqual(paths, ['/v1/traces']);
       assert.deepEqual(tlsTo, ['otlp.example.com:4318']);
+      // a proxy over TLS (https://), its certificate checked by the CA: http to it with the URL whole, https by CONNECT
+      const tproxy = createHttpsServer({ key: readFileSync(join(dir, 'k.pem')), cert: readFileSync(join(dir, 'c.pem')) }, onRequest);
+      tproxy.on('connect', onConnect);
+      await new Promise<void>((r) => tproxy.listen(0, '127.0.0.1', r));
+      const tat = `127.0.0.1:${(tproxy.address() as AddressInfo).port}`;
+      try {
+        got.length = 0;
+        const ca = { OTEL_EXPORTER_OTLP_CERTIFICATE: join(dir, 'c.pem') };
+        assert.equal(await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otlp.example.com:4318', HTTP_PROXY: `https://u:p@${tat}`, ...ca }, wait), undefined);
+        assert.deepEqual(got, [{ url: 'http://otlp.example.com:4318/v1/traces', auth: `Basic ${Buffer.from('u:p').toString('base64')}`, host: 'otlp.example.com:4318', method: 'POST' }]);
+        assert.equal(await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com:4318', HTTPS_PROXY: `https://${tat}`, ...ca }, wait), undefined);
+        assert.deepEqual(paths, ['/v1/traces', '/v1/traces']);
+        assert.equal(got.length, 2);
+        // a proxy whose certificate the CA does not sign (none named: the system's): not sent, not retried
+        assert.match((await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otlp.example.com:4318', HTTP_PROXY: `https://${tat}` }, wait))!, /self[- ]signed|verify/i);
+        assert.equal(got.length, 2);
+      } finally {
+        tproxy.closeAllConnections();
+        await new Promise((r) => tproxy.close(r));
+      }
     } finally {
       await new Promise((r) => server.close(r));
       rmSync(dir, { recursive: true, force: true });

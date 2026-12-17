@@ -546,6 +546,8 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
       'page.html': '<!-- hi -->\n<p>hi</p>\n',
       'ci.yml': 'run: |\n  # step one\n  make # all\n',
       'docs.py': 's = """\n# a heading\n"""\n',
+      Dockerfile: 'FROM node:22\nRUN <<EOF\n# the setup\nnpm ci\nEOF\n',
+      'db/schema.sql': "CREATE TABLE b (t text DEFAULT '-- none');\n",
     };
     for (const [f, text] of Object.entries(files)) {
       mkdirSync(join(root, f, '..'), { recursive: true });
@@ -590,6 +592,17 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
     write('ci.yml', files['ci.yml']);
     write('docs.py', 's = """\n# the heading\n"""\n');
     assert.match(whole() ?? '', /docs\.py/);
+    write('docs.py', files['docs.py']);
+    // a Dockerfile's comment, not a here-document's line; SQL's, not a string's
+    write('Dockerfile', '# the image\nFROM node:22\nRUN <<EOF\n# the setup\nnpm ci\nEOF\n');
+    assert.equal(whole(), undefined);
+    write('Dockerfile', 'FROM node:22\nRUN <<EOF\n# setup\nnpm ci\nEOF\n');
+    assert.match(whole() ?? '', /Dockerfile/);
+    write('Dockerfile', files.Dockerfile);
+    write('db/schema.sql', "-- the books\nCREATE TABLE b (t text DEFAULT '-- none'); -- a title\n");
+    assert.equal(whole(), undefined);
+    write('db/schema.sql', "CREATE TABLE b (t text DEFAULT '-- no');\n");
+    assert.match(whole() ?? '', /schema\.sql/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

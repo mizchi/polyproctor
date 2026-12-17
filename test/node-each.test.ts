@@ -75,6 +75,20 @@ test('node-each: --grep runs the tests it matches', () => {
   assert.deepEqual(names(cov), ['group > deeper > inner b', 'made 2', 'top one']);
 });
 
+test("node-each: --grep of a subtest under a test() runs its parent again (node runs no subtest of a parent it filtered out), with the parent's subtests", () => {
+  const dir = project();
+  const r = run(dir, ['--grep', 'two subs s1|group inner a|with sub sub 1']);
+  const cases = parseAll('tap', r.stdout, 'unit');
+  // the describe's member on its own; the test()s' subtests with their parents, all of their subtests
+  assert.deepEqual(names(cases), ['group > inner a', 'two subs > s1', 'two subs > s2', 'with sub > sub 1']);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['a.test.mjs'] });
+  assert.deepEqual(names(cov), names(cases));
+  assert.deepEqual([...(cov.find((c) => c.name.join(' > ') === 'two subs > s1')?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2, 4, 5]);
+  // a name none of whose words name a parent in the file (gone): no second process
+  const gone = run(dir, ['--grep', 'gone away now']);
+  assert.deepEqual(parseAll('tap', gone.stdout, 'unit'), []);
+});
+
 test("node-each: a file whose tests ran at once gets the file's coverage; the others theirs", () => {
   const dir = project();
   const r = run(dir, [], ['a.test.mjs', 'b.test.mjs']);

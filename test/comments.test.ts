@@ -81,3 +81,33 @@ test('comments: CSS, HTML, YAML, TOML and shell, their strings and what is no co
   // and a `...` in a "..." string, its quotes too
   assert.deepEqual(code('a.sh', 'x="`echo "a # no"`" # c'), ['x="`echo "a # no"`"']);
 });
+
+test('comments: SQL, C, make, Dockerfile, INI and .env, and a language by its own scan', () => {
+  // SQL: a -- before a blank (x--2 is code), out of quotes and names; directives kept
+  const sql = ["SELECT 'a -- no', \"b -- no\" -- c", 'FROM t /* d */ WHERE x = 1--2', '---- e', "/*! hint */ SELECT [a -- no] FROM `x -- no`;", '-- name: GetA :one', "SELECT E'it\\'s -- no';"].join('\n');
+  assert.deepEqual(code('a.sql', sql), ["SELECT 'a -- no', \"b -- no\"", 'FROM t WHERE x = 1--2', '', '/*! hint */ SELECT [a -- no] FROM `x -- no`;', '-- name: GetA :one', "SELECT E'it\\'s -- no';"]);
+  // a quote PostgreSQL closes and MySQL escapes: not known
+  assert.equal(code('a.sql', "SELECT 'C:\\' -- c"), undefined);
+  // a plpgsql body's comments are comments; a dollar-quoted string's, or another language's body, are not
+  const fn = ['CREATE FUNCTION f() RETURNS int AS $$', 'BEGIN', '  -- c', '  RETURN 1; /* d */', 'END;', '$$ LANGUAGE plpgsql;', "SELECT $$it's -- no$$;", 'DO $x$ BEGIN -- e', ' PERFORM 1; END $x$;', 'CREATE FUNCTION g() RETURNS int AS $$', 'return 1 -- no', '$$ LANGUAGE plpython3u;'].join('\n');
+  assert.deepEqual(code('a.sql', fn), ['CREATE FUNCTION f() RETURNS int AS $$', 'BEGIN', '', '  RETURN 1;', 'END;', '$$ LANGUAGE plpgsql;', "SELECT $$it's -- no$$;", 'DO $x$ BEGIN', ' PERFORM 1; END $x$;', 'CREATE FUNCTION g() RETURNS int AS $$', 'return 1 -- no', '$$ LANGUAGE plpython3u;']);
+  // C: a // a backslash continues; a digit separator, a char, a raw string; GCC's fallthrough kept
+  const c = ["int a = 1'000; // c \\", ' still c', "char q = '\"'; /* d */ const char *s = \"// no\"; // e", 'auto r = R"x(a // no', ')" )x"; // f', '/* fallthrough */'].join('\n');
+  assert.deepEqual(code('a.c', c), ["int a = 1'000;", '', "char q = '\"'; const char *s = \"// no\";", 'auto r = R"x(a // no', ')" )x";', '/* fallthrough */']);
+  // make: a # out of a recipe, a define, a $(...), $#, \#; a comment after a blank in an assignment kept (the blank is the value's)
+  const mk = ['X = a # kept', 'Y := $(info # no) $# x', '# d \\', '  still d', 'all: x # e', '\techo # no \\', '\t  # no', '\\# no \\\\# f', 'define T', '# no', 'endef # g'].join('\n');
+  assert.deepEqual(code('Makefile', mk), ['X = a # kept', 'Y := $(info # no) $# x', '', '', 'all: x', '\techo # no \\', '\t  # no', '\\# no \\\\', 'define T', '# no', 'endef']);
+  assert.equal(code('rules.mk', '.RECIPEPREFIX = >\nall:\n> echo # x'), undefined);
+  // Dockerfile: a # at a line's start (in a continued RUN too), out of here-documents (two on a line); directives kept
+  const docker = ['# syntax=docker/dockerfile:1', 'FROM a # no', 'RUN echo a \\', '# c', '  b', 'RUN <<A <<B', '# no', 'A', '# no', 'B', '  # d', 'RUN echo "<<x" # no'].join('\n');
+  assert.deepEqual(code('Dockerfile.dev', docker), ['# syntax=docker/dockerfile:1', 'FROM a # no', 'RUN echo a \\', '', '  b', 'RUN <<A <<B', '# no', 'A', '# no', 'B', '', 'RUN echo "<<x" # no']);
+  // INI: # and ; at a line's start; .env: a # after a blank too, out of a quoted value
+  assert.deepEqual(code('setup.cfg', '[a]\n# c\n; d\nk = v # no ; no\n  # e'), ['[a]', '', '', 'k = v # no ; no', '']);
+  assert.deepEqual(code('.env.local', "A=1 # c\nB=a#b\nC=\"x # no\" # d\nD='y\n# no' # e\n# f\nE=it's # g"), ['A=1', 'B=a#b', 'C="x # no"', "D='y", "# no'", '', "E=it's"]);
+  assert.equal(code('.env', "A='x\\' # x'"), undefined);
+  // shell: two here-documents on a line, each body in turn
+  assert.deepEqual(code('a.sh', 'cat <<A <<B\n# no\nA\n# no\nB\n# c'), ['cat <<A <<B', '# no', 'A', '# no', 'B', '']);
+  // one text, two languages of one comment mark: each by its own scan (a#b is a comment in Python, not in YAML)
+  assert.deepEqual(code('a.py', 'a#b'), ['a']);
+  assert.deepEqual(code('a.yml', 'a#b'), ['a#b']);
+});

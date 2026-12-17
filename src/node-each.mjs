@@ -5,7 +5,11 @@
 //
 // Run in the package's root. A unit is a test file. Each runs in a process of its own, and in that
 // process alone (test isolation none), K at a time; with --grep, the tests whose names (titles joined
-// by spaces) the regex matches (--test-name-pattern, proctor's {grep}).
+// by spaces) the regex matches (--test-name-pattern, proctor's {grep}). node runs a subtest only when
+// its parent runs, and a test() parent whose name does not match does not (a describe's members run
+// on their own): a name of the grep (src/affected.ts, grepOf) none of whose tests ran, under a parent
+// the file names by a string literal, runs again in a second process of the file, its parent's name
+// as the pattern (^name$: the parent and all of its subtests).
 //
 // What it prints is TAP 14 (src/node-test-reporter.mjs): each process's stream as it ends, the
 // header and the plan once. With --coverage, each process preloads src/node-each-hook.mjs, which
@@ -39,7 +43,7 @@ const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? 
 const work = cov ? mkdtempSync(join(tmpdir(), 'proctor-node-each-')) : undefined;
 // the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
 // as bin/ppr.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
-const parseAll = cov ? await (async () => {
+const parseAll = cov || a.grep ? await (async () => {
   const js = fileURLToPath(new URL('../dist/results.js', import.meta.url));
   const ts = fileURLToPath(new URL('./results.ts', import.meta.url));
   return (await import(existsSync(js) && statSync(js).mtimeMs >= statSync(ts).mtimeMs ? js : ts)).parseAll;
@@ -68,22 +72,66 @@ function perCase(log, cases) {
   return out;
 }
 
+/** the names of a grep as grepOf writes it (src/affected.ts): its alternatives, unescaped */
+function namesOf(re) {
+  const out = [''];
+  for (let i = 0; i < re.length; i++) {
+    if (re[i] === '\\') out[out.length - 1] += re[++i] ?? '';
+    else if (re[i] === '|') out.push('');
+    else out[out.length - 1] += re[i];
+  }
+  return out.filter(Boolean);
+}
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * the parents to run again in a file: of each name of the grep none of whose tests ran (ran: the full
+ * names that did), its leading words that the file has as a string literal ('a b', "a b", `a b`), none
+ * that ran (then its subtests did)
+ */
+function parentsToRun(file, names, ran) {
+  const done = (x) => [...ran].some((f) => f === x || f.startsWith(`${x} `));
+  const missing = names.filter((x) => !done(x));
+  if (!missing.length) return [];
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const out = new Set();
+  for (const x of missing)
+    for (let k = x.indexOf(' '); k > 0; k = x.indexOf(' ', k + 1)) {
+      const p = x.slice(0, k);
+      if (!done(p) && ['\'', '"', '`'].some((q) => text.includes(`${q}${p}${q}`))) out.add(p);
+    }
+  return [...out];
+}
+
 let n = 0;
 // the scripts whose generated text a file has (the first one each is in)
 const given = new Set();
 async function run(file, i) {
-  const log = work ? join(work, `${i}.json`) : undefined;
+  const first = await once(file, `${i}`, a.grep);
+  if (!a.grep) return;
+  const again = parentsToRun(file, namesOf(a.grep), new Set(first.map((c) => c.name.join(' '))));
+  if (again.length) await once(file, `${i}-parents`, again.map((p) => `^${escape(p)}$`).join('|'));
+}
+
+/** one process of the file (with this name pattern): its stream emitted, its cases' coverage written; its cases */
+async function once(file, id, pattern) {
+  const log = work ? join(work, `${id}.json`) : undefined;
   // not a child of a node --test this runs under (which would take its reporter over)
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const args = [...(log ? ['--import', hook] : []), '--test', isolation, `--test-reporter=${reporter}`, ...(a.grep ? [`--test-name-pattern=${a.grep}`] : []), file];
+  const args = [...(log ? ['--import', hook] : []), '--test', isolation, `--test-reporter=${reporter}`, ...(pattern ? [`--test-name-pattern=${pattern}`] : []), file];
   const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PROCTOR_EACH_OUT: log } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   p.stdout.on('data', (d) => (out += d));
   const code = await new Promise((r) => p.on('close', r));
   if (code !== 0) failed = true;
+  const cases = parseAll ? parseAll('tap', out, '') : [];
   if (log && existsSync(log)) {
     const l = JSON.parse(readFileSync(log, 'utf8'));
-    const cases = parseAll('tap', out, '');
     // with the maps of its scripts (src/node-each-hook.mjs)
     const maps = l['source-map-cache'] ?? {};
     const texts = l.texts ?? {};
@@ -102,6 +150,7 @@ async function run(file, i) {
     else for (const c of perCase(l, cases)) write({ result: c.result, reads: c.reads, test: { file, name: c.name, ms: c.ms } });
   }
   emit(out);
+  return cases;
 }
 
 const queue = files.map((f, i) => [f, i]);

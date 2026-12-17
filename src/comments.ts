@@ -4,7 +4,12 @@
 // with // too), HTML and XML (<!-- -->, a tag's attributes, a <script> or <style> whole, CDATA as
 // strings), YAML (a # after a space or at a line's start; quoted scalars where a scalar starts, block
 // scalars, | and >, as strings), TOML and shell (a # where a word starts; quotes, $'', backquotes and
-// here-documents as strings). For a change that edits
+// here-documents as strings), SQL (a -- before a blank, /* */; quotes, [names], dollar quotes, the
+// body of a plpgsql or sql function read as SQL), C and C++ (a // a backslash continues; raw strings),
+// make (a # out of a recipe's line, a define, a $(...)), a Dockerfile (a # at a line's start, out of a
+// here-document), INI (a # or ; at a line's start) and .env (a # at a line's start or after a blank,
+// out of a quoted value). A quote that one dialect closes and another escapes (SQL's, .env's '\'')
+// leaves the file's comments unknown. For a change that edits
 // only comments, a trailing one included (src/affected.ts: codeHunks), and for the blocks of a file
 // and their text (src/blocks.ts): what a comment says runs nothing. So with TS's types (lexOf's types,
 // from the AST): type stripping erases them, so a change to one alone runs nothing either, but where
@@ -24,10 +29,12 @@ import { createRequire } from 'node:module';
 export type CommentSpan = [number, number];
 
 interface Scan {
-  /** a line comment's opening */
-  line?: string;
+  /** a line comment's opening (or its openings: INI's # and ;) */
+  line?: string | string[];
   /** where a line comment can open (YAML, shell: where a word starts); anywhere when absent */
   lineAt?: (s: string, i: number) => boolean;
+  /** where a line comment from i ends (C's and make's go on over a line that ends with a backslash); its line's end when absent */
+  lineEnd?: (s: string, i: number) => number;
   /** a block comment's open and close */
   block?: [string, string];
   /** block comments nest (Rust, OCaml) */
@@ -310,22 +317,38 @@ function shString(s: string, i: number): number | undefined {
   if (c === '$' && s[i + 1] === "'") return quoted(s, i, 2, "'", { esc: true, multiline: true });
   if (c === '"') return quoted(s, i, 1, c, { esc: true, multiline: true, interp: shInQuotes });
   if (c === '`') return quoted(s, i, 1, c, { esc: true, multiline: true });
-  if (c === '<' && s[i + 1] === '<' && s[i + 2] !== '<') {
-    const m = /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/y;
-    m.lastIndex = i;
-    const r = m.exec(s);
-    if (!r) return i;
-    const word = r[2] ?? r[3] ?? r[4];
-    let e = s.indexOf('\n', i);
-    while (e >= 0) {
+  return hereDoc(s, i);
+}
+
+const HERE = /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
+
+/**
+ * a here-document from its << (shell's, a Dockerfile's): the rest of its line and the lines of its
+ * body; with more than one on the line (cat <<A <<B), the bodies in turn, each to its word's line
+ */
+function hereDoc(s: string, i: number): number | undefined {
+  if (s[i] !== '<' || s[i + 1] !== '<' || s[i + 2] === '<' || s[i - 1] === '<') return i;
+  HERE.lastIndex = i;
+  const r = HERE.exec(s);
+  if (!r || r.index !== i) return i;
+  let e = s.indexOf('\n', i);
+  if (e < 0) return undefined;
+  // (a << the line has after it that is none, in a string or a comment, takes more lines as strings: the safe side)
+  const found = [r];
+  for (let x = HERE.exec(s); x && x.index < e; x = HERE.exec(s)) found.push(x);
+  for (const { tabs, word } of found.map((x) => ({ tabs: !!x[1], word: x[2] ?? x[3] ?? x[4] }))) {
+    for (;;) {
       const next = s.indexOf('\n', e + 1);
       const line = s.slice(e + 1, next < 0 ? s.length : next);
-      if ((r[1] ? line.replace(/^\t+/, '') : line) === word) return next < 0 ? s.length : next;
+      if ((tabs ? line.replace(/^\t+/, '') : line) === word) {
+        e = next < 0 ? s.length : next;
+        break;
+      }
+      if (next < 0) return undefined;
       e = next;
     }
-    return undefined;
   }
-  return i;
+  return e;
 }
 
 /** in a "..." string: a $(...), ${...} or `...`, whose quotes are their own ("$(echo "a # b")"), to its end; else j */
@@ -400,8 +423,200 @@ function commandAt(s: string, k: number, from: number): boolean {
   return !!word;
 }
 
+/** whether only blanks come before i on its line */
+function atLineStart(s: string, i: number): boolean {
+  for (let k = i - 1; k >= 0 && s[k] !== '\n'; k--) if (s[k] !== ' ' && s[k] !== '\t' && s[k] !== '\r') return false;
+  return true;
+}
+
+/** the number of backslashes just before i */
+function backslashes(s: string, i: number): number {
+  let n = 0;
+  while (s[i - 1 - n] === '\\') n++;
+  return n;
+}
+
+/** the end of the line from i, over the lines that end as continued does (a backslash before the line break) */
+const continuedEnd = (continued: (s: string, e: number) => boolean) => (s: string, i: number): number => {
+  let e = s.indexOf('\n', i);
+  while (e >= 0 && continued(s, s[e - 1] === '\r' ? e - 1 : e)) e = s.indexOf('\n', e + 1);
+  return e < 0 ? s.length : e;
+};
+
+/**
+ * SQL: '...' and "..." ('' and "" in them), `...` (MySQL's names), [...] on its line (SQL Server's), E'...' (a backslash
+ * escapes), $tag$...$tag$ (PostgreSQL's; the body of a function or DO block in plpgsql or sql read as SQL, its
+ * comments comments). undefined for a quote after an odd run of backslashes: a close in PostgreSQL, an escape in
+ * MySQL (which it is is not known here)
+ */
+function sqlString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if ((c === 'E' || c === 'e') && s[i + 1] === "'" && !isIdent(s[i - 1])) return sqlQuoted(s, i + 1, "'", true);
+  if (c === "'" || c === '"') return sqlQuoted(s, i, c, false);
+  if (c === '`') return sqlQuoted(s, i, c, false, false);
+  if (c === '[') {
+    for (let j = i + 1; j < s.length && s[j] !== '\n'; j++) if (s[j] === ']') {
+      if (s[j + 1] !== ']') return j + 1;
+      j++;
+    }
+    return i;
+  }
+  if (c !== '$' || isIdent(s[i - 1])) return i;
+  const m = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
+  m.lastIndex = i;
+  const r = m.exec(s);
+  if (!r) return i;
+  const from = i + r[0].length;
+  const at = s.indexOf(r[0], from);
+  if (at < 0) return undefined;
+  const k = at + r[0].length;
+  if (sqlBody(s, i, k)) {
+    // its comments, as the outer scan splits the string around them
+    const saved = inner;
+    const strings: CommentSpan[] = [];
+    const cs = scan(s.slice(from, at), SQL, strings);
+    inner = saved;
+    if (!cs) return undefined;
+    for (const [a, b] of cs) inner.push([from + a, from + b]);
+  }
+  return k;
+}
+
+/** a quoted SQL string or name from i, its quote doubled in it; esc: a backslash escapes, else (strict) a quote after an odd run of them is not known */
+function sqlQuoted(s: string, i: number, q: string, esc: boolean, strict = true): number | undefined {
+  for (let j = i + 1; j < s.length; j++) {
+    const c = s[j];
+    if (c === '\\' && esc) j++;
+    else if (c === q) {
+      if (!esc && strict && backslashes(s, j) % 2) return undefined;
+      if (s[j + 1] !== q) return j + 1;
+      j++;
+    }
+  }
+  return undefined;
+}
+
+/** whether the $...$ string from i to k is the body of a function or a DO block in plpgsql or sql (its statement's head and tail, from the ; before it to the one after) */
+function sqlBody(s: string, i: number, k: number): boolean {
+  const head = s.slice(s.lastIndexOf(';', i - 1) + 1, i);
+  const end = s.indexOf(';', k);
+  const tail = s.slice(k, end < 0 ? s.length : end);
+  const fn = /\b(?:FUNCTION|PROCEDURE)\b[\s\S]*\bAS\s*$/i.test(head);
+  const block = /\bDO(?:\s+LANGUAGE\s+'?\w+'?)?\s*$/i.test(head);
+  const lang = /\bLANGUAGE\s+'?(\w+)/i.exec(head)?.[1] ?? /\bLANGUAGE\s+'?(\w+)/i.exec(tail)?.[1] ?? (block ? 'plpgsql' : undefined);
+  return (fn || block) && /^(?:plpgsql|sql)$/i.test(lang ?? '');
+}
+
+/** a -- comment: before a blank or the line's end (MySQL's rule; in PostgreSQL --x is one too, which counts here as code) */
+function sqlLineAt(s: string, i: number): boolean {
+  let j = i + 2;
+  while (s[j] === '-') j++;
+  return j >= s.length || /\s/.test(s[j]);
+}
+
+/**
+ * C and C++: "..." and '...' (escapes by a backslash; not the ' of a number's digits, 1'000), R"d(...)d" (with a
+ * u8, L, u or U before it)
+ */
+function cString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c === '"') return quoted(s, i, 1, '"', { esc: true, multiline: false });
+  if (c === "'") {
+    let w = i;
+    while (w > 0 && /[\w']/.test(s[w - 1])) w--;
+    if (/^\d/.test(s.slice(w, i))) return i;
+    for (let j = i + 1; j < s.length && s[j] !== '\n'; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === "'") return j + 1;
+    }
+    return i;
+  }
+  if (c === 'R' && s[i + 1] === '"') {
+    let w = i;
+    while (w > 0 && isIdent(s[w - 1])) w--;
+    if (!/^(?:u8|[LuU])?$/.test(s.slice(w, i))) return i;
+    const m = /R"([^()\\\s]{0,16})\(/y;
+    m.lastIndex = i;
+    const r = m.exec(s);
+    if (!r) return i;
+    const e = s.indexOf(`)${r[1]}"`, m.lastIndex);
+    return e < 0 ? undefined : e + r[1].length + 2;
+  }
+  return i;
+}
+
+/**
+ * make: a recipe's line (a tab first) with the lines it continues, a define's body to its endef (each its own text:
+ * a # in them is the shell's, or the variable's), a $(...) or ${...} (a # in one is no comment), $$ and a one-char
+ * name ($#), a backslash's char (\# is no comment, \\# is one), as GNU make's find_char_unquote reads them
+ */
+function makeString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (i === 0 || s[i - 1] === '\n') {
+    if (c === '\t') return continuedEnd((t, e) => backslashes(t, e) % 2 === 1)(s, i);
+    const d = /[ \t]*(?:(?:override|export|private|unexport)[ \t]+)*define\b/y;
+    d.lastIndex = i;
+    if (d.test(s)) {
+      let depth = 1;
+      const re = /^[ \t]*(?:(?:override|export|private|unexport)[ \t]+)*(define|endef)\b/gm;
+      const nl = s.indexOf('\n', i);
+      if (nl < 0) return undefined;
+      re.lastIndex = nl + 1;
+      for (let r = re.exec(s); r; r = re.exec(s)) {
+        if (r[1] === 'define') depth++;
+        else if (--depth === 0) return r.index + r[0].length;
+      }
+      return undefined;
+    }
+  }
+  if (c === '\\') return i + 2;
+  if (c !== '$') return i;
+  const open = s[i + 1];
+  // $$, a one-char name ($# too)
+  if (open !== '(' && open !== '{') return open === undefined || open === '\n' ? i : i + 2;
+  const close = open === '(' ? ')' : '}';
+  let depth = 0;
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === open) depth++;
+    else if (s[j] === close && --depth === 0) return j + 1;
+  }
+  return undefined;
+}
+
+/** .env: a value's quotes (where it starts, after its KEY=), over lines; in '...' a quote after an odd run of backslashes is not known (an escape in some readers, not in others) */
+function envString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c !== '"' && c !== "'" && c !== '`') return i;
+  const start = s.lastIndexOf('\n', i - 1) + 1;
+  if (!/^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*$/.test(s.slice(start, i))) return i;
+  if (c === "'") return sqlQuoted(s, i, "'", false);
+  return quoted(s, i, 1, c, { esc: true, multiline: true });
+}
+
+/** a Dockerfile: a quoted string on its line (a << in it is no here-document), a here-document */
+function dockerString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c === '"' || c === "'") {
+    for (let j = i + 1; j < s.length && s[j] !== '\n'; j++) {
+      if (s[j] === '\\' && c === '"') j++;
+      else if (s[j] === c) return j + 1;
+    }
+    return i;
+  }
+  return hereDoc(s, i);
+}
+
 /** a # that opens a comment where a word starts: a line's start, after a space (one no backslash escapes), and in shell after ; & | ( ) */
 const wordStart = (ops: string) => (s: string, i: number) => i === 0 || s[i - 1] === '\n' || ((s[i - 1] === ' ' || s[i - 1] === '\t') && s[i - 2] !== '\\') || ops.includes(s[i - 1]);
+
+/** SQL (see sqlString), its directives as code: MySQL's /*! and hints, a migration tool's (goose, sql-migrate, dbmate, Liquibase), sqlc's and HugSQL's query names */
+const SQL: Scan = {
+  line: '--',
+  lineAt: sqlLineAt,
+  block: ['/*', '*/'],
+  string: sqlString,
+  kept: (t) => /^\/\*[!+]|^--\s*(?:\+|name:|:name\b|migrate:|liquibase\b|changeset\b|rollback\b|precondition|validCheckSum\b|ignoreLines\b|comment:)/i.test(t),
+};
 
 const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
@@ -474,7 +689,47 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
     // a hashbang, shellcheck's directives
     scan: { line: '#', lineAt: wordStart(';&|()'), string: shString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#\s*shellcheck\s/.test(t) },
   },
+  { ext: /\.sql$/i, scan: SQL },
+  {
+    ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
+    // a // comment goes on over a line that ends with a backslash; a fallthrough comment GCC reads
+    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\'), block: ['/*', '*/'], string: cString, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
+  },
+  {
+    ext: /(?:^|\/)(?:GNU)?[Mm]akefile$|\.(?:mk|make)$/,
+    scan: {
+      line: '#',
+      lineEnd: continuedEnd((s, e) => backslashes(s, e) % 2 === 1),
+      string: makeString,
+      // a comment after a blank in an assignment's line: the blank before it is the value's (X = a # b is "a ")
+      kept: (_, s, at) => (s[at - 1] === ' ' || s[at - 1] === '\t') && makeLine(s, at).includes('='),
+      // another recipe prefix: its lines are not known
+      opaque: (s) => /^[ \t]*\.RECIPEPREFIX\b/m.test(s),
+    },
+  },
+  {
+    ext: /(?:^|\/)(?:[\w.-]+\.)?(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$|\.dockerfile$/i,
+    // a # at a line's start (in a continued instruction too), out of a here-document; the parser's directives
+    scan: { line: '#', lineAt: atLineStart, string: dockerString, kept: (t) => /^#\s*(?:syntax|escape|check)\s*=/i.test(t) },
+  },
+  {
+    ext: /\.(?:ini|cfg)$|(?:^|\/)\.(?:editorconfig|flake8|pylintrc|coveragerc|gitconfig|npmrc)$/i,
+    // a # or ; at a line's start: one after a value is the value's (configparser's, by default)
+    scan: { line: ['#', ';'], lineAt: atLineStart, string: (_, i) => i },
+  },
+  {
+    ext: /(?:^|\/)\.env(?:\.[\w.-]+)?$|\.env$/i,
+    // a # at a line's start or after a blank, out of a quoted value (KEY=a#b keeps its #: some readers do)
+    scan: { line: '#', lineAt: (s, i) => atLineStart(s, i) || s[i - 1] === ' ' || s[i - 1] === '\t', string: envString },
+  },
 ];
+
+/** a make line's text before at, from the start of the lines it continues */
+function makeLine(s: string, at: number): string {
+  let start = s.lastIndexOf('\n', at - 1) + 1;
+  while (start > 0 && backslashes(s, s[start - 2] === '\r' ? start - 2 : start - 1) % 2 === 1) start = s.lastIndexOf('\n', start - 2) + 1;
+  return s.slice(start, at);
+}
 
 const JS = /\.[cm]?[jt]sx?$/;
 /** JS/TS comments a tool reads: /// <reference>, //# sourceMappingURL, a test environment, a bundler's annotations */
@@ -643,10 +898,11 @@ let inner: CommentSpan[] = [];
 
 function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undefined {
   const out: CommentSpan[] = [];
+  const lines = L.line === undefined ? [] : [L.line].flat();
   let i = 0;
   while (i < s.length) {
-    if (L.line && s.startsWith(L.line, i) && (!L.lineAt || L.lineAt(s, i))) {
-      let e = s.indexOf('\n', i);
+    if (lines.some((x) => s.startsWith(x, i)) && (!L.lineAt || L.lineAt(s, i))) {
+      let e = L.lineEnd ? L.lineEnd(s, i) : s.indexOf('\n', i);
       if (e < 0) e = s.length;
       out.push([i, e]);
       i = e;
@@ -736,9 +992,11 @@ export function commentsOf(file: string, text: string): CommentSpan[] | undefine
 /** the comments and strings of a source (see the top of this file); undefined as commentSpans */
 export function lexOf(file: string, text: string): Lexed | undefined {
   const js = JS.test(file);
-  const L = js ? undefined : SCANS.find((x) => x.ext.test(file))?.scan;
+  const n = js ? -1 : SCANS.findIndex((x) => x.ext.test(file));
+  const L = SCANS[n]?.scan;
   if (!js && !L) return undefined;
-  const key = js ? file.slice(file.lastIndexOf('.')) : L!.line ?? L!.block![0];
+  // (by its scan: two languages of one comment mark lex a text apart)
+  const key = js ? file.slice(file.lastIndexOf('.')) : `scan:${n}`;
   let m = memo.get(key);
   if (!m) memo.set(key, (m = new Map()));
   if (m.has(text)) return m.get(text);
