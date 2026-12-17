@@ -534,7 +534,7 @@ function swiftString(s: string, i: number): number | undefined {
   return undefined;
 }
 
-/** C#: "...", @"..." (verbatim, "" a quote), $"..." with {...} ({{ a brace), raw """...""" (as many quotes), 'x' */
+/** C#: "...", @"..." (verbatim, "" a quote), $"..." with {...} ({{ a brace), raw """...""" (as many quotes; $$"""...""" holes open with as many braces), 'x' */
 function csString(s: string, i: number): number | undefined {
   const m = /(\$+@?|@\$+|@)?("{3,}|")/y;
   m.lastIndex = i;
@@ -545,12 +545,28 @@ function csString(s: string, i: number): number | undefined {
   const q = r[2];
   const from = i + r[0].length;
   if (q.length >= 3) {
-    // raw: to as many quotes again (its holes as text: they hold no such run)
-    const e = s.indexOf(q, from);
-    if (e < 0) return undefined;
-    let k = e + q.length;
-    while (s[k] === '"') k++;
-    return k;
+    // raw: to as many quotes again; with n $, a run of n or more braces opens a hole (its last n), fewer are text
+    const n = pre.length - (pre.includes('@') ? 1 : 0);
+    let j = from;
+    while (j < s.length) {
+      if (s.startsWith(q, j)) {
+        let k = j + q.length;
+        while (s[k] === '"') k++;
+        return k;
+      }
+      if (n && s[j] === '{') {
+        let k = j;
+        while (s[k] === '{') k++;
+        if (k - j >= n) {
+          const e = expression(s, k, csString);
+          if (e === undefined) return undefined;
+          j = e;
+        } else j = k;
+        continue;
+      }
+      j++;
+    }
+    return undefined;
   }
   const verbatim = pre.includes('@');
   const interp = pre.includes('$') ? (t: string, j: number) => (t[j] === '{' ? (t[j + 1] === '{' ? j + 2 : expression(t, j + 1, csString)) : j) : undefined;

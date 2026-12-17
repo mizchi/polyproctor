@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§70）
+# 結果: 実験の記録（§1〜§71）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -5494,6 +5494,53 @@ DB を開く時間。5000 の実行（20 万の結果、5000 の失敗）の DB 
 - `test/flaky.test.ts`: `_` で区切った id と pod の名前。前の版の ppr が新しい DB に書いた実行のクラスタは、次に開くと作り直す。新しい版の ppr が書いた実行のクラスタは、そのままにする。
 - `test/otlp.test.ts`: SOCKS5 のプロキシ（名前、IPv4、IPv6 のあて先、名前と password、断る場合、知らない scheme、grpc、https）。プロキシの答えと一緒に届く h2c の SETTINGS（SOCKS5 と HTTP の CONNECT）。
 
+## 71. 残る限界を直す: `node --test` のコマンドのサブテスト、OTLP/HTTP の RetryInfo、C# の raw string の穴（2026-12-17）
+
+[limits.md](limits.md)（§70 の時点の 164 項目）の 3 つを直した。issue では [#6](https://github.com/mizchi/polyproctor/issues/6)、[#7](https://github.com/mizchi/polyproctor/issues/7)、[#11](https://github.com/mizchi/polyproctor/issues/11) の項目だ。limits.md では、直した分をそれぞれの項目に書き、6 の 5 を 6 の 9 にまとめて、§71 の時点の一覧にした（163 項目）。括弧の番号（6 の 5 など）は、§70 の時点の一覧のものだ。
+
+**直したこと**
+
+1. node-each を使わない `node --test` のコマンド（`--test-name-pattern={grep}`）で、`test()` の親の下のサブテストを選ぶと、そのサブテストは流れなかった（6 の 5）。node は、名前が合わない `test()` の本体を流さないので、サブテストが作られない（`describe` の中は流れる）。§69 では node-each だけを直していた。
+   - executor は、grep を作るとき、入れ子の名前の unit の JS と TS のファイルを読む。名前の先祖のうち、ファイルが `test()`、`it()`、`t.test()`（`.only`、`.skip`、`.todo` も）を文字列のリテラルの名前で呼ぶ最初のものを、`^名前$` として grep に足す（`src/affected.ts` の `testParents`）。`describe`、`suite`、`test.describe` の名前は足さない（その中は流れる）。
+   - 親のほかのサブテストも流れる（保守的な側）。テンプレートや変数で作る名前の親は見つからず、前のとおり流れない。
+   - grep は、どの runner にも同じものを渡す。vitest と Playwright の名前は `describe` の下にあるので、足すものはない（親と同じ名前の `test()` がファイルにあれば足し、余分に流れるだけだ）。
+   - ppr から流す node-each は、受け取る grep にもう親があるので、2 つ目のプロセスを起こさない（node-each の `namesOf` は `^名前$` を 1 つの名前とみて、それの親は探さない）。node-each を手で `--grep` で使うときは、前のとおり 2 つ目のプロセスで親を流す。
+2. OTLP/HTTP の受け手が、Retry-After なしで送り直す答え（429、502、503、504）を返すと、答えの Status（`google.rpc.Status`）の RetryInfo を読まず、自分の back-off で待っていた（11 の 3）。§69 では grpc の `grpc-status-details-bin` だけを読んでいた。
+   - 答えの本体を、`Content-Type` が protobuf なら Status の protobuf として（§69 の `retryInfoOf`）、JSON なら JSON の Status として読む（`httpRetryInfoOf`）。JSON では、`details` のうち `@type` が `type.googleapis.com/google.rpc.RetryInfo` のものの `retryDelay`（`"1.5s"` の形）を使う。
+   - Retry-After があればそれを使い、なければ RetryInfo、どちらもなければ前のとおり自分の back-off で待つ。それ以外の `Content-Type`（`text/plain` など）の本体は読まない。
+3. C# の raw の interpolated string（`$"""..."""`）では、穴（`{...}`）の中も文字列の中として読み、穴の中の文字列にある引用符の並びで閉じていた（7 の 28）。`$"""a {f(""" // x """)} b"""` では、`f(` の後ろの `"""` で閉じ、`// x` をコメントとみた（保守的でなかった）。
+   - 今は、`$` の数（n）以上の `{` の並びで穴が始まり（最後の n 個が穴を開く）、それより短い並びは文字とみる（`$$"""{ x }"""` の `{` は文字）。
+   - 穴の中は、`$"..."` の穴と同じに式として読み、その中の文字列（raw string も）とかっこの入れ子を数える。
+
+**結果**
+
+node 22 の `node --test --test-name-pattern` で、`test('two subs')` の下の `s1` と、`describe('group')` の下の `inner a` を選んだ。
+
+| grep | 流れた case |
+|---|---|
+| `two subs s1\|group inner a`（前） | `group > inner a` |
+| `two subs s1\|group inner a\|^two subs$`（今） | `group > inner a`、`two subs > s1`、`two subs > s2` |
+
+- 同じ 2 つの grep を node-each（`--grep`）に渡すと、どちらでも 4 つの case が流れ、node の起動（`--test-name-pattern` を付けた子プロセス）は 2 回から 1 回になった（strace の execve で数えた）。
+
+`testParents` の時間。200 個の `test()` の親（5 個ずつのサブテスト）と 200 個の `describe`（5 個ずつの `it`）の 101KiB のファイルで、9 回の中央値。名前の半分は `test()` の親の下、半分は `describe` の下だ。
+
+| 名前の数 | 時間 | 足した親 |
+|---:|---:|---:|
+| 1 | 0.01ms | 1 |
+| 10 | 0.43ms | 5 |
+| 100 | 5.6ms | 50 |
+
+- `describe` の下の名前は、どの先祖も `test()` で呼ばれないので、ファイル全体を先祖の数だけ探す。それが時間の大半だ。入れ子の名前の unit のファイルだけを読む。
+
+**テスト**
+
+- 289 件が通る（2 件増えた）。lint の警告は前と同じ 18。
+- `test/affected.test.ts`: `testParents` は、`test()` の親を足し、`describe` の中の `it` の下の `t.test` には `it` の名前を足し、`test.only('a (1)')` の名前の正規表現の文字を escape する。足した grep を本物の node 22 に渡し、親の下のサブテストが流れることを確かめる。
+- `test/command.test.ts`: node-each を使わない `node --test --test-name-pattern={grep}` のコマンドで、`test()` の親の下の `s1` と `describe` の下の `inner a` を選ぶと、両方とも流れる（親のほかのサブテストの `s2` も流れる）。executor の変更を戻すと落ちる。
+- `test/otlp.test.ts`: OTLP/HTTP の受け手が、protobuf の Status の RetryInfo（1.5s）と JSON の Status の `retryDelay`（`"0.25s"`）で答えると、その時間だけ待って送り直す。RetryInfo のない Status、`details` のない Status、`text/plain` の本体は読まない。
+- `test/comments.test.ts`: C# の raw の interpolated string の穴の中の raw string と、`$$"""..."""` の `{` と `{{...}}`、複数行の raw string の中の `//` の行。走査の変更を戻すと落ちる。
+
 ## 節ごとの結論
 
 
@@ -5567,4 +5614,5 @@ DB を開く時間。5000 の実行（20 万の結果、5000 の失敗）の DB 
 - **node:test と go と cargo の開始時刻、OTLP の protobuf と gRPC とプロキシ、走査の読み違い、IIFE とオブジェクトのブロック**（68）。node:test はテストのプロセスに渡すフックの diagnostic から、go のパッケージ単位は `=== RUN` の行（並列のテストは `=== CONT`）から、cargo-each は libtest の行から、テストの開始時刻を取る。ファイルごとのプロセスで、後のファイルのテストが前のファイルの終わりの時刻に並ぶことがなくなった。OTLP は既定で http/protobuf で送り（JSON の 46% の大きさ、10000 個の span で 18.5ms）、grpc とプロキシの変数も使う。YAML、HTML、shell の走査の読み違いを直し、shell の `"..."` の中の backquote で文字列の変更をコメントの変更とみていた不具合を直した。IIFE、AMD の `define`、`Object.assign(X.prototype, {...})` などのメンバーもブロックになり、呼ばない関数とメソッドの変更は、それを流さないテストの新しいコードにならない
 - **SQL、C、make、Dockerfile、INI、.env の走査、node:test の親の外のサブテスト、gRPC の RetryInfo と TLS のプロキシ**（69）。6 つの形式のコメントを字句で読み、入力のそれらのファイルのコメントだけの変更では suite を流さない。方言や道具で読み方が違うところ（SQL と .env の backslash の後の引用符）は、コメントを分からないとする。走査の memo が同じコメントの記号の言語のあいだで結果を取り違えていた不具合と、1 行の 2 つ目のヒアドキュメントを読み違えていた不具合を直した。node-each は、`test()` の親の下のサブテストを選ぶと、親を 2 つ目のプロセスで流す（前は何も流れなかった）。grpc は RetryInfo の時間だけ待ち、RESOURCE_EXHAUSTED は RetryInfo があるときだけ送り直す。`https://` のプロキシにも送れる
 - **Java、Kotlin、Scala、Swift、C#、R、Ruby の走査、失敗の理由の版を実行ごとに、SOCKS5 のプロキシ**（70）。7 つの言語のコメントを字句で読み、text block やヒアドキュメントの中の行をコメントとみなくなった（前は保守的でなかった）。Ruby の `/` と `%(` のように、名前がメソッドか変数かで読み方が変わるところは、コメントを分からないとする。Perl はどの変更も変更とみる。ヒアドキュメントの行の後ろのコメントもコメントとみる。失敗の理由の `_` で区切った id と pod の名前を伏せ、伏せ方の版を実行ごとに持って、前の版の ppr が書いた行も作り直す。OTLP は SOCKS5 のプロキシでも送り、プロキシの答えと一緒に届いた h2c のバイトを捨てていた不具合を直した
+- **`node --test` のコマンドのサブテスト、OTLP/HTTP の RetryInfo、C# の raw string の穴**（71）。node-each を使わない `node --test` のコマンドでも、`test()` の親の下のサブテストを選ぶと流れるようにした（親の名前を grep に足す。親のほかのサブテストも流れる）。ppr から流す node-each は、2 つ目のプロセスを起こさなくなる。OTLP/HTTP の受け手の Status の RetryInfo（protobuf と JSON）の時間だけ待つ。C# の raw の interpolated string の穴の中の文字列で閉じ、その後ろをコメントとみていた（保守的でなかった）のを直した
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

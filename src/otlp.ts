@@ -440,6 +440,24 @@ export function retryInfoOf(b: Bytes): { ms?: number } | undefined {
   return undefined;
 }
 
+/**
+ * the RetryInfo of an OTLP/HTTP answer's body, the Status its 4xx and 5xx carry (protobuf, or JSON as
+ * http/json gives it: details[].@type and retryDelay, "1.5s"): as retryInfoOf
+ */
+export function httpRetryInfoOf(body: Buffer, type: string | undefined): { ms?: number } | undefined {
+  if (/protobuf/.test(type ?? '')) return retryInfoOf(body);
+  if (!/json/.test(type ?? '')) return undefined;
+  try {
+    const details = (JSON.parse(body.toString()) as { details?: { '@type'?: string; retryDelay?: string }[] }).details;
+    const d = details?.find((x) => x['@type'] === 'type.googleapis.com/google.rpc.RetryInfo');
+    if (!d) return undefined;
+    const m = /^(-?\d+(?:\.\d+)?)s$/.exec(d.retryDelay?.trim() ?? '');
+    return m ? { ms: Math.max(0, Number(m[1]) * 1000) } : {};
+  } catch {
+    return undefined;
+  }
+}
+
 // ---- sending -----------------------------------------------------------------------------------
 
 const RETRYABLE = new Set([429, 502, 503, 504]);
@@ -716,7 +734,7 @@ async function grpcCall(url: URL, headers: Record<string, string>, frame: Uint8A
  * and the client's certificate and key (_CLIENT_CERTIFICATE, _CLIENT_KEY), PEM files. Through the
  * proxy HTTPS_PROXY or HTTP_PROXY names, unless NO_PROXY names the host (proxyFor). It retries what
  * the spec retries (429, 502, 503, 504, grpc's UNAVAILABLE and the like, and no response), at the
- * Retry-After the server gives (grpc: its RetryInfo's delay), else backing off, up to 5 times within
+ * Retry-After the server gives (else its Status's RetryInfo; grpc: that alone), else backing off, up to 5 times within
  * the timeout. The proxy may be https:// (TLS to it, with the CA and certificates the receiver's), or
  * socks5:// or socks5h:// (the host's name to it; a name and password from the URL). Nothing is sent
  * without an endpoint, with OTEL_SDK_DISABLED=true or OTEL_TRACES_EXPORTER=none. What it says is
@@ -796,6 +814,8 @@ export async function exportOtlp(body: string, env: NodeJS.ProcessEnv = process.
         if (!RETRYABLE.has(r.status)) break;
         const ra = r.retryAfter?.trim();
         if (ra) after = /^\d+$/.test(ra) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now()) || undefined;
+        // else the delay the answer's Status gives, as grpc's (its RetryInfo)
+        else after = httpRetryInfoOf(r.body, r.type)?.ms;
       }
     } catch (e) {
       const err = e as Error & { code?: string };

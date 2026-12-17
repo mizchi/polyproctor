@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { commandAdapter } from '../src/adapters.ts';
 import type { CoverageMap, MapFile } from '../src/affected.ts';
-import { codeHunks, codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, touches } from '../src/affected.ts';
+import { codeHunks, codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun, selectAffected, testParents, touches } from '../src/affected.ts';
 import type { Coverage, Span } from '../src/coverage.ts';
 import { readV8 } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
@@ -726,5 +726,39 @@ test('affected: a test file the runner read (no coverage of its lines) still sel
     assert.deepEqual(select(), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('testParents: a subtest of a test() runs when its parent is named too; a describe\'s member by itself (as node runs them)', () => {
+  const text = [
+    "import { test, describe, it } from 'node:test';",
+    "test('two subs', async (t) => {",
+    "  await t.test('s1', () => {});",
+    "  await t.test('s2', () => {});",
+    '});',
+    "describe('group', () => {",
+    "  it('inner a', () => {});",
+    "  it('inner b', () => {});",
+    '});',
+    "test.describe('pw group', () => {});",
+    "test('other', () => {});",
+  ].join('\n');
+  const names = [['two subs', 's1'], ['group', 'inner a'], ['pw group', 'x'], ['other']];
+  assert.deepEqual(testParents(text, names), ['^two subs$']);
+  // a nested test() under a describe: the first test() ancestor; t.test of a deeper one, and quotes of either kind
+  assert.deepEqual(testParents('describe("d", () => { it("mid", async (t) => { await t.test(`leaf`) }) })', [['d', 'mid', 'leaf']]), ['^mid$']);
+  assert.deepEqual(testParents("test.only('a (1)', async (t) => {})", [['a (1)', 'b']]), ['^a \\(1\\)$']);
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-parents-'));
+  try {
+    writeFileSync(join(dir, 'a.test.mjs'), text);
+    // (not as a child of the node --test this runs under)
+    const { NODE_TEST_CONTEXT: _, ...env0 } = process.env;
+    const ran = (grep: string) =>
+      [...spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=${grep}`, 'a.test.mjs'], { cwd: dir, encoding: 'utf8', env: env0 }).stdout.matchAll(/^\s*ok \d+ - (.+)$/gm)].map((m) => m[1]).sort();
+    const grep = grepOf(names.slice(0, 2));
+    assert.deepEqual(ran(grep), ['group', 'inner a']);
+    assert.deepEqual(ran([grep, ...testParents(text, names)].join('|')), ['group', 'inner a', 's1', 's2', 'two subs']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

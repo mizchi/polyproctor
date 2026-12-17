@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§70). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§71). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -265,7 +265,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§70). The ma
   - Selecting doc tests or a binary's own name, a target that shares a unit's crate name, and machines without the preloaded library now run as direct `cargo test` too (§64): 55ms against cargo-each's 98ms with a same-named target (cargo test: 45ms). Gated batches and coverage per test stay on cargo-each: measured, a gated batch gains nothing (49ms against 52ms). Held Playwright batches load their files apart once for all of them (about 14% faster on one core), and Playwright's clock is set back by each wait, so `globalTimeout` does not count it. How many batches are held leaves room for what the running ones are yet to take, and held ones let go of their memory when it runs short.
   - Held Playwright batches with only a `globalTimeout` load their files once (§65): Playwright's timer for it is put off by each wait, 4230 to 3520ms over 3 batches on one core. Only the first batch of a suite clears `test-results`, so no batch clears what another put there. With coverage, the files Rust tests open (seen by the preloaded library) and those Go tests open (go's test log) go into the map as they do for node and pytest, at no measurable cost, and cargo's cause lines are split within lines by LLVM's regions.
   - Playwright's `.last-run.json` is that of the whole run (§66): each batch adds its results, so `--last-failed` reruns what failed in any batch, and not a test that passed on retry. pytest gives the lines a module runs on import only to the tests that import it (792 to 449 test–module pairs on the bookshop's analytics), and a Go test's reads leave out the files it wrote.
-  - node:test, Go packages and cargo-each say when each test started (§68): node:test through a hook its reporter hands the test processes, Go from each test's `=== RUN` line (`=== CONT` for a parallel one), cargo-each in libtest's result line. With a process per file, a later file's tests no longer seem to start when the file before ended. OTLP goes as http/protobuf by default (46% of the JSON's size; 18.5ms for 10000 spans), over gRPC too, and through the HTTPS_PROXY / HTTP_PROXY / NO_PROXY proxy. gRPC waits the RetryInfo delay the receiver gives, and an `https://` proxy works for http receivers too (§69).
+  - node:test, Go packages and cargo-each say when each test started (§68): node:test through a hook its reporter hands the test processes, Go from each test's `=== RUN` line (`=== CONT` for a parallel one), cargo-each in libtest's result line. With a process per file, a later file's tests no longer seem to start when the file before ended. OTLP goes as http/protobuf by default (46% of the JSON's size; 18.5ms for 10000 spans), over gRPC too, and through the HTTPS_PROXY / HTTP_PROXY / NO_PROXY proxy. gRPC waits the RetryInfo delay the receiver gives, and an `https://` proxy works for http receivers too (§69). OTLP/HTTP waits the RetryInfo of the receiver's Status too (§71).
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -290,7 +290,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§70). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §70, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (164 items).
+- Every limit that remains as of §71, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (163 items).
 
 ## Map of documents (in Japanese)
 
@@ -301,8 +301,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§70). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§70), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §70 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§71), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §71 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

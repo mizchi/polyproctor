@@ -124,6 +124,8 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and wh
   assert.deepEqual(code('a.swift', 'let a = #"a "b" // no"# // c\nlet t = ##"x "# // no"## // d\nlet b = "\\(f("x // no")) // no" // e\nlet m = """\n// no\n"""'), ['let a = #"a "b" // no"#', 'let t = ##"x "# // no"##', 'let b = "\\(f("x // no")) // no"', 'let m = """', '// no', '"""']);
   // C#: verbatim ("" a quote), interpolated ({{ a brace), both, raw
   assert.deepEqual(code('a.cs', 'var a = @"a "" // no"; // c\nvar b = $"{x} // no {{"; // d\nvar i = $@"{y}"" // no"; // e\nvar r = """raw "" // no"""; // f'), ['var a = @"a "" // no";', 'var b = $"{x} // no {{";', 'var i = $@"{y}"" // no";', 'var r = """raw "" // no""";']);
+  // a raw interpolated string's holes are code: a string in one may hold the quotes that close it; $$ holes open with {{ ({ is text)
+  assert.deepEqual(code('a.cs', 'var h = $"""a {f(""" // no """)} b // no"""; // c\nvar d = $$"""{ "x" {{g("}")}} // no """; /* d */\nvar m = $"""\n  {x}\n  // no\n  """;'), ['var h = $"""a {f(""" // no """)} b // no""";', 'var d = $$"""{ "x" {{g("}")}} // no """;', 'var m = $"""', '  {x}', '  // no', '  """;']);
   // R: a raw string, a string over lines, a `name`; roxygen's @export kept, its prose not
   assert.deepEqual(code('a.R', "x <- r\"(# no)\" # c\n#' @export\n#' doc\ny <- 'a # no\nb' # d\n`a # no` <- 1"), ['x <- r"(# no)"', "#' @export", '', "y <- 'a # no", "b'", '`a # no` <- 1']);
   // Ruby: #{...}, %w(), a here-document, =begin, ?#, a division, a regex, a remainder; magic comments kept

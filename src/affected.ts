@@ -876,6 +876,29 @@ export function observationsOf(sel: SuiteChoice[], ran: { suite: string; unit: s
 /** A regex that matches these test names (each path joined by spaces), for a runner's grep. */
 export const grepOf = (tests: string[][]) => tests.map((t) => t.join(' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The parents a grep names as well, as ^title$ (grepOf's alternatives after them): node:test runs a
+ * subtest only when its parent runs, and --test-name-pattern runs no test whose name and whose
+ * ancestors' do not match (a test()'s body, where its subtests are declared, does not run). Of each
+ * name, its first ancestor the file calls test or it (t.test, test.only) with as a literal title;
+ * describe and suite are not (their members run on their own). Its subtests then run too (more
+ * than chosen: the safe side). A runner that nests no tests (vitest, Playwright) has none.
+ */
+export function testParents(text: string, names: string[][]): string[] {
+  const out = new Set<string>();
+  for (const name of names)
+    for (const title of name.slice(0, -1)) {
+      const t = escapeRe(title);
+      if (new RegExp(`(?:^|[^\\w$.]|[\\w$]\\.)(?:test|it)(?:\\.(?:only|skip|todo))?\\s*\\(\\s*(?:'${t}'|"${t}"|\`${t}\`)`).test(text)) {
+        out.add(`^${t}$`);
+        break;
+      }
+    }
+  return [...out];
+}
+
 export function selectionText(cs: SuiteChoice[]): string {
   const out: string[] = [];
   for (const c of cs) {

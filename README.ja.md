@@ -227,7 +227,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§70）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§71）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -263,7 +263,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - doc test やバイナリと同じ名前のテストを選ぶとき、unit と同じ crate の名前の target があるとき、テストのバイナリに読ませるライブラリのないときも、そのまま `cargo test` で流す（§64。同じ名前の target で、cargo-each の 98ms が 55ms。cargo test は 45ms）。関所のある batch とテストごとのカバレッジは cargo-each のままにした。関所のある batch は、測っても速くならなかった（49ms と 52ms）。待たせる Playwright の batch は、別の読み込みを全部で 1 回にし（1 コアで約 14% 速い）、Playwright の時計を待った分だけ戻すので、`globalTimeout` が待ちを数えない。待たせる数は、走っている batch がこれから使うメモリーを引いて決め、足りなくなれば待っている batch がメモリーを放す。
   - globalTimeout だけの設定の待たせる Playwright の batch は、ファイルを 1 回だけ読み込む（§65）。Playwright の globalTimeout のタイマーを待った分だけ延ばすので、1 コアで 3 つの batch が 4230ms から 3520ms になった。`test-results` は suite の最初の batch だけが消すので、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストが開いたファイル（読ませたライブラリが見る）と Go のテストが開いたファイル（go のテストの記録）を、node や pytest と同じく map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の領域で行の中まで分ける。
   - Playwright の `.last-run.json` は、実行全体のものになる（§66）。batch ごとの結果を合わせるので、`--last-failed` は、どの batch で落ちたテストも流し、リトライで通ったテストは流さない。pytest のモジュールが import のときに走らせる行は、そのモジュールを読み込むテストにだけ入る（本屋の analytics で、テストとモジュールの組が延べ 792 から 449）。Go のテストの読んだファイルから、書いたファイルを外す。
-  - node:test、Go のパッケージ単位、cargo-each も、テストの開始時刻を出す（§68）。node:test は reporter がテストのプロセスに渡すフックから、Go はテストの `=== RUN` の行（並列のテストは `=== CONT`）から、cargo-each は libtest の結果の行から取る。ファイルごとのプロセスで、後のファイルのテストが前のファイルの終わりに始まったように見えることがなくなった。OTLP は既定で http/protobuf で送り（JSON の 46% の大きさ。10000 個の span で 18.5ms）、gRPC と、HTTPS_PROXY / HTTP_PROXY / NO_PROXY のプロキシも使う。gRPC は受け手の RetryInfo の時間だけ待ち、`https://` のプロキシには http の受け手の要求も TLS で送る（§69）。
+  - node:test、Go のパッケージ単位、cargo-each も、テストの開始時刻を出す（§68）。node:test は reporter がテストのプロセスに渡すフックから、Go はテストの `=== RUN` の行（並列のテストは `=== CONT`）から、cargo-each は libtest の結果の行から取る。ファイルごとのプロセスで、後のファイルのテストが前のファイルの終わりに始まったように見えることがなくなった。OTLP は既定で http/protobuf で送り（JSON の 46% の大きさ。10000 個の span で 18.5ms）、gRPC と、HTTPS_PROXY / HTTP_PROXY / NO_PROXY のプロキシも使う。gRPC は受け手の RetryInfo の時間だけ待ち、`https://` のプロキシには http の受け手の要求も TLS で送る（§69）。OTLP/HTTP も、受け手の Status の RetryInfo の時間だけ待つ（§71）。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -288,7 +288,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §70 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（164 項目）。
+- §71 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（163 項目）。
 
 ## 文書の地図
 
@@ -299,8 +299,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§70）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §70 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§71）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §71 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

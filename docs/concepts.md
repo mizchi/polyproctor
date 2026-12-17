@@ -73,7 +73,7 @@ proctor は、既存のテストランナー（vitest、Playwright Test、npm `e
 - `src/graph.ts` は、ノード（action、service、batch、setup、teardown）、辺（finish-start、ready-start ほか）、資源（柔らかい CPU、pool、mutex、token、機械）を持つ汎用のグラフと、そのイベント駆動のシミュレータ。プランナーのシミュレーションはこれを通る（前のシミュレータとの差は 0 ms）。
 - 実行器は投入の判断（いつ、何を、何を待って）を記録する。記録した計画は、そのままの形で今のモデルで再生できる（`src/replay.ts`）。
 - 診断（`src/diagnose.ts`）は、クリティカルチェーン、slack、Graham の証明書（実際の時間 ≤ 最後の batch の解放 + ほかの CPU 時間 / C + 本体 + 尾）を出す。
-- トレースは Chrome trace（Perfetto）と OTLP/JSON で出す。待ちの辺は span link にし、ランナーには `TRACEPARENT` を渡す。`OTEL_EXPORTER_OTLP_*` があれば、OTLP/HTTP でも送る（§66）。既定は protobuf で、grpc とプロキシも使う（§68）。grpc は RetryInfo の時間だけ待つ（§69）。SOCKS5 のプロキシも使う（§70）。
+- トレースは Chrome trace（Perfetto）と OTLP/JSON で出す。待ちの辺は span link にし、ランナーには `TRACEPARENT` を渡す。`OTEL_EXPORTER_OTLP_*` があれば、OTLP/HTTP でも送る（§66）。既定は protobuf で、grpc とプロキシも使う（§68）。grpc は RetryInfo の時間だけ待つ（§69）。SOCKS5 のプロキシも使う（§70）。OTLP/HTTP も、答えの Status の RetryInfo の時間だけ待つ（§71）。
 
 分かったこと: 価値があったのは測る側だった。再生すると、「探索した計画が遅い」のはモデルが 2 つの計画の順位を取り違えたからだと分かった。広い探索の得は、モデルの誤差より小さかった。
 

@@ -11,12 +11,12 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
 import { gunzipSync } from 'node:zlib';
-import { exportOtlp, protobufFields, proxyFor, retryInfoOf, tracesToProtobuf } from '../src/otlp.ts';
+import { exportOtlp, httpRetryInfoOf, protobufFields, proxyFor, retryInfoOf, tracesToProtobuf } from '../src/otlp.ts';
 
 interface Got { url: string; headers: IncomingHttpHeaders; body: Buffer }
 
 /** a receiver that answers each request with the next of answers (status, headers, body), the last again */
-async function receiver(answers: [number, Record<string, string>?, string?][]) {
+async function receiver(answers: [number, Record<string, string>?, (string | Buffer)?][]) {
   const got: Got[] = [];
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -438,6 +438,18 @@ test('exportOtlp: retries what the spec retries, at the Retry-After it is given;
   } finally {
     await bad.close();
   }
+  // without a Retry-After, the delay of the answer's Status (its RetryInfo): protobuf, and JSON for http/json
+  waits.length = 0;
+  const status = await receiver([[503, { 'content-type': 'application/x-protobuf' }, statusWithRetry(14, [1, 500_000_000])], [429, { 'content-type': 'application/json' }, JSON.stringify({ code: 8, details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '0.25s' }] })], [200]]);
+  try {
+    assert.equal(await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: status.base, OTEL_EXPORTER_OTLP_TIMEOUT: '60000' }, wait), undefined);
+    assert.deepEqual(waits, [1500, 250]);
+  } finally {
+    await status.close();
+  }
+  assert.deepEqual(httpRetryInfoOf(Buffer.from('{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo"}]}'), 'application/json'), {});
+  assert.equal(httpRetryInfoOf(Buffer.from('{"code":8}'), 'application/json'), undefined);
+  assert.equal(httpRetryInfoOf(Buffer.from('busy'), 'text/plain'), undefined);
   waits.length = 0;
   const said = await exportOtlp(body, { OTEL_EXPORTER_OTLP_ENDPOINT: bad.base, OTEL_EXPORTER_OTLP_TIMEOUT: '60000' }, wait);
   assert.match(said!, /^OTLP not sent to .*: .*ECONNREFUSED/);

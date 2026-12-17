@@ -132,3 +132,34 @@ test('command: the executor reads a stream as it comes and reports each case bef
   assert.deepEqual(b.units.map((u) => [u.path, u.ok]), [['one', true], ['two', true], ['FAIL-three', false]]);
   assert.equal(b.code, 1);
 });
+
+test('command: a plain node --test command runs a subtest of a test() by naming its parent too (--test-name-pattern runs no parent that does not match)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-parents-run-'));
+  writeFileSync(
+    join(dir, 'a.test.mjs'),
+    [
+      "import { test, describe, it } from 'node:test';",
+      "test('two subs', async (t) => {",
+      "  await t.test('s1', () => {});",
+      "  await t.test('s2', () => {});",
+      '});',
+      "describe('group', () => {",
+      "  it('inner a', () => {});",
+      "  it('inner b', () => {});",
+      '});',
+      "test('other', () => {});",
+    ].join('\n'),
+  );
+  // (env -u: not as a child of the node --test this runs under)
+  const run = ['env', '-u', 'NODE_TEST_CONTEXT', process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern={grep}', '{units}'];
+  const config: Config = { cores: 2, services: [], suites: [{ name: 'n', adapter: 'command', cwd: '.', defaultWorkers: 1, command: { run, discover: { glob: '*.test.mjs' }, format: 'tap' } }] };
+  const units: Unit[] = [{ suite: 'n', path: 'a.test.mjs', tests: [['two subs', 's1'], ['group', 'inner a']] }];
+  const history = new History(join(dir, 'history.json'));
+  const ctx = { config, units: new Map([['n', units]]), est: history.estimates(config, (s) => s, () => 50), demand: 'workers' as const };
+  const r = await execute({
+    root: dir, runId: 'r', runDir: join(dir, 'run'), config, plan: makePlan(ctx, 'parallel'), history, adapters: new Map([['n', commandAdapter(config.suites[0].command!, root)]]),
+    variant: (s) => s, learn: false, env: {}, log: () => {}, measureCpu: false,
+  });
+  // the parent and its subtests (s2 too: more than chosen), the describe's member alone
+  assert.deepEqual(r.batches[0].cases!.filter((c) => c.status === 'passed').map((c) => c.name.join(' > ')).sort(), ['group > inner a', 'two subs > s1', 'two subs > s2']);
+});

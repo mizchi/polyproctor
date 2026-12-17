@@ -21,7 +21,7 @@ import { totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
-import { grepOf } from './affected.ts';
+import { grepOf, testParents } from './affected.ts';
 import { pathFor, unitOfCase } from './adapters.ts';
 import type { Triage } from './verdict.ts';
 import { caseKey, verdictsOf } from './verdict.ts';
@@ -36,6 +36,8 @@ import { TEXTS_HOOK } from './coverage.ts';
 import { lptMakespan } from './planner.ts';
 import type { RunningService } from './services.ts';
 import { startService } from './services.ts';
+
+const JS_FILE = /\.[cm]?[jt]sx?$/;
 
 export interface BatchRun {
   batch: Batch;
@@ -561,6 +563,13 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     return first;
   };
 
+  const textOf = (f: string) => {
+    try {
+      return readFileSync(f, 'utf8');
+    } catch {
+      return '';
+    }
+  };
   /** a batch's process as it is to run: its command and environment, where it writes (hold: held until that file is there) */
   const prepare = async (b: Batch, attempt: number, hold?: string) => {
     const s = suiteOf(b);
@@ -571,7 +580,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     mkdirSync(outDir, { recursive: true });
     // only some tests: when every unit of the batch says which (a unit that runs whole runs the rest too)
     const some = b.units.every((u) => u.tests?.length);
-    const grep = some ? grepOf(b.units.flatMap((u) => u.tests!)) : undefined;
+    // and the test() parents of node:test's subtests (testParents): the parent runs them
+    const parents = some ? b.units.flatMap((u) => (u.tests!.some((t) => t.length > 1) && JS_FILE.test(u.path) ? testParents(textOf(join(cwd, u.path)), u.tests!) : [])) : [];
+    const grep = some ? [grepOf(b.units.flatMap((u) => u.tests!)), ...new Set(parents)].join('|') : undefined;
     const tests = some ? b.units.flatMap((u) => u.tests!.map((name) => ({ file: u.path, name }))) : undefined;
     // a batch waits for its suite's gate, a retry too (it is there by then: it uses the gate's build,
     // and stops when the gate found an error); without one, the runner alone where it can be
