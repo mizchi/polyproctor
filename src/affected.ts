@@ -40,7 +40,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
 import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
-import { codeByLine, lexOf } from './comments.ts';
+import { codeByLine, lexes, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
 import type { RiskHistory, RiskKind, Touch } from './risk.ts';
@@ -456,14 +456,17 @@ export function codeOnly(file: string, text: string): string | undefined {
 }
 
 /**
- * the same code in both texts: only comments and blank lines differ (codeOnly, codeHunks), and with
- * types, TS's types: what runs (a module, an input a suite's server runs) runs without them; a file a
- * test read is text to it (types false)
+ * the same code in both texts: only comments and blank lines differ (codeHunks where src/comments.ts
+ * knows the comments, else codeOnly's whole lines: a line in a string, a YAML block scalar's, a
+ * here-document's, that starts as a comment does is code), and with types, TS's types: what runs (a
+ * module, an input a suite's server runs) runs without them; a file a test read is text to it (types
+ * false)
  */
 function sameCode(file: string, was: string | undefined, now: string | undefined, types = true): boolean {
   if (was === undefined || now === undefined) return false;
+  if (lexes(file)) return !codeHunks(file, was, now, types).length;
   const a = codeOnly(file, was);
-  return (a !== undefined && a === codeOnly(file, now)) || !codeHunks(file, was, now, types).length;
+  return a !== undefined && a === codeOnly(file, now);
 }
 
 /** a type test (vitest --typecheck, tsd): its types are what it tests */

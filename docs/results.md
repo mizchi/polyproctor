@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§65）
+# 結果: 実験の記録（§1〜§66）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -5132,6 +5132,86 @@ LLVM の領域を読む費用。同じ 20 件のプロファイルを readLlvm �
 - `test/affected.test.ts`: `require` の行。一番上の `require` は読み込んだテストに入り、呼ばない関数の中の `require` は入らない（V8 の数のまま）。
 - `test/build.test.ts`（新しい）: 更新時刻が古いだけでは古いとみず、中身が変われば更新時刻が古くても古いとみる。
 
+## 66. 残る限界を直す: Playwright の last-run、pytest の import の行、コメントの走査、worker の env、OTLP の送信（2026-12-17）
+
+[limits.md](limits.md)（§65 の時点の 152 項目）から 7 つを直した。issue では [#1](https://github.com/mizchi/polyproctor/issues/1)、[#7](https://github.com/mizchi/polyproctor/issues/7)、[#8](https://github.com/mizchi/polyproctor/issues/8)、[#11](https://github.com/mizchi/polyproctor/issues/11) の項目だ。直したものは limits.md から除き、§66 の時点の一覧にした。括弧の番号（1 の 11 など）は、§65 の時点の一覧と issue のものだ。
+
+**直したこと**
+
+1. Playwright の `.last-run.json`（`--last-failed` が読む）は、最後に終わった batch のものになり、前の batch で落ちたテストが入らなかった（1 の 11）。
+   - 各 batch は、Playwright が onEnd を全部の reporter に呼んだあと（onExit）、自分の結果を関所のディレクトリの `lastrun-<batch>.json` に書く。流したテストの id、落ちたテスト（Playwright と同じく、ok でないものと流れなかったもの）、終わった時刻だ。
+   - それから、書かれている全部の batch の結果を終わった順に合わせ、Playwright の lastRun reporter が書いた `.last-run.json` を上書きする。後の試行が通ったテスト（retries）は外れる。status は、どれかの batch が interrupted か timedout ならそれ、落ちたテストがあれば failed、なければ passed だ。
+   - ファイルは `--last-failed-file`、`PLAYWRIGHT_LAST_RUN_OUTPUT_FILE`、なければ project の outputDir の `.last-run.json` で、この batch が始まってから書かれたものだけを上書きする。
+   - 同時に終わる batch どうしは、合わせたあと `lastrun-*.json` の一覧が変わっていなければ止め、変わっていれば合わせ直す。最後に書く batch が全部を含む。
+2. pytest の import のときに走る行（モジュールの一番上の文など）を、全部のテストに渡していた（1 の 15）。
+   - プラグインが `builtins.__import__` と `importlib.import_module` を包み、どのファイルがどのファイルを読み込んだかを記録する（同じ import は 1 回だけ。`from p import a, b` のサブモジュールも数える）。
+   - テストには、そのテストが走らせた行のファイル、テストのファイル、上のディレクトリの `conftest.py` と `__init__.py` から、読み込みをたどって届くファイルの import の行を渡す。pytest やプラグイン（`-p`、conftest の外）が読み込んだファイルは、全部のテストに渡す。
+   - import のときに開いたファイル（データの読み込み）も、開いた一番内側のソースのファイルで分け、そのファイルを読み込むテストに渡す。
+   - 子のプロセスを起動したテスト（`subprocess`、`os.system`、`os.posix_spawn`、`os.exec*`）は、前のとおり全部の import の行と読みを受け取る。子が何を読み込むかは見えないからだ。
+3. Go のテストが書いたファイルを、読んだファイルとみていた（1 の 8 の Go の部分）。go の記録（`-test.testlogfile`）は読むのと書くのを分けない。
+   - go-tap は、テストのプロセスを起動する前の時刻を取り、それより後に変わったファイルを、テストが書いたものとして読んだファイルから外す。
+4. CSS、SCSS、Less、HTML、XML、SVG、YAML、TOML、shell のコメントを、行全体のコメントでしか外さなかった（7 の 22）。
+   - comments.ts に、それぞれの文字列とコメントの走査を足した。CSS は `/* */`（SCSS と Less は `//` も）、引用符の文字列と `url(...)`。HTML と XML は `<!-- -->`、CDATA、タグの中の引用符の属性、`script`、`style`、`textarea`、`title` の中身。YAML と TOML は `#`。YAML の引用符の文字列は値の始まりでだけ数え、block scalar（`|`、`>`）の中身は文字列だ。shell は語の始まりの `#`、引用符（`"..."` の中の `$(...)` と `${...}` は、その中の引用符も）、`$'...'`、heredoc。
+   - 道具が読むコメントはコードとみる。`/*!`、`/*#`（source map）、`<!--[if`、`<!--#`、knockout の `<!-- ko`、`# yaml-language-server:`、`#cloud-config`、`#:schema`、`#!`、`# shellcheck` だ。
+   - affected の `sameCode` は、字句の走査があるファイルでは走査だけで比べるようにした。前は、行全体のコメント（`codeOnly`）でも同じとみたので、Python の複数行の文字列や YAML の block scalar の中の `#` の行の変更を、コメントの変更として外していた（直したのは不具合だ）。
+5. env を渡した worker（`new Worker(f, { env: {} })`）では、フックが動かず、カバレッジも書かれなかった（8 の 17）。
+   - フックが `worker_threads` の `Worker` を包む。env が渡され、そこに NODE_V8_COVERAGE がなければ、NODE_V8_COVERAGE と、フックの `--require` を前に付けた NODE_OPTIONS を足して起動する。
+   - worker の中では、フックが足した 2 つを、渡された env のもの（なければ消す）に戻す。足したものは `setEnvironmentData` で伝える。テストのコードから見える env は、渡したとおりだ。
+   - ESM の `import { Worker }` にも効くように、`syncBuiltinESMExports` を呼ぶ。
+6. OTLP を送らずに、ファイルに書いていた（11 の 1）。
+   - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT か OTEL_EXPORTER_OTLP_ENDPOINT（`/v1/traces` を足す）があれば、`otlp.json` と同じものを OTLP/HTTP の JSON で POST する。headers、timeout（既定 10s、全部の試行で）、gzip、https の CA とクライアントの証明書と鍵の変数を、SDK の exporter と同じに読む。OTEL_SDK_DISABLED と OTEL_TRACES_EXPORTER=none では送らない。
+   - 429、502、503、504 と、答えのない接続（拒否、切断）は、Retry-After か、待ちを伸ばしながら 5 回まで送り直す。送れなかったとき、一部を受け取られなかったときは、理由を書くだけで、実行の結果は変えない。
+   - 送るのは、実行の残りの記録（カバレッジ、spectra）と並べる。http のモジュールは送るときにだけ `process.getBuiltinModule` で読み込む（fetch は undici の読み込みに約 14ms、`import()` は約 20ms かかった）。
+7. フックが `stripTypeScriptTypes` の「実験的」という警告を黙らせる（8 の 9）は、§56 で直っていた。フックがあってもなくても、テストのコードが呼べば警告が 1 回出る（ESM と CommonJS で確かめた）。一覧から除いた。
+
+**結果**
+
+pytest の import の行。本屋の analytics（72 件、11 のモジュール）で、import のときの行を受け取るテストの数を、モジュールごとに数えた。
+
+| モジュール | 前 | 今 |
+|---|---:|---:|
+| report.py | 72 | 15 |
+| anomalies.py | 72 | 19 |
+| cohorts.py | 72 | 18 |
+| forecast.py | 72 | 23 |
+| fx.py | 72 | 39 |
+| products.py | 72 | 19 |
+| revenue.py | 72 | 28 |
+| `__init__`、money、orders、schema | 72 | 72 |
+| 延べ | 792 | 449 |
+
+- 子のプロセスを起動するテスト（CLI のテスト）に全部を渡さなければ 421 だ。全部のテストが読み込む 4 つは、前のとおり全部のテストに入る。
+- 読んだファイルの記録（延べ 114）は変わらない。データは、テストの中で開くからだ。
+- 3 回ずつ流して 2562、2224、2231ms と 2281、2267、2248ms で、記録の費用はばらつきの中だ。
+
+worker の包み。フックを読み込んだ node の起動（30 回の平均、2 回）。
+
+| | 前 | 今 |
+|---|---:|---:|
+| `console.log(1)` だけ | 29.2、29.4ms | 29.8、31.1ms |
+| `node:test` を読み込む | 32.4、34.5ms | 33.6、34.9ms |
+
+- `worker_threads` の読み込みの分（約 1ms）だ。node:test は自分で読み込むので、テストのプロセスでは差がない。
+
+OTLP の送信。テスト 1 件の suite を `ppr run` で流した（6 回の中央値、2 回）。
+
+| | 送らない | 手元の受け手に送る |
+|---|---:|---:|
+| 実行全体 | 193、198ms | 204、198ms |
+
+- 送り終わりを待つのは、記録のあとの約 0〜6ms だ。fetch で送ったときは約 22ms 延びた。
+
+**テスト**
+
+- 273 件が通る（7 件増えた）。lint の警告は前と同じ 18。
+- `test/gate.test.ts`: Playwright の 3 つの batch（retries 1）。いつも落ちるテスト、1 回目だけ落ちるテスト、通るテストを、並べても 1 つずつでも、`.last-run.json` はいつも落ちるテストだけになり、`--last-failed` はそれだけを流す。onExit で合わせないと、1 つずつのときに passed と空になる。
+- `test/pytest-proctor.test.ts`: 読み込むテストだけに import の行が入る。一番上で読み込む、読み込みの先の先、テストの中で読み込む、conftest とプラグインが読み込む（全部のテスト）、import のときに開いたファイル、子のプロセスを起動するテスト（全部）。前のプラグインでは落ちる。
+- `test/go.test.ts`: 書いて読み戻したファイルと、追記したファイルは、読んだファイルに入らない。外さないと落ちる。
+- `test/comments.test.ts`: CSS、SCSS（`url(...)` と文字列の中）、HTML（属性、`script`、`style`、条件付きコメント、複数行）、XML（CDATA）、YAML（引用符、`''`、block scalar、値の途中の引用符と `#`）、TOML（複数行の文字列）、shell（語の途中の `#`、`${#x}`、`$#`、heredoc、終わらない heredoc、`"..."` の中の `$(...)` と `${...}` の引用符）のコメントの位置と、残すコメント。
+- `test/affected.test.ts`: HTML のコメントだけの変更は何も選ばず、属性の変更は全部を流す。YAML の block scalar の中の `#` の行の変更は全部を流し、一番上のコメントは何も選ばない。Python の複数行の文字列の中の `#` の行の変更は全部を流す（前の `sameCode` では落ちる）。
+- `test/sourcemap.test.ts`: env を渡した worker（ESM の import と require、NODE_OPTIONS を渡すものも）。フックがあればカバレッジが書かれ、worker の出力と env はフックがないときと同じだ。
+- `test/otlp.test.ts`（新しい）: endpoint、headers、gzip、送らない変数、grpc。Retry-After と待ちの伸び、partial success、400 は送り直さない、拒否された接続は 5 回まで。https の CA とクライアントの証明書（openssl があるとき）。
+
 ## 節ごとの結論
 
 
@@ -5200,4 +5280,5 @@ LLVM の領域を読む費用。同じ 20 件のプロファイルを readLlvm �
 - **cargo test を直に流す場合を広げ、Playwright の後の batch も待たせる**（63）。`harness = false`、`src/cargo-exit.c` のないとき、テストを選ぶとき、まとめて取るカバレッジ、doc test のある lib の一部も、間に何も挟まない cargo test で流す（`harness = false` の例で cargo-each の 156ms から 74ms、cargo test は 65ms）。flag が選びすぎたバイナリは main の前で終わる。バイナリを終わらせたテストは、main が先に作ったスレッドがあっても番号で決まる。sh のない環境の doc tests は、ディレクトリでなく名前で選ぶ。Playwright の後の batch も、読み込んでから（setup のある設定では setup の前で）順番を待ち、待たせるのはメモリーに入る数だけだ（3 つの batch で約 17% 速い）。どの batch の時間からも待った時間を引くので、待った batch も最初の batch も、overhead が同じくらいになった。
 - **cargo test を直に流す場合をさらに広げ、待たせる batch のメモリーと時計を合わせる**（64）。doc test やバイナリと同じ名前のテストを選ぶとき、unit と同じ crate の名前の別の target があるとき、`src/cargo-exit.c` のないときも、間に何も挟まない cargo test で流す（同じ名前の target で cargo-each の 98ms から 55ms、cargo test は 45ms）。関所のある batch とテストごとのカバレッジは、測って cargo-each のままにした。待たせる Playwright の batch は、別の読み込みを全部で 1 回にし（1 コアで約 14% 速い）、Playwright の時計を待った分だけ戻すので、globalTimeout が待ちを数えない。待たせる数は、走っている batch がこれから増やすメモリーを引いて決め、足りなくなったら待っている batch を放す。残る限界は [limits.md](limits.md) にまとめた。
 - **Playwright の出力と時計、Rust と Go の読むファイル、行の中の LLVM の領域**（65）。globalTimeout だけの Playwright の設定では、待つ batch がファイルを読み込んでから待ち、Playwright の globalTimeout のタイマーを待った分だけ延ばす（3 つの batch で 4230ms から 3520ms）。suite の batch の出力（`test-results`）は最初の batch が 1 回だけ消し、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストのバイナリが開いたファイル（`src/cargo-exit.c`）と Go のテストの記録（`-test.testlogfile`）から、テストが読んだファイルを map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の segments で行の中の分岐まで分ける。`dist/` の古さは中身で見る。スタックは空白を含むパス、Windows のパス、source map のある変換したコードも読む。`require` の行は、V8 が数えるので規則が要らなかった。
+- **Playwright の last-run、pytest の import の行、コメントの走査、worker の env、OTLP の送信**（66）。Playwright の `.last-run.json` は全部の batch の結果を合わせたものになり、`--last-failed` は前の batch で落ちたテストも流す。pytest の import のときの行は、そのファイルを読み込むテストにだけ入る（本屋の analytics で、受け取るテストが延べ 792 から 449）。Go のテストが書いたファイルは、読んだファイルから外す。CSS、HTML、XML、YAML、TOML、shell のコメントも文字列と分けて読み、Python の文字列や YAML の block scalar の中の `#` の行を、コメントとして外していた不具合を直した。env を渡した worker でもフックが動き、カバレッジが書かれる。OTLP は、`OTEL_EXPORTER_OTLP_*` があれば OTLP/HTTP で送る（待ちは約 0〜6ms）
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

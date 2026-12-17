@@ -101,8 +101,12 @@ export default class TapReporter {
     process.stdout.write(out);
   }
 
-  onEnd() {
-    this.gate.onEnd();
+  onEnd(result) {
+    this.gate.onEnd(result);
     process.stdout.write(`1..${this.n}\n`);
+  }
+
+  onExit() {
+    this.gate.onExit();
   }
 }

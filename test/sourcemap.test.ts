@@ -219,6 +219,26 @@ test('readV8: the texts the run wrote of TS that node compiles as loaded (re-exp
   }
 });
 
+test('textsHook: a worker given an env of its own has its coverage (and the hook) all the same, and sees the env it was given', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-worker-env-'));
+  writeFileSync(join(dir, 'c.mjs'), 'export function c() {\n  return 7;\n}\n');
+  writeFileSync(join(dir, 'w.mjs'), "import { c } from './c.mjs';\nconsole.log(c(), JSON.stringify(process.env));\n");
+  // by an import of node:worker_threads and by a require
+  writeFileSync(join(dir, 'main.mjs'), "import { Worker } from 'node:worker_threads';\nnew Worker(new URL('./w.mjs', import.meta.url), { env: { A: '1' } });\n");
+  writeFileSync(join(dir, 'main.cjs'), "const { Worker } = require('node:worker_threads');\nnew Worker(require('node:path').join(__dirname, 'w.mjs'), { env: { NODE_OPTIONS: '--no-warnings' } });\n");
+  const run = (main: string, hook: boolean) => {
+    const cov = join(dir, `cov-${main}-${hook}`);
+    const env = { ...process.env, NODE_V8_COVERAGE: cov };
+    const r = spawnSync(process.execPath, [main], { cwd: dir, encoding: 'utf8', env: { ...env, ...(hook ? textsHook(env) : {}) } });
+    const urls = readdirSync(cov).filter((f) => f.endsWith('.json')).flatMap((f) => (JSON.parse(readFileSync(join(cov, f), 'utf8')) as { result: { url: string }[] }).result.map((x) => x.url));
+    return { status: r.status, out: r.stdout, c: urls.some((u) => u.endsWith('/c.mjs')) };
+  };
+  // node writes no coverage of a worker whose env has no NODE_V8_COVERAGE
+  assert.deepEqual(run('main.mjs', false), { status: 0, out: '7 {"A":"1"}\n', c: false });
+  assert.deepEqual(run('main.mjs', true), { status: 0, out: '7 {"A":"1"}\n', c: true });
+  assert.deepEqual(run('main.cjs', true), { status: 0, out: '7 {"NODE_OPTIONS":"--no-warnings"}\n', c: true });
+});
+
 test("textsHook: NODE_OPTIONS to preload src/node-texts-hook.cjs (--require, ahead of the suite's own) where NODE_V8_COVERAGE is set, once", () => {
   const arg = nodeOption(`--require=${fileURLToPath(TEXTS_HOOK)}`);
   assert.deepEqual(textsHook({}), {});

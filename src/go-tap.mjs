@@ -24,7 +24,9 @@
 // profile (-test.coverprofile) to DIR/NNNN/cover.out beside DIR/NNNN/test.json, the test it belongs
 // to (src/coverage.ts, go), and the files it opened that are files (go's test log, -test.testlogfile,
 // as go test's cache reads it: its open lines, from the directory its chdir lines leave it in) to
-// DIR/NNNN/reads.txt, a real path a line (not what it opens otherwise than through package os). Up to N processes at a time (default 1). A test point per test as it
+// DIR/NNNN/reads.txt, a real path a line (not what it opens otherwise than through package os, nor
+// a file that changed while it ran: go's log does not tell a read from a write, and that is one the
+// test, or another running then, wrote). Up to N processes at a time (default 1). A test point per test as it
 // ends: duration_ms, location, error (its first file.go:N: line, else the output); a skipped test's
 // point says SKIP.
 //
@@ -57,8 +59,13 @@ const { values: a, positionals } = parseArgs({
 });
 const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
 
-/** the files a test opened that are files (its test log's open lines, from dir, its package's, and where its chdir lines go), real, into covDir/reads.txt */
-function keepReads(covDir, dir) {
+/**
+ * the files a test opened that are files (its test log's open lines, from dir, its package's, and
+ * where its chdir lines go), real, into covDir/reads.txt. go's log does not tell a read from a write,
+ * so a file that changed after since (when the test's process started) is what a test wrote, not
+ * what it read: an output, not an input
+ */
+function keepReads(covDir, dir, since) {
   const log = join(covDir, 'testlog.txt');
   let text;
   try {
@@ -78,7 +85,8 @@ function keepReads(covDir, dir) {
     else if (what === 'open')
       try {
         const f = realpathSync(resolve(at, p));
-        if (statSync(f).isFile()) out.add(f);
+        const st = statSync(f);
+        if (st.isFile() && !(st.mtimeMs > since)) out.add(f);
       } catch {}
   }
   if (out.size) writeFileSync(join(covDir, 'reads.txt'), `${[...out].join('\n')}\n`);
@@ -337,11 +345,12 @@ if (a.coverage) {
   await pool(numbered.filter((t) => built.get(t.dir).bin), async (t) => {
     mkdirSync(t.covDir, { recursive: true });
     const t0 = performance.now();
+    const since = Date.now();
     // the binary runs in its package's directory, as go test runs it
     const r = await run(built.get(t.dir).bin, ['-test.run', `^${t.name}$`, '-test.count=1', '-test.v', ...asGoTest, `-test.coverprofile=${join(t.covDir, 'cover.out')}`, `-test.testlogfile=${join(t.covDir, 'testlog.txt')}`], t.dir || '.');
     const wall = performance.now() - t0;
     if (existsSync(join(t.covDir, 'cover.out'))) writeFileSync(join(t.covDir, 'test.json'), JSON.stringify({ file: t.file, name: [t.name] }));
-    keepReads(t.covDir, resolve(t.dir || '.'));
+    keepReads(t.covDir, resolve(t.dir || '.'), since);
     const { points, clean } = results([t], r);
     solo.set(t, { ...points[0], t, wall, clean });
     left.set(t.dir, left.get(t.dir) - 1);

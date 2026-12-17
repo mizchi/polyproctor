@@ -1,6 +1,10 @@
 // The comments and strings of a source file, exactly: a // or # in a string is no comment, nor a
 // quote in a comment a string. JS/TS by its parser (oxc-parser, loaded when first asked); Python, Go,
-// Rust, MoonBit and OCaml by a scanner of their strings and comments (SCANS). For a change that edits
+// Rust, MoonBit and OCaml by a scanner of their strings and comments (SCANS); so CSS (SCSS and Less
+// with // too), HTML and XML (<!-- -->, a tag's attributes, a <script> or <style> whole, CDATA as
+// strings), YAML (a # after a space or at a line's start; quoted scalars where a scalar starts, block
+// scalars, | and >, as strings), TOML and shell (a # where a word starts; quotes, $'', backquotes and
+// here-documents as strings). For a change that edits
 // only comments, a trailing one included (src/affected.ts: codeHunks), and for the blocks of a file
 // and their text (src/blocks.ts): what a comment says runs nothing. So with TS's types (lexOf's types,
 // from the AST): type stripping erases them, so a change to one alone runs nothing either, but where
@@ -22,6 +26,8 @@ export type CommentSpan = [number, number];
 interface Scan {
   /** a line comment's opening */
   line?: string;
+  /** where a line comment can open (YAML, shell: where a word starts); anywhere when absent */
+  lineAt?: (s: string, i: number) => boolean;
   /** a block comment's open and close */
   block?: [string, string];
   /** block comments nest (Rust, OCaml) */
@@ -173,6 +179,176 @@ function mlString(s: string, i: number): number | undefined {
   return i;
 }
 
+/** CSS: "..." and '...' (a newline ends one left open, as CSS reads it), url( ) unquoted (a // or /* in it is no comment) */
+function cssString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c === '"' || c === "'") {
+    for (let j = i + 1; j < s.length; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === c) return j + 1;
+      else if (s[j] === '\n') return j;
+    }
+    return undefined;
+  }
+  if ((c === 'u' || c === 'U') && /^url\(/i.test(s.slice(i, i + 4)) && !/[\w-]/.test(s[i - 1] ?? '')) {
+    let j = i + 4;
+    while (/\s/.test(s[j] ?? '')) j++;
+    if (s[j] === '"' || s[j] === "'") return i;
+    const e = s.indexOf(')', j);
+    return e < 0 ? undefined : e + 1;
+  }
+  return i;
+}
+
+const RAW_TEXT = /^<(script|style|textarea|title)\b/i;
+/** HTML, XML: a tag to its > (its attributes' quotes read), an element of raw text (a script, a style) to its closing tag, CDATA */
+function htmlString(s: string, i: number): number | undefined {
+  if (s[i] !== '<') return i;
+  if (s.startsWith('<![CDATA[', i)) {
+    const e = s.indexOf(']]>', i);
+    return e < 0 ? undefined : e + 3;
+  }
+  if (!/[A-Za-z!?/]/.test(s[i + 1] ?? '')) return i;
+  let j = i + 1;
+  for (; j < s.length && s[j] !== '>'; j++) {
+    if (s[j] === '"' || s[j] === "'") {
+      const e = s.indexOf(s[j], j + 1);
+      if (e < 0) return undefined;
+      j = e;
+    }
+  }
+  if (j >= s.length) return undefined;
+  const raw = RAW_TEXT.exec(s.slice(i, i + 12));
+  if (!raw) return j + 1;
+  const close = new RegExp(`</${raw[1]}\\s*>`, 'ig');
+  close.lastIndex = j + 1;
+  const m = close.exec(s);
+  return m ? m.index + m[0].length : undefined;
+}
+
+/** the start of s's line that i is on, and its indent */
+function lineOf(s: string, i: number): { start: number; indent: number } {
+  const start = s.lastIndexOf('\n', i - 1) + 1;
+  let k = start;
+  while (s[k] === ' ') k++;
+  return { start, indent: k - start };
+}
+
+/**
+ * YAML: a quoted scalar where a scalar starts (a line's start, after : - ? [ { , or a tag or an
+ * anchor; not the ' of it's), to its close ('' in a single-quoted one, \ in a double-quoted one,
+ * over lines); a block scalar (| or >, with its indicators, as a node's value) with its lines, those
+ * more indented than its own line and the blank ones
+ */
+function yamlString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c !== '"' && c !== "'" && c !== '|' && c !== '>') return i;
+  const { start } = lineOf(s, i);
+  let k = i - 1;
+  while (k >= start && (s[k] === ' ' || s[k] === '\t')) k--;
+  const before = k < start ? '' : s[k];
+  // the token before (a tag, an anchor) when the scalar follows one
+  let w = k;
+  while (w >= start && !/\s/.test(s[w])) w--;
+  const token = s.slice(w + 1, k + 1);
+  const spaced = k < i - 1;
+  const opens = before === '' || '[{,'.includes(before) || ((before === ':' || before === '-' || before === '?') && (spaced || c === '"' || c === "'")) || (spaced && /^[!&]/.test(token)) || (spaced && token === '---');
+  if (!opens) return i;
+  if (c === '"') return quoted(s, i, 1, '"', { esc: true, multiline: true });
+  if (c === "'") {
+    for (let j = i + 1; j < s.length; j++) if (s[j] === "'") {
+      if (s[j + 1] === "'") j++;
+      else return j + 1;
+    }
+    return undefined;
+  }
+  // | or >: its indicators, then (a comment and) the line's end
+  const m = /[|>][-+1-9]*[ \t]*(?:#[^\n]*)?(?=\n|$)/y;
+  m.lastIndex = i;
+  if (!m.exec(s) || !(spaced || before === '')) return i;
+  const { indent } = lineOf(s, i);
+  let e = s.indexOf('\n', i);
+  if (e < 0) return s.length;
+  // its lines: blank, or more indented than the line it is on
+  for (;;) {
+    const next = s.indexOf('\n', e + 1);
+    const line = s.slice(e + 1, next < 0 ? s.length : next);
+    const lead = line.length - line.trimStart().length;
+    if (line.trim() && !(lead > indent && /^ +$/.test(line.slice(0, lead)))) return e;
+    if (next < 0) return s.length;
+    e = next;
+  }
+}
+
+/** TOML: basic and literal strings, on a line or (tripled) over lines */
+function tomlString(s: string, i: number): number | undefined {
+  if (s.startsWith('"""', i)) return quoted(s, i, 3, '"""', { esc: true, multiline: true });
+  if (s.startsWith("'''", i)) return quoted(s, i, 3, "'''", { esc: false, multiline: true });
+  if (s[i] === '"') return quoted(s, i, 1, '"', { esc: true, multiline: false });
+  if (s[i] === "'") return quoted(s, i, 1, "'", { esc: false, multiline: false });
+  return i;
+}
+
+/** shell: '...', "..." and backquotes (a backslash escapes), $'...', a backslash's char, a here-document with its lines (from <<, the rest of its line too) */
+function shString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c === '\\') return i + 2;
+  if (c === "'") {
+    const e = s.indexOf("'", i + 1);
+    return e < 0 ? undefined : e + 1;
+  }
+  if (c === '$' && s[i + 1] === "'") return quoted(s, i, 2, "'", { esc: true, multiline: true });
+  if (c === '"') return quoted(s, i, 1, c, { esc: true, multiline: true, interp: shInQuotes });
+  if (c === '`') return quoted(s, i, 1, c, { esc: true, multiline: true });
+  if (c === '<' && s[i + 1] === '<' && s[i + 2] !== '<') {
+    const m = /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/y;
+    m.lastIndex = i;
+    const r = m.exec(s);
+    if (!r) return i;
+    const word = r[2] ?? r[3] ?? r[4];
+    let e = s.indexOf('\n', i);
+    while (e >= 0) {
+      const next = s.indexOf('\n', e + 1);
+      const line = s.slice(e + 1, next < 0 ? s.length : next);
+      if ((r[1] ? line.replace(/^\t+/, '') : line) === word) return next < 0 ? s.length : next;
+      e = next;
+    }
+    return undefined;
+  }
+  return i;
+}
+
+/** in a "..." string: a $(...) or ${...}, whose quotes are their own ("$(echo "a # b")"), to its end; else j */
+function shInQuotes(s: string, j: number): number | undefined {
+  if (s[j] !== '$' || (s[j + 1] !== '(' && s[j + 1] !== '{')) return j;
+  const [open, close] = s[j + 1] === '(' ? ['(', ')'] : ['{', '}'];
+  let depth = 0;
+  let k = j + 2;
+  while (k < s.length) {
+    const c = s[k];
+    if (c === close && !depth) return k + 1;
+    if (c === open || c === close) {
+      depth += c === open ? 1 : -1;
+      k++;
+      continue;
+    }
+    // a comment in a command's text runs to the line's end (not in ${...}: ${x#y})
+    if (c === '#' && open === '(' && wordStart(';&|()')(s, k)) {
+      const e = s.indexOf('\n', k);
+      if (e < 0) return undefined;
+      k = e;
+      continue;
+    }
+    const e = shString(s, k);
+    if (e === undefined) return undefined;
+    k = e > k ? e : k + 1;
+  }
+  return undefined;
+}
+
+/** a # that opens a comment where a word starts: a line's start, after a space (one no backslash escapes), and in shell after ; & | ( ) */
+const wordStart = (ops: string) => (s: string, i: number) => i === 0 || s[i - 1] === '\n' || ((s[i - 1] === ' ' || s[i - 1] === '\t') && s[i - 2] !== '\\') || ops.includes(s[i - 1]);
+
 const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.pyi?$/,
@@ -214,6 +390,35 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.mli?$/,
     scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true },
+  },
+  {
+    ext: /\.css$/i,
+    // a comment minifiers keep (/*! a licence), a source map's
+    scan: { block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
+  },
+  {
+    ext: /\.(?:scss|less)$/i,
+    scan: { line: '//', block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
+  },
+  {
+    ext: /\.(?:html?|xml|svg)$/i,
+    // a conditional comment, a server-side include, a template's (Knockout's), a marker one writes
+    scan: { block: ['<!--', '-->'], string: htmlString, kept: (t) => /^<!--(?:\[|#|\?|\s*\/?ko\b)/.test(t) },
+  },
+  {
+    ext: /\.ya?ml$/i,
+    // a schema a tool reads, cloud-init's first line
+    scan: { line: '#', lineAt: wordStart(''), string: yamlString, kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
+  },
+  {
+    ext: /\.toml$/i,
+    // taplo's schema
+    scan: { line: '#', string: tomlString, kept: (t) => t.startsWith('#:schema') },
+  },
+  {
+    ext: /\.(?:sh|bash)$/i,
+    // a hashbang, shellcheck's directives
+    scan: { line: '#', lineAt: wordStart(';&|()'), string: shString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#\s*shellcheck\s/.test(t) },
   },
 ];
 
@@ -380,7 +585,7 @@ function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undef
   const out: CommentSpan[] = [];
   let i = 0;
   while (i < s.length) {
-    if (L.line && s.startsWith(L.line, i)) {
+    if (L.line && s.startsWith(L.line, i) && (!L.lineAt || L.lineAt(s, i))) {
       let e = s.indexOf('\n', i);
       if (e < 0) e = s.length;
       out.push([i, e]);
@@ -438,6 +643,9 @@ const memo = new Map<string, Map<string, Lexed | undefined>>();
 
 // each text's comments alone, by file kind
 const commentMemo = new Map<string, CommentSpan[] | undefined>();
+/** whether its comments are known here (JS and TS, a language SCANS reads): a line in a string that starts as a comment does is no comment */
+export const lexes = (file: string) => JS.test(file) || SCANS.some((x) => x.ext.test(file));
+
 /** A JS or TS text's comments: its parse without its tree (oxc builds that lazily), or lexOf's if it has the text. */
 export function commentsOf(file: string, text: string): CommentSpan[] | undefined {
   if (!JS.test(file)) return lexOf(file, text)?.comments;

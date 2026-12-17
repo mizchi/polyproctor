@@ -318,6 +318,36 @@ test('gate: Playwright batches clear their output once for all, as one run does:
   }
 });
 
+test('gate: the .last-run.json of Playwright batches is the whole run\'s: --last-failed runs what failed in any batch, not a test a retry passed', { skip: !hasPlaywright && 'no playwright' }, async () => {
+  const dir = files({});
+  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
+  mkdirSync(join(dir, 'tests'));
+  const once = join(dir, 'once');
+  writeFileSync(join(dir, 'tests/a.spec.ts'), `import { test, expect } from '@playwright/test';\ntest('a1', () => { expect(1).toBe(2); });\n`);
+  // fails its first attempt, passes the retry
+  writeFileSync(join(dir, 'tests/b.spec.ts'), `import { test, expect } from '@playwright/test';\nimport { existsSync, writeFileSync } from 'node:fs';\ntest('b1', () => { const first = !existsSync(${JSON.stringify(once)}); writeFileSync(${JSON.stringify(once)}, ''); expect(first).toBe(false); });\n`);
+  writeFileSync(join(dir, 'tests/c.spec.ts'), `import { test } from '@playwright/test';\ntest('c1', async () => { await new Promise((r) => setTimeout(r, 500)); });\n`);
+  writeFileSync(join(dir, 'playwright.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 'tests' });\n`);
+  const command = {
+    run: ['{root}/node_modules/.bin/playwright', 'test', '--reporter={ppr}/src/playwright-tap-reporter.mjs', '--retries=0', '--workers={workers}', '{units}'],
+    discover: { glob: 'tests/*.spec.ts' },
+    format: 'tap',
+  };
+  for (const strategy of ['parallel', 'sequential'] as const) {
+    rmSync(join(dir, 'run'), { recursive: true, force: true });
+    rmSync(once, { force: true });
+    const h = await inBatches(dir, { name: 'pw', adapter: 'command', cwd: '.', command, retries: 1 } as SuiteSpec, [['tests/a.spec.ts'], ['tests/b.spec.ts'], ['tests/c.spec.ts']], strategy);
+    assert.deepEqual(h.batches.map((b) => b.code), [1, 1, 0], `${strategy}: ${h.out}`);
+    const last = JSON.parse(readFileSync(join(dir, 'test-results/.last-run.json'), 'utf8'));
+    const gd = join(dir, 'run/gates/pw');
+    assert.equal(last.status, 'failed', `${strategy}: ${JSON.stringify(last)} ${existsSync(gd) ? readdirSync(gd).join(' ') : 'no gate'} ${h.runs.map((r) => r.batch.id).join(' ')}`);
+    assert.equal(last.failedTests.length, 1, `${strategy}: ${JSON.stringify(last)}`);
+    const listed = spawnSync(join(root, 'node_modules/.bin/playwright'), ['test', '--last-failed', '--list', '--reporter=list'], { cwd: dir, encoding: 'utf8' });
+    assert.match(listed.stdout, /a\.spec\.ts:2:\d+ › a1/, `${strategy}: ${listed.stdout}${listed.stderr}`);
+    assert.match(listed.stdout, /Total: 1 test in 1 file/, `${strategy}: ${listed.stdout}`);
+  }
+});
+
 test('gate: held Playwright batches, three: the files of those held loaded apart once for all where the run sets up; a held batch\'s globalTimeout does not count its wait, and it loads its files once', { skip: !hasPlaywright && 'no playwright' }, async () => {
   const dir = files({});
   symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));

@@ -32,9 +32,15 @@
 // the timer Playwright sets for it once onConfigure returns (before onBegin) is taken as it is set
 // and put off by each wait after (a Node timer's own refresh), so a held batch with a globalTimeout
 // and no setup waits once its files are loaded too, and loads them once.
+//
+// The run's .last-run.json (what --last-failed reads, in the first project's outputDir) is each
+// batch's own as Playwright writes it; once it is written (onExit), the batch writes its tests, the
+// ones that ran and the ones that failed or did not run, to <dir>/lastrun-<id>.json, and the file
+// again from all of them, as one run writes it: a test that a later batch (a retry) ran is as that
+// batch left it.
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, promises as fsp, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, promises as fsp, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -188,6 +194,7 @@ export class Gate {
     this.errors = new Set();
     this.said = false;
     this.waits = [];
+    this.started = Date.now();
   }
 
   /** a wait of the batch (or its gate's work): when (epoch ms) and its CPU (its children's too), for the executor (waits-<id>.json) */
@@ -399,6 +406,8 @@ export class Gate {
 
   onBegin(config, suite) {
     this.rootDir = config?.rootDir;
+    this.config = config;
+    this.suite = suite;
     // (the clear is behind: Playwright clears before it loads)
     this.unclear?.();
     this.cleared?.();
@@ -424,14 +433,71 @@ export class Gate {
     return n;
   }
 
-  onEnd() {
+  onEnd(result) {
     this.tell();
+    this.result = result;
+    this.ended = Date.now();
+  }
+
+  /**
+   * the run's .last-run.json as one run of the suite's batches writes it (once Playwright wrote this
+   * batch's: onExit): the tests each batch ran, the last to run a test saying whether it failed
+   */
+  onExit() {
+    if (this.out || !this.gate || !this.me || !existsSync(this.gate) || !this.suite || this.ended === undefined) return;
+    const file = lastRunFile(this.config, this.started);
+    if (!file) return;
+    const tests = this.suite.allTests();
+    write(join(this.gate, `lastrun-${this.me}.json`), {
+      at: this.ended,
+      status: this.result?.status,
+      ran: tests.map((t) => t.id),
+      failed: tests.filter((t) => !t.ok() || didNotRun(t)).map((t) => t.id),
+    });
+    // each batch writes it once its own is there, from all there are then, until no other came meanwhile
+    for (let seen; ; ) {
+      const names = readdirSync(this.gate).filter((f) => /^lastrun-.*\.json$/.test(f)).sort();
+      if (names.join('\0') === seen) return;
+      seen = names.join('\0');
+      const runs = names.map((f) => read(join(this.gate, f))).filter(Boolean).sort((a, b) => a.at - b.at);
+      const failed = new Map();
+      for (const r of runs) {
+        const f = new Set(r.failed);
+        for (const id of r.ran) failed.set(id, f.has(id));
+      }
+      const ids = [...failed].filter(([, f]) => f).map(([id]) => id);
+      const bad = runs.map((r) => r.status).find((x) => x === 'interrupted' || x === 'timedout');
+      write(file, { status: bad ?? (ids.length ? 'failed' : 'passed'), failedTests: ids });
+    }
   }
 
   /** a batch stopped at the gate: its status as Playwright's for files that do not load */
   stop() {
     process.exit(1);
   }
+}
+
+/** a test Playwright's .last-run.json takes as failed though it did not fail: it did not run (packages/playwright/src/runner/lastRun.ts) */
+const didNotRun = (t) => t.outcome() === 'skipped' && !t.results.some((r) => r.status === 'interrupted') && (!t.results.length || t.expectedStatus !== 'skipped');
+
+/**
+ * the .last-run.json Playwright wrote for this run (started then): where PLAYWRIGHT_LAST_RUN_OUTPUT_FILE
+ * or --last-failed-file says, else in a project's outputDir (the first of those it runs: the newest
+ * there is). A file's time is the kernel's coarse clock, some milliseconds behind Date.now().
+ */
+function lastRunFile(config, started) {
+  const argv = process.argv;
+  const i = argv.findIndex((a) => a === '--last-failed-file' || a.startsWith('--last-failed-file='));
+  const over = i < 0 ? process.env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE : argv[i].includes('=') ? argv[i].slice(argv[i].indexOf('=') + 1) : argv[i + 1];
+  const files = over ? [resolve(process.cwd(), over)] : [...new Set((config?.projects ?? []).map((p) => join(p.outputDir, '.last-run.json')))];
+  let best;
+  for (const f of files) {
+    try {
+      const t = statSync(f).mtimeMs;
+      if (t >= started - 1000 && (!best || t > best.t)) best = { f, t };
+    } catch {}
+  }
+  return best?.f;
 }
 
 export const whyNot = (n) => `the test did not run: ${n} error${n === 1 ? '' : 's'} while loading the test files`;
@@ -504,7 +570,11 @@ export default class GateReporter {
     this.g.onError(error);
   }
 
-  onEnd() {
-    this.g.onEnd();
+  onEnd(result) {
+    this.g.onEnd(result);
+  }
+
+  onExit() {
+    this.g.onExit();
   }
 }

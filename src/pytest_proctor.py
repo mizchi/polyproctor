@@ -28,14 +28,22 @@ per line and context, disabled once seen until the context changes (about half t
 coverage.py's tracer); before 3.12, or with PROCTOR_COVERAGE_TRACER=coverage.py, from coverage.py's
 dynamic contexts. Both give the same records. Coverage starts when the plugin loads, before
 conftest.py, and each test's setup, call and teardown run in a context of its own; what runs on
-import (no test's) goes to every test, but the headers of the functions at the top of each file and
-of the methods of its classes (their decorators and def line): those run for every test whether it
-calls the function or not. The statements coverage.py finds in a file are its DA lines.
+import (no test's) goes to the tests that import the file, but the headers of the functions at the
+top of each file and of the methods of its classes (their decorators and def line): those run for
+every test whether it calls the function or not. A test imports what its test file, the conftest.py
+and __init__.py files above it, and the files whose lines it runs import, and what those import in
+turn: each import statement (builtins.__import__, importlib.import_module) is noted, with the file
+it is in, as it runs. What pytest or another tool outside the source imports (a plugin) every test
+imports, and so a file no test imports (loaded in a way that is not noted) goes to every test. The
+statements coverage.py finds in a file are its DA lines.
 PROCTOR_COVERAGE_SOURCE: the directory to measure (default the cwd). The files a test opens for reading
 (an audit hook on open: data, fixtures; not Python code, not the interpreter's or an installed
 package's) are RD: lines of
 its record, absolute paths (a proctor extension of LCOV: src/coverage.ts); those opened on import go to
-every test.
+the tests that import the file whose code opened them (the innermost of the source's on the stack),
+to every test when none of the source's did. A test that starts a process (subprocess, os.system,
+spawn, exec: python -m the package) gets all that ran or was opened on import, as what the process
+imports is not seen.
 """
 
 import ast
@@ -124,11 +132,27 @@ _mon = None
 _tests = []
 # the files opened for reading, by context (a test's node id, "" between tests)
 _reads = {}
+# those opened between tests, by the source file whose code opened them (None: none of the source's)
+_reads_by = {}
 _context = [""]
+# the files each file imports (None: pytest, a plugin, anything outside the source), as they are imported
+_imports = {}
+# each test's file
+_test_files = {}
+# the tests that started a process
+_spawners = set()
 _CODE = (".py", ".pyc", ".pyd", ".so", ".pth")
 
 
+_SPAWN = ("subprocess.Popen", "os.system", "os.posix_spawn", "os.spawn", "os.exec")
+
+
 def _audit(event, args):
+    if event in _SPAWN:
+        # a process the test starts (python -m the package): what it imports is not seen here
+        if _context[0]:
+            _spawners.add(_context[0])
+        return
     if event != "open":
         return
     try:
@@ -151,8 +175,83 @@ def _audit(event, args):
         if s is None:
             s = _reads[_context[0]] = set()
         s.add(path)
+        if not _context[0]:
+            by = _opener()
+            r = _reads_by.get(by)
+            if r is None:
+                r = _reads_by[by] = set()
+            r.add(path)
     except Exception:
         pass
+
+
+def _opener():
+    """the source file whose code is running (the innermost frame of the source's), None when none is"""
+    f = sys._getframe(2)
+    while f is not None:
+        name = f.f_code.co_filename
+        if name.startswith(_source_prefix):
+            return os.path.abspath(name)
+        f = f.f_back
+    return None
+
+
+def _importer(g):
+    """the source file of the module whose globals these are, None when it is outside the source"""
+    name = g.get("__file__") if g else None
+    if not isinstance(name, str):
+        return None
+    name = os.path.abspath(name)
+    return name if name.startswith(_source_prefix) else None
+
+
+def _note(importer, names):
+    out = _imports.get(importer)
+    if out is None:
+        out = _imports[importer] = set()
+    for n in names:
+        f = getattr(sys.modules.get(n), "__file__", None)
+        if isinstance(f, str):
+            f = os.path.abspath(f)
+            if f.startswith(_source_prefix):
+                out.add(f)
+
+
+def _prefixes_of(name):
+    parts = name.split(".")
+    return [".".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+_seen_imports = set()
+
+
+def _import(name, globals=None, locals=None, fromlist=(), level=0):
+    m = _real_import(name, globals, locals, fromlist, level)
+    try:
+        g = globals or {}
+        key = (g.get("__file__"), name, tuple(fromlist) if fromlist else (), level, g.get("__package__") if level else None)
+        if key not in _seen_imports:
+            _seen_imports.add(key)
+            importer = _importer(globals)
+            if fromlist:
+                base = m.__name__
+                _note(importer, _prefixes_of(base) + [f"{base}.{x}" for x in fromlist if isinstance(x, str)])
+            elif level == 0:
+                _note(importer, _prefixes_of(name))
+            else:
+                _note(importer, _prefixes_of(m.__name__))
+    except Exception:
+        pass
+    return m
+
+
+def _import_module(name, package=None):
+    m = _real_import_module(name, package)
+    try:
+        _note(_importer(sys._getframe(1).f_globals), _prefixes_of(m.__name__))
+    except Exception:
+        pass
+    return m
 
 
 if os.environ.get("PROCTOR_COVERAGE"):
@@ -160,6 +259,14 @@ if os.environ.get("PROCTOR_COVERAGE"):
     _prefixes = tuple({os.path.join(p, "") for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)})
     sys.addaudithook(_audit)
     _source = os.environ.get("PROCTOR_COVERAGE_SOURCE") or os.getcwd()
+    _source_prefix = os.path.join(os.path.abspath(_source), "")
+    import builtins
+    import importlib
+
+    _real_import = builtins.__import__
+    _real_import_module = importlib.import_module
+    builtins.__import__ = _import
+    importlib.import_module = _import_module
     if hasattr(sys, "monitoring") and not os.environ.get("PROCTOR_COVERAGE_TRACER") == "coverage.py":
         _mon = _Monitor(_source)
     else:
@@ -176,6 +283,7 @@ def pytest_runtest_protocol(item, nextitem):
         yield
         return
     _tests.append(item.nodeid)
+    _test_files[item.nodeid] = os.path.abspath(str(item.path))
     tracer.switch_context(item.nodeid)
     _context[0] = item.nodeid
     try:
@@ -206,6 +314,61 @@ def _headers(path):
     return out
 
 
+def _imported(per_test):
+    """
+    the files each test imports: those its test file, the conftest.py and __init__.py files above
+    it, the files it ran lines of, and what pytest or a plugin imported (outside the source: not a
+    test file nor one above one) import, and what those import in turn
+    """
+    tests = set(_test_files.values())
+    dirs = {os.path.dirname(f) for f in tests}
+    above = set()
+    for d in dirs:
+        while True:
+            above.add(d)
+            up = os.path.dirname(d)
+            if up == d:
+                break
+            d = up
+    everyone = {f for f in _imports.get(None, set()) if f not in tests and not (os.path.basename(f) in ("conftest.py", "__init__.py") and os.path.dirname(f) in above)}
+    closures = {}
+
+    def closure(f):
+        c = closures.get(f)
+        if c is None:
+            c = closures[f] = set()
+            todo = [f]
+            while todo:
+                x = todo.pop()
+                if x in c:
+                    continue
+                c.add(x)
+                todo.extend(_imports.get(x, ()))
+        return c
+
+    shared = set()
+    for f in everyone:
+        shared |= closure(f)
+    out = {}
+    for t, files in per_test.items():
+        tf = _test_files.get(t)
+        mine = set(shared)
+        roots = [os.path.abspath(f) for f in files]
+        if tf:
+            roots.append(tf)
+            d = os.path.dirname(tf)
+            while True:
+                roots += [os.path.join(d, "conftest.py"), os.path.join(d, "__init__.py")]
+                up = os.path.dirname(d)
+                if up == d:
+                    break
+                d = up
+        for r in roots:
+            mine |= closure(r)
+        out[t] = mine
+    return out
+
+
 def _write_coverage(path):
     if _mon is not None:
         _mon.stop()
@@ -221,25 +384,42 @@ def _write_coverage(path):
         analysis = _cov
     per_test = {t: {} for t in _tests}
     statements = {}
+    on_import = {}
     for f in sorted(measured):
         try:
             statements[f] = sorted(analysis.analysis2(f)[1])
         except Exception:
             continue
         by_line = measured[f]
-        on_import = {l for l, cs in by_line.items() if "" in cs} - _headers(f)
-        for t in per_test:
-            per_test[t][f] = set(on_import)
+        on_import[f] = {l for l, cs in by_line.items() if "" in cs} - _headers(f)
         for l, cs in by_line.items():
             for c in cs:
                 if c in per_test:
-                    per_test[c][f].add(l)
-    out = []
-    on_load = {r for r in _reads.get("", set()) if os.path.isfile(r)}
+                    per_test[c].setdefault(f, set()).add(l)
+    imports = _imported(per_test)
+    reached = set().union(*imports.values()) if imports else set()
+    loaded = {r for r in _reads.get("", set()) if os.path.isfile(r)}
+    # a file opened on import: for the tests that import the file whose code opened it (all, when
+    # none does, or none of the source's did)
+    openers = {}
+    for by, rs in _reads_by.items():
+        for r in rs:
+            openers.setdefault(r, set()).add(by)
+    by_all = {r for r in loaded if not openers.get(r) or any(by is None or by not in reached for by in openers[r])}
     for t, files in per_test.items():
+        mine = imports.get(t, set())
+        for f, ls in on_import.items():
+            # what ran on import: for the tests that import the file (all, when none does), and for
+            # those that started a process (it may import any)
+            if ls and (t in _spawners or f in mine or os.path.abspath(f) in mine or os.path.abspath(f) not in reached):
+                files.setdefault(f, set()).update(ls)
+    out = []
+    for t, files in per_test.items():
+        mine = imports.get(t, set())
+        on_load = loaded if t in _spawners else by_all | {r for by, rs in _reads_by.items() if by in mine for r in rs if r in loaded}
         out.append(f"TN:{t}")
         out.extend(f"RD:{r}" for r in sorted(on_load | {r for r in _reads.get(t, set()) if os.path.isfile(r)}))
-        for f, lines in files.items():
+        for f, lines in sorted(files.items()):
             if lines.isdisjoint(statements[f]):
                 continue
             out.append(f"SF:{f}")

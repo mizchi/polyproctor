@@ -544,6 +544,8 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
       'srv/main.rs': '/// The bulk threshold.\n#[derive(Debug)]\nstruct S;\nconst BULK: u32 = 5; // copies\n',
       'srv/style.css': '/* ink */\n.ink { color: #222; }\n',
       'page.html': '<!-- hi -->\n<p>hi</p>\n',
+      'ci.yml': 'run: |\n  # step one\n  make # all\n',
+      'docs.py': 's = """\n# a heading\n"""\n',
     };
     for (const [f, text] of Object.entries(files)) {
       mkdirSync(join(root, f, '..'), { recursive: true });
@@ -571,9 +573,22 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
     write('srv/style.css', '.ink { color: #111; }\n');
     assert.match(whole() ?? '', /srv\/style\.css/);
     write('srv/style.css', files['srv/style.css']);
-    // HTML: its comments are not known, every change counts
+    // HTML: its comments, not an attribute's text
     write('page.html', '<!-- hello -->\n<p>hi</p>\n');
+    assert.equal(whole(), undefined);
+    write('page.html', '<!-- hello -->\n<p title="<!-- x -->">hi</p>\n');
     assert.match(whole() ?? '', /page\.html/);
+    write('page.html', files['page.html']);
+    // a line that starts as a comment does but is in a string (a YAML block scalar, a Python string): code
+    write('ci.yml', 'run: |\n  # step one\n  make # every target\n');
+    assert.match(whole() ?? '', /ci\.yml/);
+    write('ci.yml', 'run: |  # the build\n  # step one\n  make # all\n');
+    assert.match(whole() ?? '', /ci\.yml/);
+    write('ci.yml', '# the build\nrun: |\n  # step one\n  make # all\n');
+    assert.equal(whole(), undefined);
+    write('ci.yml', files['ci.yml']);
+    write('docs.py', 's = """\n# the heading\n"""\n');
+    assert.match(whole() ?? '', /docs\.py/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

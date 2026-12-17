@@ -38,6 +38,52 @@ const main = process._eval == null && process.argv[1] !== undefined && process.a
 // a worker has node:worker_threads loaded before its preloads, the main thread not (its require: 1.6ms);
 // its code (a file, or code to evaluate: not told yet) is not given before them
 const worker = (process.moduleLoadList?.includes('NativeModule worker_threads') ?? true) && !require('node:worker_threads').isMainThread;
+// A worker given an env of its own (new Worker(f, { env: {} })) without NODE_V8_COVERAGE: node writes
+// no coverage of it, nor preloads this hook there (it reads the worker's env: NODE_OPTIONS too). Its
+// env gets the run's directory and this hook in NODE_OPTIONS, which the hook sets back in its
+// process.env once there (what it was, by the worker's environment data), so the program sees the
+// env it gave. Patched where it is (worker_threads: node:test loads it anyway).
+const ADDED = 'ppr:env-added';
+if (cov) {
+  const wt = require('node:worker_threads');
+  if (worker) {
+    const was = wt.getEnvironmentData(ADDED);
+    if (was && typeof was === 'object') {
+      wt.setEnvironmentData(ADDED, undefined);
+      for (const [k, v] of Object.entries(was)) {
+        if (v === null) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+  const Base = wt.Worker;
+  if (typeof Base === 'function' && !Base[ADDED]) {
+    const at = require('node:path').resolve(cov);
+    // as NODE_OPTIONS reads an argument (src/executor.ts, nodeOption)
+    const me = `--require=${__filename}`;
+    const arg = /[\s"\\]/.test(me) ? `"${me.replace(/[\\"]/g, '\\$&')}"` : me;
+    const Worker = class Worker extends Base {
+      constructor(filename, options) {
+        const env = options?.env;
+        if (env === null || typeof env !== 'object' || env.NODE_V8_COVERAGE != null) {
+          super(filename, options);
+          return;
+        }
+        const opts = typeof env.NODE_OPTIONS === 'string' ? env.NODE_OPTIONS : undefined;
+        wt.setEnvironmentData(ADDED, { NODE_V8_COVERAGE: null, NODE_OPTIONS: opts ?? null });
+        try {
+          super(filename, { ...options, env: { ...env, NODE_V8_COVERAGE: at, NODE_OPTIONS: opts ? `${arg} ${opts}` : arg } });
+        } finally {
+          wt.setEnvironmentData(ADDED, undefined);
+        }
+      }
+    };
+    Worker[ADDED] = true;
+    wt.Worker = Worker;
+    Module.syncBuiltinESMExports();
+  }
+}
+
 if (cov && (main || worker) && process.features?.typescript === 'transform' && process.sourceMapsEnabled && registerHooks && strip) {
   // as node takes it: from the directory the process starts in
   const dir = require('node:path').resolve(cov);

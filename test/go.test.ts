@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -186,9 +186,25 @@ test('go-tap: the files each test reads, with its coverage (go\'s test log)', { 
       '\tos.Stat("nothere")',
       '}',
       'func TestNone(t *testing.T) { _ = One() }',
+      // what a test writes is its output, not what it reads, even if it reads it back
+      'func TestWrites(t *testing.T) {',
+      '\tif err := os.WriteFile("out.txt", []byte("o"), 0o644); err != nil {',
+      '\t\tt.Fatal(err)',
+      '\t}',
+      '\tos.ReadFile("out.txt")',
+      '\tf, err := os.OpenFile("../golden/log.txt", os.O_WRONLY|os.O_APPEND, 0)',
+      '\tif err != nil {',
+      '\t\tt.Fatal(err)',
+      '\t}',
+      '\tf.WriteString("x")',
+      '\tf.Close()',
+      '\tos.ReadFile("testdata/a.txt")',
+      '}',
       '',
     ].join('\n'),
   });
+  writeFileSync(join(dir, 'golden/log.txt'), '');
+  utimesSync(join(dir, 'golden/log.txt'), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
   const covDir = join(dir, 'cov');
   const r = tap(dir, ['--concurrency=2', `--coverage=${covDir}`, 'p/p_test.go']);
   assert.equal(r.status, 0, r.out);
@@ -196,7 +212,7 @@ test('go-tap: the files each test reads, with its coverage (go\'s test log)', { 
     .map((c) => [c.name.join('/'), [...(c.reads ?? [])].sort()])
     .sort();
   // the files it opened (not a directory, nor what it only looked at)
-  assert.deepEqual(got, [['TestNone', []], ['TestReadsA', ['p/testdata/a.txt']], ['TestReadsGolden', ['golden/quote.txt']]]);
+  assert.deepEqual(got, [['TestNone', []], ['TestReadsA', ['p/testdata/a.txt']], ['TestReadsGolden', ['golden/quote.txt']], ['TestWrites', ['p/testdata/a.txt']]]);
 });
 
 test('go adapter: packages with tests, cases by their package, the selected tests by -run', { skip: !hasGo && 'no go' }, async () => {

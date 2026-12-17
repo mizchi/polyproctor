@@ -143,7 +143,7 @@ import { coresOf, unitId } from './model.ts';
 import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, simulate } from './planner.ts';
 import type { PlanContext, Priority, Shape } from './planner.ts';
 import { criticalChain, decisionsOf, slackOf } from './diagnose.ts';
-import { toOtlp } from './otlp.ts';
+import { exportOtlp, toOtlp } from './otlp.ts';
 import { chromeTrace, planGantt, runGantt, summarizePlan } from './report.ts';
 import type { RecordedPlan } from './replay.ts';
 import { planLabel, replay } from './replay.ts';
@@ -481,16 +481,19 @@ async function runOnce(
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
   const shapes = (plan as { search?: { shapes: Record<string, Shape> } }).search?.shapes;
-  writeFileSync(
-    join(runDir, 'otlp.json'),
-    JSON.stringify(toOtlp(result, plan, { runId, decisions, provenance: (u) => provenanceOf(st.history, u), mode: (suite) => (shapes?.[suite] ? `${shapes[suite].m}x${shapes[suite].k}` : undefined) })),
-  );
+  const otlp = JSON.stringify(toOtlp(result, plan, { runId, decisions, provenance: (u) => provenanceOf(st.history, u), mode: (suite) => (shapes?.[suite] ? `${shapes[suite].m}x${shapes[suite].k}` : undefined) }));
+  writeFileSync(join(runDir, 'otlp.json'), otlp);
+  // sent while the rest is recorded (where OTEL_EXPORTER_OTLP_* give an endpoint)
+  const sending = exportOtlp(otlp);
   mark('cases, result, trace, otlp written');
   for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
   if (!flags['no-record']) recordCoverage(st, runDir, result);
   mark('coverage recorded');
   if (!flags['no-record']) recordSpectra(st, runId, runDir);
   mark('spectra recorded');
+  const said = await sending;
+  if (said) console.error(`!! ${said}`);
+  mark('otlp sent');
   return { plan, result, runDir, verdicts };
 }
 

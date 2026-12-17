@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§65). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§66). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -242,7 +242,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§65). The ma
 - **Selection works without misses when coverage goes down to character ranges within lines, import lines and blocks** (§14, §28, §34, §36).
   - Over 26 commits of the bookshop, it ran 10% of the tests in 51% of the time (§42).
   - What it missed lay outside coverage: comments, data, added helpers, retries of timeouts. Each was fixed.
-  - Comments are told apart by their syntax, not by how a line starts (§45). A comment added at the end of a line now runs nothing (840 of 968 such edits ran tests before), and a Rust line that starts with `*` is code again.
+  - Comments are told apart by their syntax, not by how a line starts (§45). A comment added at the end of a line now runs nothing (840 of 968 such edits ran tests before), and a Rust line that starts with `*` is code again. CSS, HTML, XML, YAML, TOML and shell are read the same way (§66).
   - Blocks are cut by the same lexer (§46): a line inside a string no longer begins a block. On the way, a node test file recorded as a file its runner read hid every block from its own tests, so a change to a test's body selected nothing. Now it selects that test. V8's code lines come from the same lexer too (§47): a line of a template literal is code even when it starts like a comment.
   - TS lines that hold only types (`interface`, `type`, overloads) are not code (§48). Node's type stripping and bundlers erase them, so V8 never counts them; before, every test that loaded the file seemed to run them. A change to an interface now selects nothing, nor does one to the types within a line of code (a return type, `as T`, `private`; §49): 200 such edits in the bookshop selected 8254 tests before. A `const enum` is no code line either, but tsc inlines its values where they are used, so a change to one selects every test that loaded the file, as an import does (§50).
   - V8's offsets are those of the code it ran. Code that was transformed or generated (node's `--experimental-transform-types`, a build's output, a bundle, a dev server's TS) is moved back onto its sources through their source maps (§51). Before, a transformed TS file seemed to run functions nobody called and to skip lines that ran. Coarse maps are refined down to the tokens the generated text shares with its sources, index maps are read, and the browser tests' coverage carries the dev server's maps (§52). Of the code a bundle shook out, what runs when called (a function, a class's methods and instance fields) counts as not run; what runs on load (a constant, an enum, a class's head and static members) counts as run, since an edit to it can keep it in. A range that did not run in code the transformer made says nothing of the source its map points to (§53). A script with no map whose text is not the file's (by its length and where its functions' names are) counts the file whole, so a missing map costs extra tests, not missed ones. The first read of transformed files got 15–50% faster with the same results (§54): flat arrays in the mapper, comments dropped from the tokens instead of blanked, one walk of the AST, no regular expression per character for V8's lines, and node-each writes the generated text its hook already has, so it is not transformed again. Records of NODE_V8_COVERAGE are not transformed again either (§55): a hook ppr preloads transforms ES modules for node, by the same call node makes, and keeps the text beside the record. What node runs and records is the same with or without it, and the first read of 9 files went from 248 to 201ms. Nor are require and CommonJS TS (§56): the hook is preloaded by `--require` and also transforms where node's CommonJS loader would (`Module.prototype._compile`), by the name node gives. In 23 cases the output and records of node 22, 24 and 25 are the same with or without the hook, and readV8's transforms went from 50 to 4. Nor are re-exported TS, the CommonJS of a graph required, and workers (§57): node's export lexer still reads the TS, and the module's own `_compile` is a getter that hands node's `_compile` bound to the text, so no frame is added under the module's code. In 31 cases the output and records are the same with or without the hook, and readV8's transforms went from 72 to 0 (2 on node 24).
@@ -251,7 +251,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§65). The ma
   - The expected finish time now includes times when failing, how much units fail together, and retries.
 - **Launching the runners from outside adds 1–7%** (§16).
   - Most of it was loading TypeScript. Compiling to JS with oxc-based tools cut it down.
-- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§65).
+- **go test, cargo test and pytest run through ppr as they run on their own** (§58–§66).
   - The units come from `go list`, `cargo metadata` and pytest's own collection, so build constraints, workspaces, doc tests, `harness = false` and pytest's config are those of the runner.
   - cargo's test binaries run through its target runner, in the directory and with the environment cargo gives them. When each test runs alone (coverage per test), the runner only records them, and ppr runs the tests there.
   - Over 16 examples the tests and their results matched those of the runners run directly. Go and Python took the same time as before; cargo 85–90ms more.
@@ -263,6 +263,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§65). The ma
   - That direct `cargo test` now also covers `harness = false` packages, machines without the preloaded library, retries of selected tests, whole-run coverage and part of a library with doc tests (§63): 74ms against cargo-each's 156ms on a `harness = false` example (cargo test: 65ms). Binaries the target flags pick beyond the batch's units end before `main`, and the thread numbering skips threads `main` starts before libtest. Without `sh`, doc tests are picked by their listed names, not by directory. Later Playwright batches are held too (before global setup, when there is one), as many as fit in memory, about 17% faster over 3 batches; every batch's time leaves out its waits, so held batches and the first one show the same overhead.
   - Selecting doc tests or a binary's own name, a target that shares a unit's crate name, and machines without the preloaded library now run as direct `cargo test` too (§64): 55ms against cargo-each's 98ms with a same-named target (cargo test: 45ms). Gated batches and coverage per test stay on cargo-each: measured, a gated batch gains nothing (49ms against 52ms). Held Playwright batches load their files apart once for all of them (about 14% faster on one core), and Playwright's clock is set back by each wait, so `globalTimeout` does not count it. How many batches are held leaves room for what the running ones are yet to take, and held ones let go of their memory when it runs short.
   - Held Playwright batches with only a `globalTimeout` load their files once (§65): Playwright's timer for it is put off by each wait, 4230 to 3520ms over 3 batches on one core. Only the first batch of a suite clears `test-results`, so no batch clears what another put there. With coverage, the files Rust tests open (seen by the preloaded library) and those Go tests open (go's test log) go into the map as they do for node and pytest, at no measurable cost, and cargo's cause lines are split within lines by LLVM's regions.
+  - Playwright's `.last-run.json` is that of the whole run (§66): each batch adds its results, so `--last-failed` reruns what failed in any batch, and not a test that passed on retry. pytest gives the lines a module runs on import only to the tests that import it (792 to 449 test–module pairs on the bookshop's analytics), and a Go test's reads leave out the files it wrote.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
 - **The false alarms of the watch over quarantined tests are held down at four levels** (§19–§27).
@@ -286,7 +287,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§65). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §65, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (152 items).
+- Every limit that remains as of §66, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (153 items).
 
 ## Map of documents (in Japanese)
 
@@ -297,8 +298,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§65). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§65), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §65 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§66), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §66 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

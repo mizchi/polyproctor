@@ -14,7 +14,7 @@ test('comments: JS/TS by the parser, a // in a string or a regex is none', () =>
   assert.deepEqual(code('a.js', 'f(a /* x */ ,b); x = a/**/+b;'), ['f(a ,b); x = a +b;']);
   assert.deepEqual(code('a.ts', 'const a = 1; /* x\ny */ const b = 2;'), ['const a = 1;', 'const b = 2;']);
   assert.equal(commentSpans('a.js', 'const = ;'), undefined);
-  assert.equal(commentSpans('a.html', '<!-- x -->'), undefined);
+  assert.equal(commentSpans('a.php', '<?php // x'), undefined);
 });
 
 test('comments: Python, its strings, f-strings and directives', () => {
@@ -36,4 +36,42 @@ test('comments: Go, Rust, MoonBit, OCaml', () => {
   assert.deepEqual(code('a.mbt', mbt), ['let s = "\\{f("//")}"', 'let m =', '  #| raw // not', '  $| \\{x} // not', '', "let c = '/'"]);
   const ml = ['let x\' = 1 (* a "*)" b *) let c = \'"\' (* d *)', 'let s = {|(* no *)|} (** doc *)'].join('\n');
   assert.deepEqual(code('a.ml', ml), ["let x' = 1 let c = '\"'", 'let s = {|(* no *)|}']);
+});
+
+test('comments: CSS, HTML, YAML, TOML and shell, their strings and what is no comment there', () => {
+  // CSS: a // is none (SCSS and Less: one); a url's, a string's /* none; a /*! licence kept
+  const css = ['/*! licence */', 'a { b: url(http://x/*y*/z); } /* c */', 'q::after { content: "/* no */"; } // no'].join('\n');
+  assert.deepEqual(code('a.css', css), ['/*! licence */', 'a { b: url(http://x/*y*/z); }', 'q::after { content: "/* no */"; } // no']);
+  assert.deepEqual(code('a.scss', 'a { b: url(//cdn/x); } // c\n$x: "//"; /* d */'), ['a { b: url(//cdn/x); }', '$x: "//";']);
+  // HTML: an attribute's, a script's and a style's text are no comment; a conditional comment is kept
+  const html = ['<a title="<!-- no -->">x</a> <!-- c -->', '<script>const s = "<!-- no -->"; // no</script>', '<!--[if IE]><p>old</p><![endif]-->', '<style>/* no */ p { }</style><!-- d', 'e --> <p>'].join('\n');
+  assert.deepEqual(code('a.html', html), ['<a title="<!-- no -->">x</a>', '<script>const s = "<!-- no -->"; // no</script>', '<!--[if IE]><p>old</p><![endif]-->', '<style>/* no */ p { }</style>', '<p>']);
+  assert.deepEqual(code('a.xml', '<a><![CDATA[ <!-- no --> ]]></a><!-- c -->'), ['<a><![CDATA[ <!-- no --> ]]></a>']);
+  // YAML: a # after a space or at a line's start, out of a quoted scalar and a block scalar
+  const yaml = [
+    'url: http://x#frag # c',
+    "a: 'it''s # no' # d",
+    'b: "x # no" # e',
+    "- it's # f",
+    'run: |  # g',
+    '  echo a # no',
+    '',
+    '  echo b # no',
+    'k: v',
+    'folded: >-',
+    '    # no',
+    '# h',
+    'say: say "hi # x" # i',
+  ].join('\n');
+  assert.deepEqual(code('a.yml', yaml), ['url: http://x#frag', "a: 'it''s # no'", 'b: "x # no"', "- it's", 'run: |  # g', '  echo a # no', '', '  echo b # no', 'k: v', 'folded: >-', '    # no', '', 'say: say "hi']);
+  assert.deepEqual(code('a.yaml', '# yaml-language-server: $schema=x.json\na: 1'), ['# yaml-language-server: $schema=x.json', 'a: 1']);
+  // TOML: # anywhere out of a string
+  const toml = ['a = "#no" # c', "b = '''", '# no', "''' #d", 'c = 1#e'].join('\n');
+  assert.deepEqual(code('a.toml', toml), ['a = "#no"', "b = '''", '# no', "'''", 'c = 1']);
+  // shell: a # where a word starts, out of quotes and a here-document
+  const sh = ['#!/bin/sh', 'echo a#b ${#x} $# \\# "c # no" \'d # no\' # e', 'cat <<EOF # f', 'g # no', 'EOF', 'x=1;# h', '# shellcheck disable=SC2086'].join('\n');
+  assert.deepEqual(code('a.sh', sh), ['#!/bin/sh', 'echo a#b ${#x} $# \\# "c # no" \'d # no\'', 'cat <<EOF # f', 'g # no', 'EOF', 'x=1;', '# shellcheck disable=SC2086']);
+  assert.equal(code('a.sh', 'cat <<EOF\nno end'), undefined);
+  // a "..." string's $(...) and ${...} have quotes of their own
+  assert.deepEqual(code('a.sh', 'echo "$(echo "a # no")" # c\nx="${y:-"b # no"}" # d\necho "${x#y}"'), ['echo "$(echo "a # no")"', 'x="${y:-"b # no"}"', 'echo "${x#y}"']);
 });

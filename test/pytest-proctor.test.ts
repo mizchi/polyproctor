@@ -167,3 +167,51 @@ test('pytest_proctor: the files pytest collects; a file that fails to collect fa
   assert.equal(on.status, 1);
   assert.deepEqual(parseAll('tap', on.stdout, 'p').map((c) => [c.file, c.name, c.status, c.message ?? '']), [...head, ...names.map(([f, n]) => [f, n, 'passed', ''])]);
 });
+
+test('pytest_proctor: what runs on import, and the files opened then, go to the tests that import the file; what pytest or a plugin imports to every test', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-imports-'));
+  mkdirSync(join(dir, 'pkg'));
+  mkdirSync(join(dir, 'data'));
+  writeFileSync(join(dir, 'data', 'a.json'), '1\n');
+  writeFileSync(join(dir, 'pkg', '__init__.py'), '');
+  writeFileSync(join(dir, 'pkg', 'a.py'), 'A = 1\n\ndef fa():\n    return A\n');
+  writeFileSync(join(dir, 'pkg', 'b.py'), 'from pkg import c\n\nB = 2\n\ndef fb():\n    return c.C\n');
+  writeFileSync(join(dir, 'pkg', 'c.py'), 'C = 3\n');
+  writeFileSync(join(dir, 'pkg', 'd.py'), 'D = 4\n');
+  writeFileSync(join(dir, 'pkg', 'e.py'), 'E = 5\n');
+  writeFileSync(join(dir, 'pkg', 'plug.py'), 'import pkg.e\n');
+  writeFileSync(join(dir, 'pkg', 'data.py'), 'X = open("data/a.json").read()\n');
+  writeFileSync(join(dir, 'conftest.py'), 'import pkg.d\n');
+  writeFileSync(join(dir, 'test_a.py'), 'import pkg.data\nfrom pkg.a import fa\n\ndef test_a():\n    assert fa() == 1\n');
+  writeFileSync(join(dir, 'test_b.py'), 'from pkg.b import fb\n\ndef test_b():\n    assert fb() == 3\n');
+  // imports a.py as it runs (it was loaded already, when test_a.py was)
+  writeFileSync(join(dir, 'test_lazy.py'), 'def test_lazy():\n    import pkg.a\n    assert pkg.a.A == 1\n');
+  writeFileSync(join(dir, 'test_none.py'), 'def test_none():\n    pass\n');
+  // a process it starts may import anything: all that ran or was opened on import
+  writeFileSync(join(dir, 'test_spawn.py'), 'import subprocess, sys\n\ndef test_spawn():\n    subprocess.run([sys.executable, "-c", "pass"], check=True)\n');
+  const file = join(dir, 'cov.lcov');
+  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor', '-p', 'pkg.plug', 'test_a.py', 'test_b.py', 'test_lazy.py', 'test_none.py', 'test_spawn.py'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONPATH: `${src}:${dir}`, PROCTOR_COVERAGE: file },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const lcov = records(readFileSync(file, 'utf8'), dir);
+  // the files of pkg with a line run, and the files read, by test
+  const of = (t: string) => {
+    const rs = lcov.get(t)!;
+    const out: string[] = [];
+    for (let i = 0; i < rs.length; i++) {
+      if (rs[i].startsWith('RD:')) out.push(rs[i].slice(3).replace(`${dir}/`, ''));
+      if (!rs[i].startsWith('SF:pkg/')) continue;
+      const end = rs.indexOf('end_of_record', i);
+      if (rs.slice(i + 1, end).some((l) => l.endsWith(',1'))) out.push(rs[i].slice(3));
+    }
+    return out.sort();
+  };
+  assert.deepEqual(of('test_a.py::test_a'), ['data/a.json', 'pkg/a.py', 'pkg/d.py', 'pkg/data.py', 'pkg/e.py', 'pkg/plug.py']);
+  assert.deepEqual(of('test_b.py::test_b'), ['pkg/b.py', 'pkg/c.py', 'pkg/d.py', 'pkg/e.py', 'pkg/plug.py']);
+  assert.deepEqual(of('test_lazy.py::test_lazy'), ['pkg/a.py', 'pkg/d.py', 'pkg/e.py', 'pkg/plug.py']);
+  assert.deepEqual(of('test_none.py::test_none'), ['pkg/d.py', 'pkg/e.py', 'pkg/plug.py']);
+  assert.deepEqual(of('test_spawn.py::test_spawn'), ['data/a.json', 'pkg/a.py', 'pkg/b.py', 'pkg/c.py', 'pkg/d.py', 'pkg/data.py', 'pkg/e.py', 'pkg/plug.py']);
+});
