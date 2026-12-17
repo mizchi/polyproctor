@@ -22,7 +22,7 @@
  * that is not the batch's: its crate's name, a line each; where a unit's crate has that name too, the
  * name, a tab and the crate's root, which rustc's dep-info beside the binary gives, from
  * $PROCTOR_CARGO_EXIT_WS, the workspace's directory) ends at once, before its main, with nothing to say. With $PROCTOR_CARGO_EXIT_DOC, a doc test's binary (rustdoc's rust_out, which
- * rustdoc does not keep) is kept for coverage: $PROCTOR_CARGO_EXIT_DOC/<its inode>/object, with its
+ * rustdoc does not keep) is kept for coverage: $PROCTOR_CARGO_EXIT_DOC/<its inode, mtime, size>/object, with its
  * directory and environment (cwd, env), once for every process of it. In the binary it takes itself out of the environment
  * at once: LD_PRELOAD as it was ($PROCTOR_CARGO_EXIT_LD, or none), so the processes the tests start
  * do not load it, and the tests see what they would have.
@@ -366,12 +366,17 @@ static int skipped(const char *self, const char *bin, const char *list, const ch
   return 0;
 }
 
-/* a doc test's binary, kept once (by its inode) with its directory and environment: DOC/<inode>/{object,cwd,env} */
+/*
+ * a doc test's binary, kept once (by its inode, mtime and size) with its directory and environment:
+ * DOC/<dev>-<inode>-<mtime>-<size>/{object,cwd,env}. Not by the inode alone: rustdoc deletes each
+ * binary when it ends, and the file system gives its inode to the next one it builds, which then
+ * read as kept (§72: the lines of one doc test missing under load).
+ */
 static void keep_doc(const char *doc) {
   struct stat st;
   char d[PATH_MAX], f[PATH_MAX + 16], buf[65536];
   if (stat("/proc/self/exe", &st) != 0) return;
-  snprintf(d, sizeof d, "%s/%lu-%lu", doc, (unsigned long)st.st_dev, (unsigned long)st.st_ino);
+  snprintf(d, sizeof d, "%s/%lu-%lu-%lld.%09ld-%lld", doc, (unsigned long)st.st_dev, (unsigned long)st.st_ino, (long long)st.st_mtim.tv_sec, (long)st.st_mtim.tv_nsec, (long long)st.st_size);
   if (mkdir(d, 0755) != 0) return;
   int in = open("/proc/self/exe", O_RDONLY), out;
   snprintf(f, sizeof f, "%s/object.tmp", d);

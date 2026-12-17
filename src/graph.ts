@@ -34,8 +34,13 @@ export interface GraphNode {
   workMs: number;
   /** the part of workMs the unit-level slowdowns of a rate model leave alone (a runner's start-up) */
   fixedMs?: number;
-  /** cores it keeps busy at full speed. A node with 0 does not use the CPU and is never slowed */
+  /** cores it keeps busy at full speed (on average, with a profile). A node with 0 does not use the CPU and is never slowed */
   cpu: number;
+  /**
+   * the cores it keeps busy as its work goes on: from atMs (ms of workMs done) on, cpu, in order of
+   * atMs, the first at 0. Rate models that read cpuNow see the steps; admission still counts cpu
+   */
+  profile?: { atMs: number; cpu: number }[];
   /** what the admission controller counts for it (default: cpu). The executor counts the plan's demand, the machine sees the real one */
   admitCost?: number;
   /** workers, for rate models that count them */
@@ -105,10 +110,32 @@ export interface RateModel {
   speeds(running: RunningNode[], machine: Machine): number[];
 }
 
+const EPS = 1e-6;
+
+/** The cores a running node keeps busy now: the step of its profile at the work it has done, else its cpu. */
+export function cpuNow(r: RunningNode): number {
+  const p = r.node.profile;
+  if (!p?.length) return r.node.cpu;
+  const done = r.node.workMs - r.leftMs;
+  let c = p[0].cpu;
+  for (const s of p) {
+    if (s.atMs > done + EPS) break;
+    c = s.cpu;
+  }
+  return c;
+}
+
+/** Work left (ms at full speed) until a running node's next profile step; Infinity without one. */
+function toNextStep(r: RunningNode): number {
+  const done = r.node.workMs - r.leftMs;
+  for (const s of r.node.profile ?? []) if (s.atMs > done + EPS && s.atMs < r.node.workMs - EPS) return s.atMs - done;
+  return Infinity;
+}
+
 /** Processor sharing: when the nodes ask for more cores than there are, each gets C / demand. */
 export const processorSharing: RateModel = {
   speeds(running, machine) {
-    const demand = running.reduce((a, r) => a + r.node.cpu, 0);
+    const demand = running.reduce((a, r) => a + cpuNow(r), 0);
     const rate = demand <= machine.cores ? 1 : machine.cores / demand;
     return running.map((r) => (r.node.cpu === 0 ? 1 : rate));
   },
@@ -161,8 +188,6 @@ export interface SimulateOptions {
   /** admission cap per machine (default: its cores). Infinity: admit everything that can start */
   admitCap?: (m: Machine) => number;
 }
-
-const EPS = 1e-6;
 
 /**
  * Event-driven simulation: at every event, walk the pending nodes by priority and start each one
@@ -324,7 +349,8 @@ export function simulateGraph(g: Graph, opts: SimulateOptions = {}): GraphResult
       if (!here.length) continue;
       rates.speeds(here, m).forEach((v, i) => speeds.set(here[i], v));
     }
-    const toFinish = Math.min(...running.map((r) => r.leftMs / speeds.get(r)!));
+    // a profile's step changes the speeds too
+    const toFinish = Math.min(...running.map((r) => Math.min(r.leftMs, toNextStep(r)) / speeds.get(r)!));
     // edges with a lag, and machines that are not ready yet, release nodes at a time of their own
     const releases = pending.flatMap((n) => {
       const m = machineOf(n);

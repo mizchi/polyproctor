@@ -27,6 +27,16 @@ test('mergeHistory: units from the machine that ran them, the co-failure sums ad
   assert.deepEqual(h.coFail, { num: 2.5, den: 5 });
 });
 
+test('mergeHistory: the cores lost on the machine are one record, the changed one with the most observations', () => {
+  const base: HistoryData = { units: {}, overhead: {}, services: {}, machine: { lostCores: 0.2, cpus: 4, n: 3 } };
+  const m1: HistoryData = { ...base, machine: { lostCores: 0.3, cpus: 4, n: 6 } };
+  const m2: HistoryData = { ...base, machine: { lostCores: 0.1, cpus: 8, n: 1 } };
+  // field by field it would take m2's cpus beside m1's lostCores
+  assert.deepEqual(mergeHistory(base, [m1, m2]).machine, { lostCores: 0.3, cpus: 4, n: 6 });
+  assert.deepEqual(mergeHistory(base, [base, m2]).machine, m2.machine);
+  assert.deepEqual(mergeHistory(base, [base, base]).machine, base.machine);
+});
+
 test('mergeMaps: entries by test (the latest when several), snapshots pruned, risk tallies added', () => {
   const e = (unit: string, hash: string, at: string): MapEntry => ({ suite: 's', unit, name: ['t'], ok: true, files: { 'src/a.ts': { hash, lines: [1] } }, at });
   const base: CoverageMap = { version: 1, snapshots: { h0: 'old', h9: 'gone' }, entries: [e('u1.ts', 'h0', '1'), e('u2.ts', 'h0', '1'), e('u3.ts', 'h9', '1')], inventory: {}, history: { kinds: { line: { n: 1, f: 0 } }, tests: {}, idle: {}, files: {}, lines: {} } };

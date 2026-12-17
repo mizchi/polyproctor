@@ -172,6 +172,11 @@ export interface HistoryData {
   /** cores per busy worker, by suite variant (see src/cpu.ts) */
   weights?: Record<string, { w: number; n: number }>;
   /**
+   * The machine: the cores the tests did not get while they wanted all of them (the hypervisor's
+   * steal and ppr's own CPU, src/cpu.ts), and the cores it had (src/executor.ts, learnFromRun).
+   */
+  machine?: { lostCores: number; cpus: number; n: number };
+  /**
    * share of a CPU a suite's threads got (src/cpu.ts, Share) with nobody else
    * around, by variant (below 1 when its own threads outnumber the cores in
    * bursts, as go's test binaries do). The contention correction divides by it.
@@ -224,18 +229,32 @@ const OVERHEAD_PRIOR: Record<AdapterName, number> = { vitest: 1500, playwright: 
 const UNIT_PRIOR = 500;
 const SERVICE_PRIOR: Record<string, number> = { browser: 800, static: 50, command: 1000 };
 
-/** Least squares for r = a + b x with a, b >= 0. Falls back to the prior slope when x has no spread. */
+/** How much the prior slope weighs in fitOverhead: as much as this many batches at x = 0 and 2 x̄. */
+export const OVERHEAD_SLOPE_PRIOR_WEIGHT = 2;
+
+/**
+ * r = a + b x with a, b >= 0, through the observations' mean, the slope shrunk toward the
+ * adapter's prior (bPrior): b = (Sxr + λ bPrior) / (Sxx + λ), λ = OVERHEAD_SLOPE_PRIOR_WEIGHT x̄².
+ * The mean is what the runs determine; how it splits into a per-invocation a and a per-unit b is
+ * not, unless the runs had very different x. Fitted by least squares alone, vitest's split went
+ * from a = 0, b = 209 ms on one bench to a = 3.07 s, b = 0 on another (x of 6 to 20 units a
+ * worker), and the small shards (3 units a worker) planned five vitest invocations as if they
+ * cost 0.6 s each, where they took 1.3 to 1.9 s (§72). A slope that makes a < 0 goes through the
+ * origin and the mean instead.
+ */
 export function fitOverhead(obs: { x: number; r: number }[], bPrior: number): { a: number; b: number } {
   const n = obs.length;
   const mx = obs.reduce((s, o) => s + o.x, 0) / n;
   const mr = obs.reduce((s, o) => s + o.r, 0) / n;
   const sxx = obs.reduce((s, o) => s + (o.x - mx) ** 2, 0);
-  let b = sxx > 1e-9 ? obs.reduce((s, o) => s + (o.x - mx) * (o.r - mr), 0) / sxx : bPrior;
+  const sxr = obs.reduce((s, o) => s + (o.x - mx) * (o.r - mr), 0);
+  const lambda = OVERHEAD_SLOPE_PRIOR_WEIGHT * mx * mx;
+  let b = sxx + lambda > 1e-9 ? (sxr + lambda * bPrior) / (sxx + lambda) : bPrior;
   b = Math.max(0, b);
   let a = mr - b * mx;
   if (a < 0) {
     a = 0;
-    b = Math.max(0, obs.reduce((s, o) => s + o.x * o.r, 0) / Math.max(1e-9, obs.reduce((s, o) => s + o.x * o.x, 0)));
+    b = mx > 0 ? mr / mx : 0;
   }
   return { a, b };
 }
@@ -274,6 +293,35 @@ function solveLeastSquares(X: number[][], y: number[]): number[] {
   return A.map((r, i) => (Math.abs(r[i]) < 1e-12 ? 0 : r[m] / r[i]));
 }
 
+/**
+ * f(n) as a suite's units can stretch: 1 at the anchor, no shorter with more of its workers at once
+ * and no longer with fewer. What a crowded run teaches at one n carries what the contention
+ * correction leaves of the crowding; learned as is, vitest's units at 3 workers took 1.35 times
+ * those at 4 and the planner put 4 workers where 3 ran faster, and the plan's estimate was the
+ * lower for it (§72). The fit is the least-squares non-decreasing one (pool adjacent violators),
+ * each point weighted by its observations and the anchor fixed at 1: a point out of order is
+ * averaged with its neighbours, not carried to every n past it.
+ */
+export function monotone(anchor: number, points: (readonly [number, number, number?])[]): [number, number][] {
+  const pts = [[anchor, 1, Infinity] as const, ...points.filter(([x]) => x !== anchor).map(([x, f, w]) => [x, f, Math.max(1, w ?? 1)] as const)].sort((a, b) => a[0] - b[0]);
+  // blocks of pooled points: their mean, weight and how many points they hold
+  const blocks: { f: number; w: number; n: number }[] = [];
+  for (const [, f, w] of pts) {
+    blocks.push({ f, w, n: 1 });
+    while (blocks.length > 1 && blocks[blocks.length - 2].f > blocks[blocks.length - 1].f) {
+      const b = blocks.pop()!;
+      const a = blocks.pop()!;
+      const w2 = a.w + b.w;
+      // the anchor's infinite weight keeps the block at 1
+      blocks.push({ f: !Number.isFinite(w2) ? (Number.isFinite(a.w) ? b.f : a.f) : (a.f * a.w + b.f * b.w) / w2, w: w2, n: a.n + b.n });
+    }
+  }
+  const out: [number, number][] = [];
+  let i = 0;
+  for (const b of blocks) for (let j = 0; j < b.n; j++) out.push([pts[i++][0], b.f]);
+  return out;
+}
+
 /** Linear between the points, flat beyond them. */
 function interpolate(points: (readonly [number, number])[], n: number): number {
   points = [...points].sort((a, b) => a[0] - b[0]);
@@ -308,6 +356,9 @@ function observeFactor(table: Record<string, Factor>, key: string, f: number, co
 export class History {
   data: HistoryData;
   path: string;
+  /** the fitted f(n) of each suite, with the table it was fitted from and its version (see stretchAt) */
+  private fits = new Map<string, { st: NonNullable<HistoryData['stretch']>[string]; version: number; fit: [number, number][] }>();
+  private stretchVersion = 0;
   constructor(path: string) {
     this.path = path;
     this.data = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { units: {}, overhead: {}, services: {} };
@@ -439,7 +490,10 @@ export class History {
         const base = this.data.units[unitId({ suite, path: x.path })];
         return base && !x.failed && x.stretch !== false && base.ms > 0 && (cold || !base.cold) ? [x.ms / base.ms] : [];
       });
-      if (ratios.length) observeFactor(st.f, String(n), median(ratios), cold, solo);
+      if (ratios.length) {
+        observeFactor(st.f, String(n), median(ratios), cold, solo);
+        this.stretchVersion++;
+      }
     }
     const f = this.stretchAt(suite, n);
     for (const x of units) {
@@ -448,11 +502,19 @@ export class History {
       if (solo && !cold && !x.failed) s.solo = s.solo === undefined ? x.ms / f : ALPHA * (x.ms / f) + (1 - ALPHA) * s.solo;
     }
   }
-  /** f(n) for the suite: 1 at the anchor, linear between the n seen, flat beyond them, 1 if none */
+  /**
+   * f(n) for the suite: 1 at the anchor, linear between the n seen, flat beyond them, 1 if none.
+   * The monotone fit is kept until the table changes (observeUnits, or a new table): the planner
+   * asks for it for every unit of every plan it tries, and fitting it each time took a third of the
+   * planning (§72).
+   */
   stretchAt(suite: string, n: number): number {
     const st = this.data.stretch?.[suite];
     if (!st) return 1;
-    return interpolate([[st.anchor, 1], ...Object.entries(st.f).map(([x, v]) => [Number(x), v.f] as const)], n);
+    let c = this.fits.get(suite);
+    if (c?.st !== st || c.version !== this.stretchVersion)
+      this.fits.set(suite, (c = { st, version: this.stretchVersion, fit: monotone(st.anchor, Object.entries(st.f).map(([x, v]) => [Number(x), v.f, v.n] as const)) }));
+    return interpolate(c.fit, n);
   }
   /**
    * Units of a crowded batch, with n of the suite's workers at once, after the plain contention
@@ -533,6 +595,16 @@ export class History {
    * The caller does not pass cold observations: disk stalls look like waiting
    * workers (w < 1), and unlike a unit's duration w has a sound prior (1).
    */
+  /** a run's cores lost to the tests while the machine was saturated (steal and ppr itself), on a machine of cpus cores */
+  observeLostCores(lost: number, cpus: number) {
+    if (!(lost >= 0) || !(cpus > 0)) return;
+    const m = this.data.machine;
+    if (!m || m.cpus !== cpus) this.data.machine = { lostCores: lost, cpus, n: 1 };
+    else {
+      m.lostCores = ALPHA * lost + (1 - ALPHA) * m.lostCores;
+      m.n++;
+    }
+  }
   observeWeight(variant: string, w: number, confidence = 1) {
     const s = (this.data.weights ??= {})[variant];
     if (!s) this.data.weights[variant] = { w, n: 1 };
@@ -609,6 +681,8 @@ export class History {
       serviceStartMs: (name) => this.data.services[name]?.ms ?? SERVICE_PRIOR[serviceKind.get(name) ?? 'command'] ?? 1000,
       // unknown: one core per worker, the assumption the planner made before weights were learned
       cpuWeight: (suite) => this.data.weights?.[variant(suite)]?.w ?? 1,
+      // of the config's cores: a config of fewer cores than the machine leaves ppr the rest
+      lostCores: () => (this.data.machine ? Math.max(0, this.data.machine.lostCores - Math.max(0, this.data.machine.cpus - config.cores)) : 0),
     };
   }
 }

@@ -217,11 +217,20 @@ export function ioStallMs(): number | undefined {
   }
 }
 
-function machineTicks(): { busy: number; total: number } {
+/** the least of /proc/stat's clock ticks per CPU (10ms each on most kernels) the sampler takes the steal share over */
+export const STEAL_WINDOW_TICKS = 5;
+
+function machineTicks(): { busy: number; total: number; steal: number } {
   const f = readFileSync('/proc/stat', 'utf8').split('\n', 1)[0].trim().split(/\s+/).slice(1).map(Number);
   const total = f.slice(0, 8).reduce((a, b) => a + b, 0); // user nice system idle iowait irq softirq steal
-  return { busy: total - f[3] - f[4], total };
+  return { busy: total - f[3] - f[4], total, steal: f[7] ?? 0 };
 }
+
+/** this process's own CPU (all its threads), ms */
+const selfCpuMs = () => {
+  const u = process.cpuUsage();
+  return (u.user + u.system) / 1000;
+};
 
 /**
  * Thread time of some threads over an interval, in ms: on a CPU (c), waiting
@@ -331,6 +340,10 @@ export interface CpuSample {
   ioStall?: number;
   /** per live batch, ms in this interval: own threads [c, q, cw] and its part of the services' threads [c, q, cw] */
   sched?: Record<string, [number, number, number, number, number, number]>;
+  /** the batches and services wanted more than the machine's cores in this interval */
+  saturated?: boolean;
+  /** cores the tests could not have in this interval: stolen by the hypervisor (steal) and taken by this process */
+  lost?: number;
 }
 
 type Threads = Map<string, [number, number]>;
@@ -390,7 +403,11 @@ export class CpuSampler {
   private timer?: ReturnType<typeof setInterval>;
   private batches = new Map<string, TrackedBatch>();
   private services = new Map<string, { root: number; lastMs?: number; threads: Threads }>();
-  private lastMachine?: { busy: number; total: number };
+  private lastMachine?: { busy: number; total: number; steal: number };
+  /** the steal share of the machine's time, over the last STEAL_WINDOW_TICKS or more of /proc/stat's clock ticks per CPU, and where that window started */
+  private stealShare = 0;
+  private stealFrom?: { total: number; steal: number };
+  private lastSelfMs = 0;
   private lastIo?: number;
   private lastT = 0;
   private cpus = availableParallelism();
@@ -408,7 +425,9 @@ export class CpuSampler {
 
   start() {
     this.lastMachine = machineTicks();
+    this.stealFrom = this.lastMachine;
     this.lastIo = ioStallMs();
+    this.lastSelfMs = selfCpuMs();
     this.lastT = this.now();
     this.timer = setInterval(() => this.tick(), this.intervalMs);
     this.timer.unref();
@@ -458,6 +477,9 @@ export class CpuSampler {
     const t0 = performance.now();
     const t = this.now();
     const dt = t - this.lastT;
+    // this process's CPU at the same moment as t, so that it covers the same interval as dt (read
+    // after the parse below, a tick right after another counted the parse in a few ms: 4 cores)
+    const self = selfCpuMs();
     const table = procTable();
     const demand: Record<string, number> = {};
     const own = new Map<string, Sched>();
@@ -515,9 +537,20 @@ export class CpuSampler {
     if (this.lastMachine && m.total > this.lastMachine.total && dt > 0) {
       const busyCores = ((m.busy - this.lastMachine.busy) / (m.total - this.lastMachine.total)) * this.cpus;
       const ioStall = io !== undefined && this.lastIo !== undefined ? Math.min(1, (io - this.lastIo) / dt) : undefined;
-      this.samples.push({ t, busyCores, demand, sched, ...(ioStall !== undefined ? { ioStall } : {}) });
+      // what the tests could not have: the hypervisor's steal, and this process (the sampler, the parsers).
+      // /proc/stat counts in clock ticks (10ms) summed over the CPUs, so a sampler tick a few ms
+      // long (at a batch's start or end) sees one or none of them: steal 1 of 1 read as all the
+      // cores (§72). The share is taken over a window of STEAL_WINDOW_TICKS per CPU or more.
+      if (!this.stealFrom || m.total < this.stealFrom.total) this.stealFrom = this.lastMachine;
+      if (m.total - this.stealFrom.total >= STEAL_WINDOW_TICKS * this.cpus) {
+        this.stealShare = (m.steal - this.stealFrom.steal) / (m.total - this.stealFrom.total);
+        this.stealFrom = m;
+      }
+      const lost = Math.min(this.cpus, this.stealShare * this.cpus + Math.max(0, self - this.lastSelfMs) / dt);
+      this.samples.push({ t, busyCores, demand, sched, ...(ioStall !== undefined ? { ioStall } : {}), ...(uncontended ? {} : { saturated: true }), lost });
     }
     this.lastMachine = m;
+    this.lastSelfMs = self;
     this.lastIo = io;
     this.lastT = t;
     this.overheadMs += performance.now() - t0;

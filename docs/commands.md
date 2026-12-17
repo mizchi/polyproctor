@@ -56,7 +56,8 @@ node bin/ppr.mjs run --config proctor.generic.json --retries 2  # 落ちたテ�
 node bin/ppr.mjs shards 3 --config proctor.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
 node bin/ppr.mjs run --config proctor.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
 node bin/ppr.mjs merge .proctor/proctor.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
-node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17）
+node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17。--learn 8 --reps 3 --state DIR --label L: シャードごとの実行の時計と見積もりも、72）
+node probes/estimate-bias.ts --learn 8 --reps 3 --state DIR --label L  # 空の状態から学習する実行と、学習しない実行の見積もりの誤差（72）
 probes/pw-retry/run.sh                                   # Playwright の自前のリトライと、別のプロセスでの流し直しの時間（17）
 node bin/ppr.mjs run --config proctor.flaky.json             # 結果を .proctor/proctor.flaky/results.db に記録し、隔離中のテストは見張りつきで免除する（18〜22。--no-quarantine、--no-watch、--watch-alpha 0.01、--watch-correction lond|spend|bonferroni|none、--watch-attempts 10、--watch-period N|90d|3mo、--watch-period-from DATE、--watch-lane i/L|auto|auto/W、--sources-by lines|files|suite、--no-relabel、--db FILE、--no-record）
 node bin/ppr.mjs flaky --config proctor.flaky.json           # flaky なテスト、隔離、変化点、失敗の理由のクラスタ、原因の行（35。--json）

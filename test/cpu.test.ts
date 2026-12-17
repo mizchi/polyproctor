@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { addSched, addShare, CLK_TCK, CpuSampler, cpuMsOfStat, ioStallMs, procAvailable, readWrappedCpuMs, shareOf, statFields, tickShare, windowShare, wrapForCpu } from '../src/cpu.ts';
@@ -91,4 +91,31 @@ test('a unit window takes the overlapping part of each tick, and the share weigh
   assert.ok(Math.abs(shareOf(addShare(tickShare(free), tickShare(crowded)))! - 200 / 600) < 1e-9);
   const summed = addSched(free, crowded);
   assert.ok(Math.abs(summed.cw / summed.c - 0.6) < 1e-9);
+});
+
+test('the sampler marks the ticks in which the batches wanted more than the cores, and the cores ppr and steal took', { skip: !procAvailable }, async () => {
+  const cpus = availableParallelism();
+  const spin = 'const t = Date.now(); while (Date.now() - t < 700) {}';
+  const t0 = performance.now();
+  const sampler = new CpuSampler(() => performance.now() - t0, 100);
+  sampler.start();
+  const kids = Array.from({ length: cpus + 2 }, () => spawn(process.execPath, ['-e', spin], { stdio: 'ignore' }));
+  kids.forEach((k, i) => sampler.addBatch(`b${i}`, k.pid!, [], 1));
+  await Promise.all(kids.map((k) => once(k, 'exit')));
+  for (let i = 0; i < kids.length; i++) sampler.finishBatch(`b${i}`, performance.now() - t0, undefined);
+  sampler.stop();
+  const sat = sampler.samples.filter((x) => x.saturated);
+  assert.ok(sat.length > 0, 'no saturated tick');
+  for (const x of sampler.samples) assert.ok(x.lost !== undefined && x.lost >= 0 && x.lost <= cpus, `lost ${x.lost}`);
+  // as the executor learns it: over the saturated ticks, by their length (a short tick can catch
+  // ppr's own CPU of a few ms in one ms; reading it after the processes gave all the cores, §72)
+  let satMs = 0;
+  let lostMs = 0;
+  for (let i = 1; i < sampler.samples.length; i++) {
+    const x = sampler.samples[i];
+    if (!x.saturated) continue;
+    satMs += x.t - sampler.samples[i - 1].t;
+    lostMs += x.lost! * (x.t - sampler.samples[i - 1].t);
+  }
+  assert.ok(satMs > 0 && lostMs / satMs < cpus / 2, `lost ${lostMs / satMs} over ${satMs}ms`);
 });

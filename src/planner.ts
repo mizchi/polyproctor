@@ -44,7 +44,7 @@
 // says, units fail together as the history says, and the plan is simulated again for each such case.
 
 import type { Graph, GraphEdge, GraphNode, RateModel } from './graph.ts';
-import { simulateGraph } from './graph.ts';
+import { cpuNow, simulateGraph } from './graph.ts';
 import type { Batch, Config, Estimates, LowerBound, Plan, ScheduledBatch, SuiteSpec, Unit } from './model.ts';
 import { coresOf } from './model.ts';
 
@@ -53,14 +53,18 @@ const range = (lo: number, hi: number) => Array.from({ length: Math.max(0, hi - 
 
 /** LPT: sort jobs longest first, give each to the least loaded machine. Returns the makespan. */
 export function lptMakespan(durations: number[], k: number): number {
-  if (durations.length === 0) return 0;
+  return durations.length === 0 ? 0 : Math.max(...lptLoads(durations, k));
+}
+
+/** Each worker's load when LPT puts these durations on k workers (at most one worker per duration). */
+export function lptLoads(durations: number[], k: number): number[] {
   const loads = new Array(Math.max(1, Math.min(k, durations.length))).fill(0);
   for (const d of [...durations].sort((a, b) => b - a)) {
     let i = 0;
     for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
     loads[i] += d;
   }
-  return Math.max(...loads);
+  return loads;
 }
 
 /** Split units into m groups with LPT so the groups have similar total work. */
@@ -226,7 +230,7 @@ export function simulate(ctx: PlanContext, batches: Batch[], priority: Priority 
  * must agree with (test/graph.test.ts, probes/graph-equivalence.ts). Same rules as simulate.
  */
 export function simulateDirect(ctx: PlanContext, batches: Batch[], priority: Priority = 'lpt', admit = ctx.config.cores): ScheduledBatch[] {
-  const cores = ctx.config.cores;
+  const cores = capacityOf(ctx, ctx.config.cores);
   const caps = new Map((ctx.config.resources ?? []).map((r) => [r.name, r.capacity]));
   const release = (b: Batch) => releaseMs(ctx, suiteOf(ctx, b.suite));
   const key = (b: Batch) => priorityKey(priority, b, release);
@@ -236,6 +240,14 @@ export function simulateDirect(ctx: PlanContext, batches: Batch[], priority: Pri
     return Object.entries(s.resources ?? {}).map(([r, mode]) => [r, mode === 'per-worker' ? b.workers : 1] as const);
   };
   type Run = { b: Batch; start: number; left: number };
+  const profiles = new Map(batches.map((b) => [b, profileOf(ctx, b)]));
+  // the cores a running batch keeps busy now, and the work left to its profile's next step
+  const now = (r: Run) => cpuNow({ node: { id: r.b.id, kind: 'batch', workMs: r.b.estMs, cpu: coresOf(r.b), profile: profiles.get(r.b) }, startMs: r.start, leftMs: r.left });
+  const toStep = (r: Run) => {
+    const done = r.b.estMs - r.left;
+    for (const x of profiles.get(r.b) ?? []) if (x.atMs > done + 1e-6 && x.atMs < r.b.estMs - 1e-6) return x.atMs - done;
+    return Infinity;
+  };
   // the share of a batch's estimate that its units take, for the stretch
   const unitShare = new Map(batches.map((b) => [b, b.estMs > 0 ? Math.max(0, 1 - ctx.est.overheadMs(b.suite) / b.estMs) : 0]));
   // start-up progresses at the rate, units slower by f(n) / f(k) while n > k and by c while
@@ -266,12 +278,13 @@ export function simulateDirect(ctx: PlanContext, batches: Batch[], priority: Pri
         for (const [r, n] of usage(b)) used.set(r, (used.get(r) ?? 0) + n);
       } else i++;
     }
-    const rate = demand <= cores ? 1 : cores / demand;
+    const busy = sum(running.map(now));
+    const rate = busy <= cores ? 1 : cores / busy;
     const speeds = running.map((r) => {
       const mine = running.filter((x) => x.b.suite === r.b.suite);
-      return speed(r, rate * selfFactor(ctx, r.b.suite, sum(mine.map((x) => x.b.workers)), sum(mine.map((x) => coresOf(x.b)))));
+      return speed(r, rate * selfFactor(ctx, r.b.suite, sum(mine.map((x) => x.b.workers)), sum(mine.map(now))));
     });
-    const toFinish = Math.min(...running.map((r, i) => r.left / speeds[i]));
+    const toFinish = Math.min(...running.map((r, i) => Math.min(r.left, toStep(r)) / speeds[i]));
     const toRelease = Math.min(...queue.map(release).filter((r) => r > t)) - t;
     const dt = Math.min(toFinish, toRelease);
     if (!Number.isFinite(dt)) break;
@@ -314,6 +327,7 @@ export function planGraph(
     ...services.map((s): GraphNode => ({ id: serviceNode(s), kind: 'service', workMs: ctx.est.serviceStartMs(s), cpu: 0, provenance: 'learned' })),
     ...batches.map((b, i): GraphNode => {
       const s = suiteOf(ctx, b.suite);
+      const profile = profileOf(ctx, b);
       const pools = Object.fromEntries(Object.entries(s.resources ?? {}).map(([r, mode]) => [r, mode === 'per-worker' ? b.workers : 1]));
       return {
         id: b.id,
@@ -322,6 +336,7 @@ export function planGraph(
         workMs: b.estMs,
         fixedMs: ctx.est.overheadMs(b.suite),
         cpu: coresOf(b),
+        ...(profile ? { profile } : {}),
         ...(o.admitCost ? { admitCost: o.admitCost(b) } : {}),
         workers: b.workers,
         ...(Object.keys(pools).length ? { pools } : {}),
@@ -344,6 +359,29 @@ export function planGraph(
 }
 
 /**
+ * The cores a batch keeps busy as its work goes on, with demand 'busy': one process on its runner's
+ * start-up, then each of its k workers still busy when LPT puts its units on them, scaled so that
+ * its length is its estimate and its mean coresOf(b). The mean alone hides that a batch asks for
+ * most while all its workers run and for less in its tail: beside other batches, its longest
+ * worker is slowed by the burst, not by the mean (§72). Undefined when the demand is flat (one
+ * worker, one unit, demand 'workers').
+ */
+export function profileOf(ctx: PlanContext, b: Batch): { atMs: number; cpu: number }[] | undefined {
+  if (ctx.demand !== 'busy' || b.workers <= 1 || b.units.length <= 1 || !(b.estMs > 0)) return undefined;
+  const o = ctx.est.overheadMs(b.suite);
+  const loads = lptLoads(b.units.map((u) => ctx.est.unitMs(u, b.workers)), b.workers).sort((x, y) => y - x);
+  const span = o + loads[0];
+  const area = o + sum(loads);
+  if (!(span > 0) || !(area > 0) || loads.length <= 1) return undefined;
+  const scale = b.estMs / span;
+  const level = (coresOf(b) * span) / area; // cores per busy worker, so that the mean is coresOf(b)
+  const out = [{ atMs: 0, cpu: level * (o > 0 ? 1 : loads.length) }];
+  if (o > 0) out.push({ atMs: o * scale, cpu: level * loads.length });
+  for (let j = loads.length - 1; j >= 1; j--) if (loads[j] < loads[j - 1]) out.push({ atMs: (o + loads[j]) * scale, cpu: level * j });
+  return out;
+}
+
+/**
  * The planner's speeds as a rate model: processor sharing (C / demand when the cores asked for
  * exceed C), times the suite's rate alone at n, its workers running at once (selfFactor), and the
  * units' part slowed by f(n) / f(k) while other batches of the suite run beside it and by c while
@@ -352,8 +390,9 @@ export function planGraph(
 export function planRates(ctx: PlanContext): RateModel {
   return {
     speeds(running, machine) {
-      const demand = sum(running.map((r) => r.node.cpu));
-      const rate = demand <= machine.cores ? 1 : machine.cores / demand;
+      const demand = sum(running.map(cpuNow));
+      const cap = capacityOf(ctx, machine.cores);
+      const rate = demand <= cap ? 1 : cap / demand;
       const work = running.filter((r) => r.node.kind === 'batch');
       return running.map((r) => {
         if (r.node.cpu === 0) return 1;
@@ -361,7 +400,7 @@ export function planRates(ctx: PlanContext): RateModel {
         const suite = r.node.group!;
         const mine = work.filter((x) => x.node.group === suite);
         const n = sum(mine.map((x) => x.node.workers ?? 1));
-        const base = rate * selfFactor(ctx, suite, n, sum(mine.map((x) => x.node.cpu)));
+        const base = rate * selfFactor(ctx, suite, n, sum(mine.map(cpuNow)));
         const k = r.node.workers ?? 1;
         const stretch = ctx.est.stretch && n > k ? ctx.est.stretch(suite, n) / ctx.est.stretch(suite, k) : 1;
         const others = work.filter((x) => x.node.group !== suite);
@@ -399,8 +438,17 @@ export const processorSharing = (ctx: PlanContext, batches: Batch[]) => simulate
  */
 export function selfFactor(ctx: PlanContext, suite: string, n: number, cores: number): number {
   if (!ctx.est.selfRate) return 1;
-  return Math.min(1, ctx.est.selfRate(suite, n) / Math.min(1, ctx.config.cores / cores));
+  return Math.min(1, ctx.est.selfRate(suite, n) / Math.min(1, capacityOf(ctx, ctx.config.cores) / cores));
 }
+
+/**
+ * The cores the batches share on a machine of these: less what the tests do not get when they
+ * want them all (the hypervisor's steal, ppr itself: ctx.est.lostCores), at least half. Admission
+ * still counts all of them; only the sharing has fewer. A batch alone that asks for more than these
+ * shares them with itself the same way, so selfFactor divides by the same share and its time alone
+ * stays what was learned alone.
+ */
+export const capacityOf = (ctx: PlanContext, cores: number) => Math.max(cores / 2, cores - (ctx.est.lostCores?.() ?? 0));
 
 export function sequentialSchedule(ctx: PlanContext, batches: Batch[]): ScheduledBatch[] {
   return scheduleOf(batches, simulateGraph(planGraph(ctx, batches, { order: 'given', chain: true }), { rates: planRates(ctx), admitCap: () => Infinity }));
@@ -412,8 +460,14 @@ export function sequentialDirect(ctx: PlanContext, batches: Batch[]): ScheduledB
   return batches.map((b) => {
     const start = Math.max(t, releaseMs(ctx, suiteOf(ctx, b.suite)));
     // alone, but a batch asking for more than C cores still shares them with itself, and its
-    // threads may wait for each other (selfFactor)
-    t = start + (b.estMs * Math.max(1, coresOf(b) / ctx.config.cores)) / selfFactor(ctx, b.suite, b.workers, coresOf(b));
+    // threads may wait for each other (selfFactor), step by step of its profile
+    const cap = capacityOf(ctx, ctx.config.cores);
+    const steps = profileOf(ctx, b) ?? [{ atMs: 0, cpu: coresOf(b) }];
+    t = start;
+    steps.forEach((x, i) => {
+      const len = Math.min(b.estMs, steps[i + 1]?.atMs ?? b.estMs) - Math.min(b.estMs, x.atMs);
+      if (len > 0) t += (len * Math.max(1, x.cpu / cap)) / selfFactor(ctx, b.suite, b.workers, x.cpu);
+    });
     return { batch: b, startMs: start, endMs: t };
   });
 }
@@ -595,7 +649,8 @@ const area = (s: ScheduledBatch[]) => sum(s.map((x) => (x.endMs - x.startMs) * c
  * Lower bound on any schedule within the model, with every unit duration d
  * taken at the k where the suite's units are shortest (they depend on k):
  *  - area: every suite needs at least w * (O + sum(d)) core-ms (one batch, one
- *    worker is the cheapest shape), and there are C cores;
+ *    worker is the cheapest shape), and the batches share C cores less those
+ *    lost to steal and ppr (capacityOf);
  *  - longest suite: a suite cannot finish before its services are up, plus O,
  *    plus max(its longest unit, its work spread over every slot it can use).
  *    Slots are C / w (the workers the cores keep at full speed), or at most
@@ -638,7 +693,7 @@ export function lowerBound(ctx: PlanContext): LowerBound {
     const ms = t / (caps.get(r) ?? Infinity);
     if (ms > resourceMs) [resourceMs, resource] = [ms, r];
   }
-  const areaMs = areaWork / ctx.config.cores;
+  const areaMs = areaWork / capacityOf(ctx, ctx.config.cores);
   const ms = Math.max(areaMs, longestSuiteMs, resourceMs);
   return {
     ms,

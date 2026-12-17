@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { totalmem } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
@@ -69,6 +69,11 @@ export interface BatchRun {
   cases?: TestCase[];
   /** ms from the run's start until the orchestrator knew of a failure in it: when a streamed case said so, else when it ended */
   firstFailureMs?: number;
+  /**
+   * ms from its turn until its process started (its startMs): what the adapter prepares for it
+   * (cargo some 0.4 s, go and vitest 0.1 s). The plan starts it on its turn, so its start-up learns it
+   */
+  launchMs?: number;
   /** 1, 2, ...: a retry, in a new process, of what failed in the attempt before (0 or absent: the planned batch) */
   attempt?: number;
   /** the retries that followed this batch, in order (src/verdict.ts adds their cases up) */
@@ -632,6 +637,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   };
 
   const runAttempt = async (b: Batch, attempt: number): Promise<BatchRun> => {
+    const turnMs = now();
     // a batch held from the start (holdRest) runs in the process it has; others start one now (and
     // one that let go of its memory, released, its turn come)
     const h = attempt ? undefined : held.get(b.id);
@@ -661,6 +667,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (proc.pid) sampler?.addBatch(b.id, proc.pid, s.services ?? [], b.workers);
     if (proc.pid) runningNow.set(b.id, { pid: proc.pid, suite: s.name, workers: b.workers });
     const startMs = now();
+    // a held batch's process started before its turn: what it prepared is not in the turn's time
+    const launchMs = heldMs === undefined ? Math.max(0, startMs - turnMs) : undefined;
     o.log(`start ${b.id} k=${b.workers} units=${b.units.length} est=${(b.estMs / 1000).toFixed(1)}s${heldMs !== undefined ? ` (held ${(heldMs / 1000).toFixed(1)}s)` : ''}`);
     const live = fast?.live ? fast.live(s.name) : adapter.live?.(cwd, s.name, tests);
     const streamed: TestCase[] = [];
@@ -762,6 +770,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       spanId,
       ...(cases ? { cases } : {}),
       ...(firstFailureMs !== undefined ? { firstFailureMs } : {}),
+      ...(launchMs !== undefined ? { launchMs } : {}),
       ...(attempt ? { attempt } : {}),
       ...(waits.ms > 0 ? { waitedMs: waits.ms } : {}),
       ...(heldRssMb !== undefined ? { heldRssMb } : {}),
@@ -1055,16 +1064,43 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
     for (const r of results) {
       if (r.units.length === 0) continue;
       const s = suiteOf(r.batch);
-      const rate = r.rate!;
-      o.history.observeOverhead(o.variant(s.name), r.residualMs * rate, r.batch.units.length, r.batch.workers, o.perUnitPrior(s.name), r.cold);
+      // its start-up from its turn: what the adapter prepared before its process started counts too
+      // (not slowed by the crowding: it is ppr's own work, in the lost cores)
+      o.history.observeOverhead(o.variant(s.name), r.residualMs * r.rate! + (r.launchMs ?? 0), r.batch.units.length, r.batch.workers, o.perUnitPrior(s.name), r.cold);
+    }
+    // The weight the planner uses is what makes its CPU of a batch, w * (O + sum of the units at n,
+    // the suite's workers at once), the CPU the batch used (with its part of the services). The
+    // CPU is the same however crowded the batch was (it does the same work); the busy time is
+    // not, and what the contention correction leaves of the crowding in O and the units' times
+    // (a runner whose coordinating thread waits: its workers sleep and their share shows no
+    // wait) went into a weight learned against the busy time once more and came out of it again
+    // in the planner, which then had too little CPU in the run (vitest 0.80 where its CPU over its
+    // estimated work was 0.88; the run's 33.7 core-s against 37.5).
+    const est = o.history.estimates(o.config, o.variant, o.perUnitPrior);
+    results.forEach((r, i) => {
+      if (r.units.length === 0) return;
+      const s = suiteOf(r.batch);
       // A batch of under a second is mostly start-up; its weight says little about the suite.
       // A cold batch waited for the disk, which looks like a worker that waits (w < 1): after a
       // reboot one cold run taught go 0.61 and vitest 0.76, the planner then put 6 go workers on
       // 4 cores, every later run was too contended to correct it, and it stuck.
       // The weight has a sound prior (1), so cold batches do not teach it at all.
-      if (r.cpu?.weight !== undefined && !r.cold && r.endMs - r.startMs >= 1000 && rate >= MIN_RATE_FOR_WEIGHT)
-        o.history.observeWeight(o.variant(s.name), r.cpu.weight);
+      if (r.cpu?.cpuMs === undefined || r.cold || r.endMs - r.startMs < 1000 || r.rate! < MIN_RATE_FOR_WEIGHT) return;
+      const work = est.overheadMs(s.name) + r.batch.units.reduce((a, u) => a + est.unitMs(u, Math.max(r.batch.workers, ns[i])), 0);
+      if (work > 0) o.history.observeWeight(o.variant(s.name), (r.cpu.cpuMs + r.cpu.serviceCpuMs) / work);
+    });
+    // The cores the tests did not get while they wanted more than all of them (src/cpu.ts):
+    // steal and ppr itself, over a second or more of such ticks
+    let satMs = 0;
+    let lostMs = 0;
+    for (let i = 1; i < samples.length; i++) {
+      const x = samples[i];
+      if (!x.saturated || x.lost === undefined) continue;
+      const dt = x.t - samples[i - 1].t;
+      satMs += dt;
+      lostMs += x.lost * dt;
     }
+    if (satMs >= 1000) o.history.observeLostCores(lostMs / satMs, availableParallelism());
   }
 
 }

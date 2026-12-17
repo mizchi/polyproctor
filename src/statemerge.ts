@@ -84,6 +84,10 @@ export function mergeHistory(base: HistoryData, states: HistoryData[]): HistoryD
     } else if (f === 'failShares') {
       // shares without a count: the mean of those that changed
       out[f] = merge3(b as Table<number>, ss as Table<number>[], (vs) => vs.reduce((a, x) => a + x, 0) / vs.length);
+    } else if (f === 'machine') {
+      // one record (the cores lost on the machine), not a table: the changed one with the most observations
+      const changed = ss.filter((s) => s !== undefined && !isDeepStrictEqual(s, b));
+      if (changed.length) out[f] = mostObserved(changed);
     } else out[f] = merge3(b as Table<unknown>, ss as Table<unknown>[]);
   }
   return out as unknown as HistoryData;

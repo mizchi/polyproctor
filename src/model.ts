@@ -191,6 +191,12 @@ export interface Estimates {
    * 1 if unknown. > 1 when a worker drives other processes (a browser), < 1 when it waits (an API).
    */
   cpuWeight?(suite: string): number;
+  /**
+   * Cores of the machine the tests do not get when they want all of them: what the hypervisor
+   * steals and what ppr itself takes, learned (src/history.ts). The batches share the cores less
+   * these (src/planner.ts, capacityOf). 0 if unknown.
+   */
+  lostCores?(): number;
 }
 
 /** One runner invocation over a subset of units with k workers. */

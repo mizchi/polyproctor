@@ -178,3 +178,21 @@ test('cpm: slack is zero on the critical path', () => {
   assert.equal(r.slack.get('e2e'), 0);
   assert.equal(r.slack.get('unit'), 260);
 });
+
+test('a node with a profile asks for its cores step by step of its work; admission counts its mean', () => {
+  // a bursts to 4 cores for its first 1000 ms of work, then 1 for 2000 (mean 2); b asks for 2
+  const g: Graph = {
+    machines: [{ id: 'm', cores: 4 }],
+    edges: [],
+    nodes: [node('a', 3000, { cpu: 2, profile: [{ atMs: 0, cpu: 4 }, { atMs: 1000, cpu: 1 }] }), node('b', 3000, { cpu: 2 })],
+  };
+  const r = simulateGraph(g);
+  // 6 on 4 until a has done 1000 (1500 ms), then 3 on 4: 2000 more each
+  assert.equal(r.timings.get('a')!.endMs, 3500);
+  assert.equal(r.timings.get('b')!.endMs, 3500);
+  // flat, the means fit side by side
+  const flat = simulateGraph({ ...g, nodes: g.nodes.map((n) => ({ ...n, profile: undefined })) });
+  assert.equal(flat.makespanMs, 3000);
+  // admitted on the mean: a cap of 4 lets both start at 0
+  assert.equal(simulateGraph(g, { admitCap: () => 4 }).timings.get('b')!.startMs, 0);
+});

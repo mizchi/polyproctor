@@ -1,0 +1,135 @@
+{
+  "date": "2026-12-17",
+  "config": "proctor.generic.json",
+  "state": "/tmp/claude-0/-home-user-playground/5d342152-2548-5deb-9934-f1cc92113ff3/scratchpad/s72/bias-after3",
+  "summary": {
+    "learnRuns": -0.0342115399701974,
+    "lastLearnRuns": -0.034111287010456515,
+    "fixedPlan": -0.08236978354836944,
+    "lostCores": 0.20396276392138182,
+    "runMs": 10620.348781900002
+  },
+  "rows": [
+    {
+      "run": 1,
+      "learn": true,
+      "estMs": 12072.5,
+      "runMs": 11689.807641000001,
+      "wallMs": 11950.994722,
+      "lostCores": 0.14815180032535827,
+      "planCpuMs": 48030,
+      "cpuMs": 38740,
+      "shapes": "node-test=1x1 shop-e2e=1x4 vitest=1x3 pytest=1x1 cargo=1x1 go=1x2"
+    },
+    {
+      "run": 2,
+      "learn": true,
+      "estMs": 10908.749809462843,
+      "runMs": 12105.413724,
+      "wallMs": 12534.363863,
+      "lostCores": 0.15265038495493377,
+      "planCpuMs": 38694.8103421843,
+      "cpuMs": 39140,
+      "shapes": "node-test=1x1 shop-e2e=1x2 vitest=1x3 pytest=1x1 cargo=2x1 go=1x1"
+    },
+    {
+      "run": 3,
+      "learn": true,
+      "estMs": 11230.79961400799,
+      "runMs": 10904.610078000002,
+      "wallMs": 11499.049339000001,
+      "lostCores": 0.23458303712739834,
+      "planCpuMs": 40294.933984576346,
+      "cpuMs": 35980,
+      "shapes": "node-test=1x2 shop-e2e=1x1 vitest=1x2 pytest=1x1 cargo=2x1 go=1x1"
+    },
+    {
+      "run": 4,
+      "learn": true,
+      "estMs": 10134.33232007286,
+      "runMs": 10492.059185,
+      "wallMs": 11236.816283,
+      "lostCores": 0.24363218776292092,
+      "planCpuMs": 36995.793045257415,
+      "cpuMs": 36651.977238,
+      "shapes": "node-test=1x1 shop-e2e=1x2 vitest=1x2 pytest=3x1 cargo=1x1 go=2x2"
+    },
+    {
+      "run": 5,
+      "learn": true,
+      "estMs": 10493.12079986123,
+      "runMs": 10527.051093,
+      "wallMs": 11074.608605000001,
+      "lostCores": 0.2046594862048964,
+      "planCpuMs": 36711.28963405317,
+      "cpuMs": 37632.844098999994,
+      "shapes": "node-test=1x3 shop-e2e=1x2 vitest=1x2 pytest=4x1 cargo=1x1 go=1x3"
+    },
+    {
+      "run": 6,
+      "learn": true,
+      "estMs": 10238.906122085982,
+      "runMs": 10563.876725,
+      "wallMs": 11114.291077000002,
+      "lostCores": 0.12330921614390483,
+      "planCpuMs": 35972.84971747078,
+      "cpuMs": 35488.706807,
+      "shapes": "node-test=1x2 shop-e2e=1x2 vitest=1x2 pytest=2x1 cargo=1x1 go=1x1"
+    },
+    {
+      "run": 7,
+      "learn": true,
+      "estMs": 9452.976871546236,
+      "runMs": 9610.482389,
+      "wallMs": 10544.864784000005,
+      "lostCores": 0.16239891843999507,
+      "planCpuMs": 34228.83611823595,
+      "cpuMs": 35458.334036,
+      "shapes": "node-test=1x3 shop-e2e=1x1 vitest=1x2 pytest=2x1 cargo=1x1 go=2x2"
+    },
+    {
+      "run": 8,
+      "learn": true,
+      "estMs": 9530.36094967763,
+      "runMs": 10427.896554,
+      "wallMs": 11335.695871999997,
+      "lostCores": 0.2920075789228078,
+      "planCpuMs": 35339.73902761584,
+      "cpuMs": 36318.337364,
+      "shapes": "node-test=1x3 shop-e2e=1x1 vitest=1x2 pytest=4x1 cargo=1x1 go=2x2"
+    },
+    {
+      "run": 9,
+      "learn": false,
+      "estMs": 9648.917690234886,
+      "runMs": 10345.53224,
+      "wallMs": 11190.380933000008,
+      "lostCores": 0.2112440679111877,
+      "planCpuMs": 35120.43844137886,
+      "cpuMs": 37329.593525000004,
+      "shapes": "node-test=1x3 shop-e2e=1x1 vitest=1x2 pytest=2x1 cargo=1x1 go=2x2"
+    },
+    {
+      "run": 10,
+      "learn": false,
+      "estMs": 9648.917690234886,
+      "runMs": 10960.969597,
+      "wallMs": 11956.95517300001,
+      "lostCores": 0.20387486417352524,
+      "planCpuMs": 35120.43844137886,
+      "cpuMs": 38538.398334,
+      "shapes": "node-test=1x3 shop-e2e=1x1 vitest=1x2 pytest=2x1 cargo=1x1 go=2x2"
+    },
+    {
+      "run": 11,
+      "learn": false,
+      "estMs": 9648.917690234886,
+      "runMs": 10265.596234,
+      "wallMs": 11121.041178999993,
+      "lostCores": 0.26707886116827184,
+      "planCpuMs": 35120.43844137886,
+      "cpuMs": 36508.914403,
+      "shapes": "node-test=1x3 shop-e2e=1x1 vitest=1x2 pytest=2x1 cargo=1x1 go=2x2"
+    }
+  ]
+}

@@ -62,9 +62,19 @@ const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
 /**
  * the files a test opened that are files (its test log's open lines, from dir, its package's, and
  * where its chdir lines go), real, into covDir/reads.txt. go's log does not tell a read from a write,
- * so a file that changed after since (when the test's process started) is what a test wrote, not
- * what it read: an output, not an input
+ * so a file that changed at or after since (when the test's process started, by the file system's
+ * clock: see writtenSince) is what a test wrote, not what it read: an output, not an input
  */
+/**
+ * now by the clock the file system stamps files with: the kernel's coarse clock, which lags
+ * Date.now() by up to a clock tick (4-10ms). Against Date.now(), a file a test wrote in its first
+ * milliseconds could look older than the test (§72: under the full test suite's load).
+ */
+function writtenSince(covDir) {
+  const stamp = join(covDir, 'since');
+  writeFileSync(stamp, '');
+  return statSync(stamp).mtimeMs;
+}
 function keepReads(covDir, dir, since) {
   const log = join(covDir, 'testlog.txt');
   let text;
@@ -86,7 +96,7 @@ function keepReads(covDir, dir, since) {
       try {
         const f = realpathSync(resolve(at, p));
         const st = statSync(f);
-        if (st.isFile() && !(st.mtimeMs > since)) out.add(f);
+        if (st.isFile() && !(st.mtimeMs >= since)) out.add(f);
       } catch {}
   }
   if (out.size) writeFileSync(join(covDir, 'reads.txt'), `${[...out].join('\n')}\n`);
@@ -381,11 +391,13 @@ if (a.coverage) {
     mkdirSync(t.covDir, { recursive: true });
     const t0 = performance.now();
     const since = Date.now();
+    const stamp = writtenSince(t.covDir);
     // the binary runs in its package's directory, as go test runs it
     const r = await run(built.get(t.dir).bin, ['-test.run', `^${t.name}$`, '-test.count=1', '-test.v', ...asGoTest, `-test.coverprofile=${join(t.covDir, 'cover.out')}`, `-test.testlogfile=${join(t.covDir, 'testlog.txt')}`], t.dir || '.');
     const wall = performance.now() - t0;
     if (existsSync(join(t.covDir, 'cover.out'))) writeFileSync(join(t.covDir, 'test.json'), JSON.stringify({ file: t.file, name: [t.name] }));
-    keepReads(t.covDir, resolve(t.dir || '.'), since);
+    keepReads(t.covDir, resolve(t.dir || '.'), stamp);
+    rmSync(join(t.covDir, 'since'), { force: true });
     const { points, clean } = results([t], r);
     solo.set(t, { ...points[0], t, wall, clean, since });
     left.set(t.dir, left.get(t.dir) - 1);

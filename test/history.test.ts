@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CO_FAIL_DECAY, CO_FAIL_PRIOR, History, fitInterference } from '../src/history.ts';
+import { CO_FAIL_DECAY, CO_FAIL_PRIOR, History, fitInterference, fitOverhead, monotone } from '../src/history.ts';
 import type { Unit } from '../src/model.ts';
 
 test('a weight observed under contention moves the estimate less', () => {
@@ -35,7 +35,25 @@ test('a cold observation fills a gap but does not overwrite warm values; the fir
   h.observeOverhead('s', 150, 1, 1, 50); // x = 1
   h.observeOverhead('s', 300, 2, 1, 50); // x = 2
   const o = h.data.overhead.s;
-  assert.ok(Math.abs(o.a - 0) < 1e-9 && Math.abs(o.b - 150) < 1e-9, JSON.stringify(o));
+  // the two warm ones only: through their mean (225 at x = 1.5), the slope 150 shrunk toward the prior 50
+  assert.ok(Math.abs(o.a - 135) < 1e-9 && Math.abs(o.b - 60) < 1e-9, JSON.stringify(o));
+});
+
+test('the start-up fit keeps the observations\' mean and shrinks the split toward the prior slope', () => {
+  // vitest on a bench: 6 to 13 units a worker; least squares alone said a = 0, b = 209
+  const obs = [[13.3, 3010], [8, 1240], [8, 1450], [10, 2142], [7, 1811], [7, 1856], [6, 809], [10, 1977], [8, 1477], [10, 2277]].map(([x, r]) => ({ x, r }));
+  const { a, b } = fitOverhead(obs, 80);
+  const mx = obs.reduce((s, o) => s + o.x, 0) / obs.length;
+  const mr = obs.reduce((s, o) => s + o.r, 0) / obs.length;
+  assert.ok(Math.abs(a + b * mx - mr) < 1e-6); // the mean as observed
+  assert.ok(a > 500 && b > 80 && b < 209, `a ${a} b ${b}`);
+  assert.ok(a + 3 * b > 1000, `R(3) ${a + 3 * b}`); // a small shard's invocation: 1.3 to 1.9 s crowded
+  // many runs far apart in x: the data decides
+  const wide = [...Array.from({ length: 10 }, () => ({ x: 1, r: 1100 })), ...Array.from({ length: 10 }, () => ({ x: 20, r: 3000 }))];
+  const w = fitOverhead(wide, 50);
+  assert.ok(Math.abs(w.b - 100) < 10 && Math.abs(w.a - 1000) < 100, JSON.stringify(w));
+  // a slope that would make a < 0 goes through the origin and the mean
+  assert.deepEqual(fitOverhead([{ x: 1, r: 0 }, { x: 3, r: 600 }], 1000), { a: 0, b: 150 });
 });
 
 test('the share a suite gets alone is an EWMA per variant, unknown until observed', () => {
@@ -87,7 +105,10 @@ test('a cold run teaches a stretch only where no warm one is known, and its unit
   assert.equal(h.stretchAt('s', 3), 1.2);
   assert.equal(h.data.units['s:u0'].ms, 1000);
   h.observeUnits('s', 2, at([3000, 3000, 3000]), true); // cold, k=2 unknown: fills it
-  assert.equal(h.stretchAt('s', 2), 3);
+  assert.equal(h.data.stretch!.s.f['2'].f, 3);
+  // out of order with f(3) = 1.2 (two observations): pooled by their weights, (3 + 2 * 1.2) / 3
+  assert.ok(Math.abs(h.stretchAt('s', 2) - 1.8) < 1e-9);
+  assert.ok(Math.abs(h.stretchAt('s', 3) - 1.8) < 1e-9);
   h.observeUnits('s', 2, at([1100, 1100, 1100])); // the first warm one replaces it
   assert.equal(h.stretchAt('s', 2), 1.1);
 });
@@ -259,4 +280,41 @@ test('how units fail together: rho from the runs in which risky units failed, to
   g.observeCoFailure([{ risk: 0.9, failed: true }, { risk: 0.03, failed: false }]);
   assert.ok(Math.abs(g.coFailure() - (-0.03 + 0.5) / (0.03 / 0.9 - 0.03 + 1)) < 1e-12);
   assert.equal(g.estimates({ cores: 1, services: [], suites: [] }, (s) => s, () => 0).coFailure, g.coFailure());
+});
+
+test('the stretch is fitted non-decreasing in n, 1 at the anchor, points out of order pooled by their weight', () => {
+  // vitest as learned from crowded runs: anchor 4, f(3) = 1.35, f(5) = 1.32
+  assert.deepEqual(monotone(4, [[3, 1.35, 1], [5, 1.32, 1]]), [[3, 1], [4, 1], [5, 1.32]]);
+  // below the anchor at most 1, above it at least 1
+  assert.deepEqual(monotone(2, [[1, 0.8, 3], [3, 0.9, 1]]), [[1, 0.8], [2, 1], [3, 1]]);
+  // two points above the anchor out of order: their weighted mean, not the larger
+  assert.deepEqual(monotone(1, [[2, 1.5, 1], [3, 1.25, 3]]), [[1, 1], [2, 1.3125], [3, 1.3125]]);
+  // in order: as learned
+  assert.deepEqual(monotone(1, [[2, 1.1, 1], [4, 1.5, 1]]), [[1, 1], [2, 1.1], [4, 1.5]]);
+});
+
+test('the fitted stretch is kept until the table changes: a new f(n) or a new table is fitted again', () => {
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
+  h.observeUnits('s', 1, [{ path: 'a', ms: 100, failed: false }]);
+  h.observeUnits('s', 2, [{ path: 'a', ms: 150, failed: false }]);
+  assert.equal(h.stretchAt('s', 2), 1.5);
+  h.observeUnits('s', 2, [{ path: 'a', ms: 200, failed: false }]);
+  assert.ok(h.stretchAt('s', 2) > 1.5);
+  h.data = { ...h.data, stretch: { s: { anchor: 1, f: { '2': { f: 3, n: 1 } } } } };
+  assert.equal(h.stretchAt('s', 2), 3);
+});
+
+test('the cores lost to steal and ppr are an EWMA per machine, less the cores a config leaves out', () => {
+  const h = new History(join(mkdtempSync(join(tmpdir(), 'proctor-h-')), 'h.json'));
+  const config = { cores: 4, services: [], suites: [] };
+  assert.equal(h.estimates(config, (s) => s, () => 0).lostCores!(), 0);
+  h.observeLostCores(0.2, 4);
+  h.observeLostCores(0.4, 4);
+  assert.ok(Math.abs(h.data.machine!.lostCores - 0.3) < 1e-9);
+  assert.ok(Math.abs(h.estimates(config, (s) => s, () => 0).lostCores!() - 0.3) < 1e-9);
+  // a config of 3 cores on this 4-core machine leaves a core free for ppr and the steal
+  assert.equal(h.estimates({ ...config, cores: 3 }, (s) => s, () => 0).lostCores!(), 0);
+  // another machine: starts again
+  h.observeLostCores(0.1, 8);
+  assert.deepEqual(h.data.machine, { lostCores: 0.1, cpus: 8, n: 1 });
 });

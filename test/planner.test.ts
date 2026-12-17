@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Config, Estimates, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
-import { listSchedule, lowerBound, lptMakespan, makeBatches, makespan, maxWorkers, planOptimized, planParallel, planSequential, sequentialSchedule, simulate } from '../src/planner.ts';
+import { capacityOf, listSchedule, lowerBound, lptMakespan, makeBatches, makespan, maxWorkers, planOptimized, planParallel, planSequential, profileOf, sequentialSchedule, simulate } from '../src/planner.ts';
 import type { PlanContext } from '../src/planner.ts';
 
 function ctxOf(
@@ -195,8 +195,10 @@ test('a batch asks for its average busy workers, not k', () => {
   assert.equal(batches(util)[0].cores, 2);
   // 4 + 2 cores asked on 4: the old model thinks both run at 2/3 and finish at 4500
   assert.equal(makespan(simulate(old, batches(old), 'lpt', Infinity)), 4500);
-  // 2 + 2: they fit side by side
-  assert.equal(makespan(simulate(util, batches(util), 'lpt', Infinity)), 3000);
+  // 2 + 2 on average, but tail asks for 4 while its four workers run (its first 1000 ms) and for 1
+  // in its tail: 6 on 4 for 1000 ms of work (1500 ms), then 1 + 2 fit, 2000 ms more each
+  assert.deepEqual(profileOf(util, batches(util)[0]), [{ atMs: 0, cpu: 4 }, { atMs: 1000, cpu: 1 }]);
+  assert.equal(makespan(simulate(util, batches(util), 'lpt', Infinity)), 3500);
 });
 
 test('admission counts the cores a batch asks for', () => {
@@ -312,4 +314,20 @@ test("the rate alone is taken at the suite's workers running at once, in any num
   const two = makeBatches(ctx, config.suites[0], { m: 2, k: 2 });
   assert.equal(makespan(simulate(ctx, two, 'lpt', 4)), 1250); // 4 workers at once: 0.8, like one batch of 4
   assert.equal(makespan(simulate(ctx, [two[0]], 'lpt', 4)), 1000); // one of them alone: 2 workers, 1
+});
+
+test('the batches share the cores less those lost to steal and ppr; admission still counts all of them', () => {
+  const config: Config = { cores: 4, services: [], suites: [{ name: 'a', adapter: 'go', cwd: '.', splittable: false }, { name: 'b', adapter: 'go', cwd: '.', splittable: false }] };
+  const durations = { a: [3000, 3000], b: [3000, 3000] };
+  const base = busy(ctxOf(config, durations, {}));
+  const lossy: PlanContext = { ...base, est: { ...base.est, lostCores: () => 0.5 } };
+  const batches = (ctx: PlanContext) => config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: 2 }));
+  assert.equal(makespan(simulate(base, batches(base), 'lpt', 4)), 3000);
+  // 2 + 2 cores asked, both admitted, on 3.5: 3000 * 4 / 3.5
+  assert.ok(Math.abs(makespan(simulate(lossy, batches(lossy), 'lpt', 4)) - 3000 * (4 / 3.5)) < 1e-6);
+  assert.equal(capacityOf(lossy, 4), 3.5);
+  // a batch alone that asks for no more than the capacity keeps its time
+  assert.equal(planSequential(lossy).estMakespanMs, 6000);
+  // never below half the cores
+  assert.equal(capacityOf({ ...base, est: { ...base.est, lostCores: () => 3 } }, 4), 2);
 });
