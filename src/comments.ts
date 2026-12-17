@@ -209,13 +209,20 @@ function htmlString(s: string, i: number): number | undefined {
     return e < 0 ? undefined : e + 3;
   }
   if (!/[A-Za-z!?/]/.test(s[i + 1] ?? '')) return i;
+  // in a tag, a quote opens a value after its = (one in a value without quotes, <a title=it's>, is
+  // the value's); in <!DOCTYPE ...> and <?...?>, anywhere
+  const decl = s[i + 1] === '!' || s[i + 1] === '?';
   let j = i + 1;
+  let eq = false;
   for (; j < s.length && s[j] !== '>'; j++) {
-    if (s[j] === '"' || s[j] === "'") {
-      const e = s.indexOf(s[j], j + 1);
+    const c = s[j];
+    if ((c === '"' || c === "'") && (decl || eq)) {
+      const e = s.indexOf(c, j + 1);
       if (e < 0) return undefined;
       j = e;
-    }
+      eq = false;
+    } else if (c === '=') eq = true;
+    else if (!/\s/.test(c)) eq = false;
   }
   if (j >= s.length) return undefined;
   const raw = RAW_TEXT.exec(s.slice(i, i + 12));
@@ -263,9 +270,12 @@ function yamlString(s: string, i: number): number | undefined {
     return undefined;
   }
   // | or >: its indicators, then (a comment and) the line's end
-  const m = /[|>][-+1-9]*[ \t]*(?:#[^\n]*)?(?=\n|$)/y;
+  const m = /[|>][-+1-9]*([ \t]*)(#[^\n]*)?(?=\n|$)/y;
   m.lastIndex = i;
-  if (!m.exec(s) || !(spaced || before === '')) return i;
+  const r = m.exec(s);
+  if (!r || !(spaced || before === '')) return i;
+  // a comment after the indicators (after a space) is a comment, not the scalar's
+  if (r[2] && r[1]) inner.push([r.index + r[0].length - r[2].length, r.index + r[0].length]);
   const { indent } = lineOf(s, i);
   let e = s.indexOf('\n', i);
   if (e < 0) return s.length;
@@ -318,15 +328,46 @@ function shString(s: string, i: number): number | undefined {
   return i;
 }
 
-/** in a "..." string: a $(...) or ${...}, whose quotes are their own ("$(echo "a # b")"), to its end; else j */
+/** in a "..." string: a $(...), ${...} or `...`, whose quotes are their own ("$(echo "a # b")"), to its end; else j */
 function shInQuotes(s: string, j: number): number | undefined {
+  if (s[j] === '`') {
+    for (let k = j + 1; k < s.length; ) {
+      if (s[k] === '\\') k += 2;
+      else if (s[k] === '`') return k + 1;
+      else {
+        const e = s[k] === '"' || s[k] === "'" ? shString(s, k) : k;
+        if (e === undefined) return undefined;
+        k = e > k ? e : k + 1;
+      }
+    }
+    return undefined;
+  }
   if (s[j] !== '$' || (s[j + 1] !== '(' && s[j + 1] !== '{')) return j;
   const [open, close] = s[j + 1] === '(' ? ['(', ')'] : ['{', '}'];
   let depth = 0;
+  let cases = 0;
   let k = j + 2;
   while (k < s.length) {
     const c = s[k];
-    if (c === close && !depth) return k + 1;
+    // a case's patterns end with a ) that does not close the $( (case $x in a) ...;; esac)
+    if (open === '(' && commandAt(s, k, j + 2)) {
+      const w = CASE.exec(s.slice(k, k + 200));
+      if (w?.[1]) {
+        cases++;
+        k += w[0].length;
+        continue;
+      }
+      if (w?.[2] && cases) {
+        cases--;
+        k += 4;
+        continue;
+      }
+    }
+    if (c === close && !depth) {
+      if (!cases) return k + 1;
+      k++;
+      continue;
+    }
     if (c === open || c === close) {
       depth += c === open ? 1 : -1;
       k++;
@@ -336,6 +377,7 @@ function shInQuotes(s: string, j: number): number | undefined {
     if (c === '#' && open === '(' && wordStart(';&|()')(s, k)) {
       const e = s.indexOf('\n', k);
       if (e < 0) return undefined;
+      inner.push([k, e]);
       k = e;
       continue;
     }
@@ -344,6 +386,18 @@ function shInQuotes(s: string, j: number): number | undefined {
     k = e > k ? e : k + 1;
   }
   return undefined;
+}
+
+/** case WORD in, or esac, as a command's first word */
+const CASE = /^(?:(case[ \t]+[^\s;&|()]+[ \t\n]+in)(?=[\s;])|(esac)(?=[\s;&|)]|$))/;
+/** whether k is where a command starts in a $(...) from `from`: after ( ; & | a newline, or a keyword, and spaces */
+function commandAt(s: string, k: number, from: number): boolean {
+  if (k > from && !/\s|[;&|(]/.test(s[k - 1])) return false;
+  let b = k - 1;
+  while (b >= from && (s[b] === ' ' || s[b] === '\t')) b--;
+  if (b < from || /[;&|(\n]/.test(s[b])) return true;
+  const word = /(?:^|[\s;&|(])(then|do|else|elif|if|while|until|!|\{)$/.exec(s.slice(Math.max(from, b - 6), b + 1));
+  return !!word;
 }
 
 /** a # that opens a comment where a word starts: a line's start, after a space (one no backslash escapes), and in shell after ; & | ( ) */
@@ -581,6 +635,12 @@ function routineSpans(program: unknown): CommentSpan[] {
   return out.sort((x, y) => x[0] - y[0]);
 }
 
+/**
+ * the comments a string's reader met inside it (shell: in a "$(...)"; YAML: on a block scalar's
+ * own line), in their order: scan() takes them out of the string's span
+ */
+let inner: CommentSpan[] = [];
+
 function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undefined {
   const out: CommentSpan[] = [];
   let i = 0;
@@ -614,11 +674,23 @@ function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undef
       i = j;
       continue;
     }
+    inner = [];
     const k = L.string(s, i);
     if (k === undefined) return undefined;
-    if (k > i) strings.push([i, k]);
+    if (k > i) {
+      // the string, without the comments in it
+      let at = i;
+      for (const c of inner) {
+        if (c[0] < at || c[1] > k) continue;
+        if (c[0] > at) strings.push([at, c[0]]);
+        out.push(c);
+        at = c[1];
+      }
+      if (k > at) strings.push([at, k]);
+    }
     i = k > i ? k : i + 1;
   }
+  inner = [];
   const code = L.code?.(s) ?? [];
   return code.length ? out.filter(([a, b]) => !code.some(([x, y]) => x <= a && b <= y)) : out;
 }

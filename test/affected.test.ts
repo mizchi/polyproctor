@@ -582,8 +582,9 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
     // a line that starts as a comment does but is in a string (a YAML block scalar, a Python string): code
     write('ci.yml', 'run: |\n  # step one\n  make # every target\n');
     assert.match(whole() ?? '', /ci\.yml/);
+    // a comment on the block scalar's own line is one
     write('ci.yml', 'run: |  # the build\n  # step one\n  make # all\n');
-    assert.match(whole() ?? '', /ci\.yml/);
+    assert.equal(whole(), undefined);
     write('ci.yml', '# the build\nrun: |\n  # step one\n  make # all\n');
     assert.equal(whole(), undefined);
     write('ci.yml', files['ci.yml']);

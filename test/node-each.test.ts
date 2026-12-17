@@ -151,3 +151,44 @@ test('node-each: a TS file node transformed (--experimental-transform-types), by
   assert.deepEqual(lines('big'), [1, 2, 3, 5, 11, 12, 13]);
   assert.deepEqual(lines('small'), [1, 2, 3, 5, 11, 12, 15]);
 });
+
+test('node-test-reporter: when each test started (started_at), from its own process when the files run in processes, else as it is dequeued', () => {
+  const reporter = fileURLToPath(new URL('../src/node-test-reporter.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-node-started-'));
+  const sleeps = (name: string, ms: number[]) => [
+    "import { test } from 'node:test';",
+    'const wait = (ms) => new Promise((r) => setTimeout(r, ms));',
+    ...ms.map((m, i) => `test('${name}${i + 1}', async () => { await wait(${m}); });`),
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'a.test.mjs'), sleeps('a', [300, 300]));
+  writeFileSync(join(dir, 'b.test.mjs'), `${sleeps('b', [200])}test('b2', async (t) => { await new Promise((r) => setTimeout(r, 100)); await t.test('b2s', () => {}); });\n`);
+  // a test's own child process: the flags it is given are the test's, without the reporter's hook
+  writeFileSync(join(dir, 'c.test.mjs'), [
+    "import { test } from 'node:test';",
+    "import { execFileSync } from 'node:child_process';",
+    "const flags = process.execArgv.filter((x) => !/^--(experimental-)?test/.test(x));",
+    "test('child', () => { const o = execFileSync(process.execPath, [...flags, '-p', 'process.execArgv.join(\" \")'], { encoding: 'utf8' }); if (o.includes('node-test-started')) throw new Error(o); });",
+    '',
+  ].join('\n'));
+  for (const isolation of [[], ['--experimental-test-isolation=none']]) {
+    const t0 = Date.now();
+    // (not as a child of this test's runner: that one writes its events for its parent)
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT'));
+    const r = spawnSync(process.execPath, ['--test', ...isolation, `--test-reporter=${reporter}`, '--test-concurrency=3', 'a.test.mjs', 'b.test.mjs', 'c.test.mjs'], { cwd: dir, encoding: 'utf8', env });
+    const t1 = Date.now();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!r.stdout.includes('proctor:started_at'), r.stdout);
+    const cs = parseAll('tap', r.stdout, 'unit');
+    const at = Object.fromEntries(cs.map((c) => [c.name.join(' > '), c.startedAt]));
+    // (b2 is the group of its subtest, not a case)
+    assert.deepEqual(Object.keys(at).sort(), ['a1', 'a2', 'b1', 'b2 > b2s', 'child']);
+    for (const [n, s] of Object.entries(at)) assert.ok(s !== undefined && s >= t0 && s <= t1, `${n} ${s} in [${t0}, ${t1}]`);
+    // in a file, one after the other; b2's subtest after b1 and b2's own wait
+    assert.ok(at.a2! - at.a1! >= 290, `${at.a2! - at.a1!}`);
+    assert.ok(at['b2 > b2s']! - at.b1! >= 290, `${at['b2 > b2s']! - at.b1!}`);
+    // files in processes of their own run side by side: b1 starts with a1, not after a's 600ms
+    if (!isolation.length) assert.ok(Math.abs(at.b1! - at.a1!) < 200, `${at.b1! - at.a1!}`);
+    else assert.ok(at.b1! - at.a1! >= 590, `${at.b1! - at.a1!}`);
+  }
+});

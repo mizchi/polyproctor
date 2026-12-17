@@ -280,7 +280,8 @@ const firstLine = (s: string) => s.split('\n').find((l) => l.trim())?.trim();
 
 const CARGO_RUNNING = /^\s*Running (?:unittests )?(.+?) \(([^)]*)\)\s*$/;
 // a name, then what libtest and rustdoc say of the test (should panic, compile fail), then its result
-const LIBTEST_LINE = /^test (.+?)(?: - (?:should panic|compile fail|compile|no_run))* \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s>)?$/;
+// (`<0.012s>` as --report-time writes it; ` @<ms since the epoch>` inside it, when it started: src/cargo-each.mjs)
+const LIBTEST_LINE = /^test (.+?)(?: - (?:should panic|compile fail|compile|no_run))* \.\.\. (ok|FAILED|ignored|failed)(?:, (.*?))?(?: <([\d.]+)s(?: @(\d+))?>)?$/;
 /** a doc test's name (rustdoc's: its file, the item, its line), one name: its :: are the item's */
 const DOC_TEST = /^.+?\.rs - .* \(line \d+\)$/;
 const LIBTEST_RESULT = /^test result: (ok|FAILED)\. .*finished in ([\d.]+)s/;
@@ -383,7 +384,7 @@ function libtestParser(suite: string, rel: (p: string) => string, cargo?: CargoN
       const m = LIBTEST_LINE.exec(line);
       if (!m) return [];
       const status: Status = m[2] === 'ok' ? 'passed' : m[2] === 'ignored' ? 'skipped' : 'failed';
-      const c: TestCase = { suite, ...(file ? { file } : {}), name: names(m[1]), status, ...(m[4] ? { ms: Number(m[4]) * 1000 } : {}), ...(status === 'skipped' && m[3] ? { message: m[3] } : {}) };
+      const c: TestCase = { suite, ...(file ? { file } : {}), name: names(m[1]), status, ...(m[4] ? { ms: Number(m[4]) * 1000 } : {}), ...(m[5] ? { startedAt: Number(m[5]) } : {}), ...(status === 'skipped' && m[3] ? { message: m[3] } : {}) };
       if (status === 'failed') {
         held.push(c);
         return [];

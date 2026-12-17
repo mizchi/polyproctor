@@ -54,6 +54,7 @@
 | テストの読むファイルを、流しながら記録する | cargo のテストは LD_PRELOAD の `cargo-exit.c` が open を挟み、1 つのファイルを 1 回だけ書く。go のテストは `-test.testlogfile` の行から | 20 件のテストを 1 件ずつ（k=4）流して 209ms → 205ms（ばらつきの中） | §65 |
 | import の読み込みを 1 回ずつ記録する | pytest の `__import__` を包み、同じ（呼んだファイル、名前、fromlist）の import は 1 回だけ記録する。import のときの行は、読み込みをたどって届くテストにだけ渡す | 本屋の analytics（72 件）で、import の行を受け取るテストとモジュールの組が延べ 792 → 449。流す時間はばらつきの中（2224〜2562ms と 2248〜2281ms） | §66 |
 | OTLP を送るのを、記録と並べる | 送るのはカバレッジと spectra の記録と並べ、http のモジュールは送るときにだけ `process.getBuiltinModule` で読み込む（fetch の undici は約 14ms、`import()` は約 20ms） | 手元の受け手に送って、実行の終わりの待ちは約 0〜6ms（fetch では約 22ms） | §66 |
+| OTLP の protobuf を 1 つのバッファに書く | 入れ子のメッセージの前に長さの 5 バイトを取っておき、書き終えてから長さを書いて詰める。フィールドごとにバッファを作って連ねない | 10000 個の span で 141ms → 18.5ms（中央値） | §68 |
 | worker の包みは、env を渡す worker だけ | フックは `Worker` を包むだけで、env を渡さない worker と、NODE_V8_COVERAGE がある env には何もしない | node の起動が約 1ms 遅い（`worker_threads` の読み込み。node:test は自分で読み込む） | §66 |
 | go list を組むのと並べる | 組むパッケージは、渡されたファイルのディレクトリから分かる。go list の約 100ms を組む時間に隠す | 本屋の shipping（テストごとのカバレッジ）が前の版と同じ時間（1777ms と 1735ms） | §58 |
 | pytest のカバレッジを sys.monitoring で | coverage.py の dynamic context をやめ、LINE イベントで取る（一度走った行はそのテストの間は止める）。LCOV は同じ | 本屋の全部を流す時間（カバレッジつき）が 11.2s → 9.1s（go-tap と合わせて。native-seq は 8.9s） | §42 |

@@ -39,7 +39,7 @@
 // package run whole once more, without coverage, for go test's results; the tests that did not run
 // there keep no profile.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -103,6 +103,29 @@ const run = (cmd, args, cwd) =>
   new Promise((done) => {
     const p = execFile(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 256 << 20 }, (err, stdout, stderr) => done({ status: err ? (typeof err.code === 'number' ? err.code : 1) : 0, text: `${stdout}${stderr}`, stdout }));
     p.stdin?.end();
+  });
+/**
+ * run, and when each line of its stdout came (ms since the epoch, at[i] for line i): a test's
+ * `=== RUN` line is when it started, as go test -json stamps it (test2json reads the same lines)
+ */
+const runTimed = (cmd, args, cwd) =>
+  new Promise((done) => {
+    const out = [];
+    const err = [];
+    const at = [];
+    const p = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    p.stdout.on('data', (c) => {
+      const now = Date.now();
+      out.push(c);
+      for (let i = c.indexOf(10); i >= 0; i = c.indexOf(10, i + 1)) at.push(now);
+    });
+    p.stderr.on('data', (c) => err.push(c));
+    p.on('error', (e) => err.push(Buffer.from(`${e.message}\n`)));
+    p.on('close', (code) => {
+      const stdout = Buffer.concat(out).toString('utf8');
+      // (as run gives it: 1 for a signal or a process that did not start)
+      done({ status: typeof code === 'number' && code >= 0 ? code : 1, text: `${stdout}${Buffer.concat(err).toString('utf8')}`, stdout, at });
+    });
   });
 /** fs, as many at a time as N */
 async function pool(jobs, f) {
@@ -245,7 +268,8 @@ function point(t, status, ms, text, said, startedAt) {
   n++;
   if (status === 'failed') failed++;
   const yaml = [`duration_ms: ${ms.toFixed(3)}`, `location: ${JSON.stringify(`${t.file}:${t.line}:1`)}`];
-  // when its process started (ms since the epoch), where it ran alone: proctor's TAP extension
+  // when it started (ms since the epoch): its process's start where it ran alone, else when its
+  // === RUN line came; proctor's TAP extension (src/results.ts)
   if (startedAt !== undefined) yaml.push(`started_at: ${startedAt}`);
   if (status === 'failed') {
     // the test's own file.go:N: line, else a panic, else a build error's file.go:N:M:, else the first line
@@ -268,15 +292,24 @@ function results(mine, r) {
   const out = new Map(mine.map((t) => [t.name, []]));
   const result = new Map();
   const started = [];
+  // when a test's first === RUN line came (runTimed), or for a parallel one the === CONT after its
+  // === PAUSE: go's time for it starts there (a later CONT only says its output goes on)
+  const startedAt = new Map();
+  const paused = new Set();
   let current;
   let ended = false;
-  for (const l of r.text.split('\n')) {
+  const lines = r.text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
     const m = /^(=== (RUN|CONT|PAUSE|NAME)|--- (PASS|FAIL|SKIP):)\s+([^\s/]+)\S*(?:\s+\((\d+(?:\.\d+)?)s\))?/.exec(l);
     if (m) {
       current = m[4];
       const top = !l.includes('/', l.indexOf(m[4]));
       if (m[3] && top) result.set(m[4], { status: m[3] === 'FAIL' ? 'failed' : m[3] === 'SKIP' ? 'skipped' : 'passed', ms: Number(m[5] ?? 0) * 1000 });
       if ((m[2] === 'RUN' || m[2] === 'CONT') && top) started.push(m[4]);
+      if (m[2] === 'RUN' && top && r.at?.[i] && !startedAt.has(m[4])) startedAt.set(m[4], r.at[i]);
+      if (m[2] === 'PAUSE' && top) paused.add(m[4]);
+      if (m[2] === 'CONT' && top && paused.delete(m[4]) && r.at?.[i]) startedAt.set(m[4], r.at[i]);
     }
     // testing.M.Run's last line: it returned
     if (l === 'PASS' || l === 'FAIL') ended = true;
@@ -288,7 +321,7 @@ function results(mine, r) {
   const points = mine.map((t) => {
     const x = result.get(t.name);
     const text = out.get(t.name).join('\n');
-    if (x) return { t, ...x, text };
+    if (x) return { t, ...x, text, ...(startedAt.has(t.name) ? { startedAt: startedAt.get(t.name) } : {}) };
     const why = r.status === 0 ? '' : `: the test binary exited with status ${r.status}`;
     const said = `${unfinished.includes(t.name) ? 'the test did not finish' : 'the test did not run'}${why}`;
     return { t, status: 'skipped', ms: 0, message: said, text: text || said };
@@ -316,7 +349,7 @@ function unbuiltPackage(mine, error) {
 
 /** a package's tests in one process, as go test runs them */
 async function whole(d, mine) {
-  const r = await run(built.get(d).bin, ['-test.run', `^(${mine.map((t) => t.name).join('|')})$`, '-test.count=1', '-test.v', ...asGoTest], d || '.');
+  const r = await runTimed(built.get(d).bin, ['-test.run', `^(${mine.map((t) => t.name).join('|')})$`, '-test.count=1', '-test.v', ...asGoTest], d || '.');
   return results(mine, r);
 }
 
@@ -339,7 +372,7 @@ if (a.coverage) {
     const w = await whole(d, mine);
     for (const x of w.points) {
       if (x.status === 'skipped' && /^the test did not (run|finish)/.test(x.message ?? '')) rmSync(x.t.covDir, { recursive: true, force: true });
-      point(x.t, x.status, x.ms, x.text, x.message);
+      point(x.t, x.status, x.ms, x.text, x.message, x.startedAt);
     }
     if (!w.points.some((x) => x.status === 'failed')) pkgPoint(mine, w.pkg);
   };
@@ -364,7 +397,7 @@ if (a.coverage) {
     const mine = byDir.get(d);
     if (!built.get(d).bin) return unbuiltPackage(mine, built.get(d).error);
     const w = await whole(d, mine);
-    for (const x of w.points) point(x.t, x.status, x.ms, x.text, x.message);
+    for (const x of w.points) point(x.t, x.status, x.ms, x.text, x.message, x.startedAt);
     if (!w.points.some((x) => x.status === 'failed')) pkgPoint(mine, w.pkg);
   });
 }

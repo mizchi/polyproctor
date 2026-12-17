@@ -430,6 +430,12 @@ test('cargo: the files the tests read, with their coverage: each test\'s alone, 
       const got = readsOf(join(out, 'coverage'));
       // each test the files it read (not those it wrote); the binary all of them
       if (perTest) assert.deepEqual(got, [['tests::reads_a', ['data/a.txt']], ['tests::reads_b', ['data/b.txt']], ['tests::writes', []]], `per test, k=${k}`);
+      // each test alone in its process: when that started (src/cargo-each.mjs)
+      if (perTest) {
+        const cs = parseAll('libtest', r.stdout, 'r');
+        assert.deepEqual(cs.map((c) => c.name.join('::')).sort(), ['tests::reads_a', 'tests::reads_b', 'tests::writes']);
+        for (const c of cs) assert.ok(c.startedAt! > Date.now() - 600_000 && c.startedAt! <= Date.now(), `${c.name} ${c.startedAt}`);
+      }
       else assert.deepEqual(got, [['', ['data/a.txt', 'data/b.txt']]], `whole, k=${k}`);
     }
     if (perTest) continue;

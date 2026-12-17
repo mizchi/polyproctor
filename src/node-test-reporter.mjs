@@ -5,16 +5,45 @@
 //
 //   node --test --test-reporter=<this file> test/*.test.mjs
 //
-// The format is the one src/results.ts reads (`tap`).
+// The format is the one src/results.ts reads (`tap`). Each test point says when the test started
+// (`started_at`, ms since the epoch: proctor's extension). Where the files run in processes of their
+// own (node's default), the events of a file come when the files before it have ended, so it adds
+// src/node-test-started.mjs to the processes' flags (process.execArgv, which node's runner starts
+// them with), and each test's process says when the test started, in a diagnostic this reporter
+// takes and does not print. Where they run in this process (test isolation none), the events come as
+// they happen: a test's start is when it is dequeued.
 
 const yamlString = (s) => (/^[\w .,:/@()-]*$/.test(s) && !/^\s|\s$|: /.test(s) ? s : JSON.stringify(s));
 const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/#/g, '\\#').replace(/\n/g, ' ');
 
+const inProcess = process.execArgv.some((x) => /^--(experimental-)?test-isolation=none$/.test(x));
+const started = new URL('./node-test-started.mjs', import.meta.url).href;
+if (!inProcess && !process.execArgv.includes(started)) process.execArgv.push('--import', started);
+const STARTED = /^proctor:started_at (\d+)$/;
+
 export default async function* tap(source) {
   yield 'TAP version 14\n';
+  // a test's point waits for the diagnostic its process sends after it (its start)
+  let held;
+  const flush = () => {
+    const h = held;
+    held = undefined;
+    return h ? h.text(h.startedAt) : '';
+  };
+  // in this process: when a test was dequeued (by its file, nesting and name, in order)
+  const dequeued = new Map();
+  const keyOf = (data) => `${data.file ?? ''}\0${data.nesting ?? 0}\0${data.name}`;
   for await (const { type, data } of source) {
+    if (type === 'test:diagnostic' && STARTED.test(String(data.message))) {
+      if (held && held.nesting === (data.nesting ?? 0)) held.startedAt = Number(STARTED.exec(data.message)[1]);
+      continue;
+    }
+    if (held) yield flush();
     const indent = '    '.repeat(data?.nesting ?? 0);
-    if (type === 'test:start') yield `${indent}# Subtest: ${data.name}\n`;
+    if (type === 'test:dequeue' && inProcess) {
+      const k = keyOf(data);
+      dequeued.set(k, [...(dequeued.get(k) ?? []), Date.now()]);
+    } else if (type === 'test:start') yield `${indent}# Subtest: ${data.name}\n`;
     else if (type === 'test:pass' || type === 'test:fail') {
       const d = data.details ?? {};
       const ok = type === 'test:pass';
@@ -27,8 +56,17 @@ export default async function* tap(source) {
         y.push(`error: ${yamlString(String(err.message ?? err).split('\n')[0])}`);
         if (err.stack) y.push('stack: |-', ...String(err.stack).split('\n').map((l) => `  ${l}`));
       }
-      yield `${indent}${ok ? 'ok' : 'not ok'} ${data.testNumber} - ${escape(data.name)}${directive}\n${indent}  ---\n${y.map((l) => `${indent}  ${l}\n`).join('')}${indent}  ...\n`;
+      const at = inProcess ? dequeued.get(keyOf(data))?.shift() : undefined;
+      held = {
+        nesting: data.nesting ?? 0,
+        startedAt: at,
+        text: (startedAt) => {
+          const ys = startedAt !== undefined && d.type !== 'suite' ? [...y.slice(0, 1), `started_at: ${startedAt}`, ...y.slice(1)] : y;
+          return `${indent}${ok ? 'ok' : 'not ok'} ${data.testNumber} - ${escape(data.name)}${directive}\n${indent}  ---\n${ys.map((l) => `${indent}  ${l}\n`).join('')}${indent}  ...\n`;
+        },
+      };
     } else if (type === 'test:plan') yield `${indent}1..${data.count}\n`;
     else if (type === 'test:diagnostic' && !data.nesting) yield `# ${String(data.message).replace(/\n/g, '\n# ')}\n`;
   }
+  if (held) yield flush();
 }

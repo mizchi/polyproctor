@@ -260,6 +260,30 @@ test('go-tap: the pieces of a line by go\'s blocks: the branch the failing test 
   assert.equal(top.slice(top.indexOf('▸'), top.indexOf('▸') + 13), '▸ { return 3 ', top);
 });
 
+test('go-tap: when each test started (started_at): its === RUN line in a package\'s process (a parallel one: its === CONT), its own process with coverage', { skip: !hasGo && 'no go' }, () => {
+  const sleepy = (pkg: string, tests: [string, number, boolean?][]) =>
+    `package ${pkg}\n\nimport (\n\t"testing"\n\t"time"\n)\n\n${tests.map(([n, ms, par]) => `func ${n}(t *testing.T) { ${par ? 't.Parallel(); ' : ''}time.Sleep(${ms} * time.Millisecond) }\n`).join('')}`;
+  // TestPar waits (PAUSE) for TestC, then goes on (CONT): go's time for it starts there
+  const dir = module({ 'p/p_test.go': sleepy('p', [['TestA', 200], ['TestB', 100]]), 'q/q_test.go': sleepy('q', [['TestPar', 50, true], ['TestC', 150]]) });
+  for (const coverage of [[], ['--coverage', join(dir, 'cov')]]) {
+    // (built first: the times are of the runs)
+    tap(dir, ['--concurrency', '2', ...coverage]);
+    const t0 = Date.now();
+    const r = spawnSync('node', [GO_TAP, '--concurrency', '2', ...coverage], { cwd: dir, encoding: 'utf8' });
+    const t1 = Date.now();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const at = Object.fromEntries(parseAll('tap', r.stdout, 'g').filter((c) => c.name[0].startsWith('Test')).map((c) => [c.name[0], c.startedAt]));
+    assert.deepEqual(Object.keys(at).sort(), ['TestA', 'TestB', 'TestC', 'TestPar']);
+    for (const [n, s] of Object.entries(at)) assert.ok(s !== undefined && s >= t0 && s <= t1, `${n} ${s} in [${t0}, ${t1}]`);
+    if (!coverage.length) {
+      // one after the other in p's process; q's beside it
+      assert.ok(at.TestB! - at.TestA! >= 190, `${at.TestB! - at.TestA!}`);
+      assert.ok(Math.abs(at.TestC! - at.TestA!) < 150, `${at.TestC! - at.TestA!}`);
+      assert.ok(at.TestPar! - at.TestC! >= 140, `${at.TestPar! - at.TestC!}`);
+    }
+  }
+});
+
 test('go adapter: packages with tests, cases by their package, the selected tests by -run', { skip: !hasGo && 'no go' }, async () => {
   const dir = module({
     'root_test.go': 'package m\n\nimport "testing"\n\nfunc TestRoot(t *testing.T) {}\n',

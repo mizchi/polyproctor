@@ -1610,6 +1610,7 @@ function run(b, args, opts, show = false) {
   const [exe, argv] = b.runner ? [b.runner[0], [...b.runner.slice(1), b.exe, ...args]] : [b.exe, args];
   return new Promise((done) => {
     const t0 = performance.now();
+    const since = Date.now();
     const chunks = [];
     // quiet: its stdout alone (a line of stderr would land inside one of stdout)
     const p = spawn(exe, argv, { ...opts, stdio: ['ignore', 'pipe', opts.quiet ? 'ignore' : 'pipe'] });
@@ -1620,7 +1621,7 @@ function run(b, args, opts, show = false) {
     p.stdout.on('data', take);
     p.stderr?.on('data', take);
     p.on('error', (e) => take(Buffer.from(`${e.message}\n`)));
-    p.on('close', (code, signal) => done({ code: code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1), text: Buffer.concat(chunks).toString('utf8'), secs: ((performance.now() - t0) / 1000).toFixed(3) }));
+    p.on('close', (code, signal) => done({ code: code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1), text: Buffer.concat(chunks).toString('utf8'), secs: ((performance.now() - t0) / 1000).toFixed(3), since }));
   });
 }
 
@@ -1678,10 +1679,10 @@ function holds(file, text) {
   }
 }
 
-/** a test as libtest writes it, passed or failed with why */
-function asLibtest(name, ok, secs, why = '') {
+/** a test as libtest writes it, passed or failed with why (since: when it started, as timed writes it) */
+function asLibtest(name, ok, secs, why = '', since) {
   return (
-    `\nrunning 1 test\ntest ${name} ... ${ok ? 'ok' : 'FAILED'} <${secs}s>\n` +
+    `\nrunning 1 test\ntest ${name} ... ${ok ? 'ok' : 'FAILED'} <${secs}s${since ? ` @${since}` : ''}>\n` +
     (ok ? '' : `\nfailures:\n\n---- ${name} stdout ----\n${why}\n\nfailures:\n    ${name}\n`) +
     `\ntest result: ${ok ? 'ok' : 'FAILED'}. ${ok ? 1 : 0} passed; ${ok ? 0 : 1} failed; 0 ignored; 0 measured; 0 filtered out; finished in ${secs}s\n\n`
   );
@@ -1689,7 +1690,7 @@ function asLibtest(name, ok, secs, why = '') {
 
 /** a program without libtest as a test named after its target: its exit status the test's */
 function asTest(name, r) {
-  return `${r.text}${asLibtest(name, r.code === 0, r.secs, `the program exited with status ${r.code}\n${r.text.trim()}`)}`;
+  return `${r.text}${asLibtest(name, r.code === 0, r.secs, `the program exited with status ${r.code}\n${r.text.trim()}`, r.since)}`;
 }
 
 /** whether a binary of libtest ran to its end: its result line */
@@ -1880,7 +1881,10 @@ function readdirOr(dir) {
   }
 }
 
-/** a test's output with its time, its process's (stable libtest gives none), as --report-time writes it */
+/**
+ * a test's output with its time, its process's (stable libtest gives none), as --report-time writes
+ * it; and when its process started (ms since the epoch), proctor's extension (src/results.ts)
+ */
 function timed(r) {
-  return r.text.replace(/^(test .+? \.\.\. (?:ok|FAILED))$/m, `$1 <${r.secs}s>`);
+  return r.text.replace(/^(test .+? \.\.\. (?:ok|FAILED))$/m, `$1 <${r.secs}s @${r.since}>`);
 }

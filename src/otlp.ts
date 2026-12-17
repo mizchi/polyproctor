@@ -13,8 +13,10 @@
 // alone; crowded: only from crowded runs; cold: only from cold runs; prior: never seen).
 // Chrome trace (src/report.ts) stays the view to look at; this is the record to keep.
 //
-// The run writes it to otlp.json, and sends it over OTLP/HTTP (exportOtlp) where the
-// OTEL_EXPORTER_OTLP_* variables give an endpoint, as an SDK's exporter takes them.
+// The run writes it to otlp.json, and sends it (exportOtlp) where the OTEL_EXPORTER_OTLP_*
+// variables give an endpoint, as an SDK's exporter takes them: http/protobuf (the spec's default,
+// tracesToProtobuf), http/json or grpc (HTTP/2), through the proxy HTTPS_PROXY / HTTP_PROXY name
+// unless NO_PROXY names the host.
 
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
@@ -152,28 +154,376 @@ function unitSpans(b: BatchRun, epoch: number, parent: string, o: OtlpOptions, s
   }
 }
 
-const RETRYABLE = new Set([429, 502, 503, 504]);
+// ---- the protobuf encoding (opentelemetry-proto: collector/trace/v1, trace/v1, common/v1) ---------
 
-interface Answer { status: number; retryAfter?: string; text: string }
+type Bytes = Uint8Array;
+
+/**
+ * A protobuf writer into one growing buffer: a message's length goes before it, so fork() keeps 5
+ * bytes for it (the most a 32-bit length takes) and join() writes it and moves the message up to
+ * it. Some 10 times faster than a buffer per field.
+ */
+class Writer {
+  b = Buffer.allocUnsafe(1 << 16);
+  n = 0;
+  room(k: number) {
+    if (this.n + k <= this.b.length) return;
+    const b = Buffer.allocUnsafe(Math.max(this.b.length * 2, this.n + k));
+    this.b.copy(b, 0, 0, this.n);
+    this.b = b;
+  }
+  /** a varint of a number that is a whole number from 0 to 2^53 */
+  varint(v: number) {
+    this.room(10);
+    while (v > 0x7f) {
+      this.b[this.n++] = (v & 0x7f) | 0x80;
+      v = Math.floor(v / 128);
+    }
+    this.b[this.n++] = v;
+  }
+  /** a varint of a 64-bit value (a negative one as its two's complement, ten bytes) */
+  varint64(v: bigint) {
+    let x = BigInt.asUintN(64, v);
+    if (x <= 0x1fffffffffffffn) return this.varint(Number(x));
+    this.room(10);
+    while (x > 0x7fn) {
+      this.b[this.n++] = Number(x & 0x7fn) | 0x80;
+      x >>= 7n;
+    }
+    this.b[this.n++] = Number(x);
+  }
+  tag(n: number, wire: number) {
+    this.varint(n * 8 + wire);
+  }
+  fork(n: number): number {
+    this.tag(n, 2);
+    this.room(5);
+    this.n += 5;
+    return this.n;
+  }
+  join(at: number) {
+    const len = this.n - at;
+    let k = 1;
+    for (let x = len; x > 0x7f; x = Math.floor(x / 128)) k++;
+    const n = this.n;
+    this.n = at - 5;
+    this.varint(len);
+    if (k < 5) this.b.copyWithin(this.n, at, n);
+    this.n = at - 5 + k + len;
+  }
+  /** a message (always written: a oneof's member, or what is present) */
+  msg(n: number, body: () => void) {
+    const at = this.fork(n);
+    body();
+    this.join(at);
+  }
+  bytes(n: number, x: Bytes) {
+    this.tag(n, 2);
+    this.varint(x.length);
+    this.room(x.length);
+    this.b.set(x, this.n);
+    this.n += x.length;
+  }
+  /** a string, always (a oneof's member) */
+  text(n: number, x: string) {
+    this.tag(n, 2);
+    const len = Buffer.byteLength(x, 'utf8');
+    this.varint(len);
+    this.room(len);
+    this.n += this.b.write(x, this.n, 'utf8');
+  }
+  str(n: number, x?: string) {
+    if (x) this.text(n, x);
+  }
+  hex(n: number, x?: string) {
+    if (!x) return;
+    // ids (8 or 16 bytes): written in place, their length a byte
+    if (x.length < 256) {
+      this.tag(n, 2);
+      this.room(1 + (x.length >> 1));
+      const k = this.b.write(x, this.n + 1, 'hex');
+      this.b[this.n] = k;
+      this.n += 1 + k;
+    } else this.bytes(n, Buffer.from(x, 'hex'));
+  }
+  uint(n: number, x?: number | string) {
+    if (!x) return;
+    this.tag(n, 0);
+    if (typeof x === 'number' && Number.isSafeInteger(x) && x >= 0) this.varint(x);
+    else this.varint64(BigInt(x));
+  }
+  fixed64(n: number, x?: string | number) {
+    if (!x) return;
+    const v = BigInt(x);
+    if (v === 0n) return;
+    this.tag(n, 1);
+    this.room(8);
+    this.n = this.b.writeBigUInt64LE(BigInt.asUintN(64, v), this.n);
+  }
+  fixed32(n: number, x?: number) {
+    if (!x) return;
+    this.tag(n, 5);
+    this.room(4);
+    this.n = this.b.writeUInt32LE(x >>> 0, this.n);
+  }
+  double(n: number, x: number) {
+    this.tag(n, 1);
+    this.room(8);
+    this.n = this.b.writeDoubleLE(x, this.n);
+  }
+  done(): Bytes {
+    return this.b.subarray(0, this.n);
+  }
+}
+interface JsonValue { stringValue?: string; boolValue?: boolean; intValue?: string | number; doubleValue?: number; arrayValue?: { values?: JsonValue[] }; kvlistValue?: { values?: JsonKv[] }; bytesValue?: string }
+interface JsonKv { key: string; value?: JsonValue }
+function anyValue(w: Writer, x: JsonValue = {}) {
+  if (x.stringValue !== undefined) w.text(1, x.stringValue);
+  else if (x.boolValue !== undefined) {
+    w.tag(2, 0);
+    w.varint(x.boolValue ? 1 : 0);
+  } else if (x.intValue !== undefined) {
+    w.tag(3, 0);
+    w.varint64(BigInt(x.intValue));
+  } else if (x.doubleValue !== undefined) w.double(4, x.doubleValue);
+  else if (x.arrayValue) w.msg(5, () => (x.arrayValue!.values ?? []).forEach((v) => w.msg(1, () => anyValue(w, v))));
+  else if (x.kvlistValue) w.msg(6, () => attributes(w, 1, x.kvlistValue!.values));
+  else if (x.bytesValue !== undefined) w.bytes(7, Buffer.from(x.bytesValue, 'base64'));
+}
+function attributes(w: Writer, n: number, xs?: JsonKv[]) {
+  for (const kv of xs ?? [])
+    w.msg(n, () => {
+      w.str(1, kv.key);
+      w.msg(2, () => anyValue(w, kv.value));
+    });
+}
+interface JsonSpan {
+  traceId?: string; spanId?: string; traceState?: string; parentSpanId?: string; flags?: number; name?: string; kind?: number;
+  startTimeUnixNano?: string; endTimeUnixNano?: string; attributes?: JsonKv[]; droppedAttributesCount?: number;
+  events?: { timeUnixNano?: string; name?: string; attributes?: JsonKv[]; droppedAttributesCount?: number }[]; droppedEventsCount?: number;
+  links?: { traceId?: string; spanId?: string; traceState?: string; attributes?: JsonKv[]; droppedAttributesCount?: number; flags?: number }[]; droppedLinksCount?: number;
+  status?: { message?: string; code?: number };
+}
+function span(w: Writer, x: JsonSpan) {
+  w.hex(1, x.traceId);
+  w.hex(2, x.spanId);
+  w.str(3, x.traceState);
+  w.hex(4, x.parentSpanId);
+  w.str(5, x.name);
+  w.uint(6, x.kind);
+  w.fixed64(7, x.startTimeUnixNano);
+  w.fixed64(8, x.endTimeUnixNano);
+  attributes(w, 9, x.attributes);
+  w.uint(10, x.droppedAttributesCount);
+  for (const e of x.events ?? [])
+    w.msg(11, () => {
+      w.fixed64(1, e.timeUnixNano);
+      w.str(2, e.name);
+      attributes(w, 3, e.attributes);
+      w.uint(4, e.droppedAttributesCount);
+    });
+  w.uint(12, x.droppedEventsCount);
+  for (const l of x.links ?? [])
+    w.msg(13, () => {
+      w.hex(1, l.traceId);
+      w.hex(2, l.spanId);
+      w.str(3, l.traceState);
+      attributes(w, 4, l.attributes);
+      w.uint(5, l.droppedAttributesCount);
+      w.fixed32(6, l.flags);
+    });
+  w.uint(14, x.droppedLinksCount);
+  if (x.status)
+    w.msg(15, () => {
+      w.str(2, x.status!.message);
+      w.uint(3, x.status!.code);
+    });
+  w.fixed32(16, x.flags);
+}
+interface JsonTraces {
+  resourceSpans?: {
+    resource?: { attributes?: JsonKv[]; droppedAttributesCount?: number };
+    scopeSpans?: { scope?: { name?: string; version?: string; attributes?: JsonKv[]; droppedAttributesCount?: number }; spans?: JsonSpan[]; schemaUrl?: string }[];
+    schemaUrl?: string;
+  }[];
+}
+
+/** An ExportTraceServiceRequest in OTLP/JSON (toOtlp's) as binary protobuf, what http/protobuf and grpc send. */
+export function tracesToProtobuf(json: JsonTraces): Bytes {
+  const w = new Writer();
+  for (const rs of json.resourceSpans ?? [])
+    w.msg(1, () => {
+      if (rs.resource)
+        w.msg(1, () => {
+          attributes(w, 1, rs.resource!.attributes);
+          w.uint(2, rs.resource!.droppedAttributesCount);
+        });
+      for (const ss of rs.scopeSpans ?? [])
+        w.msg(2, () => {
+          if (ss.scope)
+            w.msg(1, () => {
+              w.str(1, ss.scope!.name);
+              w.str(2, ss.scope!.version);
+              attributes(w, 3, ss.scope!.attributes);
+              w.uint(4, ss.scope!.droppedAttributesCount);
+            });
+          for (const sp of ss.spans ?? []) w.msg(2, () => span(w, sp));
+          w.str(3, ss.schemaUrl);
+        });
+      w.str(3, rs.schemaUrl);
+    });
+  return w.done();
+}
+
+/** a message's fields, as (number, wire type, value): a varint as a bigint, a length-delimited field as bytes */
+export function protobufFields(b: Bytes): [number, number, bigint | Bytes][] {
+  const out: [number, number, bigint | Bytes][] = [];
+  let i = 0;
+  const rv = () => {
+    let x = 0n;
+    for (let s = 0n; ; s += 7n) {
+      if (i >= b.length) throw new Error('truncated');
+      const c = b[i++];
+      x |= BigInt(c & 0x7f) << s;
+      if (!(c & 0x80)) return x;
+    }
+  };
+  while (i < b.length) {
+    const t = Number(rv());
+    const n = t >>> 3;
+    const w = t & 7;
+    if (w === 0) out.push([n, w, rv()]);
+    else if (w === 2) {
+      const len = Number(rv());
+      if (i + len > b.length) throw new Error('truncated');
+      out.push([n, w, b.subarray(i, i + len)]);
+      i += len;
+    } else if (w === 1 || w === 5) {
+      const len = w === 1 ? 8 : 4;
+      out.push([n, w, b.subarray(i, i + len)]);
+      i += len;
+    } else throw new Error(`wire type ${w}`);
+  }
+  return out;
+}
+
+/** an ExportTraceServiceResponse's partial success (protobuf) */
+function partialOf(b: Bytes): { rejectedSpans?: string; errorMessage?: string } | undefined {
+  const p = protobufFields(b).find(([n, w]) => n === 1 && w === 2)?.[2] as Bytes | undefined;
+  if (!p) return undefined;
+  const f = protobufFields(p);
+  const rejected = f.find(([n, w]) => n === 1 && w === 0)?.[2] as bigint | undefined;
+  const message = f.find(([n, w]) => n === 2 && w === 2)?.[2] as Bytes | undefined;
+  return { ...(rejected !== undefined ? { rejectedSpans: String(BigInt.asIntN(64, rejected)) } : {}), ...(message ? { errorMessage: Buffer.from(message).toString('utf8') } : {}) };
+}
+
+// ---- sending -----------------------------------------------------------------------------------
+
+const RETRYABLE = new Set([429, 502, 503, 504]);
+// what the spec retries of grpc's codes: CANCELLED, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, ABORTED,
+// OUT_OF_RANGE, UNAVAILABLE, DATA_LOSS
+const GRPC_RETRYABLE = new Set([1, 4, 8, 10, 11, 14, 15]);
+
+interface Answer { status: number; retryAfter?: string; text: string; body: Buffer; type?: string }
 
 type Request = (typeof import('node:http'))['request'];
+type Tls = { ca?: Buffer; cert?: Buffer; key?: Buffer };
+const builtin = <T>(id: string): T => (process as unknown as { getBuiltinModule: (id: string) => T }).getBuiltinModule(id);
+
+/**
+ * The proxy for a URL, as HTTPS_PROXY, HTTP_PROXY and NO_PROXY (or their small letters) say, as Go's
+ * net/http reads them: none for localhost and loopback addresses, or a host NO_PROXY names (a
+ * name and its subdomains, a .domain, an address, with or without a port; * for all).
+ */
+export function proxyFor(target: URL, env: NodeJS.ProcessEnv): URL | undefined {
+  const get = (k: string) => env[k]?.trim() || env[k.toLowerCase()]?.trim() || undefined;
+  const p = target.protocol === 'https:' ? get('HTTPS_PROXY') : get('HTTP_PROXY');
+  if (!p) return undefined;
+  const host = target.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host.startsWith('127.') || host === '::1') return undefined;
+  const port = target.port || (target.protocol === 'https:' ? '443' : '80');
+  for (const raw of (get('NO_PROXY') ?? '').split(/[\s,]+/)) {
+    const e = raw.toLowerCase();
+    if (!e) continue;
+    if (e === '*') return undefined;
+    const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(e);
+    if (!m) continue;
+    const h = m[1].replace(/^\[|\]$/g, '').replace(/^\*?\./, '.');
+    if (m[2] && m[2] !== port) continue;
+    if (h.startsWith('.') ? host.endsWith(h) || host === h.slice(1) : host === h || host.endsWith(`.${h}`)) return undefined;
+  }
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(p) ? p : `http://${p}`);
+  } catch {
+    return undefined;
+  }
+}
+
+/** a connection to host:port through an http (or https) proxy, by CONNECT; then TLS on it for https */
+function tunnel(proxy: URL, target: URL, tls: Tls, ms: number, alpn?: string[]): Promise<import('node:net').Socket> {
+  return new Promise((done, fail) => {
+    const port = target.port || (target.protocol === 'https:' ? '443' : '80');
+    const authority = `${target.hostname}:${port}`;
+    const headers: Record<string, string> = { host: authority };
+    if (proxy.username) headers['proxy-authorization'] = `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}`;
+    const request = proxy.protocol === 'https:' ? (builtin<typeof import('node:https')>('node:https').request as Request) : builtin<typeof import('node:http')>('node:http').request;
+    const req = request({ host: proxy.hostname, port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80), method: 'CONNECT', path: authority, headers, ...(proxy.protocol === 'https:' ? tls : {}) });
+    const timer = setTimeout(() => req.destroy(Object.assign(new Error('timed out'), { name: 'TimeoutError' })), ms);
+    req.on('connect', (res, socket) => {
+      clearTimeout(timer);
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        return fail(Object.assign(new Error(`the proxy ${proxy.host} answered CONNECT with ${res.statusCode}`), { code: 'EPROXY' }));
+      }
+      if (target.protocol !== 'https:') return done(socket);
+      const t = builtin<typeof import('node:tls')>('node:tls').connect({ socket, servername: target.hostname, ...tls, ...(alpn ? { ALPNProtocols: alpn } : {}) });
+      // the tunnel goes with the TLS over it: a TLS socket ended leaves the socket under it open
+      t.once('close', () => socket.destroy());
+      t.once('secureConnect', () => done(t));
+      t.once('error', fail);
+    });
+    req.on('error', (e) => {
+      clearTimeout(timer);
+      fail(e);
+    });
+    req.end();
+  });
+}
 
 /** one POST with node:http or node:https (fetch's undici takes some 14ms to load); an error without a response has a code */
-function post(request: Request, url: URL, headers: Record<string, string>, data: string | Uint8Array, ms: number, tls: { ca?: Buffer; cert?: Buffer; key?: Buffer }): Promise<Answer> {
+async function post(url: URL, headers: Record<string, string>, data: string | Uint8Array, ms: number, tls: Tls, proxy?: URL): Promise<Answer> {
+  const https = url.protocol === 'https:';
+  // (https brings tls and crypto): loaded only to send, as a builtin: a first import() is some 20ms
+  const request = https ? (builtin<typeof import('node:https')>('node:https').request as Request) : builtin<typeof import('node:http')>('node:http').request;
+  const started = Date.now();
+  // http through a proxy: the request to the proxy, with the URL whole; https: a tunnel
+  const socket = proxy && https ? await tunnel(proxy, url, tls, ms) : undefined;
   return new Promise((done, fail) => {
-    const req = request(url, { method: 'POST', headers: { ...headers, 'content-length': String(Buffer.byteLength(data)) }, ...tls }, (res) => {
+    const opts = {
+      method: 'POST',
+      headers: { ...headers, 'content-length': String(Buffer.byteLength(data)), ...(proxy && !https && proxy.username ? { 'proxy-authorization': `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}` } : {}) },
+      ...tls,
+      ...(socket ? { createConnection: () => socket } : {}),
+    };
+    const req = proxy && !https
+      ? request({ ...opts, host: proxy.hostname, port: proxy.port || 80, path: url.href, headers: { ...opts.headers, host: url.host } }, onRes)
+      : request(url, opts, onRes);
+    function onRes(res: import('node:http').IncomingMessage) {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => {
         clearTimeout(timer);
         const ra = res.headers['retry-after'];
-        done({ status: res.statusCode ?? 0, retryAfter: Array.isArray(ra) ? ra[0] : ra, text: Buffer.concat(chunks).toString() });
+        const b = Buffer.concat(chunks);
+        socket?.destroy();
+        done({ status: res.statusCode ?? 0, retryAfter: Array.isArray(ra) ? ra[0] : ra, text: b.toString(), body: b, type: res.headers['content-type'] });
       });
       res.on('error', fail);
-    });
-    const timer = setTimeout(() => req.destroy(Object.assign(new Error('timed out'), { name: 'TimeoutError' })), ms);
+    }
+    const timer = setTimeout(() => req.destroy(Object.assign(new Error('timed out'), { name: 'TimeoutError' })), Math.max(1, ms - (Date.now() - started)));
     req.on('error', (e) => {
       clearTimeout(timer);
+      socket?.destroy();
       fail(e);
     });
     req.end(data);
@@ -181,44 +531,95 @@ function post(request: Request, url: URL, headers: Record<string, string>, data:
 }
 
 /**
- * The traces (toOtlp's, as JSON) over OTLP/HTTP, the JSON encoding, where the exporter's variables
- * say: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT as it is, else OTEL_EXPORTER_OTLP_ENDPOINT with v1/traces;
- * the headers of OTEL_EXPORTER_OTLP_HEADERS and of _TRACES_HEADERS (key=value,..., percent-encoded;
- * the traces' win), the timeout (_TIMEOUT, ms, 10s by default) for the whole export, gzip where
- * _COMPRESSION says so, and for https the CA (_CERTIFICATE) and the client's certificate and key
- * (_CLIENT_CERTIFICATE, _CLIENT_KEY), PEM files. It retries what the spec retries (429, 502, 503,
- * 504, and no response), at the Retry-After the server gives, else backing off, up to 5 times within
- * the timeout. Nothing is sent without an endpoint, with OTEL_SDK_DISABLED=true or
- * OTEL_TRACES_EXPORTER=none. grpc is not sent (http/protobuf is: a receiver takes JSON by its
- * Content-Type, as the collector does). What it says is undefined when the spans were taken, or why not.
+ * one unary call of TraceService/Export over HTTP/2 (node:http2): its grpc-status (in the trailers,
+ * or the headers of a trailers-only answer) as status, its message as text, the answer's message
+ */
+async function grpcCall(url: URL, headers: Record<string, string>, frame: Uint8Array, ms: number, tls: Tls, proxy?: URL): Promise<Answer> {
+  const http2 = builtin<typeof import('node:http2')>('node:http2');
+  const started = Date.now();
+  const socket = proxy ? await tunnel(proxy, url, tls, ms, url.protocol === 'https:' ? ['h2'] : undefined) : undefined;
+  return new Promise((done, fail) => {
+    const client = http2.connect(url.origin, { ...tls, ...(socket ? { createConnection: () => socket } : {}) });
+    const left = Math.max(1, ms - (Date.now() - started));
+    const timer = setTimeout(() => {
+      client.destroy();
+      fail(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
+    }, left);
+    const end = (e?: Error, a?: Answer) => {
+      clearTimeout(timer);
+      client.close();
+      if (e) fail(e);
+      else done(a!);
+    };
+    client.on('error', (e) => end(e));
+    const req = client.request({ ':method': 'POST', ':path': '/opentelemetry.proto.collector.trace.v1.TraceService/Export', 'content-type': 'application/grpc', te: 'trailers', 'grpc-timeout': `${left}m`, ...headers });
+    let status: number | undefined;
+    let message = '';
+    let http = 0;
+    const chunks: Buffer[] = [];
+    const take = (h: import('node:http2').IncomingHttpHeaders) => {
+      if (h['grpc-status'] !== undefined) status = Number(h['grpc-status']);
+      if (h['grpc-message'] !== undefined) message = decodeURIComponent(String(h['grpc-message']));
+    };
+    req.on('response', (h) => {
+      http = Number(h[':status'] ?? 0);
+      take(h);
+    });
+    req.on('trailers', take);
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('error', (e) => end(e));
+    req.on('end', () => {
+      const b = Buffer.concat(chunks);
+      // the answer's message after its 5 bytes (not compressed: none was asked for)
+      const body = b.length >= 5 && b[0] === 0 ? b.subarray(5, 5 + b.readUInt32BE(1)) : Buffer.alloc(0);
+      if (status === undefined) end(undefined, { status: -1, text: `HTTP ${http} without a grpc-status`, body });
+      else end(undefined, { status, text: message, body });
+    });
+    req.end(frame);
+  });
+}
+
+/**
+ * The traces (toOtlp's, as JSON) to the OTLP receiver the exporter's variables name, as an SDK's
+ * exporter sends them. The protocol (OTEL_EXPORTER_OTLP_TRACES_PROTOCOL, else _PROTOCOL):
+ * http/protobuf (the default), http/json or grpc. For HTTP, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT as it
+ * is, else OTEL_EXPORTER_OTLP_ENDPOINT with v1/traces; for grpc, either as it is (its scheme says
+ * TLS; without one, _INSECURE=true says no TLS). The headers of OTEL_EXPORTER_OTLP_HEADERS and of
+ * _TRACES_HEADERS (key=value,..., percent-encoded; the traces' win), the timeout (_TIMEOUT, ms, 10s by
+ * default) for the whole export, gzip where _COMPRESSION says so, and for TLS the CA (_CERTIFICATE)
+ * and the client's certificate and key (_CLIENT_CERTIFICATE, _CLIENT_KEY), PEM files. Through the
+ * proxy HTTPS_PROXY or HTTP_PROXY names, unless NO_PROXY names the host (proxyFor). It retries what
+ * the spec retries (429, 502, 503, 504, grpc's UNAVAILABLE and the like, and no response), at the
+ * Retry-After the server gives, else backing off, up to 5 times within the timeout. Nothing is sent
+ * without an endpoint, with OTEL_SDK_DISABLED=true or OTEL_TRACES_EXPORTER=none. What it says is
+ * undefined when the spans were taken, or why not.
  */
 export async function exportOtlp(body: string, env: NodeJS.ProcessEnv = process.env, wait = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<string | undefined> {
   const v = (k: string) => env[`OTEL_EXPORTER_OTLP_TRACES_${k}`]?.trim() || env[`OTEL_EXPORTER_OTLP_${k}`]?.trim() || undefined;
   if (env.OTEL_SDK_DISABLED?.trim().toLowerCase() === 'true') return undefined;
   if (env.OTEL_TRACES_EXPORTER?.split(',').some((x) => x.trim() === 'none')) return undefined;
+  const protocol = (v('PROTOCOL') ?? 'http/protobuf').toLowerCase();
+  const grpc = protocol === 'grpc';
   const base = env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
-  const url = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim() || (base ? `${base}${base.endsWith('/') ? '' : '/'}v1/traces` : undefined);
-  if (!url) return undefined;
-  const protocol = v('PROTOCOL');
-  if (protocol === 'grpc') return `OTLP not sent to ${url}: the protocol is grpc, and ppr sends OTLP/HTTP (http/json)`;
+  const given = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim() || (base && !grpc ? `${base}${base.endsWith('/') ? '' : '/'}v1/traces` : base);
+  if (!given) return undefined;
+  const url = grpc && !/^[a-z][a-z0-9+.-]*:\/\//i.test(given) ? `${v('INSECURE')?.toLowerCase() === 'true' ? 'http' : 'https'}://${given}` : given;
+  if (!['http/protobuf', 'http/json', 'grpc'].includes(protocol)) return `OTLP not sent to ${url}: the protocol ${protocol} is not http/protobuf, http/json or grpc`;
   let target: URL;
-  let request: Request;
-  const tls: { ca?: Buffer; cert?: Buffer; key?: Buffer } = {};
+  const tls: Tls = {};
+  let data: Uint8Array | string;
   try {
     target = new URL(url);
-    // loaded only to send (https brings tls and crypto), as a builtin: a first import() is some 20ms
-    const builtin = <T>(id: string): T => (process as unknown as { getBuiltinModule: (id: string) => T }).getBuiltinModule(id);
-    if (target.protocol === 'https:') request = builtin<typeof import('node:https')>('node:https').request as Request;
-    else if (target.protocol === 'http:') request = builtin<typeof import('node:http')>('node:http').request;
-    else throw new Error('not an http or https URL');
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error('not an http or https URL');
     for (const [k, f] of [['ca', 'CERTIFICATE'], ['cert', 'CLIENT_CERTIFICATE'], ['key', 'CLIENT_KEY']] as const) {
       const file = v(f);
       if (file) tls[k] = readFileSync(file);
     }
+    data = protocol === 'http/json' ? body : tracesToProtobuf(JSON.parse(body) as JsonTraces);
   } catch (e) {
     return `OTLP not sent to ${url}: ${(e as Error).message}`;
   }
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const headers: Record<string, string> = grpc ? {} : { 'content-type': protocol === 'http/json' ? 'application/json' : 'application/x-protobuf' };
   for (const h of [env.OTEL_EXPORTER_OTLP_HEADERS, env.OTEL_EXPORTER_OTLP_TRACES_HEADERS])
     for (const kv of (h ?? '').split(',')) {
       const eq = kv.indexOf('=');
@@ -227,11 +628,19 @@ export async function exportOtlp(body: string, env: NodeJS.ProcessEnv = process.
         headers[decodeURIComponent(kv.slice(0, eq).trim()).toLowerCase()] = decodeURIComponent(kv.slice(eq + 1).trim());
       } catch {}
     }
-  let data: string | Uint8Array = body;
-  if (v('COMPRESSION') === 'gzip') {
-    data = gzipSync(body);
-    headers['content-encoding'] = 'gzip';
+  const gzip = v('COMPRESSION') === 'gzip';
+  if (gzip) {
+    data = gzipSync(data);
+    headers[grpc ? 'grpc-encoding' : 'content-encoding'] = 'gzip';
   }
+  // grpc's length-prefixed message: compressed or not, its length, the message
+  if (grpc) {
+    const prefix = Buffer.alloc(5);
+    prefix[0] = gzip ? 1 : 0;
+    prefix.writeUInt32BE(data.length, 1);
+    data = Buffer.concat([prefix, data as Uint8Array]);
+  }
+  const proxy = proxyFor(target, env);
   const timeout = Number(v('TIMEOUT'));
   const deadline = Date.now() + (Number.isFinite(timeout) && timeout > 0 ? timeout : 10_000);
   let why = '';
@@ -240,24 +649,29 @@ export async function exportOtlp(body: string, env: NodeJS.ProcessEnv = process.
     if (left <= 0) break;
     let after: number | undefined;
     try {
-      const r = await post(request, target, headers, data, left, tls);
-      if (r.status >= 200 && r.status < 300) {
+      const r = grpc ? await grpcCall(target, headers, data as Uint8Array, left, tls, proxy) : await post(target, headers, data, left, tls, proxy);
+      if (grpc ? r.status === 0 : r.status >= 200 && r.status < 300) {
         let partial: { rejectedSpans?: string | number; errorMessage?: string } | undefined;
         try {
-          partial = JSON.parse(r.text)?.partialSuccess;
+          partial = grpc || /protobuf/.test(r.type ?? '') ? partialOf(r.body) : JSON.parse(r.text)?.partialSuccess;
         } catch {}
         const rejected = Number(partial?.rejectedSpans ?? 0);
         return rejected || partial?.errorMessage ? `OTLP sent to ${url}: ${rejected} spans rejected${partial?.errorMessage ? `: ${partial.errorMessage}` : ''}` : undefined;
       }
-      why = `HTTP ${r.status}${r.text ? `: ${r.text.slice(0, 200)}` : ''}`;
-      if (!RETRYABLE.has(r.status)) break;
-      const ra = r.retryAfter?.trim();
-      if (ra) after = /^\d+$/.test(ra) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now()) || undefined;
+      if (grpc) {
+        why = r.status < 0 ? r.text : `grpc status ${r.status}${r.text ? `: ${r.text.slice(0, 200)}` : ''}`;
+        if (!GRPC_RETRYABLE.has(r.status)) break;
+      } else {
+        why = `HTTP ${r.status}${r.text && !/protobuf/.test(r.type ?? '') ? `: ${r.text.slice(0, 200)}` : ''}`;
+        if (!RETRYABLE.has(r.status)) break;
+        const ra = r.retryAfter?.trim();
+        if (ra) after = /^\d+$/.test(ra) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now()) || undefined;
+      }
     } catch (e) {
       const err = e as Error & { code?: string };
       why = err.message;
       // no response (a refused or reset connection) is retried; a timeout, or a TLS or URL error, is not
-      if (err.name === 'TimeoutError' || !/^E[A-Z]+$/.test(err.code ?? '')) break;
+      if (err.name === 'TimeoutError' || err.code === 'EPROXY' || !/^E[A-Z]+$/.test(err.code ?? '')) break;
     }
     const pause = after ?? 1000 * 1.5 ** i * (0.8 + 0.4 * Math.random());
     if (i === 4 || Date.now() + pause >= deadline) break;

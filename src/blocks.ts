@@ -105,6 +105,12 @@ function goNames(text: string): string[] | undefined {
 }
 
 const JS_CLASS = /^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\b/;
+/** a function called where it is written, the whole file's code often in it: (function () {, (() => {, !function () { */
+const JS_IIFE = /^(?:;?\(|[!+~]|void\s)\s*(?:async\s+)?(?:function\b\s*\*?\s*[\w$]*\s*\([^)]*\)|(?:\([^)]*\)|[\w$]+)\s*=>)\s*\{$/;
+/** an AMD module's factory: define(['dep'], function (dep) {, require([...], (dep) => { */
+const JS_AMD = /^(?:define|require)\s*\(.*(?:function\b\s*[\w$]*\s*\([^)]*\)|(?:\([^)]*\)|[\w$]+)\s*=>)\s*\{$/;
+/** an object of members: X.prototype = {, Object.assign(X.prototype, {, module.exports = {, export default {, const api = { */
+const JS_OBJECT = /^(?:(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*|(?:module\.)?exports\s*=\s*|[\w$.]+\.prototype\s*=\s*|export\s+default\s+|Object\.assign\(\s*[\w$.]+\s*,\s*)\{$/;
 /** a function bound to a name: const f = (x) => ..., const f = async function ... */
 const JS_FN_VALUE = /^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|(?:<[^>]*>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=]*)?=>)/;
 
@@ -122,8 +128,11 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
         const m = /^(?:test|it|describe|suite|context)(?:\.\w+)*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/.exec(h);
         return m && !(m[1] === '`' && m[2].includes('${')) ? m[2].replace(/\\(.)/g, '$1') : undefined;
       },
-      container: (h) => JS_CLASS.test(h) || /^(?:test\.)?(?:describe|suite|context)(?:\.\w+)*\s*\(/.test(h),
-      method: (h, c) => JS_CLASS.test(c) && !/^static\s*\{/.test(h) && /^(?:(?:static|async|get|set|public|private|protected|readonly|override|abstract|declare|accessor)\s+)*\*?\s*(?:#?[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*\??\s*(?:<[^>]*>)?\s*\(/.test(h),
+      container: (h) => JS_CLASS.test(h) || /^(?:test\.)?(?:describe|suite|context)(?:\.\w+)*\s*\(/.test(h) || JS_IIFE.test(h) || JS_AMD.test(h) || JS_OBJECT.test(h),
+      // a class's method, an object's (total() {, total: function () {, total: (x) => {)
+      method: (h, c) =>
+        (JS_CLASS.test(c) && !/^static\s*\{/.test(h) && /^(?:(?:static|async|get|set|public|private|protected|readonly|override|abstract|declare|accessor)\s+)*\*?\s*(?:#?[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*\??\s*(?:<[^>]*>)?\s*\(/.test(h)) ||
+        (JS_OBJECT.test(c) && (/^(?:(?:async|get|set)\s+)*\*?\s*(?:[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*(?:<[^>]*>)?\s*\(/.test(h) || /^(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*(?:async\s+)?(?:function\b|(?:\([^)]*\)|[\w$]+)\s*=>)/.test(h))),
     },
   },
   {

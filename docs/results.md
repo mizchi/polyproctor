@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§67）
+# 結果: 実験の記録（§1〜§68）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -5286,6 +5286,80 @@ pytest の開始時刻。テスト 1 件ずつのファイル 2 つ（1 つは 0
 - `test/flaky.test.ts`: UUID、pytest と macOS と Windows の一時ディレクトリ、`tmpXXXXXXXX`、mkdtemp の後ろ、ランダムな id、曜日と月は、同じクラスタになる。一時ディレクトリの中でも名前の違うファイル、長いパスの中の `tmp`、`Uint8Array` などの語は、区別する。前の版の DB を開くとクラスタが作り直され、`user_version` が上がる。前の版の DB をマージすると、マージした行も作り直される。マージで作り直さなければ落ちる。
 - `test/causes.test.ts`: 注釈のない `dist/b.js` は、隣の `b.js.map` で `src/a.ts` に戻る。`file` の違う map と、行の多すぎる map は読まない。隣の map を読まなければ落ちる。
 
+## 68. 残る限界を直す: node:test と go と cargo の開始時刻、OTLP の protobuf と gRPC とプロキシ、走査の読み違い、IIFE とオブジェクトのブロック（2026-12-17）
+
+[limits.md](limits.md)（§67 の時点の 156 項目）の 5 つを直した。issue では [#3](https://github.com/mizchi/polyproctor/issues/3)、[#7](https://github.com/mizchi/polyproctor/issues/7)、[#11](https://github.com/mizchi/polyproctor/issues/11) の項目だ。limits.md では、直した分をそれぞれの項目に書き、新しい限界を 4 つ足して、§68 の時点の一覧にした（160 項目）。括弧の番号（3 の 12 など）は、§67 の時点の一覧のものだ。
+
+**直したこと**
+
+1. node:test、go のパッケージ単位、cargo は、unit の開始時刻を出さなかった（3 の 12 の残り）。unit の時間は batch 全体の進行率で直し、OTLP の unit の span は順に並べた近似だった。
+   - node:test（`src/node-test-reporter.mjs`、新しい `src/node-test-started.mjs`）。
+     - reporter には、ファイルごとのプロセスのイベントが、前のファイルが終わってからまとめて届く。reporter が受け取った時刻は、開始時刻にならない。
+     - そこで reporter は、テストのプロセスに `--import` でフックを渡す。reporter のモジュールが自分のプロセスの `execArgv` に足すと、node はそれをテストのプロセスにも渡す。
+     - フックは、一番上の `beforeEach` で、テストごとに `proctor:started_at <ms>` の diagnostic を出す。diagnostic は、そのテストの pass か fail のすぐ後に、同じ深さで届く。reporter はそれを `started_at` にし、diagnostic は TAP に出さない。
+     - フックは、node:test のプロセス（`NODE_TEST_CONTEXT` がある）でだけ動く。読み込まれるとすぐ自分を `execArgv` から外すので、テストが `process.execArgv` で起動する子には渡らない。
+     - `--experimental-test-isolation=none`（node-each）では、イベントは流れるとおりに届く。そこで、テストの `test:dequeue` を受け取った時刻を開始にする。
+   - go のパッケージ単位（`src/go-tap.mjs`）。`go test -v` の出力の行ごとに届いた時刻を取り、テストの最初の `=== RUN` の行の時刻を開始にする（test2json と同じだ）。`t.Parallel()` のテストは、`=== PAUSE` の後の `=== CONT` の時刻にする。go のそのテストの時間は、そこから数えるからだ（待つテストのあとに 0.20s と出る）。
+   - cargo-each（`src/cargo-each.mjs`）。libtest の結果の行の時間に、proctor の拡張で開始時刻を足す（`test a ... ok <0.123s @1797...>`）。結果を読む側（`src/results.ts`）が `@` の後ろを開始にする。
+2. OTLP は、OTLP/HTTP の JSON でだけ送り、プロキシの変数を見なかった（11 の 1）。
+   - 既定の protocol を、仕様の既定の `http/protobuf` にした。`OTEL_EXPORTER_OTLP_PROTOCOL`（と `_TRACES_` のもの）で、`http/json` と `grpc` も選べる。
+     - protobuf は、toOtlp の JSON を opentelemetry-proto の ExportTraceServiceRequest にする（`tracesToProtobuf`）。1 つの伸びるバッファに書き、入れ子の長さは後で詰める。
+     - grpc は node:http2 で `TraceService/Export` を呼ぶ。長さを前に付けたメッセージを送り、trailers の `grpc-status` を読む（trailers だけの答えも）。仕様が送り直すとする code（UNAVAILABLE など 7 つ）を送り直す。endpoint に scheme がなければ https で、`_INSECURE=true` なら http だ。gzip は `grpc-encoding` で送る。
+     - 答えの partial success は、protobuf の答えなら protobuf で読む。
+   - `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY`（小文字も）を、Go の net/http と同じに読む。localhost とループバックには使わない。NO_PROXY は、名前とそのサブドメイン、`.domain`、アドレス、`host:port`、`*` だ。
+     - http の受け手には、プロキシに URL ごと送る。https と grpc は、CONNECT のトンネルの上で TLS（grpc は ALPN の h2）をつなぐ。プロキシの URL の利用者とパスワードは `Proxy-Authorization` にする。
+     - プロキシが CONNECT を断ったら、送り直さない。
+3. コメントの走査が読み違えていた 3 つ（7 の 24）を直した。
+   - YAML: block scalar の始まりの行のコメント（`run: |  # the build`）。前は block scalar の中の文字とみて、そのコメントの変更を変更とみた。今はコメントだ。
+   - HTML: 引用符のない属性の値の中の引用符（`<a title=it's>`）。前は次の `'` までを文字列とみた。今は、タグの中の引用符は `=` の後ろでだけ値を始める（`<!DOCTYPE>` と `<?...?>` ではどこでも）。
+   - shell: `"..."` の中の `$(...)` の中のコメントは、コメントにした。前は文字列の一部とみた。そこに `case` の `)` があると、前は `$(...)` の終わりと読み違えた。今は、コマンドの始めの `case WORD in` から `esac` までの `)` は、`$(...)` を閉じない。
+   - shell: `"..."` の中の backquote（`` "`echo "a # b"`" ``）は、その中の引用符も数える。前は中の `"` で文字列が終わったと読み、`# b"...` をコメントとみた。文字列の変更をコメントの変更とみる側の読み違いで、これだけは保守的でない側だった。
+   - 文字列を読む関数が、中で見つけたコメントを返す。走査は、文字列の範囲からそのコメントを抜く。
+4. ファイル全体をインデントしたコード（IIFE の中）は、1 つのブロックだった（7 の 10）。`Object.assign(Cart.prototype, {...})` のメソッドも、1 つのブロックのままだった（7 の 16 の JS の部分）。
+   - JS の入れ物に、その場で呼ぶ関数（`(function () {`、`(() => {`、`!function () {` など）、AMD の factory（`define(['dep'], function (dep) {`）と、メンバーのオブジェクト（`X.prototype = {`、`Object.assign(X, {`、`module.exports = {`、`export default {`、`const api = {`）を足した。中身は、ほかの入れ物と同じに、一番浅い列の文がメンバーのブロックになる。
+   - オブジェクトのメソッド（`total() {`、`add: function () {`、`f: (x) => {`）を足しても、クラスのメソッドと同じに、呼ばれるまで何も流さない新しい関数とみる。
+   - ブロックの id の版（BLOCKS_VERSION）は 2 のままだ。前の map にある IIFE の id（`(`）は、今はその入れ物の頭と終わりだけを指す。前の map のテストは、メンバーを全部たどり着くものとみる（保守的な側）。次に学ぶときにメンバーの id になる。
+
+**結果**
+
+node:test の開始時刻。2 つのファイルを `--test-concurrency=2` で流した（a は 300ms のテスト 2 つ、b は 200ms のテスト 2 つ）。表の数字は、流し始めてからの ms だ。「届いた時刻」は、reporter がテストの終わりを受け取った時刻から、そのテストの時間を引いたものだ（フックがなければ reporter が知りうる一番近い値）。
+
+| 分け方 | テスト | started_at | 届いた時刻 − 時間 |
+|---|---|---:|---:|
+| ファイルごとのプロセス | a1 | 79 | 80 |
+| | a2 | 381 | 382 |
+| | b1 | 71 | 496 |
+| | b2 | 273 | 496 |
+| 1 つのプロセス（isolation none） | a1 | 37 | 37 |
+| | a2 | 338 | 338 |
+| | b1 | 639 | 638 |
+| | b2 | 839 | 840 |
+
+- ファイルごとのプロセスでは、b は a と同時に始まっているが、b のイベントは a が終わってから届く。届いた時刻では、b の 2 つが同じ時刻になる。
+- フックの費用: 5 つずつ空のテストのあるファイル 20 個を `node --test` で 8 回流し、中央値は 335ms と 345ms（フックあり）だった。ファイル 1 つ（プロセス 1 つ）あたり約 0.5ms で、ばらつきの幅の中だ。
+
+OTLP の protobuf。unit の span が 10000 個の実行（属性 4 つずつ）で比べた。
+
+| | 大きさ | gzip | 符号にする時間（中央値、初回） |
+|---|---:|---:|---:|
+| http/json | 5164KiB | 160KiB | （JSON のまま） |
+| http/protobuf | 2371KiB | 159KiB | 18.5ms、44ms |
+
+- 最初に書いた符号器（フィールドごとにバッファを作って連ねる）は 141ms だった。1 つのバッファに書くようにして、約 8 分の 1 になった。
+- 符号は、公式の opentelemetry-proto（Python の 1.46.1、protobuf 7.36.1）で読み戻し、元の JSON と同じになることを確かめた（§66 の pytest の実行の otlp.json に、負の int、0、false、0.0、配列、kvlist、event、flags を足したもの）。
+
+IIFE とオブジェクトのブロック。IIFE の中に 2 つの関数（1 つだけ呼ぶ）、`Object.assign(globalThis, {...})` に 2 つのメソッド（1 つだけ呼ぶ）のファイルを、`NODE_V8_COVERAGE` で流した。V8 のカバレッジからブロックを読むと、流さなかったのは呼ばなかった関数とメソッドの 2 つだけになる。前は、ファイル全体が 1 つのブロックで、流したことになっていた。
+
+**テスト**
+
+- 283 件が通る（6 件増えた）。lint の警告は前と同じ 18。
+- `test/node-each.test.ts`: 2 つの分け方で、テスト（入れ子のテストも）の `started_at` は流した時間の範囲に入る。同じファイルの 2 つ目は 1 つ目の 300ms 後、ファイルごとのプロセスでは b1 は a1 と同時、1 つのプロセスでは a の後だ。テストが `process.execArgv` で起動する子にフックは渡らない。TAP に diagnostic は出ない。
+- `test/go.test.ts`: パッケージ単位でも、カバレッジのあるテストごとでも、`started_at` は流した時間の範囲に入る。パッケージ単位では、TestB は TestA の後、別のパッケージの TestC は TestA と同時、`t.Parallel()` の TestPar は同じパッケージの TestC の後だ。
+- `test/cargo.test.ts`: cargo-each の libtest の行に開始時刻があり、結果に入る。
+- `test/otlp.test.ts`: 既定の protobuf（span の名前と id と時刻を読み戻す）、protobuf の partial success。grpc（path、content-type、メッセージの前の 5 バイト、UNAVAILABLE の送り直し、INVALID_ARGUMENT は送り直さない、gzip、TLS とクライアントの証明書、trailers だけの答え）。プロキシ（NO_PROXY の形、ループバック、小文字の変数、URL ごとの http、利用者とパスワード、CONNECT の拒否、TLS のトンネル）。
+- `test/comments.test.ts`、`test/affected.test.ts`: YAML の block scalar の行のコメント、HTML の引用符のない値と DOCTYPE、shell の `$(...)` の中のコメントと `case`、backquote の中の引用符。block scalar の行のコメントだけの変更は、何も選ばない。
+- `test/blocks.test.ts`: IIFE、AMD の `define`、`Object.assign`、`module.exports` のメンバーのブロック、V8 が流した行からのブロック、関数の本体は入れ物でないこと、新しい関数とメソッド。
+
 ## 節ごとの結論
 
 
@@ -5356,4 +5430,5 @@ pytest の開始時刻。テスト 1 件ずつのファイル 2 つ（1 つは 0
 - **Playwright の出力と時計、Rust と Go の読むファイル、行の中の LLVM の領域**（65）。globalTimeout だけの Playwright の設定では、待つ batch がファイルを読み込んでから待ち、Playwright の globalTimeout のタイマーを待った分だけ延ばす（3 つの batch で 4230ms から 3520ms）。suite の batch の出力（`test-results`）は最初の batch が 1 回だけ消し、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストのバイナリが開いたファイル（`src/cargo-exit.c`）と Go のテストの記録（`-test.testlogfile`）から、テストが読んだファイルを map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の segments で行の中の分岐まで分ける。`dist/` の古さは中身で見る。スタックは空白を含むパス、Windows のパス、source map のある変換したコードも読む。`require` の行は、V8 が数えるので規則が要らなかった。
 - **Playwright の last-run、pytest の import の行、コメントの走査、worker の env、OTLP の送信**（66）。Playwright の `.last-run.json` は全部の batch の結果を合わせたものになり、`--last-failed` は前の batch で落ちたテストも流す。pytest の import のときの行は、そのファイルを読み込むテストにだけ入る（本屋の analytics で、受け取るテストが延べ 792 から 449）。Go のテストが書いたファイルは、読んだファイルから外す。CSS、HTML、XML、YAML、TOML、shell のコメントも文字列と分けて読み、Python の文字列や YAML の block scalar の中の `#` の行を、コメントとして外していた不具合を直した。env を渡した worker でもフックが動き、カバレッジが書かれる。OTLP は、`OTEL_EXPORTER_OTLP_*` があれば OTLP/HTTP で送る（待ちは約 0〜6ms）
 - **Go の行の中の分岐、pytest と go の開始時刻、失敗の理由のまとめ方、隣の source map**（67）。Go の原因の行は、coverprofile の block で行を部分に分け、1 行の if と else のどちらを通って落ちたかを出す。pytest と go-tap（テストごと）は、テストの開始時刻を TAP に書き、unit の時間と OTLP の span が本当の時刻になる。失敗の理由のクラスタは、UUID、一時ディレクトリのパス、ランダムな id、曜日と月も伏せ、毎回変わる文字列で落ちる pytest のテストのうち、5 回で 5 つのクラスタに分かれていた 4 件が、1 つ（3 件）と 2 つ（1 件）になる。前の版の DB は、開くときとマージで作り直す。スタックは、注釈のないファイルでも隣の `.map` で戻す
+- **node:test と go と cargo の開始時刻、OTLP の protobuf と gRPC とプロキシ、走査の読み違い、IIFE とオブジェクトのブロック**（68）。node:test はテストのプロセスに渡すフックの diagnostic から、go のパッケージ単位は `=== RUN` の行（並列のテストは `=== CONT`）から、cargo-each は libtest の行から、テストの開始時刻を取る。ファイルごとのプロセスで、後のファイルのテストが前のファイルの終わりの時刻に並ぶことがなくなった。OTLP は既定で http/protobuf で送り（JSON の 46% の大きさ、10000 個の span で 18.5ms）、grpc とプロキシの変数も使う。YAML、HTML、shell の走査の読み違いを直し、shell の `"..."` の中の backquote で文字列の変更をコメントの変更とみていた不具合を直した。IIFE、AMD の `define`、`Object.assign(X.prototype, {...})` などのメンバーもブロックになり、呼ばない関数とメソッドの変更は、それを流さないテストの新しいコードにならない
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

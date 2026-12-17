@@ -636,6 +636,54 @@ let () = test "takes" (fun () -> assert (Stock.take 1 = 0))
   ]);
 });
 
+test("the members of a function called where it is written (the file's code in an IIFE) and of an object of members are blocks", () => {
+  const js = `(function (root) {
+  var rate = 2;
+  function used(a) {
+    return a * rate;
+  }
+  function unused(a) {
+    return a - 1;
+  }
+  root.used = used;
+})(this);
+Object.assign(Cart.prototype, {
+  total() {
+    return 1;
+  },
+  add: function (x) {
+    this.items.push(x);
+  },
+  tax: 0.1,
+});
+module.exports = {
+  helper: (x) => x + 1,
+};
+`;
+  assert.deepEqual(ids(js, 'lib.js'), [
+    ['(', 1, 10],
+    ['( > var rate', 2, 2],
+    ['( > function used', 3, 5],
+    ['( > function unused', 6, 8],
+    ['( > root.used', 9, 9],
+    ['Object.assign', 11, 19],
+    ['Object.assign > total', 12, 14],
+    ['Object.assign > add', 15, 17],
+    ['Object.assign > tax', 18, 18],
+    ['module.exports', 20, 22],
+    ['module.exports > helper', 21, 21],
+  ]);
+  // what V8 runs of it (used and total called): not unused, add
+  assert.deepEqual(ranBlocks(js, 'lib.js', [1, 2, 3, 4, 9, 10, 11, 12, 13, 18, 19, 20, 21, 22]), ['(', '( > var rate', '( > function used', '( > root.used', 'Object.assign', 'Object.assign > total', 'Object.assign > tax', 'module.exports', 'module.exports > helper']);
+  // an AMD module's factory
+  assert.deepEqual(ids("define(['dep'], function (dep) {\n  function a() {}\n  return { a };\n});\n", 'amd.js'), [['define', 1, 4], ['define > function a', 2, 2], ['define > return', 3, 3]]);
+  // a function's body is no container: its statements are its
+  assert.equal(blocksOf('function f(a) {\n  if (a) {\n    g();\n  }\n}\n', 'f.js').length, 1);
+  // a new function in the IIFE and a new method of the object run nothing until called
+  const more = js.replace('  root.used = used;', '  function more() {}\n  root.used = used;').replace('  tax: 0.1,', '  clear() {\n    this.items = [];\n  },\n  n: make(),\n  tax: 0.1,');
+  assert.deepEqual(newFunctions(js, more, 'lib.js'), ['( > function more', 'Object.assign > clear']);
+});
+
 test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {
   const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-bv-'));
   mkdirSync(join(root, 'n/src'), { recursive: true });
