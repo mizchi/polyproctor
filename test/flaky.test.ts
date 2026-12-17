@@ -146,19 +146,24 @@ test('failure reasons: what changes from run to run though the failure does not 
   assert.equal(failureCluster('utf8 sha256 base64').pattern, 'utf% sha% base%');
   same('at Tue Dec 16 2026 10:00:01', 'at Wed, Jan 7 2027 11:02:03');
   assert.equal(failureCluster('Market 5 items, Decimal 4').pattern, 'Market % items, Decimal %');
+  // a _ parts a word as a - does; a Deployment's pod by its ReplicaSet's hash and its own five
+  same('job_k3J9xQ2m failed', 'job_Zp8Rt5Wq failed');
+  same('pod web-7d9f8b6c4d-x2k9p not ready', 'pod web-5c8d7f9b6-bxkzt not ready');
+  apart('pod web-7d9f8b6c4d-x2k9p not ready', 'pod api-7d9f8b6c4d-x2k9p not ready');
+  for (const w of ['web-frontend-hello', 'snake_case_identifier', 'base64url_encode']) assert.equal(failureCluster(w).pattern.replace(/%/g, ''), w.replace(/\d+/g, ''), w);
 });
 
 test('clusters from older masks are made again: on opening an older database, and on merging one', () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-db-'));
   const reason = 'session k3J9xQ2m expired';
-  // an older database: the cluster of the old masks (k%J%xQ%m), user_version 0
+  // an older database: the cluster of the old masks (k%J%xQ%m), no versions, user_version 0
   const older = (name: string, id: string) => {
     const path = join(dir, name);
     const db = new ResultDb(path);
     record(db, id, { x: ['failed', 'passed'] }, 'S1', undefined, reason);
     db.close();
     const raw = new DatabaseSync(path);
-    raw.exec(`UPDATE results SET failure_cluster = 'old' WHERE failure_reason IS NOT NULL; PRAGMA user_version = 0`);
+    raw.exec(`UPDATE results SET failure_cluster = 'old' WHERE failure_reason IS NOT NULL; DROP TABLE cluster_versions; PRAGMA user_version = 0`);
     raw.close();
     return path;
   };
@@ -173,6 +178,18 @@ test('clusters from older masks are made again: on opening an older database, an
   assert.equal(b.merge([older('b.db', 'b1')]).verdicts, 1);
   assert.deepEqual(b.failures().map((f) => [f.invocation_id, f.failure_cluster]), [['a1', failureCluster(reason).id], ['b1', failureCluster(reason).id]]);
   b.close();
+  // an older ppr writes to this database: its rows of the old masks, with no version, are made again the next time
+  const raw2 = new DatabaseSync(join(dir, 'a.db'));
+  raw2.exec("INSERT INTO invocations (id, started_at, wall_ms, config) VALUES ('c1', 0, 1, 'c')");
+  raw2.exec("INSERT INTO results (invocation_id, test_id, variant_hash, attempt, status, failure_reason, failure_cluster) SELECT 'c1', test_id, variant_hash, attempt, status, failure_reason, 'old' FROM results WHERE invocation_id = 'a1'");
+  // and a newer one's rows keep their clusters
+  raw2.exec("INSERT INTO invocations (id, started_at, wall_ms, config) VALUES ('d1', 0, 1, 'c'); INSERT INTO cluster_versions VALUES ('d1', 99)");
+  raw2.exec("INSERT INTO results (invocation_id, test_id, variant_hash, attempt, status, failure_reason, failure_cluster) SELECT 'd1', test_id, variant_hash, attempt, status, failure_reason, 'newer' FROM results WHERE invocation_id = 'a1'");
+  raw2.close();
+  const c = new ResultDb(join(dir, 'a.db'));
+  assert.deepEqual(c.failures().map((f) => [f.invocation_id, f.failure_cluster]), [['a1', failureCluster(reason).id], ['b1', failureCluster(reason).id], ['c1', failureCluster(reason).id], ['d1', 'newer']]);
+  assert.equal(c.reclusterStale(), 0);
+  c.close();
   rmSync(dir, { recursive: true, force: true });
 });
 

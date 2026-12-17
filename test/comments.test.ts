@@ -72,7 +72,7 @@ test('comments: CSS, HTML, YAML, TOML and shell, their strings and what is no co
   assert.deepEqual(code('a.toml', toml), ['a = "#no"', "b = '''", '# no', "'''", 'c = 1']);
   // shell: a # where a word starts, out of quotes and a here-document
   const sh = ['#!/bin/sh', 'echo a#b ${#x} $# \\# "c # no" \'d # no\' # e', 'cat <<EOF # f', 'g # no', 'EOF', 'x=1;# h', '# shellcheck disable=SC2086'].join('\n');
-  assert.deepEqual(code('a.sh', sh), ['#!/bin/sh', 'echo a#b ${#x} $# \\# "c # no" \'d # no\'', 'cat <<EOF # f', 'g # no', 'EOF', 'x=1;', '# shellcheck disable=SC2086']);
+  assert.deepEqual(code('a.sh', sh), ['#!/bin/sh', 'echo a#b ${#x} $# \\# "c # no" \'d # no\'', 'cat <<EOF', 'g # no', 'EOF', 'x=1;', '# shellcheck disable=SC2086']);
   assert.equal(code('a.sh', 'cat <<EOF\nno end'), undefined);
   // a "..." string's $(...) and ${...} have quotes of their own
   assert.deepEqual(code('a.sh', 'echo "$(echo "a # no")" # c\nx="${y:-"b # no"}" # d\necho "${x#y}"'), ['echo "$(echo "a # no")"', 'x="${y:-"b # no"}"', 'echo "${x#y}"']);
@@ -110,4 +110,31 @@ test('comments: SQL, C, make, Dockerfile, INI and .env, and a language by its ow
   // one text, two languages of one comment mark: each by its own scan (a#b is a comment in Python, not in YAML)
   assert.deepEqual(code('a.py', 'a#b'), ['a']);
   assert.deepEqual(code('a.yml', 'a#b'), ['a#b']);
+});
+
+test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and what is no comment there', () => {
+  // Java: a text block, a char, an escaped quote; jbang's //DEPS kept; a \u escape of a line break: not known
+  assert.deepEqual(code('A.java', 'String a = """\n  // no\n  """; // c\nchar q = \'"\'; /* d */ String s = "// no \\" /* no"; // e\n//DEPS a:b:1'), ['String a = """', '  // no', '  """;', 'char q = \'"\'; String s = "// no \\" /* no";', '//DEPS a:b:1']);
+  assert.equal(code('A.java', 'int x = 1; // \\u000a x = 2;'), undefined);
+  // Kotlin: a template's own strings, a raw string (no escapes), nested block comments
+  assert.deepEqual(code('a.kt', 'val a = "${"/*"} // no" // c\nval r = """\\ // no\n""" /* d /* e */ */\nval c = \'"\' // f'), ['val a = "${"/*"} // no"', 'val r = """\\ // no', '"""', "val c = '\"'"]);
+  // Scala: an interpolator's ${...} and $$, a symbol, a raw string's trailing quote; scala-cli's //> using kept
+  assert.deepEqual(code('a.scala', 'val a = s"${x + "}"} $$ // no" // c\nval b = \'sym // d\nval r = """a\\""" // e\n//> using scala 3'), ['val a = s"${x + "}"} $$ // no"', "val b = 'sym", 'val r = """a\\"""', '//> using scala 3']);
+  // Swift: raw strings by their # count, \(...) with its own strings, a multi-line string
+  assert.deepEqual(code('a.swift', 'let a = #"a "b" // no"# // c\nlet t = ##"x "# // no"## // d\nlet b = "\\(f("x // no")) // no" // e\nlet m = """\n// no\n"""'), ['let a = #"a "b" // no"#', 'let t = ##"x "# // no"##', 'let b = "\\(f("x // no")) // no"', 'let m = """', '// no', '"""']);
+  // C#: verbatim ("" a quote), interpolated ({{ a brace), both, raw
+  assert.deepEqual(code('a.cs', 'var a = @"a "" // no"; // c\nvar b = $"{x} // no {{"; // d\nvar i = $@"{y}"" // no"; // e\nvar r = """raw "" // no"""; // f'), ['var a = @"a "" // no";', 'var b = $"{x} // no {{";', 'var i = $@"{y}"" // no";', 'var r = """raw "" // no""";']);
+  // R: a raw string, a string over lines, a `name`; roxygen's @export kept, its prose not
+  assert.deepEqual(code('a.R', "x <- r\"(# no)\" # c\n#' @export\n#' doc\ny <- 'a # no\nb' # d\n`a # no` <- 1"), ['x <- r"(# no)"', "#' @export", '', "y <- 'a # no", "b'", '`a # no` <- 1']);
+  // Ruby: #{...}, %w(), a here-document, =begin, ?#, a division, a regex, a remainder; magic comments kept
+  const rb = ['# frozen_string_literal: true', 'a = %w(# no) # c', 'b = <<~EOS', '  # no', '  EOS', '=begin', 'x = 1', '=end', 'c = ?# # d', 'd = a / b # e', 'puts "ok" if line =~ /^#/ # f', 'e = x % 3 # g', 'f = %q[a [b] # no] # h', 'g = "#{h["# no"]}" # i', 'v = y ? 1 : 2 # j', 'w = :"s # no" # k'].join('\n');
+  assert.deepEqual(code('a.rb', rb), ['# frozen_string_literal: true', 'a = %w(# no)', 'b = <<~EOS', '  # no', '  EOS', '', '', '', 'c = ?#', 'd = a / b', 'puts "ok" if line =~ /^#/', 'e = x % 3', 'f = %q[a [b] # no]', 'g = "#{h["# no"]}"', 'v = y ? 1 : 2', 'w = :"s # no"']);
+  // a name, a blank and /x or %(..#..): a method's literal argument or a division, as the name is; not known
+  assert.equal(code('a.rb', 'x = foo /bar/ # c'), undefined);
+  assert.equal(code('a.rb', 'foo %(a # b) # c'), undefined);
+  assert.deepEqual(code('Rakefile', 'task :a do # c\n  sh "x # no"\nend'), ['task :a do', '  sh "x # no"', 'end']);
+  // a comment after a here-document's << on its line (Ruby's, shell's) is one; a string there over lines: not known
+  assert.deepEqual(code('a.rb', 'x = <<-A + <<B # c\n  a # no\n  A\nb # no\nB\ny = foo(<<~X, "# no") # d\n  x\nX'), ['x = <<-A + <<B', '  a # no', '  A', 'b # no', 'B', 'y = foo(<<~X, "# no")', '  x', 'X']);
+  assert.deepEqual(code('a.sh', 'cat <<A <<B # c\n# no\nA\n# no\nB\ncat <<E | grep "#x" a#b # d\n# no\nE'), ['cat <<A <<B', '# no', 'A', '# no', 'B', 'cat <<E | grep "#x" a#b', '# no', 'E']);
+  assert.equal(code('a.sh', 'cat <<A "x\ny"\nA'), undefined);
 });

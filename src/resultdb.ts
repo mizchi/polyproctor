@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS spectra (
   PRIMARY KEY (invocation_id, test_id, variant_hash, attempt)
 );
 CREATE TABLE IF NOT EXISTS line_keys (key TEXT PRIMARY KEY, file TEXT NOT NULL, block TEXT NOT NULL, text TEXT NOT NULL, at INTEGER);
+CREATE TABLE IF NOT EXISTS cluster_versions (
+  invocation_id TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS verdicts_by_test ON verdicts (test_id, variant_hash, seq);
 CREATE INDEX IF NOT EXISTS results_by_test ON results (test_id, variant_hash);
 `;
@@ -117,8 +120,11 @@ export function variantHash(v: Record<string, string>): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-/** the version of failureCluster's masks: a database's clusters from an older one are made again (ResultDb, recluster) */
-export const CLUSTER_VERSION = 1;
+/**
+ * the version of failureCluster's masks: each invocation's (cluster_versions; none: an older ppr's, which
+ * writes no version) clusters from an older one are made again (ResultDb: on opening, after a merge)
+ */
+export const CLUSTER_VERSION = 2;
 
 /**
  * A failure reason as LUCI Analysis clusters it: numbers, hex and long base64-like tokens become %,
@@ -128,7 +134,9 @@ export const CLUSTER_VERSION = 1;
  * directories become %tmp% and whose name keeps its mask (Python's tmpXXXXXXXX and mkdtemp's suffix
  * too); a word of 8 or more letters and digits that looks random (they take turns 4 times or more,
  * or it has capitals and a small letter right after a digit: an id, a nonce); a date's weekday and
- * month.
+ * month. In 2, a _ parts such words as a - does (job_k3J9xQ2m), and a Kubernetes pod's name keeps its
+ * own (web-7d9f8b6c4d-x2k9p, its ReplicaSet's hash and its own five, of the letters and digits
+ * Kubernetes takes them from: no vowels, no 0, 1 or 3).
  */
 export function failureCluster(reason: string): { pattern: string; id: string } {
   // inside, not at the top: flaky.ts calls this while this module is still loading
@@ -143,16 +151,18 @@ export function failureCluster(reason: string): { pattern: string; id: string } 
       // Python's tmpXXXXXXXX, and mkdtemp's six letters and digits after a - or _
       return name ? `%tmp%/${name.replace(/^tmp[a-z0-9_]{8}/, 'tmp%').replace(/([-_])(?=[A-Za-z]*\d|[a-z]*[A-Z])[A-Za-z0-9]{6}$/, '$1%')}` : '%tmp%';
     })
+    // a pod of a Deployment: its ReplicaSet's hash (a digit in it) and its own suffix
+    .replace(/(?<=[a-z0-9]-)(?=[a-z]*\d)[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}(?![\w-])/g, '%-%')
     // a random id: letters and digits take turns 4 times or more (k3J9xQ2m), or a capital and a small
     // letter right after a digit (HNycM6hJlK); not Uint8Array, Float64Array, sha256sum, K8sCluster
-    .replace(/\b[A-Za-z0-9]{8,}\b/g, (w) => {
+    .replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{8,}(?![A-Za-z0-9])/g, (w) => {
       const runs = (w.match(/\d+|[A-Za-z]+/g) ?? []).length;
       if (runs < 2) return w;
       return runs >= 4 || (/[A-Z]/.test(w) && /\d[a-z]/.test(w.replace(/^[A-Za-z]\d{1,2}(?=[a-z])/, ''))) ? '%' : w;
     })
     .replace(new RegExp(`\\b${WEEKDAY},?\\s+${MONTH}\\b|\\b${MONTH}\\b(?=\\s+\\d)`, 'g'), '%')
     .replace(/\b0x[0-9a-f]+\b/gi, '%')
-    .replace(/\b[0-9a-f]{8,}\b/gi, '%')
+    .replace(/(?<![A-Za-z0-9])[0-9a-f]{8,}(?![A-Za-z0-9])/gi, '%')
     .replace(/[A-Za-z0-9+/]{24,}={0,2}/g, '%')
     .replace(/\d+(\.\d+)?/g, '%')
     .replace(/\s+/g, ' ')
@@ -281,18 +291,36 @@ export class ResultDb {
     if (!this.columns('main', 'line_keys').includes('at')) this.db.exec('ALTER TABLE line_keys ADD COLUMN at INTEGER');
     // and before the failures' stacks
     if (!this.columns('main', 'spectra').includes('stack')) this.db.exec('ALTER TABLE spectra ADD COLUMN stack TEXT');
-    // clusters from older masks: made again, so that a reason known before is known still
-    if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < CLUSTER_VERSION) {
-      this.recluster();
-      this.db.exec(`PRAGMA user_version = ${CLUSTER_VERSION}`);
-    }
+    // clusters from older masks: made again, so that a reason known before is known still; an older
+    // ppr writes rows of its masks, and no version: they are made again the next time
+    this.reclusterStale();
+    // (a ppr of §67 to §69 makes every cluster again where this is below its version: not where this one made them)
+    if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < CLUSTER_VERSION) this.db.exec(`PRAGMA user_version = ${CLUSTER_VERSION}`);
   }
 
-  /** each failed result's cluster as failureCluster gives it now (from its reason): how many changed */
-  recluster(): number {
-    const rows = this.db.prepare('SELECT invocation_id, test_id, variant_hash, attempt, failure_reason, failure_cluster FROM results WHERE failure_reason IS NOT NULL').all() as {
-      invocation_id: string; test_id: string; variant_hash: string; attempt: number; failure_reason: string; failure_cluster: string | null;
-    }[];
+  /** the failed results' clusters of the invocations whose masks are older than these, or not known (an older ppr's): made again; how many changed */
+  reclusterStale(): number {
+    const stale = (
+      this.db
+        .prepare('SELECT i.id FROM invocations i LEFT JOIN cluster_versions c ON c.invocation_id = i.id WHERE c.version IS NULL OR c.version < ?')
+        .all(CLUSTER_VERSION) as { id: string }[]
+    ).map((r) => r.id);
+    if (!stale.length) return 0;
+    const inTx = this.db.isTransaction ?? false;
+    if (!inTx) this.db.exec('BEGIN');
+    const n = this.recluster(stale);
+    const mark = this.db.prepare('INSERT OR REPLACE INTO cluster_versions (invocation_id, version) VALUES (?, ?)');
+    for (const id of stale) mark.run(id, CLUSTER_VERSION);
+    if (!inTx) this.db.exec('COMMIT');
+    return n;
+  }
+
+  /** each failed result's cluster (of these invocations, or all) as failureCluster gives it now (from its reason): how many changed */
+  recluster(invocations?: string[]): number {
+    type Row = { invocation_id: string; test_id: string; variant_hash: string; attempt: number; failure_reason: string; failure_cluster: string | null };
+    const q = 'SELECT invocation_id, test_id, variant_hash, attempt, failure_reason, failure_cluster FROM results WHERE failure_reason IS NOT NULL';
+    const one = this.db.prepare(`${q} AND invocation_id = ?`);
+    const rows = invocations ? invocations.flatMap((id) => one.all(id) as Row[]) : (this.db.prepare(q).all() as Row[]);
     const up = this.db.prepare('UPDATE results SET failure_cluster = ? WHERE invocation_id = ? AND test_id = ? AND variant_hash = ? AND attempt = ?');
     let n = 0;
     const inTx = this.db.isTransaction ?? false;
@@ -359,6 +387,7 @@ export class ResultDb {
         const reason = c.status === 'failed' ? (c.message ?? 'failed').slice(0, 1024) : null;
         result.run(inv.id, id, v.hash, c.attempt ?? 0, status, c.ms ?? null, reason, reason ? failureCluster(reason).id : null, opts.sources(c) ?? null, c.batch ?? null);
       }
+      db.prepare('INSERT OR REPLACE INTO cluster_versions (invocation_id, version) VALUES (?, ?)').run(inv.id, CLUSTER_VERSION);
       const seq = this.nextSeq();
       const verdict = db.prepare('INSERT OR REPLACE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
       const exo = db.prepare('INSERT OR REPLACE INTO exonerations (invocation_id, test_id, variant_hash, reason, explanation) VALUES (?, ?, ?, ?, ?)');
@@ -624,13 +653,16 @@ export class ResultDb {
         this.db.exec('BEGIN');
         const ids = (schema: string) => new Set((this.db.prepare(`SELECT id FROM ${schema}.invocations`).all() as { id: string }[]).map((r) => r.id));
         const known = { existing: ids('main'), incoming: ids('other') };
+        // the versions of the other's clusters, of the invocations this one has not (its rows stay)
+        if ((this.db.prepare("SELECT COUNT(*) AS n FROM other.sqlite_master WHERE name = 'cluster_versions'").get() as { n: number }).n)
+          this.db.exec('INSERT OR IGNORE INTO cluster_versions SELECT invocation_id, version FROM other.cluster_versions WHERE invocation_id NOT IN (SELECT id FROM main.invocations)');
         // by name: an older database has fewer columns
         const has = new Set(this.columns('other', 'invocations'));
         this.db.exec(`INSERT OR IGNORE INTO invocations (${INVOCATION_COLUMNS.join(', ')}) SELECT ${INVOCATION_COLUMNS.map((c) => (has.has(c) ? c : 'NULL')).join(', ')} FROM other.invocations`);
         this.db.exec('INSERT OR IGNORE INTO tests SELECT * FROM other.tests');
         this.db.exec('INSERT OR IGNORE INTO results SELECT * FROM other.results');
-        // the other's clusters, from older masks than ours
-        if ((this.db.prepare('PRAGMA other.user_version').get() as { user_version: number }).user_version < CLUSTER_VERSION) this.recluster();
+        // the other's clusters, from older masks than ours (each invocation's version; none from an older ppr)
+        this.reclusterStale();
         const note = this.columns('other', 'verdicts').includes('note') ? 'note' : 'NULL';
         const r = this.db
           .prepare(`INSERT OR IGNORE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources, note) SELECT invocation_id, test_id, variant_hash, seq + ?, verdict, attempts, sources, ${note} FROM other.verdicts`)

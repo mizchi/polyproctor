@@ -413,11 +413,11 @@ export function diffLines(oldText: string, newText: string): Hunk[] {
 
 // ---- what a change touches ---------------------------------------------------------------------
 
-/** whole-line comments by extension: line prefixes, and block delimiters */
+/** whole-line comments by extension: line prefixes, and block delimiters (for a name src/comments.ts does not read, as A.PY; Perl's here-documents and POD are not here: every change counts) */
 const COMMENTS: { ext: RegExp; line: string[]; block?: [string, string] }[] = [
   { ext: /\.([cm]?[jt]sx?|rs|go|java|kts?|scala|swift|c|h|cc|cpp|hpp|cs|mbt)$/, line: ['//'], block: ['/*', '*/'] },
   { ext: /\.(s?css|less)$/, line: [], block: ['/*', '*/'] },
-  { ext: /\.(py|pyi|sh|bash|ya?ml|toml|rb|pl|r)$/i, line: ['#'] },
+  { ext: /\.(py|pyi|sh|bash|ya?ml|toml|rb|r)$/i, line: ['#'] },
   { ext: /\.mli?$/, line: [], block: ['(*', '*)'] },
   { ext: /\.sql$/, line: ['--'], block: ['/*', '*/'] },
 ];

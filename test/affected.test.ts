@@ -548,6 +548,9 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
       'docs.py': 's = """\n# a heading\n"""\n',
       Dockerfile: 'FROM node:22\nRUN <<EOF\n# the setup\nnpm ci\nEOF\n',
       'db/schema.sql': "CREATE TABLE b (t text DEFAULT '-- none');\n",
+      'lib/q.rb': 'Q = <<~SQL\n  # the rows\n  SELECT 1\nSQL\n',
+      'App.java': 'class App {\n  String q = """\n    // the rows\n    """;\n}\n',
+      'tool.pl': 'print 1;\n',
     };
     for (const [f, text] of Object.entries(files)) {
       mkdirSync(join(root, f, '..'), { recursive: true });
@@ -603,6 +606,20 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
     assert.equal(whole(), undefined);
     write('db/schema.sql', "CREATE TABLE b (t text DEFAULT '-- no');\n");
     assert.match(whole() ?? '', /schema\.sql/);
+    write('db/schema.sql', files['db/schema.sql']);
+    // Ruby's and Java's comments, not a here-document's or a text block's lines; Perl's not known
+    write('lib/q.rb', '# the query\nQ = <<~SQL # rows\n  # the rows\n  SELECT 1\nSQL\n');
+    assert.equal(whole(), undefined);
+    write('lib/q.rb', 'Q = <<~SQL\n  # rows\n  SELECT 1\nSQL\n');
+    assert.match(whole() ?? '', /q\.rb/);
+    write('lib/q.rb', files['lib/q.rb']);
+    write('App.java', '/** the app */\nclass App {\n  String q = """\n    // the rows\n    """; // rows\n}\n');
+    assert.equal(whole(), undefined);
+    write('App.java', 'class App {\n  String q = """\n    // rows\n    """;\n}\n');
+    assert.match(whole() ?? '', /App\.java/);
+    write('App.java', files['App.java']);
+    write('tool.pl', '# a note\nprint 1;\n');
+    assert.match(whole() ?? '', /tool\.pl/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

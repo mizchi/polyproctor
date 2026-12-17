@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createSecureServer as createSecureHttp2Server, createServer as createHttp2Server, type ServerHttp2Stream } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
-import { connect as netConnect, type AddressInfo } from 'node:net';
+import { connect as netConnect, createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -253,6 +253,168 @@ test('exportOtlp: through the proxy HTTP_PROXY or HTTPS_PROXY names, unless NO_P
   } finally {
     proxy.closeAllConnections();
     await new Promise((r) => proxy.close(r));
+  }
+});
+
+/**
+ * a SOCKS5 server (RFC 1928, no auth or RFC 1929's name and password where auth is given) that
+ * connects each CONNECT to port of 127.0.0.1, whatever its address; what it was asked, in asked.
+ * together: its reply and what the target sends first (an h2c server's SETTINGS) in one write
+ */
+async function socksServer(port: () => number, auth?: [string, string], together = false) {
+  const asked: { type: number; host: string; port: number; user?: string }[] = [];
+  const server = createNetServer((c) => {
+    let buf = Buffer.alloc(0);
+    let step = 0;
+    let user: string | undefined;
+    c.on('data', (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      if (step === 0 && buf.length >= 2 && buf.length >= 2 + buf[1]) {
+        const methods = [...buf.subarray(2, 2 + buf[1])];
+        buf = buf.subarray(2 + buf[1]);
+        const m = auth ? 2 : 0;
+        if (!methods.includes(m)) return c.end(Buffer.from([5, 0xff]));
+        c.write(Buffer.from([5, m]));
+        step = auth ? 1 : 2;
+      }
+      if (step === 1 && buf.length >= 2 && buf.length >= 3 + buf[1] && buf.length >= 3 + buf[1] + buf[2 + buf[1]]) {
+        const u = buf.subarray(2, 2 + buf[1]).toString();
+        const pw = buf.subarray(3 + buf[1], 3 + buf[1] + buf[2 + buf[1]]).toString();
+        buf = buf.subarray(3 + buf[1] + buf[2 + buf[1]]);
+        if (u !== auth![0] || pw !== auth![1]) return c.end(Buffer.from([1, 1]));
+        user = u;
+        c.write(Buffer.from([1, 0]));
+        step = 2;
+      }
+      if (step === 2 && buf.length >= 5) {
+        const type = buf[3];
+        const n = type === 1 ? 4 : type === 4 ? 16 : 1 + buf[4];
+        if (buf.length < 4 + n + 2) return;
+        const raw = buf.subarray(4, 4 + n);
+        const host = type === 1 ? [...raw].join('.') : type === 4 ? (raw.toString('hex').match(/.{4}/g) ?? []).join(':') : raw.subarray(1).toString();
+        asked.push({ type, host, port: buf.readUInt16BE(4 + n), ...(user ? { user } : {}) });
+        buf = buf.subarray(4 + n + 2);
+        step = 3;
+        if (!port()) return c.end(Buffer.from([5, 5, 0, 1, 0, 0, 0, 0, 0, 0]));
+        const reply = Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
+        c.removeAllListeners('data');
+        const to = netConnect(port(), '127.0.0.1', () => {
+          const pipe = (first?: Buffer) => {
+            c.write(first ? Buffer.concat([reply, first]) : reply);
+            if (buf.length) to.write(buf);
+            c.pipe(to);
+            to.pipe(c);
+          };
+          if (together) to.once('data', pipe);
+          else pipe();
+        });
+        to.on('close', () => c.destroy());
+        c.on('close', () => to.destroy());
+      }
+    });
+    c.on('error', () => {});
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { asked, at: `127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise((r) => server.close(r)) };
+}
+
+test('exportOtlp: through a SOCKS5 proxy (socks5://, socks5h://): the host by its name, an address as one; its name and password', async () => {
+  const rec = await receiver([[200, {}, '{}']]);
+  const recPort = Number(new URL(rec.base).port);
+  let to = recPort;
+  const open = await socksServer(() => to);
+  const authed = await socksServer(() => to, ['u@x', 'p']);
+  const wait = async () => {};
+  const env = (endpoint: string, proxy: string, more: Record<string, string> = {}) => ({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint, HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ...more });
+  try {
+    // http by the tunnel, not the URL whole: the request as to the receiver itself
+    assert.equal(await exportOtlp(body, env('http://otlp.example.com:4318', `socks5h://${open.at}`), wait), undefined);
+    assert.deepEqual(open.asked, [{ type: 3, host: 'otlp.example.com', port: 4318 }]);
+    assert.equal(rec.got[0].url, '/v1/traces');
+    assert.equal(rec.got[0].headers.host, 'otlp.example.com:4318');
+    // socks5 too sends the name (as Go does); an address as an IPv4 or IPv6 one
+    assert.equal(await exportOtlp(body, env('http://otlp.example.com:4318', `socks5://${open.at}`), wait), undefined);
+    assert.equal(await exportOtlp(body, env('http://10.0.0.5:4318', `socks5://${open.at}`), wait), undefined);
+    assert.equal(await exportOtlp(body, env('http://[2001:db8::1]:4318', `socks5://${open.at}`), wait), undefined);
+    assert.deepEqual(open.asked.slice(1), [{ type: 3, host: 'otlp.example.com', port: 4318 }, { type: 1, host: '10.0.0.5', port: 4318 }, { type: 4, host: '2001:0db8:0000:0000:0000:0000:0000:0001', port: 4318 }]);
+    assert.equal(rec.got.length, 4);
+    // a name and password (percent-encoded in the URL); a wrong one, or none where one is asked for: not sent, not retried
+    assert.equal(await exportOtlp(body, env('http://otlp.example.com:4318', `socks5://u%40x:p@${authed.at}`), wait), undefined);
+    assert.deepEqual(authed.asked, [{ type: 3, host: 'otlp.example.com', port: 4318, user: 'u@x' }]);
+    assert.match((await exportOtlp(body, env('http://otlp.example.com:4318', `socks5://u%40x:q@${authed.at}`), wait))!, /refused the name and password/);
+    assert.match((await exportOtlp(body, env('http://otlp.example.com:4318', `socks5://${authed.at}`), wait))!, /took none of the methods offered/);
+    // a CONNECT the proxy refuses: not sent, not retried
+    to = 0;
+    assert.match((await exportOtlp(body, env('http://otlp.example.com:4318', `socks5://${open.at}`), wait))!, /answered CONNECT with 5/);
+    assert.equal(open.asked.length, 5);
+    assert.equal(rec.got.length, 5);
+    // a scheme that is none of these: not sent
+    assert.match((await exportOtlp(body, env('http://otlp.example.com:4318', `socks4://${open.at}`), wait))!, /is not http, https, socks5 or socks5h/);
+    // grpc (h2c) through it, the server's SETTINGS with the proxy's reply too
+    const both = await socksServer(() => to, undefined, true);
+    const h2 = createHttp2Server();
+    h2.on('stream', (stream: ServerHttp2Stream) => {
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+        stream.end(Buffer.alloc(5));
+      });
+    });
+    await new Promise<void>((r) => h2.listen(0, '127.0.0.1', r));
+    to = (h2.address() as AddressInfo).port;
+    try {
+      assert.equal(await exportOtlp(body, env('http://otlp.example.com:4317', `socks5h://${open.at}`, { OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc' }), wait), undefined);
+      assert.deepEqual(open.asked.at(-1), { type: 3, host: 'otlp.example.com', port: 4317 });
+      assert.equal(await exportOtlp(body, env('http://otlp.example.com:4317', `socks5h://${both.at}`, { OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc' }), wait), undefined);
+      assert.equal(both.asked.length, 1);
+      // and an http proxy's: its CONNECT answer with them
+      const connect = createServer();
+      connect.on('connect', (_req: IncomingMessage, c: Duplex) => {
+        const t = netConnect(to, '127.0.0.1');
+        t.once('data', (first: Buffer) => {
+          c.write(Buffer.concat([Buffer.from('HTTP/1.1 200 Connection Established\r\n\r\n'), first]));
+          c.pipe(t);
+          t.pipe(c);
+        });
+        t.on('close', () => c.destroy());
+        c.on('close', () => t.destroy());
+      });
+      await new Promise<void>((r) => connect.listen(0, '127.0.0.1', r));
+      try {
+        assert.equal(await exportOtlp(body, env('http://otlp.example.com:4317', `http://127.0.0.1:${(connect.address() as AddressInfo).port}`, { OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc' }), wait), undefined);
+      } finally {
+        connect.closeAllConnections();
+        await new Promise((r) => connect.close(r));
+      }
+    } finally {
+      await new Promise((r) => h2.close(r));
+      await both.close();
+    }
+    if (!openssl) return;
+    // https: TLS to the receiver's name inside the tunnel
+    const dir = mkdtempSync(join(tmpdir(), 'otlp-socks-'));
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem'), '-days', '1', '-subj', '/CN=otlp.example.com', '-addext', 'subjectAltName=DNS:otlp.example.com'], { stdio: 'ignore' });
+    const paths: string[] = [];
+    const server = createHttpsServer({ key: readFileSync(join(dir, 'k.pem')), cert: readFileSync(join(dir, 'c.pem')) }, (req, res) => {
+      paths.push(req.url!);
+      req.resume();
+      req.on('end', () => res.end('{}'));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    to = (server.address() as AddressInfo).port;
+    try {
+      assert.equal(await exportOtlp(body, env('https://otlp.example.com:4318', `socks5h://${open.at}`, { OTEL_EXPORTER_OTLP_CERTIFICATE: join(dir, 'c.pem') }), wait), undefined);
+      assert.deepEqual(paths, ['/v1/traces']);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    await rec.close();
+    await open.close();
+    await authed.close();
   }
 });
 

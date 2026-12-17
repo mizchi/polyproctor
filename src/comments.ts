@@ -8,8 +8,12 @@
 // body of a plpgsql or sql function read as SQL), C and C++ (a // a backslash continues; raw strings),
 // make (a # out of a recipe's line, a define, a $(...)), a Dockerfile (a # at a line's start, out of a
 // here-document), INI (a # or ; at a line's start) and .env (a # at a line's start or after a blank,
-// out of a quoted value). A quote that one dialect closes and another escapes (SQL's, .env's '\'')
-// leaves the file's comments unknown. For a change that edits
+// out of a quoted value); Java (text blocks; a \u escape that javac reads as a line break, a quote or a
+// comment's mark leaves the file unknown), Kotlin, Scala and Swift (their templates and raw strings,
+// nested block comments), C# (verbatim, interpolated, raw), R (raw strings) and Ruby (#{...}, %
+// literals, here-documents, =begin, a regex where an expression starts). A quote that one dialect
+// closes and another escapes (SQL's, .env's '\''), or a Ruby / or % that is a literal or an operator
+// as a name is a method or a variable, leaves the file's comments unknown. For a change that edits
 // only comments, a trailing one included (src/affected.ts: codeHunks), and for the blocks of a file
 // and their text (src/blocks.ts): what a comment says runs nothing. So with TS's types (lexOf's types,
 // from the AST): type stripping erases them, so a change to one alone runs nothing either, but where
@@ -306,7 +310,7 @@ function tomlString(s: string, i: number): number | undefined {
   return i;
 }
 
-/** shell: '...', "..." and backquotes (a backslash escapes), $'...', a backslash's char, a here-document with its lines (from <<, the rest of its line too) */
+/** shell: '...', "..." and backquotes (a backslash escapes), $'...', a backslash's char, a here-document with its lines (from <<; a comment after it on its line is one) */
 function shString(s: string, i: number): number | undefined {
   const c = s[i];
   if (c === '\\') return i + 2;
@@ -317,16 +321,40 @@ function shString(s: string, i: number): number | undefined {
   if (c === '$' && s[i + 1] === "'") return quoted(s, i, 2, "'", { esc: true, multiline: true });
   if (c === '"') return quoted(s, i, 1, c, { esc: true, multiline: true, interp: shInQuotes });
   if (c === '`') return quoted(s, i, 1, c, { esc: true, multiline: true });
-  return hereDoc(s, i);
+  return hereDoc(s, i, shComment);
 }
+const shComment = (s: string, j: number) => s[j] === '#' && wordStart(';&|()')(s, j);
 
 const HERE = /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
 
 /**
- * a here-document from its << (shell's, a Dockerfile's): the rest of its line and the lines of its
- * body; with more than one on the line (cat <<A <<B), the bodies in turn, each to its word's line
+ * the comment on a here-document's line after its first <<WORD (a string there, its other <<WORDs
+ * skipped) into inner; false where a string there runs past the line (not known)
  */
-function hereDoc(s: string, i: number): number | undefined {
+function restOfLine(s: string, from: number, e: number, skip: CommentSpan[], comment: (s: string, j: number) => boolean, str: (s: string, i: number) => number | undefined): boolean {
+  for (let j = from; j < e; ) {
+    const t = skip.find(([a]) => a === j);
+    if (t) {
+      j = t[1];
+      continue;
+    }
+    if (comment(s, j)) {
+      inner.push([j, e]);
+      return true;
+    }
+    const k = str(s, j);
+    if (k === undefined || k > e) return false;
+    j = k > j ? k : j + 1;
+  }
+  return true;
+}
+
+/**
+ * a here-document from its << (shell's, a Dockerfile's): the rest of its line (its comment, where the
+ * language has one there, into inner) and the lines of its body; with more than one on the line
+ * (cat <<A <<B), the bodies in turn, each to its word's line
+ */
+function hereDoc(s: string, i: number, comment?: (s: string, j: number) => boolean): number | undefined {
   if (s[i] !== '<' || s[i + 1] !== '<' || s[i + 2] === '<' || s[i - 1] === '<') return i;
   HERE.lastIndex = i;
   const r = HERE.exec(s);
@@ -336,6 +364,7 @@ function hereDoc(s: string, i: number): number | undefined {
   // (a << the line has after it that is none, in a string or a comment, takes more lines as strings: the safe side)
   const found = [r];
   for (let x = HERE.exec(s); x && x.index < e; x = HERE.exec(s)) found.push(x);
+  if (comment && !restOfLine(s, i + r[0].length, e, found.slice(1).map((x) => [x.index, x.index + x[0].length]), comment, shString)) return undefined;
   for (const { tabs, word } of found.map((x) => ({ tabs: !!x[1], word: x[2] ?? x[3] ?? x[4] }))) {
     for (;;) {
       const next = s.indexOf('\n', e + 1);
@@ -421,6 +450,237 @@ function commandAt(s: string, k: number, from: number): boolean {
   if (b < from || /[;&|(\n]/.test(s[b])) return true;
   const word = /(?:^|[\s;&|(])(then|do|else|elif|if|while|until|!|\{)$/.exec(s.slice(Math.max(from, b - 6), b + 1));
   return !!word;
+}
+
+/** a parenthesized expression inside a string (Swift's \(x)) from j, after its opening paren: the index after its closing one */
+function parenExpression(s: string, j: number, str: (s: string, i: number) => number | undefined): number | undefined {
+  let depth = 0;
+  while (j < s.length) {
+    const k = str(s, j);
+    if (k === undefined) return undefined;
+    if (k > j) {
+      j = k;
+      continue;
+    }
+    const c = s[j];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      if (depth === 0) return c === ')' ? j + 1 : undefined;
+      depth--;
+    }
+    j++;
+  }
+  return undefined;
+}
+
+/** Java: text blocks ("""), "...", 'x' (a backslash escapes) */
+function javaString(s: string, i: number): number | undefined {
+  if (s.startsWith('"""', i)) return quoted(s, i, 3, '"""', { esc: true, multiline: true });
+  if (s[i] === '"') return quoted(s, i, 1, '"', { esc: true, multiline: false });
+  if (s[i] === "'") return quoted(s, i, 1, "'", { esc: true, multiline: false });
+  return i;
+}
+
+/** Kotlin: raw """...""" and "..." with ${...} templates (a template's strings its own), 'x' */
+function ktString(s: string, i: number): number | undefined {
+  const interp = (t: string, j: number) => (t[j] === '$' && t[j + 1] === '{' ? expression(t, j + 2, ktString) : j);
+  if (s.startsWith('"""', i)) return quoted(s, i, 3, '"""', { esc: false, multiline: true, interp });
+  if (s[i] === '"') return quoted(s, i, 1, '"', { esc: true, multiline: false, interp });
+  if (s[i] === "'") return quoted(s, i, 1, "'", { esc: true, multiline: false });
+  return i;
+}
+
+/** Scala: """...""", "...", an interpolator's (s"...", f"""...""", with ${...}; $$ a $), 'x' (not a symbol's 'name) */
+function scalaString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if (c === "'") return charLit(s, i);
+  if (c !== '"') return i;
+  const interpolated = isIdent(s[i - 1]);
+  const interp = interpolated ? (t: string, j: number) => (t[j] === '$' ? (t[j + 1] === '{' ? expression(t, j + 2, scalaString) : j + 2) : j) : undefined;
+  if (s.startsWith('"""', i)) {
+    // a raw string closes at its last quote of a run ("""\" ends one with a quote)
+    const e = quoted(s, i, 3, '"""', { esc: false, multiline: true, interp });
+    if (e === undefined) return undefined;
+    let k = e;
+    while (s[k] === '"') k++;
+    return k;
+  }
+  return quoted(s, i, 1, '"', { esc: true, multiline: false, interp });
+}
+
+/** Swift: "..." and """...""" with \(...), raw #"..."# (its # count; \#(...)) */
+function swiftString(s: string, i: number): number | undefined {
+  const m = /(#*)("""|")/y;
+  m.lastIndex = i;
+  const r = m.exec(s);
+  if (!r || (r[1] && isIdent(s[i - 1]))) return i;
+  const hashes = r[1];
+  const esc = `\\${hashes}`;
+  const close = `${r[2]}${hashes}`;
+  const multi = r[2].length === 3;
+  for (let j = i + r[0].length; j < s.length; j++) {
+    if (s.startsWith(close, j)) return j + close.length;
+    if (s.startsWith(esc, j)) {
+      j += esc.length;
+      if (s[j] === '(') {
+        const k = parenExpression(s, j + 1, swiftString);
+        if (k === undefined) return undefined;
+        j = k - 1;
+      }
+      continue;
+    }
+    if (s[j] === '\n' && !multi) return undefined;
+  }
+  return undefined;
+}
+
+/** C#: "...", @"..." (verbatim, "" a quote), $"..." with {...} ({{ a brace), raw """...""" (as many quotes), 'x' */
+function csString(s: string, i: number): number | undefined {
+  const m = /(\$+@?|@\$+|@)?("{3,}|")/y;
+  m.lastIndex = i;
+  const r = m.exec(s);
+  if (!r) return s[i] === "'" ? quoted(s, i, 1, "'", { esc: true, multiline: false }) : i;
+  if (r[1] && isIdent(s[i - 1])) return i;
+  const pre = r[1] ?? '';
+  const q = r[2];
+  const from = i + r[0].length;
+  if (q.length >= 3) {
+    // raw: to as many quotes again (its holes as text: they hold no such run)
+    const e = s.indexOf(q, from);
+    if (e < 0) return undefined;
+    let k = e + q.length;
+    while (s[k] === '"') k++;
+    return k;
+  }
+  const verbatim = pre.includes('@');
+  const interp = pre.includes('$') ? (t: string, j: number) => (t[j] === '{' ? (t[j + 1] === '{' ? j + 2 : expression(t, j + 1, csString)) : j) : undefined;
+  if (!verbatim) return quoted(s, i, r[0].length, '"', { esc: true, multiline: false, interp });
+  for (let j = from; j < s.length; j++) {
+    if (s[j] === '"') {
+      if (s[j + 1] !== '"') return j + 1;
+      j++;
+    } else if (interp) {
+      const k = interp(s, j);
+      if (k === undefined) return undefined;
+      if (k > j) j = k - 1;
+    }
+  }
+  return undefined;
+}
+
+/** R: "..." and '...' (over lines; a backslash escapes), `names`, raw r"(...)" (R'[...]', r"-{...}-") */
+function rString(s: string, i: number): number | undefined {
+  const c = s[i];
+  if ((c === 'r' || c === 'R') && !isIdent(s[i - 1])) {
+    const m = /[rR](["'])(-*)([([{])/y;
+    m.lastIndex = i;
+    const r = m.exec(s);
+    if (r) {
+      const e = s.indexOf(`${{ '(': ')', '[': ']', '{': '}' }[r[3]]}${r[2]}${r[1]}`, m.lastIndex);
+      return e < 0 ? undefined : e + r[2].length + 2;
+    }
+  }
+  if (c === '"' || c === "'" || c === '`') return quoted(s, i, 1, c, { esc: true, multiline: true });
+  return i;
+}
+
+const RUBY_PAIR: Record<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' };
+/** keywords after which a / or % opens a literal, not a division or a remainder */
+const RUBY_KEYWORD = /(?:^|[^\w$@])(?:if|unless|while|until|when|and|or|not|return|then|do|else|elsif|case|in|yield|puts|print|p|raise)$/;
+
+/**
+ * Ruby: "..." and `...` with #{...}, '...', %q() %Q[] %w{} %i<> %r|| %x() %() (a pair nests),
+ * /.../ where an expression starts, ?x, here-documents (<<~ID, <<-ID, <<ID, quoted; a comment
+ * after them on their line is one), =begin...=end and __END__'s data. undefined where a / is division or a literal
+ * as the parser decides by what a name is (a /b), or a here-document or a literal does not close.
+ */
+function rubyString(s: string, i: number): number | undefined {
+  const c = s[i];
+  const lineStart = i === 0 || s[i - 1] === '\n';
+  if (lineStart && s.startsWith('=begin', i) && /^=begin(?:\s|$)/.test(s.slice(i, i + 7))) {
+    const e = /^=end(?:\s|$)/m.exec(s.slice(i + 6));
+    if (!e) return undefined;
+    let k = s.indexOf('\n', i + 6 + e.index);
+    if (k < 0) k = s.length;
+    // a comment: the outer scan takes the span out of the strings
+    inner.push([i, k]);
+    return k;
+  }
+  if (lineStart && /^__END__\r?$/.test(s.slice(i, s.indexOf('\n', i) < 0 ? s.length : s.indexOf('\n', i)))) return s.length;
+  const interp = (t: string, j: number) => (t[j] === '#' && t[j + 1] === '{' ? expression(t, j + 2, rubyString) : j);
+  if (c === '"' || c === '`') return quoted(s, i, 1, c, { esc: true, multiline: true, interp });
+  if (c === "'") return quoted(s, i, 1, c, { esc: true, multiline: true });
+  // $' $" $` (globals), ?x (a char)
+  if (c === '$' && /['"`]/.test(s[i + 1] ?? '')) return i + 2;
+  if (c !== '?' && c !== '<' && c !== '%' && c !== '/') return i;
+  // what comes before: a value (a name, a number, a closing bracket) or not, and whether a blank is between
+  let b = i - 1;
+  while (b >= 0 && (s[b] === ' ' || s[b] === '\t')) b--;
+  const spaced = b < i - 1;
+  const before = s.slice(Math.max(0, b - 15), b + 1);
+  const value = b >= 0 && /[\w)\]}]/.test(s[b]) && !RUBY_KEYWORD.test(before) && !(s[b] === '?' || s[b] === '!');
+  if (c === '?' && !value && /[^\s\\]/.test(s[i + 1] ?? '') && !/\w/.test(s[i + 2] ?? '')) return i + 2;
+  if (c === '?' && !value && s[i + 1] === '\\') return i + 3;
+  if (c === '<' && s[i + 1] === '<') {
+    const m = /<<([~-]?)(?:(['"`])([^'"`\n]+)\2|([A-Za-z_]\w*))/y;
+    m.lastIndex = i;
+    const r = m.exec(s);
+    if (!r || (value && !(spaced && s[i + 2] !== ' ' && (r[1] || /^[A-Z_]+$/.test(r[4] ?? r[3]))))) return i;
+    // its line's other here-documents, their bodies in turn
+    let e = s.indexOf('\n', i);
+    if (e < 0) return undefined;
+    const rest = [...s.slice(m.lastIndex, e).matchAll(/<<([~-]?)(?:(['"`])([^'"`\n]+)\2|([A-Z_]\w*))/g)];
+    const skip = rest.map((x): CommentSpan => [m.lastIndex + x.index, m.lastIndex + x.index + x[0].length]);
+    if (!restOfLine(s, m.lastIndex, e, skip, (t, j) => t[j] === '#', rubyString)) return undefined;
+    const all = [r, ...rest];
+    for (const x of all) {
+      const word = x[3] ?? x[4];
+      for (;;) {
+        const next = s.indexOf('\n', e + 1);
+        const line = s.slice(e + 1, next < 0 ? s.length : next).replace(/\r$/, '');
+        if ((x[1] ? line.trim() : line) === word) {
+          e = next < 0 ? s.length : next;
+          break;
+        }
+        if (next < 0) return undefined;
+        e = next;
+      }
+    }
+    return e;
+  }
+  if (c === '%') {
+    const m = /%([qQwWiIsrx]?)([^\w\s=])/y;
+    m.lastIndex = i;
+    const r = m.exec(s);
+    // a remainder after a value (x % y, x%(y)); after a value and a blank but none after it, not known
+    if (!r || (value && (!spaced || s[i + 1] === ' '))) return i;
+    if (value && !r[1] && !'([{<'.includes(r[2])) return undefined;
+    // x %(y): a remainder or a call's literal argument, as x is a variable or a method; known where both read alike
+    const either = value && !r[1];
+    const open = r[2];
+    const close = RUBY_PAIR[open] ?? open;
+    const withInterp = !/[qwis]/.test(r[1]);
+    let depth = 0;
+    for (let j = m.lastIndex; j < s.length; j++) {
+      const d = s[j];
+      if (d === '\\') j++;
+      else if (withInterp && d === '#' && s[j + 1] === '{') {
+        const k = expression(s, j + 2, rubyString);
+        if (k === undefined) return undefined;
+        j = k - 1;
+      } else if (d === close && open !== close && depth > 0) depth--;
+      else if (d === close) return either && /[#'"`/?%<\n\\]/.test(s.slice(m.lastIndex, j)) ? undefined : j + 1;
+      else if (d === open && open !== close) depth++;
+    }
+    return undefined;
+  }
+  if (c === '/') {
+    if (value && (!spaced || s[i + 1] === ' ' || s[i + 1] === '=')) return i;
+    // a name, a blank and /x: a call's argument or a division, as the name is a method or a variable
+    if (value) return undefined;
+    return quoted(s, i, 1, '/', { esc: true, multiline: true, interp });
+  }
+  return i;
 }
 
 /** whether only blanks come before i on its line */
@@ -690,6 +950,27 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
     scan: { line: '#', lineAt: wordStart(';&|()'), string: shString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#\s*shellcheck\s/.test(t) },
   },
   { ext: /\.sql$/i, scan: SQL },
+  {
+    ext: /\.java$/,
+    // jbang's //DEPS and the like; a file with a \u escape of a line break, a quote, a / or * or a backslash has no comments here (javac reads them first)
+    scan: { line: '//', block: ['/*', '*/'], string: javaString, kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
+  },
+  { ext: /\.kts?$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: ktString } },
+  // scala-cli's //> using
+  { ext: /\.(?:scala|sc)$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
+  // SwiftPM's swift-tools-version line
+  { ext: /\.swift$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
+  { ext: /\.cs$/, scan: { line: '//', block: ['/*', '*/'], string: csString } },
+  {
+    ext: /\.[rR]$/,
+    // a hashbang, roxygen's tags that write the NAMESPACE
+    scan: { line: '#', string: rString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#'\s*@(?:export|import|importFrom|useDynLib|include|exportS3Method|rawNamespace)\b/.test(t) },
+  },
+  {
+    ext: /\.(?:rb|rake|gemspec|ru)$|(?:^|\/)(?:Rakefile|Gemfile|Guardfile|Vagrantfile)$/,
+    // a hashbang, the magic comments (frozen_string_literal and the like change what runs)
+    scan: { line: '#', string: rubyString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#\s*(?:-\*-.*)?(?:frozen[_-]string[_-]literal|(?:en)?coding|warn[_-]indent|shareable[_-]constant[_-]value)\s*:/i.test(t) },
+  },
   {
     ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
     // a // comment goes on over a line that ends with a backslash; a fallthrough comment GCC reads

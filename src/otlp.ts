@@ -16,7 +16,7 @@
 // The run writes it to otlp.json, and sends it (exportOtlp) where the OTEL_EXPORTER_OTLP_*
 // variables give an endpoint, as an SDK's exporter takes them: http/protobuf (the spec's default,
 // tracesToProtobuf), http/json or grpc (HTTP/2), through the proxy HTTPS_PROXY / HTTP_PROXY name
-// unless NO_PROXY names the host.
+// (http, https or SOCKS5) unless NO_PROXY names the host.
 
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
@@ -482,8 +482,104 @@ export function proxyFor(target: URL, env: NodeJS.ProcessEnv): URL | undefined {
   }
 }
 
-/** a connection to host:port through an http (or https) proxy, by CONNECT; then TLS on it for https */
-function tunnel(proxy: URL, target: URL, tls: Tls, ms: number, alpn?: string[]): Promise<import('node:net').Socket> {
+const isSocks = (proxy: URL) => proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:';
+
+/** an IPv6 address's 16 bytes (as URL writes one: no IPv4 tail) */
+function ipv6Bytes(h: string): Buffer {
+  const [a, b] = h.split('::');
+  const head = a ? a.split(':') : [];
+  const tail = b ? b.split(':') : [];
+  const groups = b === undefined ? head : [...head, ...Array<string>(8 - head.length - tail.length).fill('0'), ...tail];
+  const out = Buffer.alloc(16);
+  groups.forEach((g, k) => out.writeUInt16BE(parseInt(g, 16), k * 2));
+  return out;
+}
+
+/**
+ * a connection to host:port through a SOCKS5 proxy (RFC 1928; with the URL's name and password, RFC
+ * 1929): the host's name to the proxy (socks5 and socks5h alike, as Go's net/http does), an address as one
+ */
+function socks5(proxy: URL, target: URL, ms: number): Promise<import('node:net').Socket> {
+  const net = builtin<typeof import('node:net')>('node:net');
+  return new Promise((done, fail) => {
+    const socket = net.connect({ host: proxy.hostname.replace(/^\[|\]$/g, ''), port: Number(proxy.port || 1080) });
+    const timer = setTimeout(() => socket.destroy(Object.assign(new Error('timed out'), { name: 'TimeoutError' })), ms);
+    const bad = (why: string) => {
+      clearTimeout(timer);
+      socket.destroy();
+      fail(Object.assign(new Error(`the SOCKS5 proxy ${proxy.host} ${why}`), { code: 'EPROXY' }));
+    };
+    const user = Buffer.from(decodeURIComponent(proxy.username));
+    const pass = Buffer.from(decodeURIComponent(proxy.password));
+    const host = target.hostname.replace(/^\[|\]$/g, '');
+    const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
+    const connect = () => {
+      const v = net.isIP(host);
+      const addr = v === 4 ? Buffer.from([1, ...host.split('.').map(Number)]) : v === 6 ? Buffer.concat([Buffer.from([4]), ipv6Bytes(host)]) : Buffer.concat([Buffer.from([3, Buffer.byteLength(host)]), Buffer.from(host)]);
+      socket.write(Buffer.concat([Buffer.from([5, 1, 0]), addr, Buffer.from([port >> 8, port & 255])]));
+      step = 2;
+    };
+    // the methods: none, and a name and password where the URL has them
+    socket.write(Buffer.from(user.length ? [5, 2, 0, 2] : [5, 1, 0]));
+    let step = 0;
+    let buf = Buffer.alloc(0);
+    const onData = (c: Buffer) => {
+      buf = Buffer.concat([buf, c]);
+      if (step === 0) {
+        if (buf.length < 2) return;
+        if (buf[0] !== 5) return bad('is not SOCKS5');
+        const m = buf[1];
+        buf = buf.subarray(2);
+        if (m === 0) connect();
+        else if (m === 2 && user.length) {
+          socket.write(Buffer.concat([Buffer.from([1, user.length]), user, Buffer.from([pass.length]), pass]));
+          step = 1;
+        } else return bad(m === 0xff ? 'took none of the methods offered' : `asked for method ${m}`);
+      }
+      if (step === 1) {
+        if (buf.length < 2) return;
+        if (buf[1] !== 0) return bad('refused the name and password');
+        buf = buf.subarray(2);
+        connect();
+      }
+      if (buf.length < 5) return;
+      if (buf[0] !== 5 || buf[1] !== 0) return bad(`answered CONNECT with ${buf[1]}`);
+      const length = 6 + (buf[3] === 1 ? 4 : buf[3] === 4 ? 16 : 1 + buf[4]);
+      if (buf.length < length) return;
+      clearTimeout(timer);
+      socket.off('data', onData);
+      socket.off('error', onError);
+      // what came with the reply (an h2c server's SETTINGS): kept for the caller (http2 reads what the socket holds)
+      if (buf.length > length) {
+        socket.pause();
+        socket.unshift(buf.subarray(length));
+      }
+      done(socket);
+    };
+    const onError = (e: Error) => {
+      clearTimeout(timer);
+      fail(e);
+    };
+    socket.on('data', onData);
+    socket.on('error', onError);
+  });
+}
+
+/** a connection to host:port through an http (or https) proxy, by CONNECT, or a SOCKS5 one; then TLS on it for https */
+async function tunnel(proxy: URL, target: URL, tls: Tls, ms: number, alpn?: string[]): Promise<import('node:net').Socket> {
+  const socket = isSocks(proxy) ? await socks5(proxy, target, ms) : await connectTunnel(proxy, target, tls, ms);
+  if (target.protocol !== 'https:') return socket;
+  return new Promise((done, fail) => {
+    const t = builtin<typeof import('node:tls')>('node:tls').connect({ socket, servername: target.hostname, ...tls, ...(alpn ? { ALPNProtocols: alpn } : {}) });
+    // the tunnel goes with the TLS over it: a TLS socket ended leaves the socket under it open
+    t.once('close', () => socket.destroy());
+    t.once('secureConnect', () => done(t));
+    t.once('error', fail);
+  });
+}
+
+/** a connection to host:port through an http (or https) proxy, by CONNECT */
+function connectTunnel(proxy: URL, target: URL, tls: Tls, ms: number): Promise<import('node:net').Socket> {
   return new Promise((done, fail) => {
     const port = target.port || (target.protocol === 'https:' ? '443' : '80');
     const authority = `${target.hostname}:${port}`;
@@ -492,18 +588,18 @@ function tunnel(proxy: URL, target: URL, tls: Tls, ms: number, alpn?: string[]):
     const request = proxy.protocol === 'https:' ? (builtin<typeof import('node:https')>('node:https').request as Request) : builtin<typeof import('node:http')>('node:http').request;
     const req = request({ host: proxy.hostname, port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80), method: 'CONNECT', path: authority, headers, ...(proxy.protocol === 'https:' ? tls : {}) });
     const timer = setTimeout(() => req.destroy(Object.assign(new Error('timed out'), { name: 'TimeoutError' })), ms);
-    req.on('connect', (res, socket) => {
+    req.on('connect', (res, socket, head) => {
       clearTimeout(timer);
       if (res.statusCode !== 200) {
         socket.destroy();
         return fail(Object.assign(new Error(`the proxy ${proxy.host} answered CONNECT with ${res.statusCode}`), { code: 'EPROXY' }));
       }
-      if (target.protocol !== 'https:') return done(socket);
-      const t = builtin<typeof import('node:tls')>('node:tls').connect({ socket, servername: target.hostname, ...tls, ...(alpn ? { ALPNProtocols: alpn } : {}) });
-      // the tunnel goes with the TLS over it: a TLS socket ended leaves the socket under it open
-      t.once('close', () => socket.destroy());
-      t.once('secureConnect', () => done(t));
-      t.once('error', fail);
+      // what came with the answer (an h2c server's SETTINGS), as socks5 keeps it
+      if (head.length) {
+        socket.pause();
+        socket.unshift(head);
+      }
+      done(socket);
     });
     req.on('error', (e) => {
       clearTimeout(timer);
@@ -517,19 +613,21 @@ function tunnel(proxy: URL, target: URL, tls: Tls, ms: number, alpn?: string[]):
 async function post(url: URL, headers: Record<string, string>, data: string | Uint8Array, ms: number, tls: Tls, proxy?: URL): Promise<Answer> {
   const https = url.protocol === 'https:';
   // (https brings tls and crypto): loaded only to send, as a builtin: a first import() is some 20ms
-  // http through a proxy: the request to the proxy, with the URL whole (over TLS to an https:// proxy); https: a tunnel
-  const toTls = https || (proxy && proxy.protocol === 'https:');
+  // http through a proxy: the request to the proxy, with the URL whole (over TLS to an https:// proxy); https, or a SOCKS5 proxy: a tunnel
+  const socks = !!proxy && isSocks(proxy);
+  const whole = !!proxy && !https && !socks;
+  const toTls = https || (whole && proxy.protocol === 'https:');
   const request = toTls ? (builtin<typeof import('node:https')>('node:https').request as Request) : builtin<typeof import('node:http')>('node:http').request;
   const started = Date.now();
-  const socket = proxy && https ? await tunnel(proxy, url, tls, ms) : undefined;
+  const socket = proxy && !whole ? await tunnel(proxy, url, tls, ms) : undefined;
   return new Promise((done, fail) => {
     const opts = {
       method: 'POST',
-      headers: { ...headers, 'content-length': String(Buffer.byteLength(data)), ...(proxy && !https && proxy.username ? { 'proxy-authorization': `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}` } : {}) },
+      headers: { ...headers, 'content-length': String(Buffer.byteLength(data)), ...(whole && proxy.username ? { 'proxy-authorization': `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}` } : {}) },
       ...tls,
       ...(socket ? { createConnection: () => socket } : {}),
     };
-    const req = proxy && !https
+    const req = whole
       ? request({ ...opts, host: proxy.hostname, port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80), path: url.href, headers: { ...opts.headers, host: url.host } }, onRes)
       : request(url, opts, onRes);
     function onRes(res: import('node:http').IncomingMessage) {
@@ -619,7 +717,8 @@ async function grpcCall(url: URL, headers: Record<string, string>, frame: Uint8A
  * proxy HTTPS_PROXY or HTTP_PROXY names, unless NO_PROXY names the host (proxyFor). It retries what
  * the spec retries (429, 502, 503, 504, grpc's UNAVAILABLE and the like, and no response), at the
  * Retry-After the server gives (grpc: its RetryInfo's delay), else backing off, up to 5 times within
- * the timeout. The proxy may be https:// (TLS to it, with the CA and certificates the receiver's). Nothing is sent
+ * the timeout. The proxy may be https:// (TLS to it, with the CA and certificates the receiver's), or
+ * socks5:// or socks5h:// (the host's name to it; a name and password from the URL). Nothing is sent
  * without an endpoint, with OTEL_SDK_DISABLED=true or OTEL_TRACES_EXPORTER=none. What it says is
  * undefined when the spans were taken, or why not.
  */
@@ -670,6 +769,7 @@ export async function exportOtlp(body: string, env: NodeJS.ProcessEnv = process.
     data = Buffer.concat([prefix, data as Uint8Array]);
   }
   const proxy = proxyFor(target, env);
+  if (proxy && !['http:', 'https:'].includes(proxy.protocol) && !isSocks(proxy)) return `OTLP not sent to ${url}: the proxy ${proxy.href} is not http, https, socks5 or socks5h`;
   const timeout = Number(v('TIMEOUT'));
   const deadline = Date.now() + (Number.isFinite(timeout) && timeout > 0 ? timeout : 10_000);
   let why = '';
