@@ -241,10 +241,12 @@ say(['TAP version 14']);
 let n = 0;
 let failed = 0;
 /** a test's point: ok, failed or skipped; the message, else one from the text */
-function point(t, status, ms, text, said) {
+function point(t, status, ms, text, said, startedAt) {
   n++;
   if (status === 'failed') failed++;
   const yaml = [`duration_ms: ${ms.toFixed(3)}`, `location: ${JSON.stringify(`${t.file}:${t.line}:1`)}`];
+  // when its process started (ms since the epoch), where it ran alone: proctor's TAP extension
+  if (startedAt !== undefined) yaml.push(`started_at: ${startedAt}`);
   if (status === 'failed') {
     // the test's own file.go:N: line, else a panic, else a build error's file.go:N:M:, else the first line
     const lines = text.split('\n');
@@ -328,7 +330,7 @@ if (a.coverage) {
     const mine = numbered.filter((t) => t.dir === d);
     const xs = mine.map((t) => solo.get(t));
     if (xs.every((x) => x.clean)) {
-      for (const x of xs) point(x.t, x.status, x.wall, x.text, x.message);
+      for (const x of xs) point(x.t, x.status, x.wall, x.text, x.message, x.since);
       if (xs.every((x) => x.status !== 'failed')) pkgPoint(mine);
       return;
     }
@@ -352,7 +354,7 @@ if (a.coverage) {
     if (existsSync(join(t.covDir, 'cover.out'))) writeFileSync(join(t.covDir, 'test.json'), JSON.stringify({ file: t.file, name: [t.name] }));
     keepReads(t.covDir, resolve(t.dir || '.'), since);
     const { points, clean } = results([t], r);
-    solo.set(t, { ...points[0], t, wall, clean });
+    solo.set(t, { ...points[0], t, wall, clean, since });
     left.set(t.dir, left.get(t.dir) - 1);
     if (!left.get(t.dir)) await done(t.dir);
   });

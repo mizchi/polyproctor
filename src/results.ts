@@ -100,7 +100,8 @@ export function parseAll(format: Format, text: string, suite: string, opts: { re
 // `# Subtest: name` comment may come before them, and the parent's test point closes them), YAML
 // diagnostics indented by 2 more between `---` and `...`. node:test writes `duration_ms`,
 // `location` ('file:line:col', on failures and suites only), `error`, `stack` and `failureType`
-// there; other producers write other keys, which go to details as they are.
+// there; other producers write other keys, which go to details as they are. `started_at` (ms since
+// the epoch, when the test began) is proctor's: src/pytest_proctor.py and src/go-tap.mjs write it.
 //
 // A group's name and location come after its children, so the cases of a top-level test are held
 // until its test point closes it: they take the names of the groups around them, and the file of
@@ -161,6 +162,7 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
     if (!isGroup || ownFailure) {
       const status: Status = p.directive?.kind === 'skip' ? 'skipped' : p.directive?.kind === 'todo' ? 'todo' : p.ok ? 'passed' : 'failed';
       const ms = diag.duration_ms !== undefined ? Number(diag.duration_ms) : undefined;
+      const startedAt = diag.started_at !== undefined ? Number(diag.started_at) : undefined;
       const message = status === 'failed' ? (diag.error !== undefined ? firstLine(yamlScalar(diag.error)) : firstLine(p.yaml.join('\n'))) : p.directive?.reason || undefined;
       held.push({
         c: {
@@ -169,6 +171,7 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
           name: [],
           status,
           ...(ms !== undefined && Number.isFinite(ms) ? { ms } : {}),
+          ...(startedAt !== undefined && Number.isFinite(startedAt) && startedAt > 0 ? { startedAt } : {}),
           ...(message ? { message } : {}),
           ...(status === 'failed' && p.yaml.length ? { details: p.yaml.join('\n') } : {}),
         },

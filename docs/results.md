@@ -1,4 +1,4 @@
-# 結果: 実験の記録（§1〜§66）
+# 結果: 実験の記録（§1〜§67）
 
 proctor の実験を、行った順に記録したもの。もとは README にあった。節の番号（§n、本文では「結果の n」）は、ほかの文書からの参照に使う。
 概念ごとの整理は [concepts.md](concepts.md)、最適化と効き目の表は [optimizations.md](optimizations.md)、モデルの定義（batch の時間、需要、履歴、混雑の補正、ドライバ）は [model.md](model.md) にある。本文の「下の『履歴』」「上のモデル」は model.md を指す。
@@ -5212,6 +5212,80 @@ OTLP の送信。テスト 1 件の suite を `ppr run` で流した（6 回の�
 - `test/sourcemap.test.ts`: env を渡した worker（ESM の import と require、NODE_OPTIONS を渡すものも）。フックがあればカバレッジが書かれ、worker の出力と env はフックがないときと同じだ。
 - `test/otlp.test.ts`（新しい）: endpoint、headers、gzip、送らない変数、grpc。Retry-After と待ちの伸び、partial success、400 は送り直さない、拒否された接続は 5 回まで。https の CA とクライアントの証明書（openssl があるとき）。
 
+## 67. 残る限界を直す: Go の行の中の分岐、pytest と go の開始時刻、失敗の理由のまとめ方、隣の source map（2026-12-17）
+
+[limits.md](limits.md)（§66 の時点の 153 項目）の 4 つを、それぞれ一部ずつ直した。issue では [#3](https://github.com/mizchi/polyproctor/issues/3) と [#9](https://github.com/mizchi/polyproctor/issues/9) の項目だ。limits.md では、直した分をそれぞれの項目に書き、新しい限界を 3 つ足して、§67 の時点の一覧にした（156 項目）。括弧の番号（9 の 33 など）は、§66 の時点の一覧と issue のものだ。
+
+**直したこと**
+
+1. Go の原因の行を、行のまま数えていた（9 の 33 の Go の部分）。
+   - coverprofile の block（`file:L1.C1,L2.C2 文の数 回数`）は重ならない。原因の行を読むときは、各 block の始まりを、その行の部分の始まりにする。部分は、同じ行の次の部分の始まりまで続く。node と cargo の部分と同じ形だ。
+   - go の block は `{` から始まる。ただし else の block は `{` の前の空白から始まり、関数リテラルの本体はそれだけで 1 つの block になる。列はバイトで数えるので、行の頭からのバイトを文字の位置に直す。日本語の文字列の後ろでもずれない。
+   - 1 行の `if c { return len(s) } else { return 3 }` で、else を通るテストだけが落ちると、原因の一番上は else の部分（`{ return 3 }`）になる。前は行全体だった。
+2. pytest と go-tap（テストごとに流すとき）は、unit の開始時刻を出していなかった（3 の 12 の一部）。
+   - TAP の YAML に、proctor の `started_at`（エポックからの ms）を足した。
+     - pytest のプラグインは、テストの最初の report の `start`（setup の始まり）を書く。
+     - go-tap は、テストごとのプロセスを起動する前の時刻を書く。
+   - 結果を読むときは、`started_at` を case の開始時刻にする。unit の開始は、その中で一番早いテストの開始だ。
+   - これで、unit の時間を batch 全体の進行率で直すのは、開始時刻を出さないランナーだけになった（node:test、cargo、go のパッケージ単位）。
+   - pytest の OTLP の unit の span は、本当の時刻になった。前は順に並べた近似（`sched.time_approximate`）だった。
+3. 失敗の理由をクラスタにまとめるとき、伏せていたのは数字、16 進、長い base64 だけだった（9 の 4）。理由に毎回変わる文字列があると、毎回新しい理由に見え、見張りは 2 試行で故障とした。
+   - failureCluster は、次のものも伏せる（CLUSTER_VERSION 1）。
+     - UUID。
+     - 一時ディレクトリ（`/tmp`、`/var/tmp`、macOS の `/var/folders`、Windows の `...\Temp`）の中のパス。ディレクトリを `%tmp%` にして、名前だけ残す。名前のうち、Python の `tmpXXXXXXXX` と mkdtemp の後ろの 6 文字は伏せる。
+     - ランダムに見える 8 文字以上の英数字の語（id、nonce）。英字と数字が 4 回以上入れ替わる語か、大文字を含み数字のすぐ後ろに小文字がある語だ。
+     - 日付の曜日と月。
+   - 一時ディレクトリとみないもの: 長いパスの中の `tmp`（`/home/u/tmp/x`）や `/tmpfoo`。
+   - 語のまま区別するもの（数字だけが % になる）: `Uint8Array`、`Float64Array`、`sha256sum`、`OAuth2Client`。頭が 1 文字と数字の語（`K8sCluster`、`i18nMessages`）もそうだ。
+   - クラスタの id は DB の `failure_cluster` に入っている。前の版の DB を開くと、残した理由（`failure_reason`）から作り直す。作り直すのは、DB の `PRAGMA user_version` が CLUSTER_VERSION より小さいときだけだ。マージでも、マージしてくる DB の版が古ければ作り直す。
+4. スタックを戻す source map は、ファイルの末尾の注釈が指すものだけだった（9 の 32 の一部）。
+   - 注釈のないファイルでは、隣の `<file>.map` を読む。webpack の `hidden-source-map`、esbuild の `sourcemap: 'external'` がこの形だ。
+   - ただし、別のビルドの map は読まない。map が `file` を持つなら名前が同じこと、mappings の行の数がテキストの行の数を超えないことを確かめる。
+
+**結果**
+
+失敗の理由のまとめ方。毎回変わる文字列で落ちる pytest のテスト 6 件を、ppr で 5 回流した（retries 0）。表はテストごとのクラスタの数だ（「前」は §66 の failureCluster で数えた）。
+
+| テスト | 理由の例 | 前 | 今 |
+|---|---|---:|---:|
+| tmp_path の中のファイル | `No such file or directory: '/tmp/pytest-of-root/pytest-807/test_reads_config0/config.json'` | 1 | 1 |
+| mkdtemp の中のファイル | `No such file or directory: '/tmp/tmpfdocrtnk/out.log'` | 5 | 1 |
+| NamedTemporaryFile の名前 | `No such file or directory: '/tmp/tmp8vk7k5gs'` | 5 | 1 |
+| UUID | `request afce1f36-f9bb-4ab5-9284-d95b680a1fbe was refused` | 5 | 1 |
+| ランダムな 10 文字（`secrets.choice`） | `session 7rliuO8Npn expired` | 5 | 2 |
+| 日付 | `deadline passed at Thu Dec 17 07:47:33.648794 2026` | 1 | 1 |
+
+- tmp_path は前から 1 つだった（変わるのは数字だけだ）。今は、macOS や Windows、別のユーザーの機械で同じ理由で落ちても、1 つのクラスタになる。
+- 日付は同じ日に流したので、前も 1 つだった。今は、曜日と月の違う日でも 1 つになる。
+- ランダムな 10 文字で残った 1 つは、`Y4gsYDVVbV` だ。頭が 1 文字と数字の語は、`K8sCluster` のような語とみて伏せない。
+- ランダムな語を伏せる割合（20000 個の乱数の語で数えた。数字と英字の両方を含む語のうち）:
+
+| 語 | 長さ 8 | 10 | 16 | 22 |
+|---|---:|---:|---:|---:|
+| 英字の大小と数字（62 種） | 61% | 70% | 86% | 94% |
+| 小文字と数字（36 種） | 60% | 75% | 95% | 99% |
+
+  英字と数字の入れ替わりだけで数えると、62 種の 8 文字は 37%、10 文字は 50% だった。伏せなかった語も数字は % になるが、語ごとに別のクラスタのままだ。
+
+作り直しの費用。古い版の DB を開くときにかかった時間（失敗の行の数ごと）。
+
+| 失敗の行 | 作り直して開く | 次に開く |
+|---:|---:|---:|
+| 1000 | 15.7ms | 0.7ms |
+| 20000 | 298.6ms | 1.6ms |
+
+- 作り直すのは、版が上がって最初に開くときの 1 回だけだ。
+
+pytest の開始時刻。テスト 1 件ずつのファイル 2 つ（1 つは 0.1s 待つ）を `ppr run --strategy sequential` で流した。OTLP の unit の span は、近似の印（`sched.time_approximate`）がなくなり、プラグインが書いた開始時刻から始まる。
+
+**テスト**
+
+- 277 件が通る（4 件増えた）。lint の警告は前と同じ 18。
+- `test/go.test.ts`: 1 行の if と else の部分。部分の始まりは go の block のとおりで、日本語の文字列の後ろでもずれない。else を通って落ちるテストの原因の一番上は、else の部分だ。部分を読まないときは、前のとおり行のままだ。
+- `test/pytest-proctor.test.ts`: `started_at` は流した時間の範囲に入り、テストの順に並ぶ。fixture で 0.15s 待つテストは、待った分を含む。unit の開始は、そのファイルの最初のテストの開始だ。
+- `test/flaky.test.ts`: UUID、pytest と macOS と Windows の一時ディレクトリ、`tmpXXXXXXXX`、mkdtemp の後ろ、ランダムな id、曜日と月は、同じクラスタになる。一時ディレクトリの中でも名前の違うファイル、長いパスの中の `tmp`、`Uint8Array` などの語は、区別する。前の版の DB を開くとクラスタが作り直され、`user_version` が上がる。前の版の DB をマージすると、マージした行も作り直される。マージで作り直さなければ落ちる。
+- `test/causes.test.ts`: 注釈のない `dist/b.js` は、隣の `b.js.map` で `src/a.ts` に戻る。`file` の違う map と、行の多すぎる map は読まない。隣の map を読まなければ落ちる。
+
 ## 節ごとの結論
 
 
@@ -5281,4 +5355,5 @@ OTLP の送信。テスト 1 件の suite を `ppr run` で流した（6 回の�
 - **cargo test を直に流す場合をさらに広げ、待たせる batch のメモリーと時計を合わせる**（64）。doc test やバイナリと同じ名前のテストを選ぶとき、unit と同じ crate の名前の別の target があるとき、`src/cargo-exit.c` のないときも、間に何も挟まない cargo test で流す（同じ名前の target で cargo-each の 98ms から 55ms、cargo test は 45ms）。関所のある batch とテストごとのカバレッジは、測って cargo-each のままにした。待たせる Playwright の batch は、別の読み込みを全部で 1 回にし（1 コアで約 14% 速い）、Playwright の時計を待った分だけ戻すので、globalTimeout が待ちを数えない。待たせる数は、走っている batch がこれから増やすメモリーを引いて決め、足りなくなったら待っている batch を放す。残る限界は [limits.md](limits.md) にまとめた。
 - **Playwright の出力と時計、Rust と Go の読むファイル、行の中の LLVM の領域**（65）。globalTimeout だけの Playwright の設定では、待つ batch がファイルを読み込んでから待ち、Playwright の globalTimeout のタイマーを待った分だけ延ばす（3 つの batch で 4230ms から 3520ms）。suite の batch の出力（`test-results`）は最初の batch が 1 回だけ消し、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストのバイナリが開いたファイル（`src/cargo-exit.c`）と Go のテストの記録（`-test.testlogfile`）から、テストが読んだファイルを map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の segments で行の中の分岐まで分ける。`dist/` の古さは中身で見る。スタックは空白を含むパス、Windows のパス、source map のある変換したコードも読む。`require` の行は、V8 が数えるので規則が要らなかった。
 - **Playwright の last-run、pytest の import の行、コメントの走査、worker の env、OTLP の送信**（66）。Playwright の `.last-run.json` は全部の batch の結果を合わせたものになり、`--last-failed` は前の batch で落ちたテストも流す。pytest の import のときの行は、そのファイルを読み込むテストにだけ入る（本屋の analytics で、受け取るテストが延べ 792 から 449）。Go のテストが書いたファイルは、読んだファイルから外す。CSS、HTML、XML、YAML、TOML、shell のコメントも文字列と分けて読み、Python の文字列や YAML の block scalar の中の `#` の行を、コメントとして外していた不具合を直した。env を渡した worker でもフックが動き、カバレッジが書かれる。OTLP は、`OTEL_EXPORTER_OTLP_*` があれば OTLP/HTTP で送る（待ちは約 0〜6ms）
+- **Go の行の中の分岐、pytest と go の開始時刻、失敗の理由のまとめ方、隣の source map**（67）。Go の原因の行は、coverprofile の block で行を部分に分け、1 行の if と else のどちらを通って落ちたかを出す。pytest と go-tap（テストごと）は、テストの開始時刻を TAP に書き、unit の時間と OTLP の span が本当の時刻になる。失敗の理由のクラスタは、UUID、一時ディレクトリのパス、ランダムな id、曜日と月も伏せ、毎回変わる文字列で落ちる pytest のテストのうち、5 回で 5 つのクラスタに分かれていた 4 件が、1 つ（3 件）と 2 つ（1 件）になる。前の版の DB は、開くときとマージで作り直す。スタックは、注釈のないファイルでも隣の `.map` で戻す
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、シャードの計画が楽観的な理由を調べる、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、計画した実行の見積もりが楽観的な残りの理由を調べる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

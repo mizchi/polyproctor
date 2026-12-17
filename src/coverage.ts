@@ -825,23 +825,41 @@ export function readLcov(text: string, o: ReadOptions): Coverage[] {
   return [...byTest.values()];
 }
 
-/** go test -coverprofile: one Coverage (a package's, or the whole run's). */
+/**
+ * go test -coverprofile: one Coverage (a package's, or the whole run's). With o.pieces, its blocks
+ * as the pieces of the lines (Coverage.pieces): each block (file:line.col,line.col, col a byte and
+ * 1-based; go's blocks do not overlap) begins a piece at its start, which ran when its count is not
+ * 0, so that `if c { return 1 } else { return 2 }` and a func literal on one line tell apart.
+ */
 export function readGoProfile(text: string, o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
   const keep = includer(o);
   const mod = o.goModule ?? (existsSync(join(cwd, 'go.mod')) ? /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))?.[1] : undefined);
   const cov: Coverage = { suite: o.suite, ...(o.unit !== undefined ? { unit: o.unit } : {}), name: o.name ?? [], lines: new Map(), executable: new Map() };
+  const starts = new Map<string, { lines: number[]; chars: (byte: number) => number } | undefined>();
+  const points = new Map<string, Map<number, boolean>>();
   for (const line of text.split(/\r?\n/)) {
-    const m = /^(.+):(\d+)\.\d+,(\d+)\.\d+ (\d+) (\d+)$/.exec(line.trim());
+    const m = /^(.+):(\d+)\.(\d+),(\d+)\.\d+ (\d+) (\d+)$/.exec(line.trim());
     if (!m) continue;
     const fromCwd = mod && m[1].startsWith(`${mod}/`) ? m[1].slice(mod.length + 1) : m[1];
     if (!keep(fromCwd)) continue;
     const file = relative(o.root, join(cwd, fromCwd));
+    const ran = Number(m[6]) > 0;
     const ls = [];
-    for (let l = Number(m[2]); l <= Number(m[3]); l++) ls.push(l);
+    for (let l = Number(m[2]); l <= Number(m[4]); l++) ls.push(l);
     addAll(cov.executable, file, ls);
-    if (Number(m[5]) > 0) addAll(cov.lines, file, ls);
+    if (ran) addAll(cov.lines, file, ls);
+    if (!o.pieces) continue;
+    if (!starts.has(fromCwd)) starts.set(fromCwd, byteStarts(join(cwd, fromCwd)));
+    const st = starts.get(fromCwd);
+    const l = Number(m[2]);
+    if (!st || l < 1 || l > st.lines.length) continue;
+    const at = points.get(file) ?? new Map<number, boolean>();
+    points.set(file, at);
+    const off = st.chars(st.lines[l - 1] + Number(m[3]) - 1);
+    at.set(off, ran || (at.get(off) ?? false));
   }
+  if (points.size) cov.pieces = new Map([...points].map(([f, at]) => [f, [...at].sort((a, b) => a[0] - b[0])]));
   return [cov];
 }
 

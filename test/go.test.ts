@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { adapterFor } from '../src/adapters.ts';
+import { causesOf, keyId, keyText, lineKeysOf } from '../src/causes.ts';
 import { readGoDir } from '../src/coverage.ts';
 import type { TestCase } from '../src/results.ts';
 import { parseAll } from '../src/results.ts';
@@ -213,6 +214,50 @@ test('go-tap: the files each test reads, with its coverage (go\'s test log)', { 
     .sort();
   // the files it opened (not a directory, nor what it only looked at)
   assert.deepEqual(got, [['TestNone', []], ['TestReadsA', ['p/testdata/a.txt']], ['TestReadsGolden', ['golden/quote.txt']], ['TestWrites', ['p/testdata/a.txt']]]);
+});
+
+test('go-tap: the pieces of a line by go\'s blocks: the branch the failing test takes is the cause', { skip: !hasGo && 'no go' }, () => {
+  const P = [
+    'package p',
+    '',
+    '// 日本: a line before, not ASCII',
+    'func Pick(c bool) int { s := "日本"; if c { return len(s) } else { return 3 } }',
+    '',
+  ].join('\n');
+  const dir = module({
+    'p/p.go': P,
+    'p/p_test.go': 'package p\n\nimport "testing"\n\nfunc TestThen(t *testing.T) { if Pick(true) != 6 { t.Fatal() } }\nfunc TestElse(t *testing.T) { if Pick(false) != 2 { t.Fatal() } }\n',
+  });
+  const covDir = join(dir, 'cov');
+  assert.notEqual(tap(dir, [`--coverage=${covDir}`, 'p/p_test.go']).status, 0);
+  const covs = readGoDir(covDir, { suite: 'g', root: dir, cwd: dir, pieces: true } as never);
+  const line = P.split('\n')[3];
+  const lineAt = P.indexOf(line);
+  // each test's pieces of Pick's line, where go's blocks begin (the else's at the space before its brace): the then
+  // arm ran in one, the else arm in the other (by characters, not bytes)
+  const ran = (name: string) => {
+    const c = covs.find((x) => x.name.join('/') === name)!;
+    const ps = (c.pieces?.get('p/p.go') ?? []).filter(([at]) => at >= lineAt && at < lineAt + line.length);
+    return { c, all: ps.map(([at]) => line.slice(at - lineAt, at - lineAt + 8)), on: ps.filter(([, on]) => on).map(([at]) => line.slice(at - lineAt, at - lineAt + 8)) };
+  };
+  const then = ran('TestThen');
+  const other = ran('TestElse');
+  assert.deepEqual(then.all, ['{ s := "', '{ return', ' { retur']);
+  assert.deepEqual(then.on, ['{ s := "', '{ return']);
+  assert.deepEqual(other.on, ['{ s := "', ' { retur']);
+  // without pieces asked, none
+  assert.equal(readGoDir(covDir, { suite: 'g', root: dir, cwd: dir } as never)[0].pieces, undefined);
+  // cause lines: the else arm, the failing test's own
+  const text = (f: string) => (f === 'p/p.go' ? P : undefined);
+  const pick = () => new Map([['p/p.go', new Set([4])]]);
+  const all = [
+    { ok: false, keys: lineKeysOf(pick(), text, other.c.pieces) },
+    { ok: true, keys: lineKeysOf(pick(), text, then.c.pieces) },
+  ];
+  const keys = new Map(all.flatMap((x) => x.keys).map((k) => [keyId(k), k]));
+  const c = causesOf(all.map((x) => ({ ok: x.ok, keys: x.keys.map(keyId) })), keys);
+  const top = keyText(c.lines[0]);
+  assert.equal(top.slice(top.indexOf('▸'), top.indexOf('▸') + 13), '▸ { return 3 ', top);
 });
 
 test('go adapter: packages with tests, cases by their package, the selected tests by -run', { skip: !hasGo && 'no go' }, async () => {

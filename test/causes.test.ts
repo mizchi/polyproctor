@@ -237,6 +237,16 @@ test('causes: frames whose paths hold spaces, Windows paths, and generated code 
   assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/a.js:1:7)`, inDir, { read, root: dir }), [{ file: 'src/a.ts', line: 3, column: 3 }]);
   // without the texts: where it ran
   assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/a.js:1:7)`, inDir), [{ file: 'dist/a.js', line: 1, column: 7 }]);
+  // a hidden map (dist/b.js names none; dist/b.js.map beside it): read too
+  writeFileSync(join(dir, 'dist/b.js.map'), JSON.stringify({ version: 3, file: 'b.js', sources: ['../src/a.ts'], mappings: 'AAEE' }));
+  writeFileSync(join(dir, 'dist/b.js'), 'throw new Error("x");\n');
+  const inDirB = (p: string) => inDir(p) ?? (p === join(dir, 'dist/b.js') ? 'dist/b.js' : undefined);
+  assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/b.js:1:7)`, inDirB, { read, root: dir }), [{ file: 'src/a.ts', line: 3, column: 3 }]);
+  // a map beside it of another file, or of a longer text (another build): not read
+  writeFileSync(join(dir, 'dist/b.js.map'), JSON.stringify({ version: 3, file: 'c.js', sources: ['../src/a.ts'], mappings: 'AAEE' }));
+  assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/b.js:1:7)`, inDirB, { read, root: dir }), [{ file: 'dist/b.js', line: 1, column: 7 }]);
+  writeFileSync(join(dir, 'dist/b.js.map'), JSON.stringify({ version: 3, sources: ['../src/a.ts'], mappings: 'AAEE;;;;AACA' }));
+  assert.deepEqual(stackFrames(`    at Object.<anonymous> (${dir}/dist/b.js:1:7)`, inDirB, { read, root: dir }), [{ file: 'dist/b.js', line: 1, column: 7 }]);
 });
 
 // fixtures/flaky/node/src/cart.mjs: the stale read (`stock - 1`) is the cause, the throw in reserve

@@ -117,13 +117,40 @@ export function variantHash(v: Record<string, string>): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
+/** the version of failureCluster's masks: a database's clusters from an older one are made again (ResultDb, recluster) */
+export const CLUSTER_VERSION = 1;
+
 /**
  * A failure reason as LUCI Analysis clusters it: numbers, hex and long base64-like tokens become %,
  * then the first 16 bytes of its sha256. "Timeout 450ms exceeded" and "Timeout 5000ms exceeded" are
- * one cluster.
+ * one cluster. Also what changes from run to run though the failure does not (CLUSTER_VERSION 1):
+ * a UUID; a path in a temporary directory (/tmp, /var/tmp, /var/folders, a Windows Temp), whose
+ * directories become %tmp% and whose name keeps its mask (Python's tmpXXXXXXXX and mkdtemp's suffix
+ * too); a word of 8 or more letters and digits that looks random (they take turns 4 times or more,
+ * or it has capitals and a small letter right after a digit: an id, a nonce); a date's weekday and
+ * month.
  */
 export function failureCluster(reason: string): { pattern: string; id: string } {
+  // inside, not at the top: flaky.ts calls this while this module is still loading
+  const WEEKDAY = '(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)';
+  const MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+  /** the root of a temporary directory, not inside a longer path */
+  const TEMP_ROOT = /(?<![\w./\\-])(?:(?:\/private)?\/var\/folders|\/var\/tmp|\/tmp|[A-Za-z]:\\(?:[^\\\s'"`]+\\)*?Temp)(?=[\\/\s'"`:)]|$)((?:[\\/][^\\/\s'"`:)]+)*)/g;
   const pattern = reason
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '%')
+    .replace(TEMP_ROOT, (_, rest: string) => {
+      const name = rest.split(/[\\/]/).filter(Boolean).pop();
+      // Python's tmpXXXXXXXX, and mkdtemp's six letters and digits after a - or _
+      return name ? `%tmp%/${name.replace(/^tmp[a-z0-9_]{8}/, 'tmp%').replace(/([-_])(?=[A-Za-z]*\d|[a-z]*[A-Z])[A-Za-z0-9]{6}$/, '$1%')}` : '%tmp%';
+    })
+    // a random id: letters and digits take turns 4 times or more (k3J9xQ2m), or a capital and a small
+    // letter right after a digit (HNycM6hJlK); not Uint8Array, Float64Array, sha256sum, K8sCluster
+    .replace(/\b[A-Za-z0-9]{8,}\b/g, (w) => {
+      const runs = (w.match(/\d+|[A-Za-z]+/g) ?? []).length;
+      if (runs < 2) return w;
+      return runs >= 4 || (/[A-Z]/.test(w) && /\d[a-z]/.test(w.replace(/^[A-Za-z]\d{1,2}(?=[a-z])/, ''))) ? '%' : w;
+    })
+    .replace(new RegExp(`\\b${WEEKDAY},?\\s+${MONTH}\\b|\\b${MONTH}\\b(?=\\s+\\d)`, 'g'), '%')
     .replace(/\b0x[0-9a-f]+\b/gi, '%')
     .replace(/\b[0-9a-f]{8,}\b/gi, '%')
     .replace(/[A-Za-z0-9+/]{24,}={0,2}/g, '%')
@@ -254,6 +281,30 @@ export class ResultDb {
     if (!this.columns('main', 'line_keys').includes('at')) this.db.exec('ALTER TABLE line_keys ADD COLUMN at INTEGER');
     // and before the failures' stacks
     if (!this.columns('main', 'spectra').includes('stack')) this.db.exec('ALTER TABLE spectra ADD COLUMN stack TEXT');
+    // clusters from older masks: made again, so that a reason known before is known still
+    if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < CLUSTER_VERSION) {
+      this.recluster();
+      this.db.exec(`PRAGMA user_version = ${CLUSTER_VERSION}`);
+    }
+  }
+
+  /** each failed result's cluster as failureCluster gives it now (from its reason): how many changed */
+  recluster(): number {
+    const rows = this.db.prepare('SELECT invocation_id, test_id, variant_hash, attempt, failure_reason, failure_cluster FROM results WHERE failure_reason IS NOT NULL').all() as {
+      invocation_id: string; test_id: string; variant_hash: string; attempt: number; failure_reason: string; failure_cluster: string | null;
+    }[];
+    const up = this.db.prepare('UPDATE results SET failure_cluster = ? WHERE invocation_id = ? AND test_id = ? AND variant_hash = ? AND attempt = ?');
+    let n = 0;
+    const inTx = this.db.isTransaction ?? false;
+    if (!inTx) this.db.exec('BEGIN');
+    for (const r of rows) {
+      const id = failureCluster(r.failure_reason).id;
+      if (id === r.failure_cluster) continue;
+      up.run(id, r.invocation_id, r.test_id, r.variant_hash, r.attempt);
+      n++;
+    }
+    if (!inTx) this.db.exec('COMMIT');
+    return n;
   }
 
   private columns(schema: string, table: string): string[] {
@@ -578,6 +629,8 @@ export class ResultDb {
         this.db.exec(`INSERT OR IGNORE INTO invocations (${INVOCATION_COLUMNS.join(', ')}) SELECT ${INVOCATION_COLUMNS.map((c) => (has.has(c) ? c : 'NULL')).join(', ')} FROM other.invocations`);
         this.db.exec('INSERT OR IGNORE INTO tests SELECT * FROM other.tests');
         this.db.exec('INSERT OR IGNORE INTO results SELECT * FROM other.results');
+        // the other's clusters, from older masks than ours
+        if ((this.db.prepare('PRAGMA other.user_version').get() as { user_version: number }).user_version < CLUSTER_VERSION) this.recluster();
         const note = this.columns('other', 'verdicts').includes('note') ? 'note' : 'NULL';
         const r = this.db
           .prepare(`INSERT OR IGNORE INTO verdicts (invocation_id, test_id, variant_hash, seq, verdict, attempts, sources, note) SELECT invocation_id, test_id, variant_hash, seq + ?, verdict, attempts, sources, ${note} FROM other.verdicts`)

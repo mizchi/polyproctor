@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseAll } from '../src/results.ts';
+import { parseAll, unitsOf } from '../src/results.ts';
 
 const src = fileURLToPath(new URL('../src', import.meta.url));
 const python = spawnSync('python3', ['-c', 'import pytest, coverage']).status === 0;
@@ -214,4 +214,23 @@ test('pytest_proctor: what runs on import, and the files opened then, go to the 
   assert.deepEqual(of('test_lazy.py::test_lazy'), ['pkg/a.py', 'pkg/d.py', 'pkg/e.py', 'pkg/plug.py']);
   assert.deepEqual(of('test_none.py::test_none'), ['pkg/d.py', 'pkg/e.py', 'pkg/plug.py']);
   assert.deepEqual(of('test_spawn.py::test_spawn'), ['data/a.json', 'pkg/a.py', 'pkg/b.py', 'pkg/c.py', 'pkg/d.py', 'pkg/data.py', 'pkg/e.py', 'pkg/plug.py']);
+});
+
+test('pytest_proctor: when each test began (started_at), so that a unit is timed from its own start', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
+  writeFileSync(join(dir, 'test_a.py'), 'import time\n\ndef test_one():\n    time.sleep(0.2)\n\ndef test_two():\n    time.sleep(0.1)\n');
+  writeFileSync(join(dir, 'test_b.py'), 'import time, pytest\n\n@pytest.fixture\ndef slow():\n    time.sleep(0.15)\n\ndef test_three(slow):\n    pass\n');
+  const t0 = Date.now();
+  const r = spawnSync('python3', ['-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:terminal', '-p', 'pytest_proctor', 'test_a.py', 'test_b.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONPATH: src } });
+  const t1 = Date.now();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const cases = parseAll('tap', r.stdout, 'p');
+  assert.deepEqual(cases.map((c) => c.name[0]), ['test_one', 'test_two', 'test_three']);
+  // each from its setup (the fixture's time is its own), in the order they ran, one after the other
+  for (const c of cases) assert.ok(c.startedAt! >= t0 && c.startedAt! + c.ms! <= t1 + 5, `${c.name}: ${c.startedAt} ${c.ms} in ${t0}..${t1}`);
+  for (let i = 1; i < cases.length; i++) assert.ok(cases[i].startedAt! >= cases[i - 1].startedAt! + cases[i - 1].ms! - 5, `${cases[i].name} after ${cases[i - 1].name}`);
+  assert.ok(cases[2].ms! >= 150);
+  // a unit's start is its first test's
+  const units = unitsOf(cases);
+  assert.deepEqual(units.map((u) => [u.path, u.startedAt]), [['test_a.py', cases[0].startedAt], ['test_b.py', cases[2].startedAt]]);
 });

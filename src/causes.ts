@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { isBlockFile, ownerOf, titledBlocks } from './blocks.ts';
 import type { Piece } from './coverage.ts';
-import { decodeMappings, mapOfText } from './sourcemap.ts';
+import { decodeMappings, mapBeside, mapOfText } from './sourcemap.ts';
 
 /** a line of a file, as cause lines key it */
 export interface LineKey {
@@ -187,11 +187,12 @@ export function stackFrames(text: string, resolve: (path: string) => string | un
 
 /**
  * A generated file's places back on their sources: by the source map it names at its end (inline,
- * or a file beside it), its sources relative to the map's place; undefined where it has none.
+ * or a file beside it), else by <file>.map beside it (a hidden map); its sources relative to the
+ * map's place; undefined where it has none.
  */
 function originOf(file: string, read: (file: string) => string | undefined, root: string, resolve: (path: string) => string | undefined): ((line: number, column: number) => Frame | undefined) | undefined {
   const t = read(file);
-  const m = t === undefined ? undefined : mapOfText(t, join(root, file));
+  const m = t === undefined ? undefined : (mapOfText(t, join(root, file)) ?? mapBeside(join(root, file), t));
   if (!m) return undefined;
   const sections = m.data.sections ?? [{ offset: { line: 0, column: 0 }, map: m.data }];
   const at = m.at ?? join(root, file);

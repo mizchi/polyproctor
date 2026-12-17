@@ -29,7 +29,7 @@
 // (one that ran, to its end) or goes.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 
 /** a v3 source map, as JSON */
 export interface RawSourceMap {
@@ -120,6 +120,26 @@ export function mapOfText(text: string, base?: string): { data: RawSourceMap; at
     if (base === undefined || /^[a-z]+:/i.test(m[1])) return undefined;
     const at = resolve(dirname(base), decodeURIComponent(m[1]));
     return existsSync(at) ? { data: JSON.parse(readFileSync(at, 'utf8')), at } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The map beside a generated file that names none (webpack's hidden-source-map, esbuild's
+ * sourcemap: 'external', a map a tool keeps to itself): <path>.map, if its file is this one (when
+ * it says) and its mappings stay within the text's lines.
+ */
+export function mapBeside(path: string, text: string): { data: RawSourceMap; at: string } | undefined {
+  const at = `${path}.map`;
+  if (!existsSync(at)) return undefined;
+  try {
+    const data = JSON.parse(readFileSync(at, 'utf8')) as RawSourceMap & { file?: string };
+    if (data.file && basename(data.file) !== basename(path)) return undefined;
+    // a map of another build (its lines past the text's end): not this file's
+    const lines = (data.mappings ?? '').split(';').length;
+    if (!data.sections && lines > text.split('\n').length + 1) return undefined;
+    return { data, at };
   } catch {
     return undefined;
   }

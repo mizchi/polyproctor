@@ -502,8 +502,10 @@ def _split_nodeid(nodeid):
 
 
 def pytest_runtest_logreport(report):
-    st = _state.setdefault(report.nodeid, {"ms": 0.0, "status": "passed", "longrepr": None, "skip": None})
+    st = _state.setdefault(report.nodeid, {"ms": 0.0, "status": "passed", "longrepr": None, "skip": None, "start": None})
     st["ms"] += (report.duration or 0) * 1000
+    if getattr(report, "start", 0) and st["start"] is None:
+        st["start"] = report.start
     if report.failed and st["status"] != "failed":
         st["status"] = "failed"
         st["longrepr"] = report.longreprtext
@@ -515,10 +517,10 @@ def pytest_runtest_logreport(report):
         return
     del _state[report.nodeid]
     _ran.add(report.nodeid)
-    _point(report.nodeid, report.location[1], st["status"], st["ms"], st["skip"], st["longrepr"])
+    _point(report.nodeid, report.location[1], st["status"], st["ms"], st["skip"], st["longrepr"], st["start"])
 
 
-def _point(nodeid, lineno, status, ms, skip, longrepr):
+def _point(nodeid, lineno, status, ms, skip, longrepr, start=None):
     """a test's point: in its class's group (and the groups around it), as node:test writes a subtest"""
     parts = _split_nodeid(nodeid)
     file, names = parts[0], parts[1:]
@@ -531,6 +533,9 @@ def _point(nodeid, lineno, status, ms, skip, longrepr):
         reason = (skip or "").replace("Skipped: ", "", 1).replace("#", "\\#").replace("\n", " ")
         directive = f" # SKIP {reason}" if reason else " # SKIP"
     yaml = [f"duration_ms: {round(ms, 3)}", f"location: {_yaml_string(location)}"]
+    # when its setup began (ms since the epoch): a proctor extension, so that a unit's time is its own
+    if start:
+        yaml.append(f"started_at: {round(start * 1000, 3)}")
     if status == "failed":
         text = longrepr or "failed"
         first = next((l[1:].strip() for l in text.splitlines() if l.startswith("E ")), None) or text.strip().splitlines()[-1]

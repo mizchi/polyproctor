@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§66). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§67). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -266,6 +266,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§66). The ma
   - Playwright's `.last-run.json` is that of the whole run (§66): each batch adds its results, so `--last-failed` reruns what failed in any batch, and not a test that passed on retry. pytest gives the lines a module runs on import only to the tests that import it (792 to 449 test–module pairs on the bookshop's analytics), and a Go test's reads leave out the files it wrote.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
+  - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
 - **The false alarms of the watch over quarantined tests are held down at four levels** (§19–§27).
   - Within a run, by Bonferroni.
   - Over a sequence of runs, by e-LOND.
@@ -273,7 +274,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§66). The ma
   - Runs side by side are kept apart by lanes, assigned automatically from the CI's run numbers.
 - **The lines that cause flakiness come out of comparing the coverage of failing and passing attempts** (§35, §37, §39, §40).
   - The comparison is Ochiai.
-  - Branches on one line are split by the parts that ran.
+  - Branches on one line are split by the parts that ran (for Go, by its coverprofile blocks, §67).
   - Ties are broken by the failure's stack.
   - Timing faults give nothing.
 
@@ -287,7 +288,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§66). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §66, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (153 items).
+- Every limit that remains as of §67, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (156 items).
 
 ## Map of documents (in Japanese)
 
@@ -298,8 +299,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§66). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§66), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §66 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§67), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §67 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

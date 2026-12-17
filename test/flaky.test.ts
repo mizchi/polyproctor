@@ -30,7 +30,7 @@ import {
   wilsonUpper,
 } from '../src/flaky.ts';
 import type { TestCase } from '../src/results.ts';
-import { failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
+import { CLUSTER_VERSION, failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
 import type { Triage } from '../src/verdict.ts';
 import { verdictsOf } from '../src/verdict.ts';
 
@@ -122,6 +122,58 @@ test('the quarantine replay uses only what was known then: a failure counts once
   assert.equal(t.firstEvidenceSeq, 3);
   assert.deepEqual(t.quarantineLog.map((q) => q.since), [3]);
   db.close();
+});
+
+test('failure reasons: what changes from run to run though the failure does not is masked too (UUIDs, temp paths, random ids, dates)', () => {
+  const same = (a: string, b: string) => assert.equal(failureCluster(a).id, failureCluster(b).id, `${a} ~ ${b}`);
+  const apart = (a: string, b: string) => assert.notEqual(failureCluster(a).id, failureCluster(b).id, `${a} !~ ${b}`);
+  same('request 3f2b8c1e-9a4d-4e2f-8b1c-0d9e8f7a6b5c failed', 'request 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d failed');
+  const nf = (p: string) => `FileNotFoundError: [Errno 2] No such file or directory: '${p}'`;
+  assert.equal(failureCluster(nf('/tmp/pytest-of-root/pytest-12/test_x0/data.json')).pattern, "FileNotFoundError: [Errno %] No such file or directory: '%tmp%/data.json'");
+  same(nf('/tmp/pytest-of-root/pytest-12/test_x0/data.json'), nf('/var/folders/zz/zyxvpxvq6csfxvn_n0000gn/T/pytest-of-me/pytest-3/test_x0/data.json'));
+  same(nf('/tmp/pytest-of-root/pytest-12/test_x0/data.json'), nf('C:\\Users\\me\\AppData\\Local\\Temp\\pytest-of-me\\pytest-7\\test_x0\\data.json'));
+  apart(nf('/tmp/x/data.json'), nf('/tmp/x/other.json'));
+  same('ENOENT: open /tmp/tmpab12cd_x', 'ENOENT: open /tmp/tmpzz_9y8x7');
+  same('ENOENT: /tmp/foo-Zq9Lm2', 'ENOENT: /tmp/foo-Qw3Ee4');
+  apart('ENOENT: /tmp/foo-config', 'ENOENT: /tmp/foo-cache');
+  // a tmp that is not the temporary directory stays as it is
+  assert.equal(failureCluster('ENOENT: /home/u/tmp/x and /tmpfoo/x').pattern, 'ENOENT: /home/u/tmp/x and /tmpfoo/x');
+  same('session k3J9xQ2m expired', 'session Zp8Rt5Wq expired');
+  same('session HNycM6hJlK expired', 'session 008fIuGbTn expired');
+  apart('session HNycM6hJlK expired', 'session expired');
+  for (const w of ['Uint8Array', 'Float64Array', 'sha256sum', 'SHA256SUM', 'base64Encode', 'IPv4Address', 'OAuth2Client', 'K8sCluster', 'i18nMessages']) assert.match(failureCluster(`no ${w}`).pattern, /^no [A-Za-z]+%[A-Za-z]+$/, w);
+  apart('expected Uint8Array, got Float64Array', 'expected Int16Array, got Float32Array');
+  assert.equal(failureCluster('utf8 sha256 base64').pattern, 'utf% sha% base%');
+  same('at Tue Dec 16 2026 10:00:01', 'at Wed, Jan 7 2027 11:02:03');
+  assert.equal(failureCluster('Market 5 items, Decimal 4').pattern, 'Market % items, Decimal %');
+});
+
+test('clusters from older masks are made again: on opening an older database, and on merging one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proctor-db-'));
+  const reason = 'session k3J9xQ2m expired';
+  // an older database: the cluster of the old masks (k%J%xQ%m), user_version 0
+  const older = (name: string, id: string) => {
+    const path = join(dir, name);
+    const db = new ResultDb(path);
+    record(db, id, { x: ['failed', 'passed'] }, 'S1', undefined, reason);
+    db.close();
+    const raw = new DatabaseSync(path);
+    raw.exec(`UPDATE results SET failure_cluster = 'old' WHERE failure_reason IS NOT NULL; PRAGMA user_version = 0`);
+    raw.close();
+    return path;
+  };
+  const a = new ResultDb(older('a.db', 'a1'));
+  assert.deepEqual(a.failures().map((f) => f.failure_cluster), [failureCluster(reason).id]);
+  assert.equal(a.recluster(), 0);
+  a.close();
+  const raw = new DatabaseSync(join(dir, 'a.db'));
+  assert.equal((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, CLUSTER_VERSION);
+  raw.close();
+  const b = new ResultDb(join(dir, 'a.db'));
+  assert.equal(b.merge([older('b.db', 'b1')]).verdicts, 1);
+  assert.deepEqual(b.failures().map((f) => [f.invocation_id, f.failure_cluster]), [['a1', failureCluster(reason).id], ['b1', failureCluster(reason).id]]);
+  b.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('databases from shards merge, with their verdicts in order after the existing ones', () => {
