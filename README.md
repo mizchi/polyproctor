@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§72). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§73). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -240,6 +240,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§72). The ma
 - **Estimates land within a few percent when learned from measured run-queue waits, solo observations and the suite's concurrent workers** (§6–§11).
   - The most dangerous input was cold-start observations.
   - Planned runs were still 9.5% optimistic (18% for the same plan run again) until §72 found seven reasons: the CPU weight learned from de-crowded times, the cores steal and ppr take, an f(n) out of order that the search used, batches' demand held as a mean, the adapters' launch time, when the sampler read ppr's CPU, and vitest's start-up and per-file costs swinging between states. Now −3.5 to −5.4% and −3 to 0%, and the same plan runs in 9.5s instead of 11.1s. Plans split by learned times across shards went from up to −17% to −2 to −9%.
+  - go's test binaries move the goroutine between the runtime's threads, and the thread it leaves waits for a CPU with nothing to do, so the CPU share reads go's progress low (0.47 where it ran at 0.56). §73 de-crowds units that have start times by their CPU density over the density where the batch's threads hardly waited; go's learned times went from −12 to +11% off its times alone, by state, to −2 to +5%, and the 4 shards split by count from −18% to −10%.
 - **Selection works without misses when coverage goes down to character ranges within lines, import lines and blocks** (§14, §28, §34, §36).
   - Over 26 commits of the bookshop, it ran 10% of the tests in 51% of the time (§42).
   - What it missed lay outside coverage: comments, data, added helpers, retries of timeouts. Each was fixed.
@@ -291,7 +292,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§72). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §72, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (168 items).
+- Every limit that remains as of §73, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (171 items).
 
 ## Map of documents (in Japanese)
 
@@ -302,8 +303,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§72). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§72), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §72 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§73), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §73 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

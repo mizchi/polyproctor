@@ -27,7 +27,7 @@ import type { Triage } from './verdict.ts';
 import { caseKey, verdictsOf } from './verdict.ts';
 import type { BatchCpu, CpuSample, Share } from './cpu.ts';
 import { mark } from './profile.ts';
-import { addShare, CpuSampler, ioStallMs, killTree, memAvailableMb, procAvailable, readWrappedCpuMs, shareOf, treeRssMb, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
+import { addShare, aloneDensityTicks, busyIn, CpuSampler, ioStallMs, killTree, memAvailableMb, procAvailable, readWrappedCpuMs, shareOf, treeRssMb, windowCpu, windowShare, wrapForCpu, ZERO_SHARE } from './cpu.ts';
 import type { History } from './history.ts';
 import type { Batch, Config, Plan, SuiteSpec } from './model.ts';
 import type { TestCase } from './results.ts';
@@ -231,6 +231,9 @@ const MIN_RATE_FOR_STRETCH = 0.5;
 // batches that ran alone, or over its uncontended ticks), and for one unit's window.
 const MIN_ALONE_SAMPLE_MS = 300;
 const MIN_UNIT_SAMPLE_MS = 50;
+// and a unit's window for its density: a sampler tick (200ms); a shorter one reads the tick's
+// density, which is mostly the units around it.
+const MIN_DENSITY_WINDOW_MS = 200;
 // Share of a batch's life during which the machine was stalled on I/O (PSI some)
 // above which the batch counts as cold. Measured here (sequential plan): warm,
 // at most 0.3% per batch; page cache dropped (the host still caches the disk),
@@ -970,6 +973,33 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
   // second bench, where weighting ticks by CPU gave -1% and -5% (+4% and -11%).
   // The model's rate stays as the fallback where nothing was sampled (not Linux).
   //
+  // A unit with its own window gets its CPU density's rate instead, where the
+  // suite's density alone is known, unless its threads hardly waited (§73):
+  //   rate_u = max(min(1, s_u), min(1, rho_u / rho_alone))
+  // rho_u is the CPU of the batch's tree in the window (exact up to clock ticks,
+  // with the processes that exited: src/cpu.ts, windowCpu) per busy-worker ms in
+  // it, and rho_alone the same where nobody slowed the batch (the ticks within
+  // its units' windows in which its threads hardly waited: aloneDensityTicks). A unit does the same
+  // work however crowded it ran, so its CPU stays and its time stretches: alone,
+  // its time is its time crowded times rho_u / rho_alone. The share reads go
+  // low: a go test binary's goroutine moves between the runtime's threads, and
+  // the thread it left waits for a CPU with nothing to do, so the waits of
+  // several threads count. Under 7 busy loops on 4 cores, p01's threads got
+  // 0.47 of what they wanted, and p01 ran at 0.56 of its speed alone (0.57 from
+  // the density). Within its own window go's share alone is 1.0 at k = 1, so
+  // only s_alone from the batch's whole life (0.70-0.94 by state, with its
+  // build) lifted it, by as much as it happened to be: crowded runs taught p01
+  // 2.66s, 3.03s alone, and another state 11% too long. The share, as it is,
+  // stays where it reads higher: a unit that waits for a timer or for I/O uses
+  // less CPU than the suite's units do, and its density reads it slowed down
+  // when its threads did not wait. A batch that ran alone keeps s / s_alone (1
+  // at its k, as above). Against the units' times in sequential runs, over the
+  // 112 learning runs of 14 states: go -2.2% (8.3% mean absolute) by the share
+  // over s_alone, -17% by the share as it is, +0.6% (5.2%) like this; pytest
+  // +9.3% (9.6%), +1.8% and +6.0% (6.4%); with the share over s_alone in the
+  // max, go +2.6% (6.2%) and pytest +9.8%. Each tick's density over its share
+  // in rho_alone made pytest +3.3% and go -2.5% (1.16 in one state).
+  //
   // The same rate turns the busy time into the busy time alone, for the weight:
   //   w = CPU / (rate * busy)
   //   busy = residual + b * n * (1 - 1/k) + sum of the reported unit times
@@ -997,6 +1027,16 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
   const defined = (m: Map<string, Share>) => new Map([...m].flatMap(([v, p]) => { const x = shareOf(p, MIN_ALONE_SAMPLE_MS); return x === undefined ? [] : [[v, x] as const]; }));
   const runSolo = defined(pooledSolo);
   const runAlone = defined(pooled);
+  // the units' windows (run time, ms) by batch, and the suites' density alone in this run
+  const windowsOf = new Map(results.map((r) => [r, r.units.flatMap((u): [number, number][] => (u.startedAt === undefined ? [] : [[u.startedAt - epochMs, u.startedAt - epochMs + u.ms]]))]));
+  const pooledDensity = new Map<string, [number, number, number][]>();
+  for (const r of results) {
+    const w = windowsOf.get(r)!;
+    if (r.cold || !w.length) continue;
+    const v = o.variant(r.batch.suite);
+    pooledDensity.set(v, [...(pooledDensity.get(v) ?? []), ...aloneDensityTicks(samples, r.batch.id, w)]);
+  }
+
   for (const r of results) {
     r.modelRate = modelRates.get(r)!;
     const v = o.variant(r.batch.suite);
@@ -1005,11 +1045,18 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
     const rate = share !== undefined ? Math.min(1, share / alone) : r.modelRate;
     r.rate = rate;
     r.aloneShare = share !== undefined ? alone : undefined;
+    const density = o.history.aloneDensity(v, pooledDensity.get(v));
     r.unitRates = r.units.map((u) => {
       if (share === undefined || u.startedAt === undefined) return rate;
       const t0u = u.startedAt - epochMs;
       const su = shareOf(windowShare(samples, r.batch.id, t0u, t0u + u.ms), MIN_UNIT_SAMPLE_MS);
-      return su !== undefined ? Math.min(1, su / alone) : rate;
+      const byShare = su !== undefined ? Math.min(1, su / alone) : rate;
+      const cpu = density !== undefined && u.ms >= MIN_DENSITY_WINDOW_MS ? windowCpu(samples, r.batch.id, t0u, t0u + u.ms) : undefined;
+      const busy = busyIn(windowsOf.get(r)!, t0u, t0u + u.ms);
+      if (cpu === undefined || !(busy > 0)) return byShare;
+      // the share, as it is, only says whether the unit was slowed at all; alone, the batch keeps its rate at its k
+      const raw = su !== undefined ? Math.min(1, su) : rate;
+      return Math.max(raw, Math.min(1, cpu / busy / density!), r.solo ? byShare : 0);
     });
     const s = suiteOf(r.batch);
     const b = o.history.data.overhead[v]?.b ?? o.perUnitPrior(s.name);
@@ -1024,6 +1071,7 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
   if ((o.learn || o.learnAlone) && o.learnAloneShare !== false) {
     for (const [v, share] of runSolo) o.history.observeAloneShare(v, share, true);
     for (const [v, share] of runAlone) if (!runSolo.has(v)) o.history.observeAloneShare(v, share);
+    for (const [v, ticks] of pooledDensity) o.history.observeAloneDensity(v, ticks);
   }
   if (o.learn) {
     // the memory a held batch takes, the most of this run's (the executor holds as many as it has room for)

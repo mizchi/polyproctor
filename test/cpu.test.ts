@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { addSched, addShare, CLK_TCK, CpuSampler, cpuMsOfStat, ioStallMs, procAvailable, readWrappedCpuMs, shareOf, statFields, tickShare, windowShare, wrapForCpu } from '../src/cpu.ts';
+import { addSched, addShare, aloneDensityTicks, busyIn, CLK_TCK, CpuSampler, cpuMsOfStat, ioStallMs, procAvailable, readWrappedCpuMs, shareOf, statFields, tickShare, windowCpu, windowShare, wrapForCpu } from '../src/cpu.ts';
 
 test('stat fields survive a command name with spaces and parentheses', () => {
   const line = '4242 (node (worker) 1) S 4200 4242 4200 0 -1 4194560 100 0 0 0 150 50 30 20 20 0 1 0 1 1 1';
@@ -37,6 +37,28 @@ test('the wrapper passes the exit code through and measures the CPU of the whole
   assert.ok(cpu.cpuMs! > 50 && cpu.cpuMs! < 600, `cpu ${cpu.cpuMs}`);
   assert.ok(cpu.share! > 0 && cpu.share! <= 1);
   assert.ok(cpu.demandCores! > 0.2 && cpu.demandCores! < 1.6, `cores ${cpu.demandCores}`);
+  // the ticks' CPU of the tree adds up to the wrapper's, the grandchild's included once it exited
+  const ticks = sampler.samples.reduce((n, x) => n + (x.cpu?.x ?? 0), 0);
+  assert.ok(Math.abs(ticks - cpu.cpuMs!) < 1, `ticks ${ticks} wrapper ${cpu.cpuMs}`);
+});
+
+test('a grandchild that exits between ticks keeps its CPU in the tree\'s ticks, not in the threads\'', { skip: !procAvailable }, async () => {
+  // five short burners one after the other (~60ms each), under a shell that stays: the threads'
+  // times lose each one's time since the tick before it exited, the tree's CPU keeps it (§73)
+  const burn = `const end = Date.now() + 60; while (Date.now() < end);`;
+  const script = `for i in 1 2 3 4 5; do "${process.execPath}" -e "${burn}"; done; exec sleep 0.3`;
+  const t0 = performance.now();
+  const sampler = new CpuSampler(() => performance.now() - t0, 200);
+  sampler.start();
+  const child = spawn('sh', ['-c', script], { stdio: 'ignore' });
+  sampler.addBatch('x', child.pid!, [], 1);
+  await once(child, 'exit');
+  sampler.finishBatch('x', performance.now() - t0, undefined);
+  sampler.stop();
+  const tree = sampler.samples.reduce((n, x) => n + (x.cpu?.x ?? 0), 0);
+  const threads = sampler.samples.reduce((n, x) => n + (x.sched?.x?.[0] ?? 0), 0);
+  assert.ok(tree > 250, `tree ${tree}`);
+  assert.ok(threads < tree * 0.9, `threads ${threads} tree ${tree}`);
 });
 
 test('the sampler keeps the most memory a batch\'s tree took at a tick', { skip: !procAvailable }, async () => {
@@ -91,6 +113,32 @@ test('a unit window takes the overlapping part of each tick, and the share weigh
   assert.ok(Math.abs(shareOf(addShare(tickShare(free), tickShare(crowded)))! - 200 / 600) < 1e-9);
   const summed = addSched(free, crowded);
   assert.ok(Math.abs(summed.cw / summed.c - 0.6) < 1e-9);
+});
+
+test('window CPU and busy workers; the density alone counts the ticks within the units\' windows in which the threads hardly waited', () => {
+  // [c, q, cw] of the batch's threads: in a crowded tick they got 100 of the 250 ms they wanted
+  const S = (t: number, c: number, crowded = false) => ({ t, busyCores: 4, demand: {}, cpu: { a: c }, sched: { a: (crowded ? [100, 150, 40, 0, 0, 0] : [c, 5, c * c / (c + 5), 0, 0, 0]) as [number, number, number, number, number, number] } });
+  // ticks end at 200, 400, 600, 800: 200 ms of CPU in each of the first two, then 100 in each (crowded)
+  const samples = [S(200, 200), S(400, 200), S(600, 100, true), S(800, 100, true)];
+  assert.equal(windowCpu(samples, 'a', 100, 500), 100 + 200 + 50);
+  assert.equal(windowCpu(samples, 'b', 0, 800), undefined);
+  assert.equal(windowCpu([{ t: 200, busyCores: 1, demand: {} }], 'a', 0, 200), undefined); // samples without cpu
+  // two units: one over [0, 400], one over [100, 800]
+  const windows: [number, number][] = [[0, 400], [100, 800]];
+  assert.equal(busyIn(windows, 300, 600), 100 + 300);
+  const r3 = (xs: [number, number, number][]) => xs.map(([c, b, sh]) => [c, b, Math.round(sh * 1000) / 1000]);
+  // ticks 1 and 2 (share 0.98), which the windows cover whole: the tree's CPU, over 300 and 400 busy ms, and the share
+  assert.deepEqual(r3(aloneDensityTicks(samples, 'a', windows)), [[200, 300, 0.976], [200, 400, 0.976]]);
+  // a tick a window covers in part does not count (its CPU is partly the batch's start or end)
+  assert.deepEqual(aloneDensityTicks([S(200, 200)], 'a', [[100, 200]]), []);
+  // two windows that cover it together do
+  assert.deepEqual(r3(aloneDensityTicks([S(200, 200)], 'a', [[0, 120], [100, 200]])), [[200, 220, 0.976]]);
+  // a tick that was not oversubscribed but in which the threads waited does not count
+  assert.deepEqual(aloneDensityTicks([{ ...S(200, 100, true), saturated: false }], 'a', [[0, 200]]), []);
+  // the threads got 0.85 of what they wanted: kept, with its share, for when the ticks at 0.9 are too few; 0.75 is not
+  const at = (sh: number) => ({ t: 200, busyCores: 4, demand: {}, cpu: { a: 170 }, sched: { a: [200, 35, 200 * sh, 0, 0, 0] as [number, number, number, number, number, number] } });
+  assert.deepEqual(r3(aloneDensityTicks([at(0.85)], 'a', [[0, 200]])), [[170, 200, 0.85]]);
+  assert.deepEqual(aloneDensityTicks([at(0.75)], 'a', [[0, 200]]), []);
 });
 
 test('the sampler marks the ticks in which the batches wanted more than the cores, and the cores ppr and steal took', { skip: !procAvailable }, async () => {

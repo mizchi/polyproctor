@@ -318,3 +318,35 @@ test('the cores lost to steal and ppr are an EWMA per machine, less the cores a 
   h.observeLostCores(0.1, 8);
   assert.deepEqual(h.data.machine, { lostCores: 0.1, cpus: 8, n: 1 });
 });
+
+test('the density alone is the busy-weighted median of the runs\' ticks that ran as if alone, from 500 busy ms', () => {
+  const h = new History('/nonexistent/h.json');
+  h.observeAloneDensity('go', [[300, 300, 1]]);
+  assert.equal(h.aloneDensity('go'), undefined); // too little yet
+  assert.equal(h.aloneDensity('go', [[190, 200, 0.95]]), 1); // with this run's: 0.95 over 200 ms, 1 over 300
+  // a tick in which the next package's link ran and exited reads more than the threads ran: the median keeps 1
+  h.observeAloneDensity('go', [[412, 305, 0.99], [200, 200, 0.97]]);
+  assert.equal(h.aloneDensity('go'), 1);
+  assert.equal(h.data.aloneDensities!.go.n, 2);
+  assert.deepEqual(h.data.aloneDensities!.go.ticks[1], [1.351, 305, 0.99]);
+  // the last 300 ticks are kept: an old density fades
+  for (let i = 0; i < 40; i++) h.observeAloneDensity('go', Array.from({ length: 10 }, () => [180, 200, 0.95] as [number, number, number]));
+  assert.equal(h.aloneDensity('go'), 0.9);
+  assert.equal(h.data.aloneDensities!.go.ticks.length, 300);
+  h.observeAloneDensity('go', [[10, 0, 1]]); // nothing sampled: ignored
+  assert.equal(h.data.aloneDensities!.go.n, 42);
+});
+
+test('the density alone falls back to the ticks in which the threads got 0.8 when those at 0.9 are too few', () => {
+  const h = new History('/nonexistent/h.json');
+  // go with more packages than cores: 400 busy ms at 0.9 or more, 600 at 0.85 that read lower
+  h.observeAloneDensity('go', [[400, 400, 0.95], [540, 600, 0.85]]);
+  assert.equal(h.aloneDensity('go'), 0.9); // all 1000 ms at 0.8 or more: 0.9 over 600, 1 over 400
+  // 200 more at 0.9: those alone are enough
+  h.observeAloneDensity('go', [[200, 200, 0.92]]);
+  assert.equal(h.aloneDensity('go'), 1);
+  // too few at either level
+  const few = new History('/nonexistent/f.json');
+  few.observeAloneDensity('go', [[200, 200, 0.95], [200, 200, 0.85]]);
+  assert.equal(few.aloneDensity('go'), undefined);
+});

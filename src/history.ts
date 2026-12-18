@@ -119,6 +119,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AdapterName, Config, Estimates, Unit } from './model.ts';
 import { unitId } from './model.ts';
+import { ALONE_TICK_SHARES } from './cpu.ts';
 
 interface Stat {
   /** the passing time (failing times only while it has never passed) */
@@ -186,6 +187,20 @@ export interface HistoryData {
    * end (vitest 0.84 from those, 0.96 alone).
    */
   aloneShares?: Record<string, { s: number; n: number; solo?: boolean }>;
+  /**
+   * CPU per busy worker of a suite's units with nobody else slowing them, by variant: the CPU of
+   * the batch's tree in its units' windows over the windows' time, in the ticks in which its
+   * threads hardly waited (src/cpu.ts, aloneDensityTicks). A unit's CPU is the same however
+   * crowded it ran, so its time alone is its time crowded times its density over this. go 1.00
+   * alone (k = 1, 2, 4) and from crowded runs; pytest 0.94-0.97 (§73). The runs' ticks, as
+   * [density, busy-worker ms, the threads' share], the last DENSITY_TICKS of them; the density is
+   * the median, weighted by busy time, of those at the first of ALONE_TICK_SHARES that holds
+   * MIN_DENSITY_SAMPLE_MS. go gets ticks at 0.9 where it runs at most one package per core (0.1-1.9s
+   * a run) and hardly any where 6 packages share 4 cores (0.06s in 8 runs; 1.9s at 0.8). A tick in
+   * which the next package's link ran and exited reads more CPU than the threads ran (412 against
+   * 304ms): such ticks pooled made go's 1.07, their median 1.00.
+   */
+  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number }>;
   /** unit duration with n of the suite's workers running over that at the anchor n, by suite (see the top of the file) */
   stretch?: Record<string, { anchor: number; f: Record<string, Factor> }>;
   /** progress rate (s / s_alone) of warm batches that ran alone, by variant and k: below 1 where their own threads wait for each other more than at the default k */
@@ -205,6 +220,14 @@ export interface HistoryData {
 }
 
 const ALPHA = 0.5; // weight of the newest observation
+// The ticks that ran as if alone, for a suite's density alone (aloneDensities): at least this much
+// busy-worker time over the runs, and the last this many ticks kept.
+const MIN_DENSITY_SAMPLE_MS = 500;
+const DENSITY_TICKS = 300;
+const round3 = (x: number) => Math.round(x * 1000) / 1000;
+/** [CPU, busy, share] ticks as [density, busy, share], rounded for the state file */
+const densityTicks = (ticks: [number, number, number][]): [number, number, number][] =>
+  ticks.flatMap(([c, b, sh]): [number, number, number][] => (b > 0 && c >= 0 && Number.isFinite(c) ? [[round3(c / b), Math.round(b), round3(sh)]] : []));
 /** failing tests' worth of the per-test timeout in a unit's failing test time (see the top of the file) */
 export const FAIL_PRIOR_WEIGHT = 1;
 /** the share of a failing unit's tests that fail, before any is seen */
@@ -628,6 +651,28 @@ export class History {
       if (solo) s.solo = true;
       s.n++;
     }
+  }
+  /** a run's ticks that ran as if alone, as [CPU of the tree, busy-worker ms] (src/cpu.ts, aloneDensityTicks) */
+  observeAloneDensity(variant: string, ticks: [number, number, number][]) {
+    const xs = densityTicks(ticks);
+    if (!xs.length) return;
+    const s = ((this.data.aloneDensities ??= {})[variant] ??= { ticks: [], n: 0 });
+    s.ticks.push(...xs);
+    if (s.ticks.length > DENSITY_TICKS) s.ticks.splice(0, s.ticks.length - DENSITY_TICKS);
+    s.n++;
+  }
+  /** the density alone, with this run's ticks if given; undefined below MIN_DENSITY_SAMPLE_MS of busy time at every level */
+  aloneDensity(variant: string, run: [number, number, number][] = []): number | undefined {
+    const all = [...(this.data.aloneDensities?.[variant]?.ticks ?? []), ...densityTicks(run)].sort((a, b) => a[0] - b[0]);
+    for (const level of ALONE_TICK_SHARES) {
+      const xs = all.filter((x) => x[2] >= level);
+      const busy = xs.reduce((n, [, b]) => n + b, 0);
+      if (!(busy >= MIN_DENSITY_SAMPLE_MS)) continue;
+      let acc = 0;
+      for (const [d, b] of xs) if ((acc += b) >= busy / 2) return d;
+      return xs.at(-1)![0];
+    }
+    return undefined;
   }
   /** soloOnly: undefined unless learned from batches that ran alone */
   aloneShare(variant: string, soloOnly = false): number | undefined {

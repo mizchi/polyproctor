@@ -227,7 +227,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§72）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§73）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -238,6 +238,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - **見積もりは、測った実行待ち、単独の観測、suite の同時ワーカー数で学ぶと ±数% に入る**（§6〜§11）。
   - いちばん危なかったのはコールドスタートの観測。
   - 計画した実行は、§72 まで 9.5% 楽観的だった（同じ計画を繰り返すと 18%）。理由は 7 つあった。混雑の補正で戻した時間で学んだ CPU 重み、steal と ppr が取るコア、探索が使った順序の逆の f(n)、平均で持った batch の需要、アダプターの起動の時間、サンプラーが ppr の CPU を読む時刻、状態ごとに振れた vitest の起動とファイルの固定費。今は −3.5〜−5.4% と −3〜0% で、同じ計画は 11.1s でなく 9.5s で走る。学習した時間でシャードに分けた計画は、最大 −17% から −2〜−9% になった。
+  - go のテストのバイナリは、goroutine が runtime のスレッドの間を移り、離れたスレッドが仕事のないまま CPU を待つので、CPU の share が進行を低く見る（0.47、本当は 0.56）。§73 で、開始時刻のある unit を、CPU の密度と、batch のスレッドがほとんど待たなかった区間の密度の比で直すようにした。go の学んだ時間は、単独の時間に対して状態ごとに −12〜+11% だったのが −2〜+5% になり、件数で分けた 4 シャードは −18% から −10% になった。
 - **選択は、行の中の文字の範囲、import の行、ブロックまで見たカバレッジで、見落としなしに効く**（§14、§28、§34、§36）。
   - 本屋の 26 のコミットでは、流したテストは全部の 10%、時間は 51%（§42）。
   - 効かなかったのは、カバレッジの外にあるもの。コメント、データ、ヘルパーの追加、タイムアウトのリトライで、それぞれ直した。
@@ -289,7 +290,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §72 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（168 項目）。
+- §73 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（171 項目）。
 
 ## 文書の地図
 
@@ -300,8 +301,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§72）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §72 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§73）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §73 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

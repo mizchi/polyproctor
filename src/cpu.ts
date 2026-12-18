@@ -296,6 +296,83 @@ export function windowShare(samples: CpuSample[], id: string, t0: number, t1: nu
   return out;
 }
 
+/**
+ * The CPU of a batch's process tree over [t0, t1] (run time, ms), from the samples' cpu; a tick
+ * counts by its overlap, as if its CPU were spread evenly over it. undefined where no tick of the
+ * window has it (samples from before §73).
+ */
+export function windowCpu(samples: CpuSample[], id: string, t0: number, t1: number): number | undefined {
+  let out: number | undefined;
+  let prev = 0;
+  for (const s of samples) {
+    const a = prev;
+    const z = s.t;
+    prev = s.t;
+    const c = s.cpu?.[id];
+    if (c === undefined || z <= a || z <= t0 || a >= t1) continue;
+    out = (out ?? 0) + (c * (Math.min(z, t1) - Math.max(a, t0))) / (z - a);
+  }
+  return out;
+}
+
+/** how long the windows ([start, end], ms) overlap [t0, t1] together: busy-worker ms */
+export function busyIn(windows: [number, number][], t0: number, t1: number): number {
+  return windows.reduce((n, [a, z]) => n + Math.max(0, Math.min(z, t1) - Math.max(a, t0)), 0);
+}
+
+/** the length of the union of the windows ([start, end], ms) */
+function unionMs(windows: [number, number][]): number {
+  let out = 0;
+  let end = -Infinity;
+  for (const [a, z] of [...windows].sort((x, y) => x[0] - y[0])) {
+    if (z <= end) continue;
+    out += z - Math.max(a, end);
+    end = z;
+  }
+  return out;
+}
+
+/**
+ * A tick in which a batch's threads got this share of what they wanted, or more, ran as if alone
+ * (aloneDensityTicks): the first level whose ticks hold enough busy time, then the next (History,
+ * aloneDensity). go at 6 packages on 4 cores crowds itself and gets 0.06s of ticks at 0.9 in 8
+ * runs, 1.9s at 0.8 (§73).
+ */
+export const ALONE_TICK_SHARES = [0.9, 0.8] as const;
+
+/**
+ * A batch's CPU per busy worker where nobody slowed it: the ticks in which its threads got the
+ * lowest of ALONE_TICK_SHARES or more of the CPU they wanted (CPU-weighted, as in tickShare) and
+ * some unit's window was open all along, each as [CPU of its tree, the windows' time in it
+ * (busy-worker ms), the share].
+ * Within the units' windows only: a batch's start (go's build and link) runs more threads than its
+ * workers, and a tick a window covers in part reads the CPU around it (go 1.04 where the whole
+ * ticks read 0.98). The ticks in which the machine was not oversubscribed read low instead (go
+ * 0.82-0.88, pytest 0.67-0.79, where alone go is 1.00 and pytest 0.95): they are few, fall where
+ * batches start or end, and ppr and the hypervisor's steal still take their cores (§73). The
+ * lower the share, the lower the reading (go 0.97-1.00 at 0.9, 0.95-1.00 at 0.8, 0.90-0.96 at 0.7;
+ * pytest 0.94-0.98, 0.89-0.93): the threads ran less than they wanted. Dividing by the share does
+ * not undo it for go (1.09-1.17 at 0.8), whose threads wait with nothing to do while the goroutine
+ * runs on another M, so the share under-reads its progress; it would for pytest (0.97-0.99).
+ */
+export function aloneDensityTicks(samples: CpuSample[], id: string, windows: [number, number][]): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  let prev = 0;
+  for (const s of samples) {
+    const a = prev;
+    const z = s.t;
+    prev = s.t;
+    const c = s.cpu?.[id];
+    const v = s.sched?.[id];
+    const share = v && v[0] + v[3] > 0 ? (v[2] + v[5]) / (v[0] + v[3]) : 0;
+    if (c === undefined || z <= a || !(share >= ALONE_TICK_SHARES.at(-1)!)) continue;
+    const clipped = windows.flatMap(([u, w]): [number, number][] => (Math.min(w, z) > Math.max(u, a) ? [[Math.max(u, a), Math.min(w, z)]] : []));
+    if (!clipped.length || unionMs(clipped) < (z - a) * (1 - 1e-9)) continue;
+    out.push([c, busyIn(clipped, a, z), share]);
+  }
+  return out;
+}
+
 export interface BatchCpu {
   /** CPU of the batch's own tree, exact (from the wrapper), if it could be read. */
   cpuMs?: number;
@@ -340,6 +417,13 @@ export interface CpuSample {
   ioStall?: number;
   /** per live batch, ms in this interval: own threads [c, q, cw] and its part of the services' threads [c, q, cw] */
   sched?: Record<string, [number, number, number, number, number, number]>;
+  /**
+   * per live batch, the CPU of its process tree in this interval (ms), with the processes that
+   * exited in it (a parent's reaped children); the last interval gets the rest from the wrapper.
+   * The threads' times in sched miss a thread's time since the last tick when it exits: a 0.5s go
+   * test binary lost about a fifth of its CPU (§73).
+   */
+  cpu?: Record<string, number>;
   /** the batches and services wanted more than the machine's cores in this interval */
   saturated?: boolean;
   /** cores the tests could not have in this interval: stolen by the hypervisor (steal) and taken by this process */
@@ -393,6 +477,8 @@ interface TrackedBatch {
   /** resident memory (MB) of its tree at the last tick, and the most at any */
   rssMb?: number;
   peakRssMb?: number;
+  /** the CPU of its tree at the last tick (ms) */
+  treeMs: number;
 }
 
 const MIN_SAMPLED_MS = 100;
@@ -410,6 +496,8 @@ export class CpuSampler {
   private lastSelfMs = 0;
   private lastIo?: number;
   private lastT = 0;
+  /** the trees' CPU of ticks that made no sample (/proc/stat had not moved): it goes into the next one, whose interval covers them */
+  private carryCpu: Record<string, number> = {};
   private cpus = availableParallelism();
   /** wall time spent reading /proc, to check the sampler stays cheap */
   overheadMs = 0;
@@ -443,7 +531,7 @@ export class CpuSampler {
 
   addBatch(id: string, pid: number, services: string[], workers: number) {
     this.tick();
-    this.batches.set(id, { root: pid, services, workers, threads: new Map(), own: ZERO_SCHED, svc: ZERO_SCHED, alone: ZERO_SCHED, aloneSvc: ZERO_SCHED, share: ZERO_SHARE, aloneShare: ZERO_SHARE, serviceCpuMs: 0, io0: ioStallMs() });
+    this.batches.set(id, { root: pid, services, workers, threads: new Map(), own: ZERO_SCHED, svc: ZERO_SCHED, alone: ZERO_SCHED, aloneSvc: ZERO_SCHED, share: ZERO_SHARE, aloneShare: ZERO_SHARE, serviceCpuMs: 0, io0: ioStallMs(), treeMs: 0 });
   }
 
   /** Call when the batch's root process has exited. */
@@ -451,6 +539,12 @@ export class CpuSampler {
     this.tick();
     const b = this.batches.get(id)!;
     this.batches.delete(id);
+    // the root has exited: the rest of the tree's CPU since the last tick, from the wrapper
+    // (and what a last tick that made no sample carried)
+    const last = this.samples.at(-1);
+    const carried = this.carryCpu[id] ?? 0;
+    delete this.carryCpu[id];
+    if (last?.cpu?.[id] !== undefined) last.cpu[id] = r1(last.cpu[id] + carried + (cpuMs !== undefined ? Math.max(0, cpuMs - b.treeMs) : 0));
     const sampledCpuMs = b.own.c;
     const sampledWaitMs = b.own.q;
     const share = sampledCpuMs + sampledWaitMs >= MIN_SAMPLED_MS ? sampledCpuMs / (sampledCpuMs + sampledWaitMs) : undefined;
@@ -482,6 +576,9 @@ export class CpuSampler {
     const self = selfCpuMs();
     const table = procTable();
     const demand: Record<string, number> = {};
+    const cpu: Record<string, number> = {};
+    const carried = this.carryCpu;
+    this.carryCpu = {};
     const own = new Map<string, Sched>();
     const svc = new Map<string, Sched>();
     let wanted = 0;
@@ -489,9 +586,13 @@ export class CpuSampler {
     for (const [id, b] of this.batches) {
       const x = sampleTree(b.root, table, b.threads);
       if (table.has(b.root)) {
-        b.rssMb = treeOf(b.root, table).reduce((a, p) => a + table.get(p)!.rssKb, 0) / 1024;
+        const tree = treeOf(b.root, table);
+        b.rssMb = tree.reduce((a, p) => a + table.get(p)!.rssKb, 0) / 1024;
         b.peakRssMb = Math.max(b.peakRssMb ?? 0, b.rssMb);
-      }
+        const ms = tree.reduce((a, p) => a + table.get(p)!.cpuMs, 0);
+        cpu[id] = (carried[id] ?? 0) + Math.max(0, ms - b.treeMs);
+        b.treeMs = Math.max(b.treeMs, ms);
+      } else cpu[id] = carried[id] ?? 0;
       own.set(id, x);
       svc.set(id, ZERO_SCHED);
       wanted += x.c + x.q;
@@ -547,8 +648,10 @@ export class CpuSampler {
         this.stealFrom = m;
       }
       const lost = Math.min(this.cpus, this.stealShare * this.cpus + Math.max(0, self - this.lastSelfMs) / dt);
-      this.samples.push({ t, busyCores, demand, sched, ...(ioStall !== undefined ? { ioStall } : {}), ...(uncontended ? {} : { saturated: true }), lost });
+      for (const id of Object.keys(cpu)) cpu[id] = r1(cpu[id]);
+      this.samples.push({ t, busyCores, demand, sched, cpu, ...(ioStall !== undefined ? { ioStall } : {}), ...(uncontended ? {} : { saturated: true }), lost });
     }
+    else this.carryCpu = cpu;
     this.lastMachine = m;
     this.lastSelfMs = self;
     this.lastIo = io;
