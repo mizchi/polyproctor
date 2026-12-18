@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
@@ -10,6 +9,7 @@ import type { Coverage } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs, ResultDb, testIdOf } from '../src/resultdb.ts';
 import { capturedSourcesOf, relabeled, testSourcesOf, viewSourcesOf } from '../src/sources.ts';
+import { tempDir } from './tmp.ts';
 
 const SRC = `// a header comment
 import { x } from './x.mjs';
@@ -111,7 +111,7 @@ test("a block's digest keeps through comments, re-indents and the blocks a test 
 
 /** a suite n with a module of three functions and two test files: one calls total, one all three */
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-'));
+  const root = tempDir('proctor-blocks-');
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);
@@ -461,7 +461,7 @@ let () = test "even" (fun () -> assert (even 2))
 });
 
 test('Rust: a const no block the test reaches names is not its; one that a const it reaches names is', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-rs-'));
+  const root = tempDir('proctor-blocks-rs-');
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);
@@ -685,7 +685,7 @@ module.exports = {
 });
 
 test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-bv-'));
+  const root = tempDir('proctor-blocks-bv-');
   mkdirSync(join(root, 'n/src'), { recursive: true });
   mkdirSync(join(root, 'n/tests'), { recursive: true });
   const src = 'export class Cart {\n  total() {\n    return 1;\n  }\n  clear() {\n    return 0;\n  }\n}\n\nexport class Other {\n  run() {\n    return 2;\n  }\n}\n';
@@ -707,7 +707,7 @@ test('a map from before members were blocks: what is in a block it did not run i
 });
 
 test('Rust: an integration test does not reach the unit tests of the crate it tests', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-blocks-cfg-'));
+  const root = tempDir('proctor-blocks-cfg-');
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);

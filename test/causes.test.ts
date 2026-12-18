@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { byRank, causesOf, causesText, keyId, keyText, lineKeysOf, lineNow, stackFrames, stackKeys, type LineKey } from '../src/causes.ts';
 import { ResultDb } from '../src/resultdb.ts';
+import { tempDir } from './tmp.ts';
 
 const RS = `pub fn race() -> u64 {
     7
@@ -222,7 +222,7 @@ test('causes: frames whose paths hold spaces, Windows paths, and generated code 
     { file: 'my dir/notes.txt', line: 4 },
   ]);
   // dist/a.js, built from src/a.ts (its map beside it): the place in src/a.ts
-  const dir = mkdtempSync(join(tmpdir(), 'ppr-frames-'));
+  const dir = tempDir('ppr-frames-');
   mkdirSync(join(dir, 'dist'));
   mkdirSync(join(dir, 'src'));
   // generated line 1 col 0 -> source line 3 col 2 (0-based: 2, 2); "AAEE" = [0, 0, 2, 2]
@@ -334,7 +334,7 @@ test('causes: a key finds its line after an edit moves it, not a line of the sam
 });
 
 test('causes: the results DB keeps the spectra, and a merge carries them', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-causes-'));
+  const dir = tempDir('proctor-causes-');
   try {
     const db = new ResultDb(join(dir, 'shard.sqlite'));
     const failing = [...ran(5, 6, 7), { file, block: 'pub fn concurrent_take', text: 'stock - a', at: 0 }];

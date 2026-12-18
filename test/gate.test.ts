@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -9,6 +9,7 @@ import { adapterFor } from '../src/adapters.ts';
 import { execute } from '../src/executor.ts';
 import { History } from '../src/history.ts';
 import type { Config, Plan, SuiteSpec } from '../src/model.ts';
+import { tempDir } from './tmp.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const hasCargo = spawnSync('cargo', ['--version']).status === 0;
@@ -16,7 +17,7 @@ const hasPytest = spawnSync('python3', ['-c', 'import pytest']).status === 0;
 const hasPlaywright = existsSync(join(root, 'node_modules', '.bin', 'playwright'));
 
 function files(fs: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-gate-'));
+  const dir = tempDir('proctor-gate-');
   for (const [f, text] of Object.entries(fs)) {
     mkdirSync(dirname(join(dir, f)), { recursive: true });
     writeFileSync(join(dir, f), text);
@@ -144,8 +145,44 @@ test('gate: a file of another batch that does not collect stops every batch, as 
   assert.equal(capped.runs[1].heldRssMb, undefined);
 });
 
+test("a batch's process, and the gate's, get a temporary directory of their own (PROCTOR_TMP), removed when it ends, killed or not", async () => {
+  const dir = files({
+    // each process says its directory and leaves a file there; one is killed (SIGKILL: nothing of its own runs).
+    // The batches wait for the gate's answer, as runners do (else the gate is stopped once they are done)
+    't.mjs': [
+      "import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';",
+      "import { join } from 'node:path';",
+      'const units = process.argv.slice(2);',
+      "mkdirSync(join(process.env.PROCTOR_TMP, 'work'));",
+      "writeFileSync(join(process.env.PROCTOR_TMP, 'work', 'left'), 'x');",
+      "appendFileSync('tmps.txt', `${units[0] === '--gate' ? 'gate' : 'batch'} ${process.env.PROCTOR_TMP}\\n`);",
+      "if (units[0] === '--gate') process.exit(0);",
+      "while (process.env.PROCTOR_GATE && !existsSync(join(process.env.PROCTOR_GATE, 'exit'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);",
+      "console.log(['TAP version 13', ...units.map((u, i) => `ok ${i + 1} - ${u}`), `1..${units.length}`].join('\\n'));",
+      "if (units.includes('killed.t')) process.kill(process.pid, 'SIGKILL');",
+      '',
+    ].join('\n'),
+    'a.t': '',
+    'killed.t': '',
+  });
+  const command = { run: ['node', 't.mjs', '{units}'], gate: ['node', 't.mjs', '--gate'], discover: { glob: '*.t' }, format: 'tap' };
+  const r = await inBatches(dir, { name: 'tmp', adapter: 'command', cwd: '.', command } as SuiteSpec, [['a.t'], ['killed.t']]);
+  assert.equal(r.gate, '0', r.out);
+  // the killed one: no exit code (close gives null), 1
+  assert.deepEqual(r.runs.map((b) => b.code).sort(), [0, 1], r.out);
+  const lines = readFileSync(join(dir, 'tmps.txt'), 'utf8').split('\n').filter(Boolean).map((l) => l.split(' '));
+  assert.equal(lines.filter(([who]) => who === 'gate').length, 1, lines.join(' '));
+  assert.ok(lines.filter(([who]) => who === 'batch').length >= 2, lines.join(' '));
+  const tmps = lines.map(([, t]) => t);
+  assert.equal(new Set(tmps).size, tmps.length);
+  for (const t of tmps) {
+    assert.ok(t.startsWith(join(tmpdir(), 'ppr-tmp-')), t);
+    assert.equal(existsSync(t), false, t);
+  }
+});
+
 test('gate: held batches leave room for what the running ones are to take, and let go of theirs when the memory runs short', { skip: !hasPytest && 'no pytest' }, async () => {
-  const imports = join(tmpdir(), `ppr-held-mem-${process.pid}.log`);
+  const imports = join(tempDir('ppr-held-mem-'), 'imports.log');
   const once = (name: string) => `open(${JSON.stringify(imports)}, "a").write("${name}\\n")\n`;
   const dir = files({
     'test_a.py': `${once('a')}import time\n\ndef test_a():\n    time.sleep(1.5)\n`,

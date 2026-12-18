@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { emptyMap, observationsOf, recordRun, selectAffected } from '../src/affected.ts';
@@ -12,6 +11,7 @@ import { batchMsWhen, batchOf, expectedEndMs, expectedVerdictMs, failFirstOrder,
 import { parseAll } from '../src/results.ts';
 import { DECAY, emptyHistory, observe, PRIOR, riskOf, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
+import { tempDir } from './tmp.ts';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
 
@@ -70,7 +70,7 @@ test('risk: counts decay, so a line that stopped breaking things cools down', ()
 });
 
 test('selection: each pick says why and which old lines it ran; the history learns from the run', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-risk-'));
+  const root = tempDir('proctor-risk-');
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 't'));
   const SRC = ['export function f(x) {', '  if (x > 0) return 1;', '  return 2;', '}', ''].join('\n');
@@ -100,7 +100,7 @@ test('selection: each pick says why and which old lines it ran; the history lear
 });
 
 test('carry: a recorded change moves each changed line\'s history to its new text', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-carry-'));
+  const root = tempDir('proctor-carry-');
   mkdirSync(join(root, 'src'));
   const before = ['export function tax(a, r) {', '  return Math.floor(a * r);', '}', ''].join('\n');
   const after = ['export function tax(a, r) {', '  // rounded down', '  return Math.floor(r * a);', '}', ''].join('\n');

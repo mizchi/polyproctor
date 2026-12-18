@@ -48,7 +48,7 @@ const reporter = fileURLToPath(new URL('./node-test-reporter.mjs', import.meta.u
 const hook = new URL('./node-each-hook.mjs', import.meta.url).href;
 // node 23 dropped the experimental prefix
 const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? '--test-isolation=none' : '--experimental-test-isolation=none';
-const work = cov ? mkdtempSync(join(tmpdir(), 'proctor-node-each-')) : undefined;
+const work = cov ? mkdtempSync(join(process.env.PROCTOR_TMP ?? tmpdir(), 'proctor-node-each-')) : undefined;
 // an outer coverage this runs under: the test processes' children's go there too
 const outer = cov ? process.env.NODE_V8_COVERAGE : undefined;
 // and their reads (src/node-reads-hook.cjs): an outer node-each's chunk

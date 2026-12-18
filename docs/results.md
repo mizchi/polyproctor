@@ -6287,6 +6287,47 @@ lint の警告（src、test、probes、scripts の 18 と、examples の 6）を
   - どちらも直す前のコードでは落ちる。
 - 315 件が通る（`npm test` で 2 回、60.7s と 60.3s。`npm run test:node` で 1 回）。tsc と tsrs の型チェック、lint（警告 0）も通る。
 
+## 80. 一時ディレクトリの残りを直す（2026-12-18）
+
+§79 までの `npm test` は、1 回ごとに OS の一時ディレクトリ（`/tmp`）に 135 のディレクトリとファイル（576MB）を残していた。どれも ppr 自身のテストが作ったものだ。ppr のランナーは自分の一時ディレクトリを終わるときに消すが、殺されたときには残った。どちらも直した。[limits.md](limits.md) の項目でも、issue の項目でもない。
+
+**直したこと**
+
+1. ppr 自身のテスト（`test/tmp.ts`、test/ の 20 のファイル）
+   - テストは、fixture のプロジェクトや状態のディレクトリを `mkdtempSync(join(tmpdir(), …))` で作り、消していなかった（88 か所）。どれも `tempDir(prefix)` に替えた。作ったディレクトリは、テストのファイルのプロセスが終わるとき（`process.on('exit')`。通っても落ちても）に消す。`PPR_KEEP_TMP=1` なら残す。落ちたテストを調べるためだ。
+   - cargo のテストの Rust の fixture は、書いたファイルが reads に入らないことを確かめるのに、OS の一時ディレクトリに `alpha-<pid>` を書いていた。これを、プロジェクトの中の `data/w-<pid>.txt` に替えた。プロジェクトの中のファイルは reads に入りうるので、書いたファイルが入らないことを、前より確かに確かめるテストになった。
+   - 関所のテストの held-mem のログと、history のテストの `history.json` も、`tempDir` の中に置いた。
+
+2. batch の一時ディレクトリ（`src/executor.ts` の `batchTmp`。`src/node-each.mjs`、`src/go-tap.mjs`、`src/cargo-each.mjs`、`src/playwright-gate.mjs`）
+   - ppr のランナーは、自分の一時ディレクトリ（node-each の work、go-tap のバイナリ、cargo-each の work、Playwright の関所が別に読み込むときのもの）を、終わるときに消す。killTree の SIGKILL で殺されたとき（batch の時間切れ、メモリーが足りなくなって放した待たせた batch、使わなかった batch）は残った。
+   - executor は、batch のプロセスごとに（関所のコマンドのプロセスも）`ppr-tmp-XXXXXX` を作り、`PROCTOR_TMP` で渡す。プロセスが終わったら（close）、どう終わっても消す。ランナーは、`PROCTOR_TMP` があればその中に作る。
+   - TMPDIR は変えない。テストや道具が作る一時ファイルは、それらのものだ。変えると、道具が TMPDIR に置くキャッシュを batch ごとに作り直すことになり、テストが終わった後に見るためのファイルも消える。
+   - ランナーのディレクトリのパスは一段深くなる（`/tmp/ppr-tmp-XXXXXX/proctor-go-XXXXXX/…`）。落ちた理由のクラスタ（§67）は一時ディレクトリの中のパスの名前だけを残すので、前と同じクラスタになる。
+
+**効き目**
+
+| | §79 | §80 |
+|---|---|---|
+| `npm test` 1 回で `/tmp` に残ったもの | 135（576MB） | 0 |
+
+- §79 の 135 は、`proctor-fast-` 21、`proctor-cargo-` 17（cargo の fixture のプロジェクトとその target。いちばん大きいもので 61MB）、`proctor-h-` 16、`proctor-sm-` 13、`proctor-go-` 10、`proctor-node-each-` 9、`proctor-gate-` 7、`alpha-<pid>` 6、ほかの 29 種類で 36 だ。ランナーのものはなかった（どのランナーも終わるときに消していた）。
+- §80 では、`npm test` 6 回と `npm run test:node` 3 回のどれでも、新しいものは 0 だった。実行の前と後の `/tmp` の一覧を比べた。
+- `npm test` は 62.5〜67.9s だった（6 回。§79 の実行は 60.3〜66.8s）。どれも §80 のコードでの実行で、差は機械の振れだ（batch の時間が 57.7〜62.7s と振れた）。batch のプロセスごとに、ディレクトリを 1 つ作って消す分が増える。
+
+**限界**（[limits.md](limits.md) の 6 の 9 に足した）
+
+- ppr が消すのは、ppr のランナーが `PROCTOR_TMP` に作るものだけだ。テストや道具が自分で作る一時ファイルは消さない。
+- ppr 自身が殺されたときは、batch の一時ディレクトリも残る。batch のプロセスが終わった後も走る子（切り離したサーバー）がそこに書き続けると、消しきれないことがある。
+- ppr 自身のテストでも、殺されたテストのファイルのプロセスが作ったものは残る。素の `node --test` で流したときは `PROCTOR_TMP` がないので、テストが直に起動したランナーが殺されると、前と同じく残る。
+
+**テスト**
+
+- `test/gate.test.ts`: batch のプロセスと関所のプロセスは、それぞれの `PROCTOR_TMP` を受け取る。終わったら、殺されても（SIGKILL）消える。直す前のコードでは落ちる。
+  - 最初の形のテストの batch は、関所の答えを待たなかった。そのため、batch が先に終わると ppr が関所を止め、関所の終わりが 1 になって落ちることがあった（`npm test` の 6 回のうち 1 回。リトライで通った）。ランナーと同じく、batch が関所の答え（`exit`）を待つようにした。直した後は、70 回（4 つ並べて 40 回を含む）流して落ちなかった。
+- `test/node-each.test.ts`: node-each の work は `PROCTOR_TMP` の中にでき、終わると消える。
+- `test/flaky.test.ts`: `PROCTOR_TMP` の中のランナーのディレクトリのパスは、前と同じクラスタになる。
+- 317 件が通る（最後のコードで `npm test` を 2 回、`npm run test:node` を 1 回）。tsc と tsrs の型チェック、lint（警告 0）も通る。
+
 ## 節ごとの結論
 
 

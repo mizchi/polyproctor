@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pruneRuns } from '../src/runs.ts';
+import { tempDir } from './tmp.ts';
 
 test('--keep-runs: the newest runs stay, the older go, and what is not a run stays', () => {
-  const runs = mkdtempSync(join(tmpdir(), 'ppr-runs-'));
+  const runs = tempDir('ppr-runs-');
   const ids = ['2026-12-18T16-30-47-413Z-optimized', '2026-12-18T16-45-26-241Z-optimized', '2026-12-17T09-00-00-000Z-sequential-calibrate', '2026-12-18T16-50-01-002Z-parallel'];
   for (const id of ids) {
     mkdirSync(join(runs, id, 'batches'), { recursive: true });

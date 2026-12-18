@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
@@ -9,6 +8,7 @@ import type { Coverage } from '../src/coverage.ts';
 import { TEXTS_HOOK, readV8 } from '../src/coverage.ts';
 import { nodeOption, textsHook } from '../src/executor.ts';
 import { common, decodeMappings, mapOfText } from '../src/sourcemap.ts';
+import { tempDir } from './tmp.ts';
 
 const transforms = process.allowedNodeEnvironmentFlags.has('--experimental-transform-types');
 const sorted = (s: Set<number> | undefined) => [...(s ?? [])].sort((a, b) => a - b);
@@ -106,7 +106,7 @@ test('mapOfText: a map inline (base64, URI-encoded) or in a file beside the text
   const map = { version: 3, sources: ['a.ts'], mappings: 'AAAA' };
   assert.deepEqual(mapOfText(`x;\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString('base64')}\n`)?.data, map);
   assert.deepEqual(mapOfText(`x;\n//# sourceMappingURL=data:application/json,${encodeURIComponent(JSON.stringify(map))}`)?.data, map);
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   writeFileSync(join(dir, 'a.js.map'), JSON.stringify(map));
   assert.deepEqual(mapOfText('x;\n//# sourceMappingURL=a.js.map\n', join(dir, 'a.js')), { data: map, at: join(dir, 'a.js.map') });
   assert.equal(mapOfText('x;\n//# sourceMappingURL=missing.js.map\n', join(dir, 'a.js')), undefined);
@@ -114,7 +114,7 @@ test('mapOfText: a map inline (base64, URI-encoded) or in a file beside the text
 });
 
 test('readV8: a TS file node transformed (--experimental-transform-types), by its source map', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   writeFileSync(join(dir, 'lib.ts'), LIB);
   writeFileSync(join(dir, 'main.ts'), MAIN('./lib.ts'));
   node(dir, ['--experimental-transform-types', 'main.ts'], 'cov');
@@ -125,7 +125,7 @@ test('readV8: a TS file node transformed (--experimental-transform-types), by it
 });
 
 test("readV8: a TS file node transformed, by the text the run wrote (src/node-texts-hook.cjs), not transformed again", { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   writeFileSync(join(dir, 'lib.ts'), LIB);
   writeFileSync(join(dir, 'main.ts'), MAIN('./lib.ts'));
   // preloaded as ppr's executor does it, in two processes: the second finds the texts there
@@ -163,7 +163,7 @@ test("readV8: a TS file node transformed, by the text the run wrote (src/node-te
 });
 
 test('readV8: the texts the run wrote of TS that node transformed itself (a CommonJS main, require, an import of CommonJS), not transformed again', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   writeFileSync(join(dir, 'lib.cts'), ['const Color = { Red: 0, Green: 1 } as const;', 'function called(n: number): string {', '  if (n > 100) {', "    return 'big';", '  }', '  return String(Color.Green);', '}', 'module.exports = { called };', ''].join('\n'));
   writeFileSync(join(dir, 'main.cts'), "const { called } = require('./lib.cts') as { called(n: number): string };\nconsole.log(called(1));\n");
   writeFileSync(join(dir, 'main.mts'), "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nconsole.log(require('./lib.cts').called(1));\n");
@@ -190,7 +190,7 @@ test('readV8: the texts the run wrote of TS that node transformed itself (a Comm
 });
 
 test('readV8: the texts the run wrote of TS that node compiles as loaded (re-exported, of a graph required), and of workers, not transformed again', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   // the frames under its code where it loads: node's (Module._compile, its handler, ...), as without the hook
   writeFileSync(join(dir, 'lib.cts'), ['const Color = { Red: 0, Green: 1 } as const;', 'const under: string = new Error().stack!.split("\\n").slice(2, 6).join("\\n");', 'function called(n: number): string {', '  if (n > 100) {', "    return 'big';", '  }', '  return String(Color.Green) + under;', '}', 'module.exports = { called };', ''].join('\n'));
   writeFileSync(join(dir, 're.cjs'), "module.exports = require('./lib.cts');\n");
@@ -222,7 +222,7 @@ test('readV8: the texts the run wrote of TS that node compiles as loaded (re-exp
 });
 
 test('textsHook: a worker given an env of its own has its coverage (and the hook) all the same, and sees the env it was given', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-worker-env-'));
+  const dir = tempDir('proctor-worker-env-');
   writeFileSync(join(dir, 'c.mjs'), 'export function c() {\n  return 7;\n}\n');
   writeFileSync(join(dir, 'w.mjs'), "import { c } from './c.mjs';\nconsole.log(c(), JSON.stringify(process.env));\n");
   // by an import of node:worker_threads and by a require
@@ -253,7 +253,7 @@ test("textsHook: NODE_OPTIONS to preload src/node-texts-hook.cjs (--require, ahe
 test('nodeOption: one argument of NODE_OPTIONS as node reads it (blanks, quotes, backslashes in a path)', () => {
   assert.equal(nodeOption('--require=/a/b.cjs'), '--require=/a/b.cjs');
   assert.equal(nodeOption('--require=/a b/"c"\\d.cjs'), '"--require=/a b/\\"c\\"\\\\d.cjs"');
-  const at = mkdtempSync(join(tmpdir(), 'proctor sm "q" '));
+  const at = tempDir('proctor sm "q" ');
   for (const f of ['h.cjs', 'h\\x.cjs']) {
     writeFileSync(join(at, f), `process.stdout.write(${JSON.stringify(f)});\n`);
     const r = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `${nodeOption(`--require=${join(at, f)}`)} --max-old-space-size=512` } });
@@ -262,7 +262,7 @@ test('nodeOption: one argument of NODE_OPTIONS as node reads it (blanks, quotes,
 });
 
 test("readV8: a build's output, by the map in it or beside it, onto its sources; the output itself not counted", { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   mkdirSync(join(dir, 'src'));
   mkdirSync(join(dir, 'dist'));
   writeFileSync(join(dir, 'src', 'lib.ts'), LIB);
@@ -294,7 +294,7 @@ test("readV8: a build's output, by the map in it or beside it, onto its sources;
 });
 
 test("readV8: a script's source kept in the file (a dev server's transformed TS, as the browser ran it), its unit by the map's sources", { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   mkdirSync(join(dir, 'web'));
   mkdirSync(join(dir, 'gen'));
   writeFileSync(join(dir, 'web', 'lib.ts'), LIB);
@@ -353,7 +353,7 @@ test('common: the pairs a shortest edit keeps, in order', () => {
 });
 
 test('readV8: down to the tokens the transformed text shares with its source, where a branch on a line did not run', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   const src = [
     'export enum Mode { A, B }',
     'export function pick(n: number): string {',
@@ -381,7 +381,7 @@ test('readV8: down to the tokens the transformed text shares with its source, wh
 });
 
 test('readV8: a bundle with an index map (sections); what it shook out ran not', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   mkdirSync(join(dir, 'src'));
   mkdirSync(join(dir, 'dist'));
   writeFileSync(join(dir, 'src', 'lib.ts'), LIB);
@@ -416,7 +416,7 @@ test('readV8: a bundle with an index map (sections); what it shook out ran not',
 });
 
 test("readV8: a script with no map whose text is not the file's counts the file whole; node's type stripping (a sourceURL after the text) fits", { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   mkdirSync(join(dir, 'web'));
   writeFileSync(join(dir, 'web', 'lib.ts'), LIB);
   writeFileSync(join(dir, 'gen.mjs'), MAIN('./web/lib.ts'));
@@ -438,7 +438,7 @@ test("readV8: a script with no map whose text is not the file's counts the file 
 });
 
 test('readV8: a class a bundle shook out ran its load-time code (its head, static members), not its methods or fields', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   mkdirSync(join(dir, 'src'));
   mkdirSync(join(dir, 'dist'));
   writeFileSync(join(dir, 'src', 'lib.ts'), [
@@ -488,7 +488,7 @@ test('readV8: a class a bundle shook out ran its load-time code (its head, stati
 });
 
 test('readV8: the code a transform made ran not, but says nothing of the source its map points to (a namespace merged into one before it)', { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   const src = [
     'export namespace Geo {',
     '  export const a = 1;',
@@ -509,7 +509,7 @@ test('readV8: the code a transform made ran not, but says nothing of the source 
 });
 
 test("readV8: a script with no map fits the file where its functions' names are where V8 ran them; a BOM CommonJS keeps and ESM drops", { skip: !transforms }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-sm-'));
+  const dir = tempDir('proctor-sm-');
   // the same length, other names: as a dev server's text of another file
   const ran = 'export function alpha(n) {\n  if (n) return 1;\n  return 2;\n}\nalpha(1);\n';
   writeFileSync(join(dir, 'a.mjs'), ran);

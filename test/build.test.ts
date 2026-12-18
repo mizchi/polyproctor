@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { tempDir } from './tmp.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 
 test('build: dist/ is stale when a source\'s content changed, whatever its time says', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ppr-build-'));
+  const dir = tempDir('ppr-build-');
   mkdirSync(join(dir, 'scripts'));
   mkdirSync(join(dir, 'src'));
   copyFileSync(join(root, 'scripts/build.mjs'), join(dir, 'scripts/build.mjs'));

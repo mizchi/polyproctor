@@ -377,7 +377,7 @@ export class Gate {
 
   /** the batch's files (or files: those for its own) loaded as the gate loads them (no setup), said as its own; whether they were */
   loadApart(files) {
-    const dir = mkdtempSync(join(tmpdir(), 'proctor-pw-'));
+    const dir = mkdtempSync(join(process.env.PROCTOR_TMP ?? tmpdir(), 'proctor-pw-'));
     try {
       const env = { ...process.env, PROCTOR_GATE_WRITE: dir };
       for (const k of ['PROCTOR_GATE', 'PROCTOR_GATE_ID', 'PROCTOR_HOLD', 'PROCTOR_HOLD_PID', 'PW_TEST_REPORTER', 'PLAYWRIGHT_JSON_OUTPUT_FILE']) delete env[k];

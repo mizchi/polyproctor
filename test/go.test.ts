@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { adapterFor } from '../src/adapters.ts';
@@ -9,13 +8,14 @@ import { causesOf, keyId, keyText, lineKeysOf } from '../src/causes.ts';
 import { readGoDir } from '../src/coverage.ts';
 import type { TestCase } from '../src/results.ts';
 import { parseAll } from '../src/results.ts';
+import { tempDir } from './tmp.ts';
 
 const GO_TAP = new URL('../src/go-tap.mjs', import.meta.url).pathname;
 const hasGo = spawnSync('go', ['version']).status === 0;
 
 /** a module of the files given, in a directory of its own */
 function module(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-go-'));
+  const dir = tempDir('proctor-go-');
   for (const [f, text] of Object.entries({ 'go.mod': 'module example.com/m\n\ngo 1.22\n', ...files })) {
     mkdirSync(join(dir, dirname(f)), { recursive: true });
     writeFileSync(join(dir, f), text);

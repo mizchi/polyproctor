@@ -104,7 +104,7 @@ async function main() {
     process.exit(101);
   }
   const { targets, mine, pkgs, everything } = sel;
-  const work = mkdtempSync(join(tmpdir(), 'proctor-cargo-'));
+  const work = mkdtempSync(join(process.env.PROCTOR_TMP ?? tmpdir(), 'proctor-cargo-'));
   const done = (code) => {
     rmSync(work, { recursive: true, force: true });
     process.exit(code);
@@ -383,7 +383,7 @@ export async function rewrite(cwd, out, stdout, code, units, threads, { times, e
     at: (key) => times?.get(key) ?? performance.now(),
     endAt,
     get work() {
-      return (work ??= mkdtempSync(join(tmpdir(), 'proctor-cargo-')));
+      return (work ??= mkdtempSync(join(process.env.PROCTOR_TMP ?? tmpdir(), 'proctor-cargo-')));
     },
     get ours() {
       return (ours ??= runners(cwd, this.work, env));

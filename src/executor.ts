@@ -16,8 +16,8 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, totalmem } from 'node:os';
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Adapter, UnitResult } from './adapters.ts';
@@ -148,6 +148,27 @@ export const traceparent = (traceId: string, spanId: string) => `00-${traceId}-$
 export function textsHook(env: Record<string, string | undefined>): { NODE_OPTIONS?: string } {
   if (!env.NODE_V8_COVERAGE || env.NODE_OPTIONS?.includes('node-texts-hook.')) return {};
   return { NODE_OPTIONS: [nodeOption(`--require=${fileURLToPath(TEXTS_HOOK)}`), env.NODE_OPTIONS].filter(Boolean).join(' ') };
+}
+
+/**
+ * A directory for the temporary files of ppr's runners in a batch's process (`PROCTOR_TMP`: node-each,
+ * go-tap, cargo-each, the Playwright gate make theirs there), removed when the process ends, however it
+ * ends: a runner removes its own as it exits, but not when it is killed (a batch's timeout, a held
+ * batch let go: killTree's SIGKILL). Not the run's own: its tests' and tools' temporary files are where
+ * they put them (TMPDIR is left as it is, for the caches tools keep there).
+ */
+export function batchTmp(): { PROCTOR_TMP: string; drop: () => void } {
+  const d = mkdtempSync(join(tmpdir(), 'ppr-tmp-'));
+  return {
+    PROCTOR_TMP: d,
+    drop: () => {
+      try {
+        rmSync(d, { recursive: true, force: true });
+      } catch {
+        // a process of the batch still writes there
+      }
+    },
+  };
 }
 
 /** An option as one argument of NODE_OPTIONS: in double quotes, \\ and " escaped, where it has blanks, quotes or backslashes. */
@@ -402,8 +423,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
         const env0 = { ...process.env, ...o.env, ...s.env, ...Object.assign({}, ...svc.map((x) => x.env)), ...inv.env };
         const env = { ...env0, PATH: pathFor(cwd, env0.PATH), PROCTOR_GATE_WRITE: g.dir };
         const out = openSync(join(g.dir, 'out.txt'), 'w');
+        const tmp = batchTmp();
         code = await new Promise<number>((res) => {
-          const child = spawn(inv.argv[0], inv.argv.slice(1), { cwd, env, stdio: ['ignore', out, out] });
+          const child = spawn(inv.argv[0], inv.argv.slice(1), { cwd, env: { ...env, PROCTOR_TMP: tmp.PROCTOR_TMP }, stdio: ['ignore', out, out] });
           g.pid = child.pid;
           const timer = setTimeout(() => (child.pid ? killTree(child.pid) : child.kill('SIGKILL')), BATCH_TIMEOUT_MS);
           child.on('error', () => res(1));
@@ -412,6 +434,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
             res(c ?? 1);
           });
         });
+        tmp.drop();
         closeSync(out);
       } finally {
         // a batch that waits for what the gate did not write runs as it would alone
@@ -617,7 +640,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   type Proc = { pid?: number; stdout: string; stderr: string; onData?: (d: string) => void; code: Promise<number>; kill: () => void };
   const launch = (b: Batch, p: Prepared): Proc => {
     mark(`spawn ${b.id}`);
-    const child = spawn(p.argv[0], p.argv.slice(1), { cwd: p.cwd, env: p.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const tmp = batchTmp();
+    const child = spawn(p.argv[0], p.argv.slice(1), { cwd: p.cwd, env: { ...p.env, PROCTOR_TMP: tmp.PROCTOR_TMP }, stdio: ['ignore', 'pipe', 'pipe'] });
     const proc: Proc = { pid: child.pid, stdout: '', stderr: '', code: Promise.resolve(1), kill: () => (child.pid ? killTree(child.pid) : child.kill('SIGKILL')) };
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d: string) => {
@@ -628,6 +652,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     proc.code = new Promise((res) =>
       child.on('close', (c) => {
         mark(`exit ${b.id}`);
+        tmp.drop();
         // the batches that wait for it at the gate do not any more
         if (p.gate) writeFileSync(join(p.gate.dir, `exit-${safeId(b.id)}`), String(c ?? 1));
         res(c ?? 1);

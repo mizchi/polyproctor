@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { CoverageMap, MapEntry } from '../src/affected.ts';
 import type { HistoryData } from '../src/history.ts';
 import { counterSum, merge3, mergeHistory, mergeMaps } from '../src/statemerge.ts';
+import { tempDir } from './tmp.ts';
 
 test('merge3: a record one state changed is taken, several: the most observed, removed by all that changed it: gone', () => {
   const base = { a: { n: 1, ms: 10 }, b: { n: 1, ms: 20 }, c: { n: 1, ms: 30 }, d: { n: 1, ms: 40 } };
@@ -50,11 +51,10 @@ test('mergeMaps: entries by test (the latest when several), snapshots pruned, ri
 });
 
 test('binDirs: node_modules/.bin from the directory up, nearest first, then proctor\'s own', async () => {
-  const { mkdtempSync, mkdirSync } = await import('node:fs');
+  const { mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
-  const { tmpdir } = await import('node:os');
   const { binDirs, PKG } = await import('../src/adapters.ts');
-  const top = mkdtempSync(join(tmpdir(), 'ppr-bins-'));
+  const top = tempDir('ppr-bins-');
   mkdirSync(join(top, 'node_modules/.bin'), { recursive: true });
   mkdirSync(join(top, 'apps/web/node_modules/.bin'), { recursive: true });
   mkdirSync(join(top, 'apps/web/src'), { recursive: true });

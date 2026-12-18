@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseAll, unitsOf } from '../src/results.ts';
+import { tempDir } from './tmp.ts';
 
 const src = fileURLToPath(new URL('../src', import.meta.url));
 const python = spawnSync('python3', ['-c', 'import pytest, coverage']).status === 0;
 
 function project() {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
+  const dir = tempDir('proctor-pytest-');
   mkdirSync(join(dir, 'pkg'));
   writeFileSync(join(dir, 'pkg', '__init__.py'), '');
   writeFileSync(join(dir, 'pkg', 'lib.py'), [
@@ -100,7 +100,7 @@ test('pytest_proctor: sys.monitoring gives the records coverage.py gives, a reco
 });
 
 test('pytest_proctor: the files each test opens for reading are its RD: lines, those opened on import every test\'s', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-reads-'));
+  const dir = tempDir('proctor-pytest-reads-');
   mkdirSync(join(dir, 'data'));
   writeFileSync(join(dir, 'data', 'conf.json'), '{}\n');
   writeFileSync(join(dir, 'data', 'books.json'), '[]\n');
@@ -136,7 +136,7 @@ test('pytest_proctor: the files each test opens for reading are its RD: lines, t
 });
 
 test('pytest_proctor: the files pytest collects; a file that fails to collect fails, and the session stops as pytest stops it; a parameter id with ::', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
+  const dir = tempDir('proctor-pytest-');
   mkdirSync(join(dir, 'tests', 'sub'), { recursive: true });
   writeFileSync(join(dir, 'pytest.ini'), '[pytest]\ntestpaths = tests\npython_files = test_*.py *_check.py\n');
   writeFileSync(join(dir, 'tests', 'conftest.py'), 'collect_ignore = ["test_legacy.py"]\n');
@@ -169,7 +169,7 @@ test('pytest_proctor: the files pytest collects; a file that fails to collect fa
 });
 
 test('pytest_proctor: what runs on import, and the files opened then, go to the tests that import the file; what pytest or a plugin imports to every test', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-imports-'));
+  const dir = tempDir('proctor-pytest-imports-');
   mkdirSync(join(dir, 'pkg'));
   mkdirSync(join(dir, 'data'));
   writeFileSync(join(dir, 'data', 'a.json'), '1\n');
@@ -217,7 +217,7 @@ test('pytest_proctor: what runs on import, and the files opened then, go to the 
 });
 
 test('pytest_proctor: when each test began (started_at), so that a unit is timed from its own start', { skip: !python && 'needs python3 with pytest and coverage' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-pytest-'));
+  const dir = tempDir('proctor-pytest-');
   writeFileSync(join(dir, 'test_a.py'), 'import time\n\ndef test_one():\n    time.sleep(0.2)\n\ndef test_two():\n    time.sleep(0.1)\n');
   writeFileSync(join(dir, 'test_b.py'), 'import time, pytest\n\n@pytest.fixture\ndef slow():\n    time.sleep(0.15)\n\ndef test_three(slow):\n    pass\n');
   const t0 = Date.now();

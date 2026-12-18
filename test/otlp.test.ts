@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createSecureServer as createSecureHttp2Server, createServer as createHttp2Server, type ServerHttp2Stream } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
 import { connect as netConnect, createServer as createNetServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
 import { gunzipSync } from 'node:zlib';
 import { exportOtlp, httpRetryInfoOf, protobufFields, proxyFor, retryInfoOf, tracesToProtobuf } from '../src/otlp.ts';
+import { tempDir } from './tmp.ts';
 
 interface Got { url: string; headers: IncomingHttpHeaders; body: Buffer }
 
@@ -210,7 +210,7 @@ test('exportOtlp: through the proxy HTTP_PROXY or HTTPS_PROXY names, unless NO_P
     assert.equal(got.length, 2);
     assert.equal(got[1].url, 'otlp.example.com:4318');
     if (!openssl) return;
-    const dir = mkdtempSync(join(tmpdir(), 'otlp-proxy-'));
+    const dir = tempDir('otlp-proxy-');
     // (the receiver's certificate, the https:// proxy's too: its address)
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem'), '-days', '1', '-subj', '/CN=otlp.example.com', '-addext', 'subjectAltName=DNS:otlp.example.com,IP:127.0.0.1'], { stdio: 'ignore' });
     const paths: string[] = [];
@@ -393,7 +393,7 @@ test('exportOtlp: through a SOCKS5 proxy (socks5://, socks5h://): the host by it
     }
     if (!openssl) return;
     // https: TLS to the receiver's name inside the tunnel
-    const dir = mkdtempSync(join(tmpdir(), 'otlp-socks-'));
+    const dir = tempDir('otlp-socks-');
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem'), '-days', '1', '-subj', '/CN=otlp.example.com', '-addext', 'subjectAltName=DNS:otlp.example.com'], { stdio: 'ignore' });
     const paths: string[] = [];
     const server = createHttpsServer({ key: readFileSync(join(dir, 'k.pem')), cert: readFileSync(join(dir, 'c.pem')) }, (req, res) => {
@@ -457,7 +457,7 @@ test('exportOtlp: retries what the spec retries, at the Retry-After it is given;
 });
 
 test('exportOtlp: https with the CA, and the client certificate and key, the variables name', { skip: !openssl && 'no openssl' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'otlp-tls-'));
+  const dir = tempDir('otlp-tls-');
   const make = (name: string) =>
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, `${name}.key`), '-out', join(dir, `${name}.pem`), '-days', '1', '-subj', `/CN=${name}`, '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });
   make('server');

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { type Adapter, cargoAdapter } from '../src/adapters.ts';
 import { causesOf, keyId, keyText, lineKeysOf } from '../src/causes.ts';
 import { readLlvm } from '../src/coverage.ts';
 import { parseAll } from '../src/results.ts';
+import { tempDir } from './tmp.ts';
 
 const hasCargo = spawnSync('cargo', ['--version']).status === 0;
 
@@ -67,7 +67,7 @@ test('libtest: should panic, a doc test named by its file and item, a failure of
 
 /** a workspace of the files given, in a directory of its own */
 function workspace(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-cargo-'));
+  const dir = tempDir('proctor-cargo-');
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(join(dir, dirname(f)), { recursive: true });
     writeFileSync(join(dir, f), text);
@@ -79,7 +79,7 @@ const shown = (c: { file?: string; name: string[]; status: string; message?: str
 
 /** a batch as the executor runs it with the adapter's fast (env: the batch's): the stream as it comes, then its output at the end */
 async function viaFast(a: Adapter, cwd: string, units: string[], k: number, env: Record<string, string> = {}, tests?: { file: string; name: string[] }[]) {
-  const out = mkdtempSync(join(tmpdir(), 'proctor-fast-'));
+  const out = tempDir('proctor-fast-');
   const f = await a.fast!(cwd, units, k, out, undefined, tests, { ...process.env, ...env });
   if (!f) return undefined;
   const r = spawnSync(f.argv[0], f.argv.slice(1), { cwd, encoding: 'utf8', env: { ...process.env, ...f.env, ...env } });
@@ -411,7 +411,7 @@ test('cargo: the files the tests read, with their coverage: each test\'s alone, 
       '    #[test]',
       '    fn reads_b() { let mut s = String::new(); std::io::Read::read_to_string(&mut std::fs::File::open("data/b.txt").unwrap(), &mut s).unwrap(); assert_eq!(s, "b"); }',
       '    #[test]',
-      '    fn writes() { std::fs::write(std::env::temp_dir().join(format!("alpha-{}", std::process::id())), "x").unwrap(); assert_eq!(super::one(), 1); }',
+      '    fn writes() { std::fs::write(format!("data/w-{}.txt", std::process::id()), "x").unwrap(); assert_eq!(super::one(), 1); }',
       '}',
       '',
     ].join('\n'),
@@ -764,7 +764,7 @@ test('cargo: without sh, some libraries\' doc tests among all as cargo test buil
 /** cargo on PATH as it is, each of its command lines written to a file (log) */
 function loggedCargo(log: string): string {
   const real = spawnSync('sh', ['-c', 'command -v cargo'], { encoding: 'utf8' }).stdout.trim();
-  const bin = mkdtempSync(join(tmpdir(), 'proctor-bin-'));
+  const bin = tempDir('proctor-bin-');
   writeFileSync(join(bin, 'cargo'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`);
   spawnSync('chmod', ['+x', join(bin, 'cargo')]);
   writeFileSync(log, '');
@@ -849,7 +849,7 @@ test('cargo: without sh, a library\'s doc tests among all by the others\' direct
 });
 
 test('cargo: src/cargo-exit.c names the threads past 16384 (the table grows)', { skip: (process.platform !== 'linux' || spawnSync('cc', ['--version']).status !== 0) && 'no cc' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-exit-'));
+  const dir = tempDir('proctor-exit-');
   const so = join(dir, 'exit.so');
   assert.equal(spawnSync('cc', ['-shared', '-fPIC', '-O2', '-o', so, join(import.meta.dirname, '../src/cargo-exit.c')]).status, 0);
   writeFileSync(

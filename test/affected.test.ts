@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -10,6 +9,7 @@ import { codeHunks, codeOnly, diffLines, emptyMap, grepOf, inputFiles, recordRun
 import type { Coverage, Span } from '../src/coverage.ts';
 import { readV8 } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
+import { tempDir } from './tmp.ts';
 
 test('diff: hunks for a change, an insertion, a deletion, two apart', () => {
   assert.deepEqual(diffLines('a\nb\nc', 'a\nb\nc'), []);
@@ -283,7 +283,7 @@ test('touches: an import or re-export, for every test that loaded the module', (
 });
 
 test('touches: require is code V8 counts: at the top of a module, every test that loaded it; in a function, those that called it', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ppr-require-'));
+  const dir = tempDir('ppr-require-');
   const src = ["const b = require('./b.cjs');", 'function lazy() {', "  const c = require('./c.cjs');", '  return c.v;', '}', 'module.exports = { f: () => b.v + 1, lazy };', ''].join('\n');
   writeFileSync(join(dir, 'a.cjs'), src);
   writeFileSync(join(dir, 'b.cjs'), 'module.exports = { v: 1 };\n');
@@ -300,7 +300,7 @@ test('touches: require is code V8 counts: at the top of a module, every test tha
 
 // a project: two sources, two test files, a page no coverage names
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-aff-'));
+  const root = tempDir('proctor-aff-');
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 't'));
   writeFileSync(join(root, 'src/a.mjs'), SRC);
@@ -425,7 +425,7 @@ test('grep: test names as one escaped alternation; the command drops a {grep} ar
 });
 
 test('select: not JS, a const no coverage counts selects the tests whose code names it', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-aff-rs-'));
+  const root = tempDir('proctor-aff-rs-');
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'tests'));
   const lib = 'pub const RESTOCK: u32 = 10;\npub const OTHER: u32 = 5;\n\npub fn restock(s: u32) -> u32 {\n    s + RESTOCK\n}\n\npub fn take(s: u32) -> u32 {\n    s - 1\n}\n';
@@ -463,7 +463,7 @@ test('select: not JS, a const no coverage counts selects the tests whose code na
 });
 
 test('select: a test file whose blocks are read, coverage per test: only the tests whose own blocks changed', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-aff-unit-'));
+  const root = tempDir('proctor-aff-unit-');
   mkdirSync(join(root, 'src'));
   const lib = `/// How many items a restock adds.
 pub const RESTOCK: u32 = 10;
@@ -539,7 +539,7 @@ mod tests {
 });
 
 test('affected: inputs reach beside the suite with .., and !glob leaves files out', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-inputs-'));
+  const root = tempDir('proctor-inputs-');
   try {
     for (const f of ['app/src/a.go', 'app/src/a_test.go', 'app/go.mod', 'contracts/quotes/x.json', 'contracts/notes.md', 'other/b.go']) {
       mkdirSync(join(root, f, '..'), { recursive: true });
@@ -554,7 +554,7 @@ test('affected: inputs reach beside the suite with .., and !glob leaves files ou
 });
 
 test('affected: an input whose comments alone changed runs nothing; its code, or a file of unknown comments, the suite whole', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-inputs-code-'));
+  const root = tempDir('proctor-inputs-code-');
   try {
     const files: Record<string, string> = {
       'src/a.mjs': 'export const a = () => 1;\n',
@@ -647,7 +647,7 @@ test('affected: an input whose comments alone changed runs nothing; its code, or
 });
 
 test('affected: a test file whose comments alone changed runs nothing, its tests found by their declarations or not', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-unit-comments-'));
+  const root = tempDir('proctor-unit-comments-');
   try {
     const write = (f: string, text: string) => {
       mkdirSync(join(root, f, '..'), { recursive: true });
@@ -674,7 +674,7 @@ test('affected: a test file whose comments alone changed runs nothing, its tests
 });
 
 test('affected: a file a test read touches that test when it changes, whole; it is no input for the suite', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-reads-'));
+  const root = tempDir('proctor-reads-');
   try {
     const files: Record<string, string> = {
       'src/a.mjs': 'export const a = () => 1;\n',
@@ -723,7 +723,7 @@ test('affected: a file a test read touches that test when it changes, whole; it 
 });
 
 test('affected: a test file the runner read (no coverage of its lines) still selects the test whose body changed', () => {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-read-unit-'));
+  const root = tempDir('proctor-read-unit-');
   const spec = "import { test } from 'node:test';\nimport { a } from '../src/a.mjs';\n\ntest('one', () => {\n  a(1);\n});\n\ntest('two', () => {\n  a(2);\n});\n";
   try {
     mkdirSync(join(root, 'src'));
@@ -766,7 +766,7 @@ test('testParents: a subtest of a test() runs when its parent is named too; a de
   // a nested test() under a describe: the first test() ancestor; t.test of a deeper one, and quotes of either kind
   assert.deepEqual(testParents('describe("d", () => { it("mid", async (t) => { await t.test(`leaf`) }) })', [['d', 'mid', 'leaf']]), ['^mid$']);
   assert.deepEqual(testParents("test.only('a (1)', async (t) => {})", [['a (1)', 'b']]), ['^a \\(1\\)$']);
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-parents-'));
+  const dir = tempDir('proctor-parents-');
   try {
     writeFileSync(join(dir, 'a.test.mjs'), text);
     // (not as a child of the node --test this runs under)

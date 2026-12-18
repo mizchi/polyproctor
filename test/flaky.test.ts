@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { WatchPolicy, WatchRecord, WatchStream } from '../src/flaky.ts';
@@ -33,6 +32,7 @@ import type { TestCase } from '../src/results.ts';
 import { CLUSTER_VERSION, failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
 import type { Triage } from '../src/verdict.ts';
 import { failedText, verdictsOf } from '../src/verdict.ts';
+import { tempDir } from './tmp.ts';
 
 /** one invocation: per test name, its attempts in order; the sources digest of the suite */
 function record(db: ResultDb, id: string, tests: Record<string, TestCase['status'][]>, sources: string, triage?: Triage, message?: string) {
@@ -135,6 +135,9 @@ test('failure reasons: what changes from run to run though the failure does not 
   apart(nf('/tmp/x/data.json'), nf('/tmp/x/other.json'));
   same('ENOENT: open /tmp/tmpab12cd_x', 'ENOENT: open /tmp/tmpzz_9y8x7');
   same('ENOENT: /tmp/foo-Zq9Lm2', 'ENOENT: /tmp/foo-Qw3Ee4');
+  // a runner's directory in a batch's (PROCTOR_TMP, §80): as it was before, in the temporary directory
+  same('ENOENT: open /tmp/ppr-tmp-Ab3xYz/proctor-go-Qw8eRt/pkg.test', 'ENOENT: open /tmp/ppr-tmp-Zz9kLm/proctor-go-Pp2oIu/pkg.test');
+  same('ENOENT: open /tmp/ppr-tmp-Ab3xYz/proctor-go-Qw8eRt/pkg.test', 'ENOENT: open /tmp/proctor-go-Pp2oIu/pkg.test');
   apart('ENOENT: /tmp/foo-config', 'ENOENT: /tmp/foo-cache');
   // a tmp that is not the temporary directory stays as it is
   assert.equal(failureCluster('ENOENT: /home/u/tmp/x and /tmpfoo/x').pattern, 'ENOENT: /home/u/tmp/x and /tmpfoo/x');
@@ -154,7 +157,7 @@ test('failure reasons: what changes from run to run though the failure does not 
 });
 
 test('clusters from older masks are made again: on opening an older database, and on merging one', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-db-'));
+  const dir = tempDir('proctor-db-');
   const reason = 'session k3J9xQ2m expired';
   // an older database: the cluster of the old masks (k%J%xQ%m), no versions, user_version 0
   const older = (name: string, id: string) => {
@@ -194,7 +197,7 @@ test('clusters from older masks are made again: on opening an older database, an
 });
 
 test('databases from shards merge, with their verdicts in order after the existing ones', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-db-'));
+  const dir = tempDir('proctor-db-');
   const a = new ResultDb(join(dir, 'a.db'));
   const b = new ResultDb(join(dir, 'b.db'));
   record(a, 'a1', { x: ['passed'] }, 'S1');
@@ -499,7 +502,7 @@ test('an undecided watch goes on in the next run on its code, with its slot and 
     ],
   );
   // a shard's database (a copy of this one's, after r3): its own slots, and the end of a watch that went on there
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-watches-'));
+  const dir = tempDir('proctor-watches-');
   try {
     const other = new ResultDb(join(dir, 'shard.db'));
     other.recordWatches('r3', 'lond', [{ ...base, slot: 4, testId: 't4', sources: 'D', outcome: 'undecided' }]);
@@ -742,7 +745,7 @@ test('a merge finds what runs at once spent twice and pays it back: another watc
 });
 
 test('the database merges copies of itself that ran at once: lanes take no slot twice, without them a merge moves the watch and records the debts', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-lanes-'));
+  const dir = tempDir('proctor-lanes-');
   try {
     const base = { variantHash: 'v', kind: 'code', alpha: 1e-3, alarms: 0, skip: 1, outcome: 'undecided' as const };
     const copy = (name: string, f: (db: ResultDb) => void) => {
@@ -852,7 +855,7 @@ test("a CI run's lane: (n - 1) mod W + 1, times its jobs; the runs of its lane i
 });
 
 test("the database keeps a CI run's number, lane and what its copy did not have, and merges a database from before them", () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-ci-'));
+  const dir = tempDir('proctor-ci-');
   try {
     // a database from before them: its invocations without the columns
     const before = new ResultDb(join(dir, 'old.db'));

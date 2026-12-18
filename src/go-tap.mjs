@@ -249,7 +249,7 @@ if (unbuilt.length) for (const [d, b] of await build(unbuilt)) built.set(d, b);
  * does not build, its error.
  */
 async function build(dirs) {
-  const bins = mkdtempSync(join(tmpdir(), 'proctor-go-'));
+  const bins = mkdtempSync(join(process.env.PROCTOR_TMP ?? tmpdir(), 'proctor-go-'));
   temps.push(bins);
   const built = new Map();
   const cover = a.coverage ? ['-cover', '-covermode=count', '-coverpkg=./...'] : [];

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
@@ -8,10 +7,11 @@ import { emptyMap } from '../src/affected.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { blobHash, fileBlobs } from '../src/resultdb.ts';
 import { testSourcesOf } from '../src/sources.ts';
+import { tempDir } from './tmp.ts';
 
 /** a suite n: two test files, each loading its module and a shared one, and a data file no coverage names */
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'proctor-sources-'));
+  const root = tempDir('proctor-sources-');
   const put = (f: string, s: string) => {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     writeFileSync(join(root, f), s);

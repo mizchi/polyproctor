@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readV8 } from '../src/coverage.ts';
 import { parseAll } from '../src/results.ts';
+import { tempDir } from './tmp.ts';
 
 const each = fileURLToPath(new URL('../src/node-each.mjs', import.meta.url));
 
 function project() {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-node-each-'));
+  const dir = tempDir('proctor-node-each-');
   mkdirSync(join(dir, 'src'));
   writeFileSync(join(dir, 'src', 'lib.mjs'), ['export function one() {', '  return 1;', '}', 'export function two() {', '  return 2;', '}', 'export function three() {', '  return 3;', '}', ''].join('\n'));
   writeFileSync(join(dir, 'a.test.mjs'), [
@@ -210,6 +210,15 @@ test('node-each: the files the processes a test starts read are its reads: by th
   assert.deepEqual(readsIn('cov-alone')('a child'), []);
 });
 
+test("node-each: its work directory is in the batch's temporary directory (PROCTOR_TMP), gone when it ends", () => {
+  const dir = project();
+  const tmp = tempDir('proctor-node-each-tmp-');
+  writeFileSync(join(dir, 'w.test.mjs'), "import assert from 'node:assert/strict';\nimport { readdirSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('sees it', () => { assert.ok(readdirSync(process.env.PROCTOR_TMP).some((f) => f.startsWith('proctor-node-each-'))); });\n");
+  const r = spawnSync(process.execPath, [each, '--coverage', 'cov', '--', 'w.test.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PROCTOR_TMP: tmp } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
 test("node-each in a test node-each runs: the outer test has all the inner tests ran (each inner take reset V8's counts), the inner tests theirs", () => {
   const dir = project();
   mkdirSync(join(dir, 'data'));
@@ -241,7 +250,7 @@ test("node-each in a test node-each runs: the outer test has all the inner tests
 });
 
 test('node-each: a TS file node transformed (--experimental-transform-types), by the maps the hook writes', { skip: !process.allowedNodeEnvironmentFlags.has('--experimental-transform-types') }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-node-each-'));
+  const dir = tempDir('proctor-node-each-');
   mkdirSync(join(dir, 'src'));
   writeFileSync(join(dir, 'src', 'lib.ts'), [
     'export enum Size {', // 1
@@ -282,7 +291,7 @@ test('node-each: a TS file node transformed (--experimental-transform-types), by
 
 test('node-test-reporter: when each test started (started_at), from its own process when the files run in processes, else as it is dequeued', () => {
   const reporter = fileURLToPath(new URL('../src/node-test-reporter.mjs', import.meta.url));
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-node-started-'));
+  const dir = tempDir('proctor-node-started-');
   const sleeps = (name: string, ms: number[]) => [
     "import { test } from 'node:test';",
     'const wait = (ms) => new Promise((r) => setTimeout(r, ms));',

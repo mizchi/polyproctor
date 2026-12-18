@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { addSched, addShare, aloneDensityTicks, busyIn, CLK_TCK, CpuSampler, cpuMsOfStat, ioStallMs, procAvailable, readWrappedCpuMs, shareOf, statFields, tickShare, windowCpu, windowShare, workerSpans, wrapForCpu } from '../src/cpu.ts';
+import { tempDir } from './tmp.ts';
 
 test('stat fields survive a command name with spaces and parentheses', () => {
   const line = '4242 (node (worker) 1) S 4200 4242 4200 0 -1 4194560 100 0 0 0 150 50 30 20 20 0 1 0 1 1 1';
@@ -18,7 +18,7 @@ test('stat fields survive a command name with spaces and parentheses', () => {
 });
 
 test('the wrapper passes the exit code through and measures the CPU of the whole tree', { skip: !procAvailable }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-cpu-test-'));
+  const dir = tempDir('proctor-cpu-test-');
   const stat = join(dir, 'x.stat');
   // a grandchild burns CPU for ~300ms of wall time, then the runner exits with 3
   const burn = `const end = Date.now() + 300; while (Date.now() < end);`;

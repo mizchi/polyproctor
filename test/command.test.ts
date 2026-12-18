@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { commandAdapter, inferredGate, playwrightGateEnv, treeKey, unitOfCase } from '../src/adapters.ts';
@@ -9,6 +8,7 @@ import { History } from '../src/history.ts';
 import type { Config, Unit } from '../src/model.ts';
 import { plan as makePlan } from '../src/planner.ts';
 import type { TestCase } from '../src/results.ts';
+import { tempDir } from './tmp.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
@@ -44,7 +44,7 @@ test('command: the inferred gate of any playwright test command, with proctor ne
 });
 
 test('command: discovery by glob or command, cases to units', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-cmd-'));
+  const dir = tempDir('proctor-cmd-');
   for (const f of ['a.test.mjs', 'b.test.mjs', 'c.txt']) writeFileSync(join(dir, f), '');
   assert.deepEqual(await commandAdapter({ run: ['r'], discover: { glob: '*.test.mjs' }, format: 'tap' }, root).discover(dir), ['a.test.mjs', 'b.test.mjs']);
   assert.deepEqual(await commandAdapter({ run: ['r'], discover: ['node', '-e', "console.log('y\\nx\\n\\nx')"], format: 'tap' }, root).discover(dir), ['x', 'y']);
@@ -72,7 +72,7 @@ test('command: discovery by glob or command, cases to units', async () => {
 });
 
 test('discovery keys: a glob by its files, a tree by its paths, manifests and Go build constraints', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-key-'));
+  const dir = tempDir('proctor-key-');
   mkdirSync(join(dir, 'tests'));
   mkdirSync(join(dir, 'target'));
   writeFileSync(join(dir, 'tests/a_test.go'), 'x');
@@ -106,7 +106,7 @@ test('discovery keys: a glob by its files, a tree by its paths, manifests and Go
 });
 
 test('command: the executor reads a stream as it comes and reports each case before the batch ends', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-run-'));
+  const dir = tempDir('proctor-run-');
   const config: Config = {
     cores: 2,
     services: [],
@@ -134,7 +134,7 @@ test('command: the executor reads a stream as it comes and reports each case bef
 });
 
 test('command: a plain node --test command runs a subtest of a test() by naming its parent too (--test-name-pattern runs no parent that does not match)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'proctor-parents-run-'));
+  const dir = tempDir('proctor-parents-run-');
   writeFileSync(
     join(dir, 'a.test.mjs'),
     [
