@@ -189,13 +189,13 @@ export interface HistoryData {
   aloneShares?: Record<string, { s: number; n: number; solo?: boolean }>;
   /**
    * CPU per busy worker of a suite's units with nobody else slowing them, by variant: the CPU of
-   * the batch's tree over the busy-worker time, a worker busy from its first unit to its last
+   * the batch's tree over the busy-worker time, the workers busy while some unit has not begun
    * (src/cpu.ts, workerSpans), in the ticks in which its threads hardly waited
    * (aloneDensityTicks). A unit's CPU is the same however crowded it ran, so its time alone is its
    * time crowded times its density over this. Alone, by the spans: go 0.97-1.00, pytest 1.00,
    * vitest 0.97-1.02 at k = 2, 3, 4. The runs' ticks, as [density, busy-worker ms, the threads'
-   * share], the last DENSITY_TICKS of them (busy: 'spans'; those counted by the units' windows
-   * alone, before §74, are dropped).
+   * share], the last DENSITY_TICKS of them (busy: 'tail'; those counted by the units' windows
+   * alone, before §74, and by the workers' chained spans, before §75, are dropped).
    *
    * The lower the share, the lower the density, and how much depends on the suite (§74): pytest's
    * and vitest's fall with the share (their density over their share is 0.97-1.00 at every share
@@ -213,7 +213,7 @@ export interface HistoryData {
    * package's link ran and exited reads more CPU than the threads ran (412 against 304ms): such
    * ticks pooled made go's 1.07, their median 1.00 (§73).
    */
-  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number; busy?: 'spans'; demand?: { w: number; n: number } }>;
+  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number; busy?: 'spans' | 'tail'; demand?: { w: number; n: number } }>;
   /** unit duration with n of the suite's workers running over that at the anchor n, by suite (see the top of the file) */
   stretch?: Record<string, { anchor: number; f: Record<string, Factor> }>;
   /** progress rate (s / s_alone) of warm batches that ran alone, by variant and k: below 1 where their own threads wait for each other more than at the default k */
@@ -241,6 +241,8 @@ const MIN_DENSITY_SAMPLE_MS = 500;
 // package's link ran: from 416 ms at 0.9 in its first run, go read 1.37, and learned 20% short for 5 runs.
 const MIN_DENSITY_HALF_MS = 500;
 const DENSITY_TICKS = 300;
+// how the ticks' busy time was counted: by the workers busy while some unit had not begun (src/cpu.ts, workerSpans)
+const BUSY = 'tail' as const;
 // A suite's crowded demand per busy worker at or under this: a thread per worker (pytest 0.98-1.00,
 // vitest 1.00-1.04 by state, go 1.14-1.22: src/cpu.ts, crowdedTicks)
 const ONE_THREAD_DEMAND = 1.08;
@@ -692,7 +694,7 @@ export class History {
     if (!xs.length) return;
     const all = (this.data.aloneDensities ??= {});
     // ticks counted by the units' windows alone (§73) read another density: start again (§74)
-    if (all[variant]?.busy !== 'spans') all[variant] = { ticks: [], n: 0, busy: 'spans' };
+    if (all[variant]?.busy !== BUSY) all[variant] = { ticks: [], n: 0, busy: BUSY };
     const s = all[variant];
     s.ticks.push(...xs);
     if (s.ticks.length > DENSITY_TICKS) s.ticks.splice(0, s.ticks.length - DENSITY_TICKS);
@@ -703,7 +705,7 @@ export class History {
     const w = demandOf(ticks);
     if (w === undefined) return;
     const all = (this.data.aloneDensities ??= {});
-    if (all[variant]?.busy !== 'spans') all[variant] = { ticks: [], n: 0, busy: 'spans' };
+    if (all[variant]?.busy !== BUSY) all[variant] = { ticks: [], n: 0, busy: BUSY };
     const d = all[variant].demand;
     all[variant].demand = d ? { w: round3(ALPHA * w + (1 - ALPHA) * d.w), n: d.n + 1 } : { w: round3(w), n: 1 };
   }
@@ -716,11 +718,11 @@ export class History {
    */
   aloneDensity(variant: string, run: [number, number, number][] = [], crowded: [number, number, number][] = []): number | undefined {
     const kept = this.data.aloneDensities?.[variant];
-    const keptW = kept?.busy === 'spans' ? kept.demand?.w : undefined;
+    const keptW = kept?.busy === BUSY ? kept.demand?.w : undefined;
     const runW = demandOf(crowded);
     const w = runW === undefined ? keptW : keptW === undefined ? runW : ALPHA * runW + (1 - ALPHA) * keptW;
     if (w !== undefined && w <= ONE_THREAD_DEMAND) return w;
-    const all = [...(kept?.busy === 'spans' ? kept.ticks : []), ...densityTicks(run)];
+    const all = [...(kept?.busy === BUSY ? kept.ticks : []), ...densityTicks(run)];
     const [hiShare, loShare] = ALONE_TICK_SHARES;
     const hi = all.filter((x) => x[2] >= hiShare);
     const lo = all.filter((x) => x[2] >= loShare && x[2] < hiShare);

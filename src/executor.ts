@@ -977,10 +977,13 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
   // with the processes that exited: src/cpu.ts, windowCpu) per busy-worker ms in
   // it, and rho_alone the same where nobody slowed the batch (the ticks within
   // its workers' spans in which its threads hardly waited: aloneDensityTicks). A
-  // worker is busy from its first unit to its last (workerSpans): between two
-  // files vitest imports and collects the next, and its JSON reporter's windows
-  // hold the tests only; counted by the windows, vitest's crowded units were
-  // learned 15% long, by the spans 3% (§74). rho_alone is the suite's demand per
+  // runner keeps its workers busy while some unit has not begun (workerSpans):
+  // between two files vitest imports and collects the next, and its JSON
+  // reporter's windows hold the tests only; counted by the windows, vitest's
+  // crowded units were learned 15% long, by the spans 3% (§74). Those spans
+  // once gave each unit to the free worker that finished last, and a worker
+  // looked done while it imported the next file: vitest's units shorter than a
+  // tick were learned 12% long in the ticks where such a span ended (§75). rho_alone is the suite's demand per
   // busy worker crowded where that stays at a core (a thread per worker, whose
   // share reads its progress: pytest, vitest), else the trend of the density
   // over the share at a share of 1 (src/history.ts, aloneDensity): from the

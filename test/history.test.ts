@@ -361,14 +361,20 @@ test('a suite whose crowded demand per busy worker stays within a core runs a th
   assert.equal(few.data.aloneDensities, undefined);
 });
 
-test('ticks counted by the units\' windows alone (§73) are not mixed with those by the workers\' spans', () => {
+test('ticks counted by the units\' windows alone (§73) or by the workers\' chained spans (§74) are not mixed with those by the workers busy while some unit has not begun', () => {
   const h = new History('/nonexistent/h.json');
   h.data.aloneDensities = { vitest: { ticks: [[1.04, 3000, 0.95]], n: 8 } };
   assert.equal(h.aloneDensity('vitest'), undefined);
   assert.equal(h.aloneDensity('vitest', [[600, 600, 0.95]]), 1);
   h.observeAloneDensity('vitest', [[600, 600, 0.95]]);
-  assert.deepEqual(h.data.aloneDensities.vitest, { ticks: [[1, 600, 0.95]], n: 1, busy: 'spans' });
+  assert.deepEqual(h.data.aloneDensities.vitest, { ticks: [[1, 600, 0.95]], n: 1, busy: 'tail' });
   assert.equal(h.aloneDensity('vitest'), 1);
+  // §74's record, ticks and demand, is dropped as well
+  const s = new History('/nonexistent/s.json');
+  s.data.aloneDensities = { vitest: { ticks: [[1.04, 3000, 0.95]], n: 8, busy: 'spans', demand: { w: 1.03, n: 8 } } };
+  assert.equal(s.aloneDensity('vitest'), undefined);
+  s.observeCrowdedDemand('vitest', [[500, 1000, 0.5]]);
+  assert.deepEqual(s.data.aloneDensities.vitest, { ticks: [], n: 0, busy: 'tail', demand: { w: 1, n: 1 } });
 });
 
 test('the density alone is the trend of the density over the share, at a share of 1: go\'s share falls where its density does not, pytest\'s with it', () => {

@@ -324,25 +324,39 @@ export function busyIn(windows: [number, number][], t0: number, t1: number): num
 const SPAN_SLACK_MS = 5;
 
 /**
- * The workers' busy time from the units' windows ([start, end], ms): the units, in the order they
- * started, go to the free worker that finished last (to a new worker when none is free), and each
- * worker is busy from the start of its first unit to the end of its last. A runner's worker is busy
- * between its units too: vitest imports and collects the next file there (the window its JSON
- * reporter gives holds the tests only, 70% of the workers' time; its units take 96ms at the median,
- * the sampler's ticks 200ms), go links the next package. Counted by the windows alone, the CPU of
- * those gaps went to the units in their windows, and fewer ticks were covered whole: vitest's
- * density alone read 1.00, 1.14 and 1.11 at k = 2, 3, 4 (by the spans 1.02, 0.98, 0.97) and its
- * crowded units were learned 15% long (by the spans 3%) (§74).
+ * The workers' busy time from the units' windows ([start, end], ms). A runner keeps its workers busy
+ * while some unit has not begun: between its units a worker imports and collects the next file
+ * (vitest: the window its JSON reporter gives holds the tests only, 70% of the workers' time; its
+ * units take 96ms at the median, the sampler's ticks 200ms) or builds the next package (go). So n
+ * workers (the most windows at once) are busy from the first unit's start, and the j-th of them
+ * until the j-th last unit's end: once fewer units are left than workers, they free one by one.
+ * Counted by the windows alone, the CPU of those gaps went to the units in their windows: vitest's
+ * density alone read 1.00, 1.14 and 1.11 at k = 2, 3, 4 (by spans 1.02, 0.98, 0.97) and its crowded
+ * units were learned 15% long (by spans 3%) (§74). The windows do not say which worker ran which
+ * unit: given in the order they started to the free worker that finished last (§74), a worker
+ * looked done while it imported a file given to another, its CPU in that tick went to the others,
+ * and vitest's units shorter than a tick, in the ticks where such a span ended, were learned 12%
+ * long (by these spans 0%) (§75).
  */
 export function workerSpans(windows: [number, number][]): [number, number][] {
-  const spans: [number, number][] = [];
+  if (!windows.length) return [];
+  const first = Math.min(...windows.map(([a]) => a));
+  return windows
+    .map(([, z]) => z)
+    .sort((x, y) => y - x)
+    .slice(0, mostAtOnce(windows))
+    .map((z): [number, number] => [first, z]);
+}
+
+/** the most windows ([start, end], ms) at once: one that starts a few ms before another ends (the runners' rounding) follows it */
+function mostAtOnce(windows: [number, number][]): number {
+  const ends: number[] = [];
   for (const [a, z] of [...windows].sort((x, y) => x[0] - y[0] || x[1] - y[1])) {
-    let i = -1;
-    for (let j = 0; j < spans.length; j++) if (spans[j][1] <= a + SPAN_SLACK_MS && (i < 0 || spans[j][1] > spans[i][1])) i = j;
-    if (i < 0) spans.push([a, z]);
-    else spans[i][1] = Math.max(spans[i][1], z);
+    const i = ends.findIndex((e) => e <= a + SPAN_SLACK_MS);
+    if (i < 0) ends.push(z);
+    else ends[i] = z;
   }
-  return spans;
+  return ends.length;
 }
 
 /** the length of the union of the windows ([start, end], ms) */

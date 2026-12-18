@@ -116,6 +116,30 @@ test('a unit shorter than a tick reads the density of the ticks it ran in, again
   assert.equal(history.aloneDensity('v'), 1);
 });
 
+test('a worker that finished a unit while another is left to begin is busy importing it: a short unit there is not read as if it ran alone (§75)', () => {
+  const config: Config = { cores: 4, services: [], suites: [{ name: 'v', adapter: 'vitest', cwd: '.' }, { name: 'other', adapter: 'vitest', cwd: '.' }] };
+  const epochMs = 1_000_000;
+  // vitest at k = 2, crowded all along at half its share: a and b from 0, c (100 ms) after a, d after c.
+  // Given to the free worker that finished last, b's worker would look done at 900 while it imported d.
+  const at = (path: string, a: number, ms: number) => ({ path, ms, ok: true, startedAt: epochMs + a });
+  const results: BatchRun[] = [
+    {
+      batch: { id: 'v', suite: 'v', units: ['a', 'b', 'c', 'd'].map((path) => ({ suite: 'v', path })), workers: 2, estMs: 1200 },
+      startMs: 0, endMs: 1200, code: 0, residualMs: 0,
+      units: [at('a', 0, 1000), at('b', 0, 900), at('c', 1000, 100), at('d', 1150, 50)],
+      cpu: { cpuMs: 1150, serviceCpuMs: 0, sampledCpuMs: 1150, sampledWaitMs: 1150, shareTicks: { num: 600, den: 1200 }, aloneShareTicks: { num: 0, den: 0 } },
+    },
+    { batch: { id: 'x', suite: 'other', units: [{ suite: 'other', path: 'z' }], workers: 2, estMs: 1200 }, startMs: 0, endMs: 1200, code: 0, residualMs: 0, units: [{ path: 'z', ms: 1200, ok: true }] },
+  ];
+  // both workers at half a core until 1000; in the last tick, one runs c and then d, the other imports d until 1150
+  const samples: CpuSample[] = Array.from({ length: 6 }, (_, i) => ({ t: 200 * (i + 1), busyCores: 4, demand: {}, sched: { v: [200, 200, 100, 0, 0, 0] }, cpu: { v: i < 5 ? 200 : 150 }, saturated: true }) as CpuSample);
+  const history = new History('/nonexistent/h.json');
+  learnFromRun({ config, history, variant: (s) => s, perUnitPrior: () => 100, learn: false, learnAlone: true }, results, samples, epochMs);
+  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1, n: 1 });
+  // c ran at half its speed; counted by the worker that took it alone, its tick read 0.75
+  assert.ok(Math.abs(results[0].unitRates![2] - 0.5) < 1e-9, `${results[0].unitRates}`);
+});
+
 test('a batch alone that crowds itself does not teach the demand of a batch crowded by others (§74)', () => {
   const config: Config = { cores: 4, services: [], suites: [{ name: 'v', adapter: 'vitest', cwd: '.' }] };
   const epochMs = 1_000_000;

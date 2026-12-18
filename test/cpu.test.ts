@@ -141,18 +141,22 @@ test('window CPU and busy workers; the density alone counts the ticks within the
   assert.deepEqual(aloneDensityTicks([at(0.75)], 'a', [[0, 200]]), []);
 });
 
-test('a worker is busy from its first unit to its last: the gaps in which it imports the next file count', () => {
+test('the workers are busy from the first unit until fewer units are left than workers: the gaps in which they import the next file count', () => {
   // vitest at k = 2: the tests of each file, with ~100 ms of import and collection before the next one on the worker
   const windows: [number, number][] = [[300, 1300], [300, 500], [600, 700], [800, 1000], [1400, 1500], [1100, 1200]];
-  assert.deepEqual(workerSpans(windows), [[300, 1200], [300, 1500]]);
+  assert.deepEqual(workerSpans(windows), [[300, 1500], [300, 1300]]);
   // the busy workers in [500, 600]: both (one in its window, one between two files), where the windows say one
   assert.equal(busyIn(workerSpans(windows), 500, 600), 200);
   assert.equal(busyIn(windows, 500, 600), 100);
+  // in [1200, 1300] a file is left to begin: the worker that finished at 1200 imports it, so both are busy;
+  // given to the worker that finished last (§74), the other one looked done at 1200
+  assert.equal(busyIn(workerSpans(windows), 1200, 1300), 200);
+  assert.equal(busyIn(workerSpans(windows), 1300, 1500), 200);
   // a unit that starts a few ms before another ends (the runners' rounding) follows it; a longer overlap is another worker
   assert.deepEqual(workerSpans([[0, 100], [97, 200]]), [[0, 200]]);
-  assert.deepEqual(workerSpans([[0, 100], [50, 200]]), [[0, 100], [50, 200]]);
-  // the free worker that finished last takes the next unit, so the other one's span ends when its work does
-  assert.deepEqual(workerSpans([[0, 100], [0, 400], [450, 500]]), [[0, 100], [0, 500]]);
+  assert.deepEqual(workerSpans([[0, 100], [50, 200]]), [[0, 200], [0, 100]]);
+  // four workers, three units: three spans
+  assert.deepEqual(workerSpans([[0, 100], [0, 300], [0, 200]]), [[0, 300], [0, 200], [0, 100]]);
   assert.deepEqual(workerSpans([]), []);
   // the ticks a worker's gap covers count toward the density alone
   const S = (t: number, c: number) => ({ t, busyCores: 2, demand: {}, cpu: { a: c }, sched: { a: [c, 1, (c * c) / (c + 1), 0, 0, 0] as [number, number, number, number, number, number] } });
