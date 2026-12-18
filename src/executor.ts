@@ -14,9 +14,10 @@
 //   (src/cpu.ts), which measure the cores per worker it really used, and the
 //   machine's I/O pressure, which says whether the batch ran cold.
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import type { Socket } from 'node:net';
 import { availableParallelism, hostname, tmpdir, totalmem } from 'node:os';
 import { join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,30 +152,57 @@ export function textsHook(env: Record<string, string | undefined>): { NODE_OPTIO
 }
 
 const REAPER = fileURLToPath(new URL('../src/tmp-reaper.mjs', import.meta.url));
-/** this process's reaper of its batch directories (src/tmp-reaper.mjs), started with the first; null if it did not start */
-let reaper: ChildProcess | null | undefined;
+/** the socket to this process's reaper of its batch directories (src/tmp-reaper.mjs), started with the first; null if none starts */
+let reaper: Socket | null | undefined;
+let reapers = 0;
+/** the directories the reaper is to remove, and their batches' processes: told again to a new reaper */
+const told = new Map<string, number | undefined>();
 let boot: string | undefined | null;
+let start: string | undefined | null;
 
-function reaperOf(): ChildProcess | null {
+function reaperOf(): Socket | null {
   if (reaper !== undefined) return reaper;
+  // one killed again and again: not more than a few
+  if (reapers++ >= 5) return (reaper = null);
   try {
     // an environment of its own: no hooks of a coverage this process runs under, which would write
-    // into a batch's directory after it is gone (set empty: node-each's hook adds what an env lacks)
-    const env: Record<string, string> = { NODE_V8_COVERAGE: '', PROCTOR_EACH_READS: '', NODE_OPTIONS: '' };
+    // into a batch's directory after it is gone (set empty: node-each's hook adds what an env lacks);
+    // whose it is, for those who look for it
+    const env: Record<string, string> = { NODE_V8_COVERAGE: '', PROCTOR_EACH_READS: '', NODE_OPTIONS: '', PROCTOR_REAPER_OF: String(process.pid) };
     for (const k of ['PATH', 'Path', 'SystemRoot', 'TMPDIR', 'TMP', 'TEMP']) if (process.env[k] !== undefined) env[k] = process.env[k]!;
-    const r = spawn(process.execPath, [REAPER], { stdio: ['pipe', 'ignore', 'ignore'], detached: true, windowsHide: true, cwd: parse(tmpdir()).root, env });
-    r.on('error', () => (reaper = null));
-    r.stdin!.on('error', () => {});
-    // it does not keep this process running: its pipe ends when this process does
+    const opts: SpawnOptions = { stdio: ['ignore', 'ignore', 'ignore', 'pipe'], detached: true, windowsHide: true, cwd: parse(tmpdir()).root, env };
+    // out of this process's tree where there is a shell: started by one that exits (its parent is
+    // then init), so that a kill of the tree this process is in (a CI job's end, killTree of a ppr
+    // that runs this one in a batch) does not reach it as well
+    const r = process.platform !== 'win32' && existsSync('/bin/sh') ? spawn('/bin/sh', ['-c', '"$0" "$1" &', process.execPath, REAPER], opts) : spawn(process.execPath, [REAPER], opts);
+    const io = r.stdio[3] as Socket | null;
+    if (!io) throw new Error('no socket');
+    r.on('error', () => gone(io));
+    io.on('error', () => {});
+    // the socket ends when the reaper does (it writes nothing)
+    io.on('data', () => {});
+    io.on('close', () => gone(io));
+    // it does not keep this process running: its socket ends when this process does
     r.unref();
-    (r.stdin as unknown as { unref?: () => void }).unref?.();
-    reaper = r;
+    io.unref();
+    reaper = io;
   } catch {
     reaper = null;
   }
   return reaper;
 }
-const tell = (m: unknown[]) => reaperOf()?.stdin?.write(`${JSON.stringify(m)}\n`);
+/** the reaper ended while this process runs (killed): another, told what it was */
+function gone(io: Socket) {
+  if (reaper !== io) return;
+  reaper = undefined;
+  if (!told.size) return;
+  const r = reaperOf();
+  for (const [d, pid] of told) {
+    r?.write(`${JSON.stringify(['+', d])}\n`);
+    if (pid) r?.write(`${JSON.stringify(['pid', d, pid])}\n`);
+  }
+}
+const tell = (m: unknown[]) => reaperOf()?.write(`${JSON.stringify(m)}\n`);
 
 /**
  * A directory for the temporary files of ppr's runners in a batch's process (`PROCTOR_TMP`: node-each,
@@ -185,29 +213,36 @@ const tell = (m: unknown[]) => reaperOf()?.stdin?.write(`${JSON.stringify(m)}\n`
  *
  * Nor when ppr itself is killed: its reaper (src/tmp-reaper.mjs) is told of each directory and the
  * process it is given to (`started`), and when ppr is gone, kills the processes of those still there
- * and removes them. Each directory says whose it is (`.ppr-owner.json`), so that a reaper started
- * later removes those of a ppr gone with its reaper.
+ * and removes them. It runs out of ppr's tree, so that a kill of the tree does not end it with ppr;
+ * killed while ppr runs, another is started and told it all again. Each directory says whose it is
+ * (`.ppr-owner.json`), so that a reaper started later removes those of a ppr gone with its reaper
+ * (both killed at once).
  */
 export function batchTmp(): { PROCTOR_TMP: string; started: (pid: number | undefined) => void; drop: () => void } {
-  const r = reaperOf();
   const d = mkdtempSync(join(tmpdir(), 'ppr-tmp-'));
   if (boot === undefined) {
     try {
       boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      // this process's start time (the 22nd field of its stat): its pid, when used again, is not taken for it
+      const st = readFileSync('/proc/self/stat', 'utf8');
+      start = st.slice(st.lastIndexOf(')') + 2).split(' ')[19] ?? null;
     } catch {
-      boot = null;
+      boot = start = null;
     }
   }
   try {
-    writeFileSync(join(d, '.ppr-owner.json'), JSON.stringify({ host: hostname(), boot: boot ?? undefined, pid: process.pid, reaper: r?.pid }));
+    writeFileSync(join(d, '.ppr-owner.json'), JSON.stringify({ host: hostname(), boot: boot ?? undefined, pid: process.pid, start: start ?? undefined }));
   } catch {
     // its reaper removes it all the same
   }
+  told.set(d, undefined);
   tell(['+', d]);
   return {
     PROCTOR_TMP: d,
     started: (pid) => {
-      if (pid) tell(['pid', d, pid]);
+      if (!pid) return;
+      told.set(d, pid);
+      tell(['pid', d, pid]);
     },
     drop: () => {
       try {
@@ -215,7 +250,9 @@ export function batchTmp(): { PROCTOR_TMP: string; started: (pid: number | undef
       } catch {
         // a process of the batch still writes there: the reaper kills it and removes it when ppr ends
       }
-      if (!existsSync(d)) tell(['-', d]);
+      if (existsSync(d)) return;
+      told.delete(d);
+      tell(['-', d]);
     },
   };
 }

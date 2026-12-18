@@ -237,7 +237,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§81). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§82). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -282,10 +282,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§81). The ma
   - Held Playwright batches with only a `globalTimeout` load their files once (§65): Playwright's timer for it is put off by each wait, 4230 to 3520ms over 3 batches on one core. Only the first batch of a suite clears `test-results`, so no batch clears what another put there. With coverage, the files Rust tests open (seen by the preloaded library) and those Go tests open (go's test log) go into the map as they do for node and pytest, at no measurable cost, and cargo's cause lines are split within lines by LLVM's regions.
   - Playwright's `.last-run.json` is that of the whole run (§66): each batch adds its results, so `--last-failed` reruns what failed in any batch, and not a test that passed on retry. pytest gives the lines a module runs on import only to the tests that import it (792 to 449 test–module pairs on the bookshop's analytics), and a Go test's reads leave out the files it wrote.
   - node:test, Go packages and cargo-each say when each test started (§68): node:test through a hook its reporter hands the test processes, Go from each test's `=== RUN` line (`=== CONT` for a parallel one), cargo-each in libtest's result line. With a process per file, a later file's tests no longer seem to start when the file before ended. OTLP goes as http/protobuf by default (46% of the JSON's size; 18.5ms for 10000 spans), over gRPC too, and through the HTTPS_PROXY / HTTP_PROXY / NO_PROXY proxy. gRPC waits the RetryInfo delay the receiver gives, and an `https://` proxy works for http receivers too (§69). OTLP/HTTP waits the RetryInfo of the receiver's Status too (§71).
-- **A run leaves nothing in the temporary directory** (§80, §81).
+- **A run leaves nothing in the temporary directory** (§80–§82).
   - Each batch's process, and the gate's, gets a directory of its own (`PROCTOR_TMP`). ppr's runners (node-each, go-tap, cargo-each, Playwright's gate) make theirs in it, and ppr removes it when the process ends, so a batch killed for its timeout or let go for memory leaves nothing behind either. The tests' and tools' own temporary files are left where they put them.
   - ppr's own tests remove theirs as their process exits. One `npm test` used to leave 135 directories and files (576MB) in `/tmp`; now none.
-  - When ppr itself is killed (SIGKILL, SIGTERM, Ctrl-C), a small reaper it starts in a session of its own sees its pipe from ppr end, kills the batches ppr did not see end (with the processes that have their directory in their environment) and removes their directories, within about 60ms (§81). Before, the directories stayed and the batches ran on. A reaper killed along with ppr is made up for by the next one: as it starts, it removes the directories of ppr processes gone with theirs. It costs about 2ms of ppr's start.
+  - When ppr itself is killed (SIGKILL, SIGTERM, Ctrl-C), a small reaper it starts in a session of its own sees its pipe from ppr end, kills the batches ppr did not see end (with the processes that have their directory in their environment) and removes their directories, within about 60ms (§81). Before, the directories stayed and the batches ran on. The reaper runs out of ppr's process tree, so a kill of the whole tree does not reach it, and ppr starts another if it is killed first; either way the directories are gone within about 10ms (§82). A reaper killed at the same moment as ppr is made up for by the next one: as it starts, it removes the directories of ppr processes gone with theirs. It costs about 2ms of ppr's start, and the shell about 0.5ms more.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -310,7 +310,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§81). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §81, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (175 items).
+- Every limit that remains as of §82, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (175 items).
 
 ## Map of documents (in Japanese)
 
@@ -321,8 +321,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§81). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§81), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §81 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§82), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §82 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

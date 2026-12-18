@@ -1,9 +1,12 @@
 // The reaper of a ppr process's batch directories (PROCTOR_TMP, src/executor.ts batchTmp). ppr starts
-// it once, detached (a session of its own, so a Ctrl-C or a closed terminal that ends ppr does not end
-// it), with a pipe on its stdin, and says there, a JSON array a line, each directory it makes
-// (["+", dir]), the process it gives it to (["pid", dir, pid]) and each it removes (["-", dir]).
+// it with its first batch, detached (a session of its own, so a Ctrl-C or a closed terminal that ends
+// ppr does not end it) and out of ppr's tree (by a shell that starts it and exits: its parent is then
+// init, so a kill of the tree ppr is in does not reach it), with a socket on its fd 3 (not stdin: a
+// shell's background job reads stdin from /dev/null), and says there, a JSON array a line, each
+// directory it makes (["+", dir]), the process it gives it to (["pid", dir, pid]) and each it removes
+// (["-", dir]). ppr sees it end on the same socket, and starts another, told it all again.
 //
-// When the pipe ends, ppr has exited, however it did (killed, SIGKILL too; crashed; done). The
+// When the socket ends, ppr has exited, however it did (killed, SIGKILL too; crashed; done). The
 // directories still there are those of batches it did not see end: their processes are killed
 // (SIGKILL), then the directories removed. A batch's processes are those with the directory as
 // PROCTOR_TMP in their environment (on Linux, /proc/<pid>/environ: also those whose parent died),
@@ -11,13 +14,14 @@
 // a pid used again is not taken for it; elsewhere the batch's process alone).
 //
 // As it starts, it also removes the directories of ppr processes gone without their reaper (both
-// killed, the machine restarted): those whose owner (.ppr-owner.json: the host, the boot, ppr's pid,
-// its reaper's pid) is of this host, whose ppr and reaper are no longer running (or whose boot is
-// over), and that no running process has as its PROCTOR_TMP.
+// killed at once, the machine restarted): those whose owner (.ppr-owner.json: the host, the boot, ppr's
+// pid and its start time) is of this host, whose ppr no longer runs (its pid gone, or another process's
+// now: the start time; or the boot over), and that no running process has as its PROCTOR_TMP.
 //
 // A reaper never kills a reaper (another ppr's: that ppr ran inside a batch), so each removes its own.
 
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { Socket } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -144,7 +148,8 @@ function sweep() {
     }
     if (o.host !== host) continue;
     const over = boot && o.boot && o.boot !== boot;
-    if (!over && ((o.pid && alive(o.pid)) || (o.reaper && alive(o.reaper)))) continue;
+    const runs = o.pid && (linux && o.start !== undefined ? startOf(o.pid) === o.start : alive(o.pid));
+    if (!over && runs) continue;
     stale.push(d);
   }
   if (!stale.length) return;
@@ -164,12 +169,19 @@ function on(line) {
   else if (op === '-') live.delete(d);
 }
 
+sweep();
+let io;
+try {
+  io = new Socket({ fd: 3, readable: true, writable: false });
+} catch {
+  // no socket (started by hand): no ppr to wait for
+  reap();
+}
 let buf = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (s) => {
+io.setEncoding('utf8');
+io.on('data', (s) => {
   buf += s;
   for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) on(buf.slice(0, i));
 });
-process.stdin.on('end', reap);
-process.stdin.on('error', reap);
-sweep();
+io.on('end', reap);
+io.on('error', reap);

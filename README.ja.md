@@ -235,7 +235,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§81）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§82）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -280,10 +280,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - globalTimeout だけの設定の待たせる Playwright の batch は、ファイルを 1 回だけ読み込む（§65）。Playwright の globalTimeout のタイマーを待った分だけ延ばすので、1 コアで 3 つの batch が 4230ms から 3520ms になった。`test-results` は suite の最初の batch だけが消すので、ほかの batch の出力を消さない。カバレッジを取るとき、Rust のテストが開いたファイル（読ませたライブラリが見る）と Go のテストが開いたファイル（go のテストの記録）を、node や pytest と同じく map に入れる（費用はばらつきの中）。cargo の原因の行は、LLVM の領域で行の中まで分ける。
   - Playwright の `.last-run.json` は、実行全体のものになる（§66）。batch ごとの結果を合わせるので、`--last-failed` は、どの batch で落ちたテストも流し、リトライで通ったテストは流さない。pytest のモジュールが import のときに走らせる行は、そのモジュールを読み込むテストにだけ入る（本屋の analytics で、テストとモジュールの組が延べ 792 から 449）。Go のテストの読んだファイルから、書いたファイルを外す。
   - node:test、Go のパッケージ単位、cargo-each も、テストの開始時刻を出す（§68）。node:test は reporter がテストのプロセスに渡すフックから、Go はテストの `=== RUN` の行（並列のテストは `=== CONT`）から、cargo-each は libtest の結果の行から取る。ファイルごとのプロセスで、後のファイルのテストが前のファイルの終わりに始まったように見えることがなくなった。OTLP は既定で http/protobuf で送り（JSON の 46% の大きさ。10000 個の span で 18.5ms）、gRPC と、HTTPS_PROXY / HTTP_PROXY / NO_PROXY のプロキシも使う。gRPC は受け手の RetryInfo の時間だけ待ち、`https://` のプロキシには http の受け手の要求も TLS で送る（§69）。OTLP/HTTP も、受け手の Status の RetryInfo の時間だけ待つ（§71）。
-- **実行は一時ディレクトリに何も残さない**（§80、§81）。
+- **実行は一時ディレクトリに何も残さない**（§80〜§82）。
   - batch のプロセスと関所のプロセスは、それぞれの一時ディレクトリ（`PROCTOR_TMP`）を受け取る。ppr のランナー（node-each、go-tap、cargo-each、Playwright の関所）はその中に作り、ppr はプロセスが終わったら消す。時間切れで殺した batch や、メモリーのために放した batch も、何も残さない。テストや道具が自分で作る一時ファイルは、そのままにする。
   - ppr 自身のテストも、プロセスが終わるときに自分のものを消す。`npm test` 1 回で `/tmp` に 135 のディレクトリとファイル（576MB）が残っていたが、0 になった。
-  - ppr 自身が殺されたとき（SIGKILL、SIGTERM、Ctrl-C）は、ppr がセッションを分けて起動した小さな片付け役が、ppr とのパイプが終わったのを見る。そして、ppr が終わりを見なかった batch のプロセス（そのディレクトリを環境に持つプロセスも）を殺し、ディレクトリを消す。約 60ms 以内だ（§81）。前は、ディレクトリが残り、batch も走り続けた。片付け役も一緒に殺されたときは、次の片付け役が起動するときに、片付け役ごといなくなった ppr のディレクトリを消す。ppr の起動に約 2ms かかる。
+  - ppr 自身が殺されたとき（SIGKILL、SIGTERM、Ctrl-C）は、ppr がセッションを分けて起動した小さな片付け役が、ppr とのパイプが終わったのを見る。そして、ppr が終わりを見なかった batch のプロセス（そのディレクトリを環境に持つプロセスも）を殺し、ディレクトリを消す。約 60ms 以内だ（§81）。前は、ディレクトリが残り、batch も走り続けた。片付け役は ppr のプロセスの木の外で走るので、木ごと殺しても殺されない。先に片付け役が殺されたときは、ppr が新しいのを起こす。どちらも、ディレクトリは約 10ms で消える（§82）。ppr と同時に殺されたときは、次の片付け役が起動するときに、片付け役ごといなくなった ppr のディレクトリを消す。ppr の起動に約 2ms かかり、シェルの分が約 0.5ms 増えた。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -308,7 +308,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §81 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（175 項目）。
+- §82 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（175 項目）。
 
 ## 文書の地図
 
@@ -319,8 +319,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§81）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §81 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§82）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §82 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |
