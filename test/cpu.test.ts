@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { addSched, addShare, aloneDensityTicks, busyIn, CLK_TCK, CpuSampler, cpuMsOfStat, ioStallMs, procAvailable, readWrappedCpuMs, shareOf, statFields, tickShare, windowCpu, windowShare, wrapForCpu } from '../src/cpu.ts';
+import { addSched, addShare, aloneDensityTicks, busyIn, CLK_TCK, CpuSampler, cpuMsOfStat, ioStallMs, procAvailable, readWrappedCpuMs, shareOf, statFields, tickShare, windowCpu, windowShare, workerSpans, wrapForCpu } from '../src/cpu.ts';
 
 test('stat fields survive a command name with spaces and parentheses', () => {
   const line = '4242 (node (worker) 1) S 4200 4242 4200 0 -1 4194560 100 0 0 0 150 50 30 20 20 0 1 0 1 1 1';
@@ -139,6 +139,26 @@ test('window CPU and busy workers; the density alone counts the ticks within the
   const at = (sh: number) => ({ t: 200, busyCores: 4, demand: {}, cpu: { a: 170 }, sched: { a: [200, 35, 200 * sh, 0, 0, 0] as [number, number, number, number, number, number] } });
   assert.deepEqual(r3(aloneDensityTicks([at(0.85)], 'a', [[0, 200]])), [[170, 200, 0.85]]);
   assert.deepEqual(aloneDensityTicks([at(0.75)], 'a', [[0, 200]]), []);
+});
+
+test('a worker is busy from its first unit to its last: the gaps in which it imports the next file count', () => {
+  // vitest at k = 2: the tests of each file, with ~100 ms of import and collection before the next one on the worker
+  const windows: [number, number][] = [[300, 1300], [300, 500], [600, 700], [800, 1000], [1400, 1500], [1100, 1200]];
+  assert.deepEqual(workerSpans(windows), [[300, 1200], [300, 1500]]);
+  // the busy workers in [500, 600]: both (one in its window, one between two files), where the windows say one
+  assert.equal(busyIn(workerSpans(windows), 500, 600), 200);
+  assert.equal(busyIn(windows, 500, 600), 100);
+  // a unit that starts a few ms before another ends (the runners' rounding) follows it; a longer overlap is another worker
+  assert.deepEqual(workerSpans([[0, 100], [97, 200]]), [[0, 200]]);
+  assert.deepEqual(workerSpans([[0, 100], [50, 200]]), [[0, 100], [50, 200]]);
+  // the free worker that finished last takes the next unit, so the other one's span ends when its work does
+  assert.deepEqual(workerSpans([[0, 100], [0, 400], [450, 500]]), [[0, 100], [0, 500]]);
+  assert.deepEqual(workerSpans([]), []);
+  // the ticks a worker's gap covers count toward the density alone
+  const S = (t: number, c: number) => ({ t, busyCores: 2, demand: {}, cpu: { a: c }, sched: { a: [c, 1, (c * c) / (c + 1), 0, 0, 0] as [number, number, number, number, number, number] } });
+  const files: [number, number][] = [[0, 150], [250, 400]];
+  assert.deepEqual(aloneDensityTicks([S(200, 200), S(400, 380)], 'a', files), []);
+  assert.deepEqual(aloneDensityTicks([S(200, 200), S(400, 380)], 'a', workerSpans(files)).map(([c, b]) => [c, b]), [[200, 200], [380, 200]]);
 });
 
 test('the sampler marks the ticks in which the batches wanted more than the cores, and the cores ppr and steal took', { skip: !procAvailable }, async () => {

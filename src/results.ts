@@ -630,6 +630,8 @@ export function parseVitestJson(text: string, suite: string, rel: (p: string) =>
         name: [...a.ancestorTitles, a.title],
         status,
         ...(a.duration !== undefined && a.duration !== null ? { ms: a.duration } : {}),
+        // the file's tests began here (its import and collection before), the unit's start (§74)
+        ...(f.startTime && f.startTime > 0 ? { startedAt: f.startTime } : {}),
         ...(fm.length ? { message: firstLine(fm[0]), details: fm.join('\n') } : {}),
       };
     }),

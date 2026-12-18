@@ -320,6 +320,31 @@ export function busyIn(windows: [number, number][], t0: number, t1: number): num
   return windows.reduce((n, [a, z]) => n + Math.max(0, Math.min(z, t1) - Math.max(a, t0)), 0);
 }
 
+/** a unit that starts this soon before another ends (the runners' rounding) may follow it on its worker */
+const SPAN_SLACK_MS = 5;
+
+/**
+ * The workers' busy time from the units' windows ([start, end], ms): the units, in the order they
+ * started, go to the free worker that finished last (to a new worker when none is free), and each
+ * worker is busy from the start of its first unit to the end of its last. A runner's worker is busy
+ * between its units too: vitest imports and collects the next file there (the window its JSON
+ * reporter gives holds the tests only, 70% of the workers' time; its units take 96ms at the median,
+ * the sampler's ticks 200ms), go links the next package. Counted by the windows alone, the CPU of
+ * those gaps went to the units in their windows, and fewer ticks were covered whole: vitest's
+ * density alone read 1.00, 1.14 and 1.11 at k = 2, 3, 4 (by the spans 1.02, 0.98, 0.97) and its
+ * crowded units were learned 15% long (by the spans 3%) (§74).
+ */
+export function workerSpans(windows: [number, number][]): [number, number][] {
+  const spans: [number, number][] = [];
+  for (const [a, z] of [...windows].sort((x, y) => x[0] - y[0] || x[1] - y[1])) {
+    let i = -1;
+    for (let j = 0; j < spans.length; j++) if (spans[j][1] <= a + SPAN_SLACK_MS && (i < 0 || spans[j][1] > spans[i][1])) i = j;
+    if (i < 0) spans.push([a, z]);
+    else spans[i][1] = Math.max(spans[i][1], z);
+  }
+  return spans;
+}
+
 /** the length of the union of the windows ([start, end], ms) */
 function unionMs(windows: [number, number][]): number {
   let out = 0;
@@ -333,18 +358,18 @@ function unionMs(windows: [number, number][]): number {
 }
 
 /**
- * A tick in which a batch's threads got this share of what they wanted, or more, ran as if alone
- * (aloneDensityTicks): the first level whose ticks hold enough busy time, then the next (History,
- * aloneDensity). go at 6 packages on 4 cores crowds itself and gets 0.06s of ticks at 0.9 in 8
- * runs, 1.9s at 0.8 (§73).
+ * A tick in which a batch's threads got the lower of these shares of what they wanted, or more,
+ * ran as if alone (aloneDensityTicks); the density alone is the trend from the ticks at 0.8 to 0.9
+ * to those at 0.9 or more, at a share of 1 (History, aloneDensity, §74). go at 6 packages on 4 cores
+ * crowds itself and gets 0.06s of ticks at 0.9 in 8 runs, 1.9s at 0.8 (§73).
  */
 export const ALONE_TICK_SHARES = [0.9, 0.8] as const;
 
 /**
  * A batch's CPU per busy worker where nobody slowed it: the ticks in which its threads got the
  * lowest of ALONE_TICK_SHARES or more of the CPU they wanted (CPU-weighted, as in tickShare) and
- * some unit's window was open all along, each as [CPU of its tree, the windows' time in it
- * (busy-worker ms), the share].
+ * some worker was busy all along (windows: the workers' spans, workerSpans), each as [CPU of its
+ * tree, the busy-worker ms in it, the share].
  * Within the units' windows only: a batch's start (go's build and link) runs more threads than its
  * workers, and a tick a window covers in part reads the CPU around it (go 1.04 where the whole
  * ticks read 0.98). The ticks in which the machine was not oversubscribed read low instead (go
@@ -353,9 +378,29 @@ export const ALONE_TICK_SHARES = [0.9, 0.8] as const;
  * lower the share, the lower the reading (go 0.97-1.00 at 0.9, 0.95-1.00 at 0.8, 0.90-0.96 at 0.7;
  * pytest 0.94-0.98, 0.89-0.93): the threads ran less than they wanted. Dividing by the share does
  * not undo it for go (1.09-1.17 at 0.8), whose threads wait with nothing to do while the goroutine
- * runs on another M, so the share under-reads its progress; it would for pytest (0.97-0.99).
+ * runs on another M, so the share under-reads its progress; it would for pytest (0.97-0.99). Hence
+ * the trend over the share (History, aloneDensity, §74).
  */
 export function aloneDensityTicks(samples: CpuSample[], id: string, windows: [number, number][]): [number, number, number][] {
+  return coveredTicks(samples, id, windows, ALONE_TICK_SHARES.at(-1)!, Infinity);
+}
+
+/** The shares of the ticks crowdedTicks takes: crowded, not so crowded that the threads hardly ran */
+export const CROWDED_TICK_SHARES = [0.3, 0.8] as const;
+
+/**
+ * A batch's crowded ticks in which some worker was busy all along, as aloneDensityTicks gives them:
+ * those in which its threads got CROWDED_TICK_SHARES of what they wanted. Their CPU over the
+ * share is what the threads wanted, the demand; per busy worker it stays where each worker runs
+ * one thread (pytest 0.98-1.00, vitest 1.00-1.04 by state) and grows past a core where idle
+ * threads wait too (go 1.14-1.22: History, aloneDensity, §74).
+ */
+export function crowdedTicks(samples: CpuSample[], id: string, windows: [number, number][]): [number, number, number][] {
+  return coveredTicks(samples, id, windows, CROWDED_TICK_SHARES[0], CROWDED_TICK_SHARES[1]);
+}
+
+/** the ticks with a share in [lo, hi) that the windows cover whole, as [CPU of the tree, busy-worker ms, share] */
+function coveredTicks(samples: CpuSample[], id: string, windows: [number, number][], lo: number, hi: number): [number, number, number][] {
   const out: [number, number, number][] = [];
   let prev = 0;
   for (const s of samples) {
@@ -365,7 +410,7 @@ export function aloneDensityTicks(samples: CpuSample[], id: string, windows: [nu
     const c = s.cpu?.[id];
     const v = s.sched?.[id];
     const share = v && v[0] + v[3] > 0 ? (v[2] + v[5]) / (v[0] + v[3]) : 0;
-    if (c === undefined || z <= a || !(share >= ALONE_TICK_SHARES.at(-1)!)) continue;
+    if (c === undefined || z <= a || !(share >= lo && share < hi)) continue;
     const clipped = windows.flatMap(([u, w]): [number, number][] => (Math.min(w, z) > Math.max(u, a) ? [[Math.max(u, a), Math.min(w, z)]] : []));
     if (!clipped.length || unionMs(clipped) < (z - a) * (1 - 1e-9)) continue;
     out.push([c, busyIn(clipped, a, z), share]);

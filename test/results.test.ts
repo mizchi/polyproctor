@@ -217,6 +217,10 @@ test('vitest: JSON and JUnit give the same cases (JUnit has no todo)', () => {
   const expected = ['passed test/cart.test.ts cart > adds an item', 'failed test/cart.test.ts cart > rejects a negative quantity', 'passed test/cart.test.ts cart > discounts > applies 10%', 'skipped test/cart.test.ts cart > discounts > stacks coupons'];
   assert.deepEqual(rows(j), [...expected, 'todo test/cart.test.ts cart > discounts > expires']);
   assert.deepEqual(rows(x), [...expected, 'skipped test/cart.test.ts cart > discounts > expires']);
+  // the JSON reporter says when each file's tests began, the unit's start; JUnit's timestamp is when the report was written
+  assert.ok(j.every((c) => c.startedAt === 1796869616856));
+  assert.deepEqual(unitsOf(j).map((u) => u.startedAt), [1796869616856]);
+  assert.ok(x.every((c) => c.startedAt === undefined));
 });
 
 test('Playwright: JSON and JUnit give the same cases (JUnit paths are relative to testDir)', () => {

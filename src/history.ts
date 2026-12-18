@@ -189,18 +189,31 @@ export interface HistoryData {
   aloneShares?: Record<string, { s: number; n: number; solo?: boolean }>;
   /**
    * CPU per busy worker of a suite's units with nobody else slowing them, by variant: the CPU of
-   * the batch's tree in its units' windows over the windows' time, in the ticks in which its
-   * threads hardly waited (src/cpu.ts, aloneDensityTicks). A unit's CPU is the same however
-   * crowded it ran, so its time alone is its time crowded times its density over this. go 1.00
-   * alone (k = 1, 2, 4) and from crowded runs; pytest 0.94-0.97 (§73). The runs' ticks, as
-   * [density, busy-worker ms, the threads' share], the last DENSITY_TICKS of them; the density is
-   * the median, weighted by busy time, of those at the first of ALONE_TICK_SHARES that holds
-   * MIN_DENSITY_SAMPLE_MS. go gets ticks at 0.9 where it runs at most one package per core (0.1-1.9s
-   * a run) and hardly any where 6 packages share 4 cores (0.06s in 8 runs; 1.9s at 0.8). A tick in
-   * which the next package's link ran and exited reads more CPU than the threads ran (412 against
-   * 304ms): such ticks pooled made go's 1.07, their median 1.00.
+   * the batch's tree over the busy-worker time, a worker busy from its first unit to its last
+   * (src/cpu.ts, workerSpans), in the ticks in which its threads hardly waited
+   * (aloneDensityTicks). A unit's CPU is the same however crowded it ran, so its time alone is its
+   * time crowded times its density over this. Alone, by the spans: go 0.97-1.00, pytest 1.00,
+   * vitest 0.97-1.02 at k = 2, 3, 4. The runs' ticks, as [density, busy-worker ms, the threads'
+   * share], the last DENSITY_TICKS of them (busy: 'spans'; those counted by the units' windows
+   * alone, before §74, are dropped).
+   *
+   * The lower the share, the lower the density, and how much depends on the suite (§74): pytest's
+   * and vitest's fall with the share (their density over their share is 0.97-1.00 at every share
+   * from 0.8 up: the share reads their progress), go's stay at 0.95-1.00 down to 0.8 (its idle
+   * threads wait for a CPU while the goroutine runs on another, so its share reads low). The median
+   * of the ticks at 0.9 read pytest 0.935-0.975 and, where vitest was crowded all along, vitest 0.85
+   * (0.98 alone). So the density alone is the trend between the ticks at 0.9 and those at 0.8 to
+   * 0.9, at a share of 1 (aloneDensity). A suite crowded all along has no ticks at 0.9, and its ticks
+   * at 0.8 to 0.9 cannot tell the two apart; its demand per busy worker crowded can (demand:
+   * observeCrowdedDemand, from batches beside others): it stays at a core where each worker runs one
+   * thread (pytest 0.98-1.00, vitest 1.00-1.04 by state), and there it is the density alone; go's is
+   * 1.14-1.22. vitest alone at k=4 and 5 on 4 cores read 1.2 in the few ticks it crowded itself (4.7s).
+   * go gets ticks at 0.9 where it runs at most one package per core (0.1-1.9s a run) and hardly any
+   * where 6 packages share 4 cores (0.06s in 8 runs; 1.9s at 0.8). A tick in which the next
+   * package's link ran and exited reads more CPU than the threads ran (412 against 304ms): such
+   * ticks pooled made go's 1.07, their median 1.00 (§73).
    */
-  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number }>;
+  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number; busy?: 'spans'; demand?: { w: number; n: number } }>;
   /** unit duration with n of the suite's workers running over that at the anchor n, by suite (see the top of the file) */
   stretch?: Record<string, { anchor: number; f: Record<string, Factor> }>;
   /** progress rate (s / s_alone) of warm batches that ran alone, by variant and k: below 1 where their own threads wait for each other more than at the default k */
@@ -223,8 +236,29 @@ const ALPHA = 0.5; // weight of the newest observation
 // The ticks that ran as if alone, for a suite's density alone (aloneDensities): at least this much
 // busy-worker time over the runs, and the last this many ticks kept.
 const MIN_DENSITY_SAMPLE_MS = 500;
+// and in each half (ALONE_TICK_SHARES: from 0.9, from 0.8 to 0.9) for the trend between them; with less
+// in one, the density is the other's median. The median of a few ticks can be one in which the next
+// package's link ran: from 416 ms at 0.9 in its first run, go read 1.37, and learned 20% short for 5 runs.
+const MIN_DENSITY_HALF_MS = 500;
 const DENSITY_TICKS = 300;
+// A suite's crowded demand per busy worker at or under this: a thread per worker (pytest 0.98-1.00,
+// vitest 1.00-1.04 by state, go 1.14-1.22: src/cpu.ts, crowdedTicks)
+const ONE_THREAD_DEMAND = 1.08;
+/** the median of [value, weight] pairs, weighted */
+const weightedMedian = (xs: [number, number][]): number => {
+  const sorted = [...xs].sort((a, b) => a[0] - b[0]);
+  const total = sorted.reduce((n, [, w]) => n + w, 0);
+  let acc = 0;
+  for (const [x, w] of sorted) if ((acc += w) >= total / 2) return x;
+  return sorted.at(-1)![0];
+};
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
+/** a run's crowded ticks' demand per busy worker (their density over their share; the median, weighted by busy time), from MIN_DENSITY_SAMPLE_MS */
+const demandOf = (ticks: [number, number, number][]): number | undefined => {
+  const xs = ticks.filter(([c, b, sh]) => b > 0 && sh > 0 && c >= 0 && Number.isFinite(c));
+  if (!(xs.reduce((n, [, b]) => n + b, 0) >= MIN_DENSITY_SAMPLE_MS)) return undefined;
+  return weightedMedian(xs.map(([c, b, sh]): [number, number] => [c / b / sh, b]));
+};
 /** [CPU, busy, share] ticks as [density, busy, share], rounded for the state file */
 const densityTicks = (ticks: [number, number, number][]): [number, number, number][] =>
   ticks.flatMap(([c, b, sh]): [number, number, number][] => (b > 0 && c >= 0 && Number.isFinite(c) ? [[round3(c / b), Math.round(b), round3(sh)]] : []));
@@ -656,23 +690,54 @@ export class History {
   observeAloneDensity(variant: string, ticks: [number, number, number][]) {
     const xs = densityTicks(ticks);
     if (!xs.length) return;
-    const s = ((this.data.aloneDensities ??= {})[variant] ??= { ticks: [], n: 0 });
+    const all = (this.data.aloneDensities ??= {});
+    // ticks counted by the units' windows alone (§73) read another density: start again (§74)
+    if (all[variant]?.busy !== 'spans') all[variant] = { ticks: [], n: 0, busy: 'spans' };
+    const s = all[variant];
     s.ticks.push(...xs);
     if (s.ticks.length > DENSITY_TICKS) s.ticks.splice(0, s.ticks.length - DENSITY_TICKS);
     s.n++;
   }
-  /** the density alone, with this run's ticks if given; undefined below MIN_DENSITY_SAMPLE_MS of busy time at every level */
-  aloneDensity(variant: string, run: [number, number, number][] = []): number | undefined {
-    const all = [...(this.data.aloneDensities?.[variant]?.ticks ?? []), ...densityTicks(run)].sort((a, b) => a[0] - b[0]);
-    for (const level of ALONE_TICK_SHARES) {
-      const xs = all.filter((x) => x[2] >= level);
-      const busy = xs.reduce((n, [, b]) => n + b, 0);
-      if (!(busy >= MIN_DENSITY_SAMPLE_MS)) continue;
-      let acc = 0;
-      for (const [d, b] of xs) if ((acc += b) >= busy / 2) return d;
-      return xs.at(-1)![0];
-    }
-    return undefined;
+  /** a run's crowded ticks (src/cpu.ts, crowdedTicks): the suite's demand per busy worker, crowded */
+  observeCrowdedDemand(variant: string, ticks: [number, number, number][]) {
+    const w = demandOf(ticks);
+    if (w === undefined) return;
+    const all = (this.data.aloneDensities ??= {});
+    if (all[variant]?.busy !== 'spans') all[variant] = { ticks: [], n: 0, busy: 'spans' };
+    const d = all[variant].demand;
+    all[variant].demand = d ? { w: round3(ALPHA * w + (1 - ALPHA) * d.w), n: d.n + 1 } : { w: round3(w), n: 1 };
+  }
+  /**
+   * The density alone, with this run's ticks if given. A suite whose crowded demand per busy worker
+   * stays within ONE_THREAD_DEMAND runs a thread per worker, and its share reads its progress: its
+   * demand is its density alone. Otherwise the density where the threads did not wait at all, from
+   * the trend over the ticks that hardly waited (aloneDensities). Undefined below
+   * MIN_DENSITY_SAMPLE_MS of busy time.
+   */
+  aloneDensity(variant: string, run: [number, number, number][] = [], crowded: [number, number, number][] = []): number | undefined {
+    const kept = this.data.aloneDensities?.[variant];
+    const keptW = kept?.busy === 'spans' ? kept.demand?.w : undefined;
+    const runW = demandOf(crowded);
+    const w = runW === undefined ? keptW : keptW === undefined ? runW : ALPHA * runW + (1 - ALPHA) * keptW;
+    if (w !== undefined && w <= ONE_THREAD_DEMAND) return w;
+    const all = [...(kept?.busy === 'spans' ? kept.ticks : []), ...densityTicks(run)];
+    const [hiShare, loShare] = ALONE_TICK_SHARES;
+    const hi = all.filter((x) => x[2] >= hiShare);
+    const lo = all.filter((x) => x[2] >= loShare && x[2] < hiShare);
+    const busy = (xs: [number, number, number][]) => xs.reduce((n, [, b]) => n + b, 0);
+    const bh = busy(hi);
+    const bl = busy(lo);
+    if (!(bh + bl >= MIN_DENSITY_SAMPLE_MS)) return undefined;
+    const density = (xs: [number, number, number][]) => weightedMedian(xs.map(([d, b]): [number, number] => [d, b]));
+    if (bh < MIN_DENSITY_HALF_MS || bl < MIN_DENSITY_HALF_MS) return density(bh >= bl ? hi : lo);
+    // d = rho * (1 - c * (1 - share)) with c from 0 (the share reads low: go) to 1 (it reads the progress: pytest)
+    const dh = density(hi);
+    const sh = weightedMedian(hi.map(([, b, x]): [number, number] => [Math.min(1, x), b]));
+    const dl = density(lo);
+    const sl = weightedMedian(lo.map(([, b, x]): [number, number] => [x, b]));
+    const slope = sh > sl ? Math.max(0, (dh - dl) / (sh - sl)) : 0;
+    const rho = dh + slope * (1 - sh);
+    return slope > rho ? dh / sh : rho;
   }
   /** soloOnly: undefined unless learned from batches that ran alone */
   aloneShare(variant: string, soloOnly = false): number | undefined {

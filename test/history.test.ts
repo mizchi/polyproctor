@@ -337,14 +337,68 @@ test('the density alone is the busy-weighted median of the runs\' ticks that ran
   assert.equal(h.data.aloneDensities!.go.n, 42);
 });
 
-test('the density alone falls back to the ticks in which the threads got 0.8 when those at 0.9 are too few', () => {
+test('a suite whose crowded demand per busy worker stays within a core runs a thread per worker: its density alone is that demand (§74)', () => {
   const h = new History('/nonexistent/h.json');
-  // go with more packages than cores: 400 busy ms at 0.9 or more, 600 at 0.85 that read lower
-  h.observeAloneDensity('go', [[400, 400, 0.95], [540, 600, 0.85]]);
-  assert.equal(h.aloneDensity('go'), 0.9); // all 1000 ms at 0.8 or more: 0.9 over 600, 1 over 400
-  // 200 more at 0.9: those alone are enough
-  h.observeAloneDensity('go', [[200, 200, 0.92]]);
-  assert.equal(h.aloneDensity('go'), 1);
+  // ticks that hardly waited, at 0.95: 0.9 alone by them
+  h.observeAloneDensity('vitest', [[540, 600, 0.95]]);
+  assert.equal(h.aloneDensity('vitest'), 0.9);
+  // crowded at 0.5, half a core per worker: a core wanted
+  const crowded: [number, number, number][] = [[100, 200, 0.5], [100, 200, 0.5], [60, 200, 0.3]];
+  assert.equal(h.aloneDensity('vitest', [], crowded), 1);
+  h.observeCrowdedDemand('vitest', crowded);
+  assert.deepEqual(h.data.aloneDensities!.vitest.demand, { w: 1, n: 1 });
+  assert.equal(h.aloneDensity('vitest'), 1);
+  // 1.15 cores wanted per worker, as go's idle threads wait too: past a core, the ticks that hardly waited
+  // say (the demand learned as an EWMA: 1.075 is still within)
+  h.observeCrowdedDemand('vitest', [[115, 200, 0.5], [115, 200, 0.5], [115, 200, 0.5]]);
+  assert.deepEqual(h.data.aloneDensities!.vitest.demand, { w: 1.075, n: 2 });
+  assert.equal(h.aloneDensity('vitest'), 1.075);
+  h.observeCrowdedDemand('vitest', [[115, 200, 0.5], [115, 200, 0.5], [115, 200, 0.5]]);
+  assert.equal(h.aloneDensity('vitest'), 0.9);
+  // under 500 busy ms: nothing learned
+  const few = new History('/nonexistent/f.json');
+  few.observeCrowdedDemand('go', [[100, 200, 0.5]]);
+  assert.equal(few.data.aloneDensities, undefined);
+});
+
+test('ticks counted by the units\' windows alone (§73) are not mixed with those by the workers\' spans', () => {
+  const h = new History('/nonexistent/h.json');
+  h.data.aloneDensities = { vitest: { ticks: [[1.04, 3000, 0.95]], n: 8 } };
+  assert.equal(h.aloneDensity('vitest'), undefined);
+  assert.equal(h.aloneDensity('vitest', [[600, 600, 0.95]]), 1);
+  h.observeAloneDensity('vitest', [[600, 600, 0.95]]);
+  assert.deepEqual(h.data.aloneDensities.vitest, { ticks: [[1, 600, 0.95]], n: 1, busy: 'spans' });
+  assert.equal(h.aloneDensity('vitest'), 1);
+});
+
+test('the density alone is the trend of the density over the share, at a share of 1: go\'s share falls where its density does not, pytest\'s with it', () => {
+  // go with more packages than cores: its share reads low, the density stays
+  const go = new History('/nonexistent/g.json');
+  go.observeAloneDensity('go', [[600, 600, 0.95], [600, 600, 0.85]]);
+  assert.equal(go.aloneDensity('go'), 1);
+  // pytest: the density falls with the share (0.95 at 0.95, 0.85 at 0.85), alone it is 1, not the 0.95 of the ticks at 0.9
+  const py = new History('/nonexistent/p.json');
+  py.observeAloneDensity('pytest', [[950, 1000, 0.95], [850, 1000, 0.85]]);
+  assert.ok(Math.abs(py.aloneDensity('pytest')! - 1) < 1e-9);
+  // the density cannot fall faster than the share: at most in proportion (0.9 at 0.9 and 0.6 at 0.8 give 1, not 1.2)
+  const steep = new History('/nonexistent/s.json');
+  steep.observeAloneDensity('vitest', [[900, 1000, 0.9], [600, 1000, 0.8]]);
+  assert.ok(Math.abs(steep.aloneDensity('vitest')! - 1) < 1e-9);
+  // nor rise as the share falls: the ticks at 0.9 hold
+  const rise = new History('/nonexistent/r.json');
+  rise.observeAloneDensity('go', [[950, 1000, 0.95], [1000, 1000, 0.85]]);
+  assert.equal(rise.aloneDensity('go'), 0.95);
+  // under 500 ms in one half: the other's median
+  const half = new History('/nonexistent/h.json');
+  half.observeAloneDensity('go', [[600, 600, 0.95], [90, 150, 0.85]]);
+  assert.equal(half.aloneDensity('go'), 1);
+  // 600 ms more below 0.9: the trend again, 1 at 0.95 and 0.9 at 0.85 (the median below), so 1.05 at 1
+  half.observeAloneDensity('go', [[540, 600, 0.85]]);
+  assert.ok(Math.abs(half.aloneDensity('go')! - 1.05) < 1e-9);
+  // a link's tick among few at 0.9 does not count: 400 ms there, the median below
+  const low = new History('/nonexistent/l.json');
+  low.observeAloneDensity('go', [[200, 200, 1], [275, 200, 0.98], [540, 600, 0.85]]);
+  assert.equal(low.aloneDensity('go'), 0.9);
   // too few at either level
   const few = new History('/nonexistent/f.json');
   few.observeAloneDensity('go', [[200, 200, 0.95], [200, 200, 0.85]]);

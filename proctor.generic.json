@@ -39,10 +39,10 @@
       "cwd": "fixtures/vitest",
       "defaultWorkers": 3,
       "command": {
-        "run": ["{root}/node_modules/.bin/vitest", "run", "--reporter=junit", "--outputFile={out}/junit.xml", "--maxWorkers={workers}", "{units}"],
+        "run": ["{root}/node_modules/.bin/vitest", "run", "--reporter=json", "--outputFile={out}/vitest.json", "--maxWorkers={workers}", "{units}"],
         "discover": { "glob": "tests/*.test.ts" },
-        "format": "junit",
-        "report": "{out}/junit.xml",
+        "format": "vitest-json",
+        "report": "{out}/vitest.json",
         "perUnitOverheadPriorMs": 80
       }
     },
