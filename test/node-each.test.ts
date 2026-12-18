@@ -126,6 +126,64 @@ test('node-each: the files each test reads through node:fs, those read on load f
   assert.deepEqual(reads('writes'), ['data/conf.json']);
 });
 
+test('node-each: what the processes a test starts ran is the test\'s, with the env they inherit or an env of their own', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'src', 'two.mjs'), "import { two } from './lib.mjs';\ntwo();\n");
+  writeFileSync(join(dir, 'src', 'three.mjs'), "import { three } from './lib.mjs';\nthree();\n");
+  writeFileSync(join(dir, 'c.test.mjs'), [
+    "import assert from 'node:assert/strict';",
+    "import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';",
+    "import { promisify } from 'node:util';",
+    "import { test } from 'node:test';",
+    "import { one } from './src/lib.mjs';",
+    "test('in process', () => { one(); });",
+    "test('a child', () => { assert.equal(spawnSync(process.execPath, ['src/two.mjs']).status, 0); });",
+    "test('an env of its own', () => { execFileSync(process.execPath, ['src/three.mjs'], { env: { PATH: process.env.PATH } }); });",
+    "test('a child it waits for', async () => { await new Promise((r) => spawn(process.execPath, ['src/two.mjs'], { stdio: 'ignore' }).on('close', r)); });",
+    // node's own promisified form ({ stdout, stderr }), through the env it is given
+    "test('promisified', async () => { const { stdout } = await promisify(execFile)(process.execPath, ['src/three.mjs'], { env: {} }); assert.equal(stdout, ''); });",
+    "test('none', () => {});",
+    '',
+  ].join('\n'));
+  const r = run(dir, [], ['c.test.mjs']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['c.test.mjs'] });
+  const lines = (n: string, f = 'src/lib.mjs') => [...(cov.find((c) => c.name.join(' > ') === n)?.lines.get(f) ?? [])].sort((x, y) => x - y);
+  assert.deepEqual(lines('in process'), [1, 2]);
+  assert.deepEqual(lines('a child'), [4, 5]);
+  assert.deepEqual(lines('a child', 'src/two.mjs'), [2]);
+  assert.deepEqual(lines('an env of its own'), [7, 8]);
+  assert.deepEqual(lines('a child it waits for'), [4, 5]);
+  assert.deepEqual(lines('promisified'), [7, 8]);
+  assert.deepEqual(lines('none'), []);
+  // --no-children: the test's process alone
+  const alone = spawnSync(process.execPath, [each, '--coverage', 'cov-alone', '--no-children', '--', 'c.test.mjs'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(alone.status, 0, alone.stdout + alone.stderr);
+  const own = readV8(join(dir, 'cov-alone'), { suite: 'unit', root: dir, include: ['src/**'], units: ['c.test.mjs'] });
+  assert.deepEqual([...(own.find((c) => c.name.join(' > ') === 'a child')?.lines.get('src/lib.mjs') ?? [])], []);
+  assert.deepEqual([...(own.find((c) => c.name.join(' > ') === 'in process')?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2]);
+});
+
+test("node-each in a test node-each runs: the outer test has all the inner tests ran (each inner take reset V8's counts), the inner tests theirs", () => {
+  const dir = project();
+  writeFileSync(join(dir, 'inner.test.mjs'), "import { test } from 'node:test';\nimport { one, two } from './src/lib.mjs';\ntest('i1', () => { one(); });\ntest('i2', () => { two(); });\n");
+  writeFileSync(join(dir, 'outer.test.mjs'), [
+    "import assert from 'node:assert/strict';",
+    "import { spawnSync } from 'node:child_process';",
+    "import { test } from 'node:test';",
+    `test('nested', () => { assert.equal(spawnSync(process.execPath, [${JSON.stringify(each)}, '--coverage', 'cov-inner', '--', 'inner.test.mjs']).status, 0); });`,
+    '',
+  ].join('\n'));
+  const r = run(dir, [], ['outer.test.mjs']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const outer = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['outer.test.mjs', 'inner.test.mjs'] });
+  assert.deepEqual([...(outer.find((c) => c.name.join(' > ') === 'nested')?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2, 4, 5]);
+  const inner = readV8(join(dir, 'cov-inner'), { suite: 'unit', root: dir, include: ['src/**'], units: ['inner.test.mjs'] });
+  const lines = (n: string) => [...(inner.find((c) => c.name.join(' > ') === n)?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y);
+  assert.deepEqual(lines('i1'), [1, 2]);
+  assert.deepEqual(lines('i2'), [4, 5]);
+});
+
 test('node-each: a TS file node transformed (--experimental-transform-types), by the maps the hook writes', { skip: !process.allowedNodeEnvironmentFlags.has('--experimental-transform-types') }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'proctor-node-each-'));
   mkdirSync(join(dir, 'src'));

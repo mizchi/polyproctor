@@ -20,13 +20,24 @@
 // generated lines' lengths and the map, its sources as URLs (src/sourcemap.ts, src/coverage.ts readV8);
 // and of a TS file node transformed (its map maps it onto itself) its generated text, which readV8
 // would otherwise transform again to have it (texts; src/node-each.mjs puts it on the script once).
+//
+// The processes a test starts: node's own coverage (NODE_V8_COVERAGE), in a directory per chunk
+// (<out>.kids/<n>, the chunk's `kids`), which src/node-each.mjs gives the chunk's tests. The env the
+// process has then, and a child started with an env of its own (child_process, its env without
+// NODE_V8_COVERAGE) gets it too. A child writes its coverage when it exits: one still running when
+// the file ends counts for nothing (src/node-each.mjs reads the directories then), as does one killed.
+// A process that itself started with NODE_V8_COVERAGE (an outer node-each's child, a suite's command
+// that sets it): taking resets V8's counts, so what node writes at the exit holds only what ran since
+// the last take; the hook writes there as well, at the exit, all it took (itself too), as one file.
 
-import fs, { readFileSync, writeFileSync } from 'node:fs';
+import cp from 'node:child_process';
+import fs, { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { syncBuiltinESMExports } from 'node:module';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const out = process.env.PROCTOR_EACH_OUT;
 if (out) {
@@ -70,12 +81,57 @@ if (out) {
   wrap(fs, 'createReadStream', optFlags);
   wrap(fs.promises, 'readFile', optFlags);
   wrap(fs.promises, 'open', (rest) => rest[0]);
+  // the coverage of the processes the tests start: the chunk's directory, in the env from now on
+  // (none with node-each's --no-children)
+  const outer = process.env.NODE_V8_COVERAGE;
+  const children = process.env.PROCTOR_EACH_CHILDREN !== '0';
+  delete process.env.PROCTOR_EACH_CHILDREN;
+  const kids = `${out}.kids`;
+  let kid = 0;
+  if (children) process.env.NODE_V8_COVERAGE = join(kids, String(kid));
+  // and in an env a child is given, where it has none: its options are after the command's arguments
+  // (spawn, execFile, fork and their sync forms) or after the command (exec, execSync)
+  const withCov = (f, argsAt) =>
+    function (...a) {
+      const i = argsAt && Array.isArray(a[1]) ? 2 : 1;
+      const o = a[i];
+      if (o !== null && typeof o === 'object' && !Array.isArray(o) && o.env !== null && typeof o.env === 'object' && !('NODE_V8_COVERAGE' in o.env))
+        a[i] = { ...o, env: { ...o.env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE } };
+      return f.apply(this, a);
+    };
+  for (const [n, argsAt] of children ? [['spawn', true], ['spawnSync', true], ['execFile', true], ['execFileSync', true], ['fork', true], ['exec', false], ['execSync', false]] : []) {
+    const f = cp[n];
+    if (typeof f !== 'function') continue;
+    const w = withCov(f, argsAt);
+    // promisify(exec) and promisify(execFile): { stdout, stderr }, as node's own custom form, through the wrapper
+    if (f[promisify.custom])
+      Object.defineProperty(w, promisify.custom, {
+        value: (...a) => {
+          let res;
+          let rej;
+          const p = new Promise((y, n) => {
+            res = y;
+            rej = n;
+          });
+          p.child = w(...a, (err, stdout, stderr) => (err ? rej(Object.assign(err, { stdout, stderr })) : res({ stdout, stderr })));
+          return p;
+        },
+      });
+    cp[n] = w;
+  }
   syncBuiltinESMExports();
+  // with an outer NODE_V8_COVERAGE: all that was taken, the hook's own script too
+  const all = [];
   const take = () => {
-    const result = post('Profiler.takePreciseCoverage').result.filter((x) => x.url.startsWith('file:') && x.url !== self && !x.url.includes('/node_modules/') && ran(x));
+    const got = post('Profiler.takePreciseCoverage').result;
+    if (outer) all.push(...got.filter((x) => x.url.startsWith('file:') && !x.url.includes('/node_modules/') && ran(x)));
+    const result = got.filter((x) => x.url.startsWith('file:') && x.url !== self && !x.url.includes('/node_modules/') && ran(x));
     const r = [...reads];
     reads = new Set();
-    return { result, reads: r };
+    if (!children) return { result, reads: r };
+    const k = String(kid++);
+    process.env.NODE_V8_COVERAGE = join(kids, String(kid));
+    return { result, reads: r, kids: k };
   };
   const chunks = [];
   const open = [];
@@ -156,6 +212,11 @@ if (out) {
         // no maps: the scripts' own offsets
       }
       writeFileSync(out, JSON.stringify({ overlap, chunks, 'source-map-cache': maps.cache, texts: maps.texts }));
+      if (outer) {
+        mkdirSync(outer, { recursive: true });
+        const result = all.map((x) => (maps.texts[x.url] === undefined ? x : { ...x, source: maps.texts[x.url] }));
+        writeFileSync(join(outer, `coverage-${process.pid}-${Date.now()}-each.json`), JSON.stringify({ result, 'source-map-cache': maps.cache }));
+      }
     } catch {
       // no coverage, the run as it was
     }

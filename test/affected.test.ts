@@ -71,6 +71,24 @@ test('touches: lines a test ran, not comments, nor lines it did not run', () => 
   assert.equal(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  // why\n\n  return 'neg';")), undefined);
 });
 
+test('touches: a new statement at the top of a module runs as it loads, for every test that loaded it, though the code around it did not run', () => {
+  const ran: MapFile = { hash: '', lines: [] };
+  // after the last function, which the test did not call
+  assert.deepEqual(touches('f.mjs', ran, SRC, `${SRC}globalThis.flag = 1;\n`), [5]);
+  assert.deepEqual(touches('f.py', ran, 'def f(x):\n    return x\n', 'def f(x):\n    return x\n\nREGISTRY.add(f)\n'), [3]);
+  // in place of a function the test did not call
+  assert.deepEqual(touches('f.mjs', ran, SRC, SRC.replace(/export function[^]*\}\n/, 'register();\n')), [1]);
+  // what does not run as it loads: a new function, a class, a closing bracket, a function's body
+  assert.equal(touches('f.mjs', ran, SRC, `${SRC}export function g() {\n  return 1;\n}\n`), undefined);
+  assert.equal(touches('f.mjs', ran, SRC, `${SRC}class Box {\n  m() { return 1; }\n}\n`), undefined);
+  assert.equal(touches('f.mjs', ran, SRC, edit("  return 'neg';", "  x = -x;\n  return 'neg';")), undefined);
+  // a line edited in place, its changed characters not run (V8): as before
+  const top = 'export const pick = (a) => (a ? 1 : 2);\n';
+  assert.equal(touches('t.mjs', { hash: '', lines: [1], spans: [[0, 30]] }, top, top.replace('2)', '3)')), undefined);
+  // not a language whose modules run their top on load
+  assert.equal(touches('f.rs', ran, 'fn f() {}\n', 'fn f() {}\nstatic X: i32 = 1;\n'), undefined);
+});
+
 test('touches: TS, a change to types alone is no code (type stripping erases it); one to code that bears a type is', () => {
   const ts = [
     'export interface Line {', // 1

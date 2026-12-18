@@ -11,6 +11,9 @@
 //     code where there was none (an insertion, comment to code) touches the tests that ran the code
 //     lines around it, unless all it adds is new functions under new names (src/blocks.ts:
 //     freshFunctions): a helper touches what its first callers' edits touch
+//   - a new statement at the top of a JS, TS or Python module (at column 0, not a function or a
+//     class: it runs as the module loads) touches every test that loaded the file, where nothing
+//     of the hunk it ran did (the code around it may be functions it did not call)
 //   - an import or re-export changed (no code to V8, but what the module loads) touches every test
 //     that loaded the file
 //   - not JS/TS: a hunk on a block the test reaches that its coverage does not measure (a const, a
@@ -568,6 +571,11 @@ export function touches(file: string, f: MapFile, oldText: string, newText: stri
   const ranChar = (s: number, e: number) => (f.spans ?? []).some(([x, y]) => x < e && s < y);
   let fresh: [number, number][] | undefined;
   const inFresh = (l: number) => (fresh ??= isBlockFile(file) ? freshFunctions(oldText, newText, file) : []).some(([a, b]) => a <= l && l <= b);
+  // a statement at the top of a module that runs as it loads: at column 0, not a closing bracket, not
+  // a function's or a class's declaration, not a new function
+  const loads = /\.([cm]?[jt]sx?|py)$/.test(file);
+  const declares = /^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\b|class\b|def\b|@)/;
+  const runsOnLoad = (l: number) => loads && newCode.has(l) && /^[^\s})\]]/.test(newLines[l - 1]) && !declares.test(newLines[l - 1]) && !inFresh(l);
   const hit: number[] = [];
   for (const h of hunks) {
     const olds = Array.from({ length: h.b - h.a }, (_, i) => h.a + i + 1);
@@ -603,6 +611,9 @@ export function touches(file: string, f: MapFile, oldText: string, newText: stri
       while (down <= oldLines.length && !oldCode.has(down)) down++;
       touched = [up, down].filter((l) => run.has(l));
     }
+    // a new statement at the top of the module (not one in place of an old line, line for line): it
+    // runs as the module loads, for every test that loaded the file
+    if (!touched.length && news.some((l, i) => runsOnLoad(l) && !(h.b - h.a === h.d - h.c && oldCode.has(olds[i]!)))) touched = [Math.max(1, h.a)];
     hit.push(...touched);
   }
   return hit.length ? [...new Set(hit)].sort((a, b) => a - b) : undefined;

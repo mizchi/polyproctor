@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // node --test, for the command adapter with coverage per test (proctor.flaky.json):
 //
-//   node src/node-each.mjs [--concurrency K] [--coverage DIR] [--grep RE] -- FILE...
+//   node src/node-each.mjs [--concurrency K] [--coverage DIR] [--grep RE] [--no-children] -- FILE...
 //
 // Run in the package's root. A unit is a test file. Each runs in a process of its own, and in that
 // process alone (test isolation none), K at a time; with --grep, the tests whose names (titles joined
@@ -21,17 +21,22 @@
 // subtest runs inside its parent), between it and the tests on either side of it (a timer it left, a
 // suite's before hook), and the file's load and end (each test's process would have run them). When
 // the tests of a file ran at once (concurrency in the file), the file's coverage (no `test`), kept
-// only when a test ran.
+// only when a test ran. The processes a chunk's tests started (child_process) write node's own
+// coverage in the chunk's directory (src/node-each-hook.mjs): their scripts that ran are in the
+// files of the cases the chunk is theirs, as the case's own. Run where NODE_V8_COVERAGE is set (an
+// outer node-each's test started this one), those directories go there as well, once read. With
+// --no-children, a test's coverage is its process's alone (the children's costs V8's counting in
+// them, and the files they write: 3.4MB a process, most of it node's own scripts).
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const dash = process.argv.indexOf('--');
-const { values: a, positionals } = parseArgs({ args: process.argv.slice(2, dash < 0 ? undefined : dash), allowPositionals: true, options: { concurrency: { type: 'string', default: '1' }, coverage: { type: 'string' }, grep: { type: 'string' } } });
+const { values: a, positionals } = parseArgs({ args: process.argv.slice(2, dash < 0 ? undefined : dash), allowPositionals: true, options: { concurrency: { type: 'string', default: '1' }, coverage: { type: 'string' }, grep: { type: 'string' }, 'no-children': { type: 'boolean' } } });
 const files = [...positionals, ...(dash < 0 ? [] : process.argv.slice(dash + 1))];
 const K = Math.max(1, Number(a.concurrency) || 1);
 const cov = a.coverage ? resolve(a.coverage) : undefined;
@@ -41,6 +46,8 @@ const hook = new URL('./node-each-hook.mjs', import.meta.url).href;
 // node 23 dropped the experimental prefix
 const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? '--test-isolation=none' : '--experimental-test-isolation=none';
 const work = cov ? mkdtempSync(join(tmpdir(), 'proctor-node-each-')) : undefined;
+// an outer coverage this runs under: the test processes' children's go there too
+const outer = cov ? process.env.NODE_V8_COVERAGE : undefined;
 // the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
 // as bin/ppr.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
 const parseAll = cov || a.grep ? await (async () => {
@@ -67,7 +74,7 @@ function perCase(log, cases) {
     if (!log.chunks.some((k) => k.at === 'test' && k.test === key)) continue; // its hooks did not run (skipped)
     const mine = new Set(c.name.map((_, i) => c.name.slice(0, i + 1).join(' > ')));
     const own = log.chunks.filter((k) => k.at === 'import' || k.at === 'end' || (k.at === 'test' && mine.has(k.test)) || (k.at === 'between' && (mine.has(k.prev) || mine.has(k.next))));
-    out.push({ name: c.name, ms: c.ms, result: own.flatMap((k) => k.result), reads: [...new Set(own.flatMap((k) => k.reads ?? []))] });
+    out.push({ name: c.name, ms: c.ms, result: own.flatMap((k) => k.result), reads: [...new Set(own.flatMap((k) => k.reads ?? []))], kids: own.flatMap((k) => k.kidRecords ?? []) });
   }
   return out;
 }
@@ -108,6 +115,25 @@ function parentsToRun(file, names, ran) {
   return [...out];
 }
 
+const ran = (x) => x.url.startsWith('file:') && !x.url.includes('/node_modules/') && x.functions.some((f) => f.ranges.some((r) => r.count > 0));
+/** node's coverage of the processes a chunk's tests started: per process, its scripts that ran and their maps; the files */
+function kidsOf(dir) {
+  const records = [];
+  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
+  for (const f of files) {
+    let j;
+    try {
+      j = JSON.parse(readFileSync(f, 'utf8'));
+    } catch {
+      continue; // one cut short (its process killed as it wrote)
+    }
+    const result = (j.result ?? []).filter(ran);
+    const maps = j['source-map-cache'] ?? {};
+    if (result.length) records.push({ result, maps: Object.fromEntries(result.filter((x) => maps[x.url]).map((x) => [x.url, maps[x.url]])) });
+  }
+  return { records, files };
+}
+
 let n = 0;
 // the scripts whose generated text a file has (the first one each is in)
 const given = new Set();
@@ -124,7 +150,7 @@ async function once(file, id, pattern) {
   // not a child of a node --test this runs under (which would take its reporter over)
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
   const args = [...(log ? ['--import', hook] : []), '--test', isolation, `--test-reporter=${reporter}`, ...(pattern ? [`--test-name-pattern=${pattern}`] : []), file];
-  const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PROCTOR_EACH_OUT: log } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PROCTOR_EACH_OUT: log, ...(a['no-children'] ? { PROCTOR_EACH_CHILDREN: '0' } : {}) } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   p.stdout.on('data', (d) => (out += d));
   const code = await new Promise((r) => p.on('close', r));
@@ -135,19 +161,42 @@ async function once(file, id, pattern) {
     // with the maps of its scripts (src/node-each-hook.mjs)
     const maps = l['source-map-cache'] ?? {};
     const texts = l.texts ?? {};
-    const write = (j) => {
+    // the chunks' children's coverage
+    const kidFiles = [];
+    for (const k of l.chunks) {
+      if (k.kids === undefined) continue;
+      const { records, files } = kidsOf(join(`${log}.kids`, k.kids));
+      k.kidRecords = records;
+      kidFiles.push(...files);
+    }
+    const write = (j, kids) => {
       const mine = Object.fromEntries(j.result.filter((x) => maps[x.url]).map((x) => [x.url, maps[x.url]]));
       const result = j.result.map((x) => {
         if (texts[x.url] === undefined || given.has(x.url)) return x;
         given.add(x.url);
         return { ...x, source: texts[x.url] };
       });
-      writeFileSync(join(cov, `${String(++n).padStart(6, '0')}.json`), JSON.stringify(Object.keys(mine).length ? { ...j, result, 'source-map-cache': mine } : j));
+      const cache = Object.assign({}, ...kids.map((r) => r.maps), mine);
+      const rec = { ...j, result: [...result, ...kids.flatMap((r) => r.result)] };
+      writeFileSync(join(cov, `${String(++n).padStart(6, '0')}.json`), JSON.stringify(Object.keys(cache).length ? { ...rec, 'source-map-cache': cache } : rec));
     };
     if (!cases.length) {
       // no test ran: nothing to keep
-    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result), reads: [...new Set(l.chunks.flatMap((k) => k.reads ?? []))] });
-    else for (const c of perCase(l, cases)) write({ result: c.result, reads: c.reads, test: { file, name: c.name, ms: c.ms } });
+    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result), reads: [...new Set(l.chunks.flatMap((k) => k.reads ?? []))] }, l.chunks.flatMap((k) => k.kidRecords ?? []));
+    else for (const c of perCase(l, cases)) write({ result: c.result, reads: c.reads, test: { file, name: c.name, ms: c.ms } }, c.kids);
+    if (outer) {
+      mkdirSync(outer, { recursive: true });
+      kidFiles.forEach((f, i) => {
+        const to = join(outer, `coverage-${process.pid}-${id}-${i}-kid.json`);
+        try {
+          renameSync(f, to);
+        } catch {
+          copyFileSync(f, to);
+        }
+      });
+    }
+    // read: the disk they took back (a file's children can write hundreds of MB)
+    rmSync(`${log}.kids`, { recursive: true, force: true });
   }
   emit(out);
   return cases;
