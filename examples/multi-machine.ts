@@ -53,7 +53,7 @@ function countByHash(t: Trial, n: number, seed: number) {
 /** Static split by recorded timings (CircleCI --split-by=timings, Knapsack Pro regular mode): LPT on estimates. */
 function lptByTimings(t: Trial, n: number) {
   const shards: number[][] = Array.from({ length: n }, () => []);
-  const loads = new Array(n).fill(0);
+  const loads = Array.from({ length: n }, () => 0);
   for (const i of [...t.actual.keys()].sort((a, b) => t.estimate[b] - t.estimate[a])) {
     let j = 0;
     for (let x = 1; x < n; x++) if (loads[x] < loads[j]) j = x;

@@ -78,6 +78,8 @@
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
 //          every run of a suite with "coverage" records what its tests ran (.proctor/<config>/coverage-map.json)
 //          unless --no-record
+// --keep-runs N: after the run, keep the N newest runs' directories in .proctor/<config>/runs and remove
+//          the older (default all stay); the history, coverage map and results database keep what they taught
 // --order makespan | fail-first: plan for the end, or for the first failure: the tests most likely to
 //          fail first (src/risk.ts learns how likely a test is to fail from the changed lines it ran),
 //          and a small probe batch of them in front (default fail-first with --affected, else makespan)
@@ -100,6 +102,7 @@ import { mark, profileReport } from './profile.ts';
 mark('cli: modules loaded');
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -107,9 +110,10 @@ import type { Adapter } from './adapters.ts';
 import { adapterFor, treeKey } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
+import { pruneRuns } from './runs.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import type { Triage } from './verdict.ts';
-import { caseKey, verdictCounts, verdictsOf } from './verdict.ts';
+import { caseKey, failedText, verdictCounts, verdictsOf } from './verdict.ts';
 import type { RetryRule } from './retry.ts';
 import { DEFAULT_RED_COST_MS, flakeCounts, flakeRate, retriesWhenBroken, retryTriage } from './retry.ts';
 import { causesOf, causesText, lineKeysOf, lineNow, stackFrames, stackKeys, type LineKey } from './causes.ts';
@@ -198,6 +202,8 @@ const { values: flags, positionals } = parseArgs({
     affected: { type: 'boolean', default: false },
     /** run: leave the coverage map as it is */
     'no-record': { type: 'boolean', default: false },
+    /** run: keep only the newest N runs' directories */
+    'keep-runs': { type: 'string' },
     'measure-cpu': { type: 'boolean', default: false },
     retries: { type: 'string' },
     'red-cost': { type: 'string' },
@@ -321,7 +327,8 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
   // so the suite no longer waits for the shared browser service.
   const config: Config = {
     ...raw,
-    cores: opts.cores ?? raw.cores,
+    // no cores in the config: the machine's (a config shared by machines of different sizes)
+    cores: opts.cores ?? raw.cores ?? availableParallelism(),
     // a config may name no services
     services: (raw.services ?? []).map((s) => (s.kind === 'browser' ? { ...s, executablePath: s.executablePath ?? chromium } : s)),
     suites: raw.suites.map((s) =>
@@ -477,7 +484,7 @@ async function runOnce(
   if (!flags['no-record']) recordResults(st, runId, epoch, result, allCases, verdicts, sources, q, ciLane);
   sources.close?.();
   mark('results recorded');
-  writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map(({ cases: _, ...b }) => b) }, null, 2));
+  writeFileSync(join(runDir, 'result.json'), JSON.stringify({ ...result, batches: result.batches.map((b) => ({ ...b, cases: undefined })) }, null, 2));
   const decisions = decisionsOf(result, (suite) => st.config.suites.find((s) => s.name === suite)?.services ?? []);
   writeFileSync(join(runDir, 'trace.json'), JSON.stringify(chromeTrace({ ...result, batches: result.batches.flatMap(attemptsOf) }, epoch, { decisions, chain: criticalChain(result, decisions), slack: slackOf(result, decisions) })));
   const shapes = (plan as { search?: { shapes: Record<string, Shape> } }).search?.shapes;
@@ -1086,7 +1093,10 @@ async function main() {
     // the shards' runs as one run: their cases (attempts included), verdicts, reporters
     const out = openReporters(flags.reporter?.length ? flags.reporter : ['dot']);
     const all: TestCase[] = [];
-    for (const d of positionals.slice(1)) for (const c of JSON.parse(readFileSync(join(d, 'cases.json'), 'utf8')) as TestCase[]) (all.push(c), out.onCase(c));
+    for (const d of positionals.slice(1)) for (const c of JSON.parse(readFileSync(join(d, 'cases.json'), 'utf8')) as TestCase[]) {
+      all.push(c);
+      out.onCase(c);
+    }
     out.end();
     const vs = verdictsOf(all);
     const vc = verdictCounts(vs);
@@ -1237,6 +1247,8 @@ async function main() {
   }
 
   if (cmd === 'run') {
+    const keepRuns = Number(flags['keep-runs']);
+    if (flags['keep-runs'] !== undefined && !(Number.isInteger(keepRuns) && keepRuns >= 1)) throw new Error('--keep-runs must be a whole number of runs, 1 or more');
     const reporters = flags.reporter?.length ? openReporters(flags.reporter) : undefined;
     const only = flags.only?.split(',');
     if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new Error(`--only: no suite ${n}`);
@@ -1280,7 +1292,8 @@ async function main() {
     say(summarizePlan(plan));
     say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
     const vc = verdictCounts(vs);
-    if (vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
+    // no reporter counts the tests: the counts, always
+    if ((!reporters && vs.length) || vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
       say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note || v.stopped).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}${v.stopped ? ` (${v.stopped})` : ''}`).join('')}`);
     if (plan.estEndMs !== undefined) say(`end: ${(result.wallMs / 1000).toFixed(1)}s (expected ${(plan.estEndMs / 1000).toFixed(1)}s, the units the change may break failing, together or apart, with their retries)`);
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
@@ -1292,6 +1305,9 @@ async function main() {
         );
     say(runGantt({ ...result, batches: result.batches.flatMap(attemptsOf) }));
     say(`trace: ${join(runDir, 'trace.json')}`);
+    // no reporter shows the cases: the tests that failed for good, last
+    if (!reporters && failedText(vs)) say(failedText(vs));
+    if (flags['keep-runs'] !== undefined) pruneRuns(join(stateDir, 'runs'), keepRuns);
     process.exitCode = result.ok ? 0 : 1;
     mark('summary printed');
     profileReport();

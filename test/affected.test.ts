@@ -29,7 +29,7 @@ test('diff: the hunks turn the old text into the new one, and keep a longest com
     return seed % n;
   };
   const lcs = (A: string[], B: string[]) => {
-    const t = Array.from({ length: A.length + 1 }, () => new Array<number>(B.length + 1).fill(0));
+    const t = Array.from({ length: A.length + 1 }, () => Array.from({ length: B.length + 1 }, () => 0));
     for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) t[i][j] = A[i] === B[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
     return t[0][0];
   };

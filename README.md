@@ -136,6 +136,14 @@ node bin/ppr.mjs flaky --config proctor.flaky.json                        # flak
 npm test && npm run typecheck && npm run lint
 ```
 
+- `npm test` runs ppr's own tests with ppr ([proctor.self.json](proctor.self.json), §77):
+  - It runs every `test/*.test.ts` through node-each, one process per file, with per-test coverage of `src/`.
+  - A failed test is retried once and is flaky if it then passes. The run ends with the tests that failed for good, with the first line of why.
+  - It keeps the 10 newest runs' directories in `.proctor/proctor.self/runs` (`--keep-runs 10`).
+- `npm run test:changed` runs only the tests that the changes since the last run reach (`--affected`).
+  - A change to a file under `src/` that no test's coverage names, or to `test/`, `fixtures/`, `scripts/`, `bin/` or the package files, runs the whole suite. Docs run nothing.
+- `npm run test:node` runs the same files with plain `node --test`, for when ppr itself is broken.
+- `npm run lint` fails on any warning (`oxlint --deny-warnings`), examples included.
 - `bin/ppr.mjs` starts fast from `dist/`, which is `src/` compiled to JS. `node src/cli.ts` runs the same CLI.
 - [docs/commands.md](docs/commands.md) lists the commands used in the experiments.
   - It includes the probe, bench, replay and simulation commands.
@@ -194,7 +202,7 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
 | Field | Meaning |
 |---|---|
 | `root` | The project's directory, relative to the config (default: the config's directory). For a config kept elsewhere |
-| `cores` | The number of cores it may use |
+| `cores` | The number of cores it may use (default: the machine's) |
 | `services` | Things to start and share: `browser` (Playwright's ws and CDP), `static`, `command` (a regex to wait for, and values to pass on in env) |
 | `resources` | Shared resources with a capacity (an API rate limit, devices, ...), counted `per-worker` or `per-batch` |
 | `suites[].adapter` | `command` (any runner), or a dedicated adapter (`vitest`, `playwright`, `e2e`, `pytest`, `go`, `cargo`) |
@@ -216,7 +224,7 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
 ```
 src/              proctor itself (the files in the tables above). Runner-specific code is only adapters.ts, and the reporters and plugins that sit next to the runners
 bin/ppr.mjs       the fast entry point
-test/             unit tests (node --test)
+test/             unit tests (node:test files, run by ppr itself: proctor.self.json)
 fixtures/         samples for each runner. realworld/ is a polyglot bookshop (Rust, Go, TypeScript, Python, Playwright)
 probes/           scripts that check things: benches, replays, mutations, simulations
 examples/         projects that use ppr (small, medium, large), and simulations of practical cases
@@ -224,12 +232,12 @@ results/          raw data and tables of the experiments
 docs/             the model, concepts, optimizations, the watch, the experiment record, commands, files
 notes/            Playwright and e2e features, a pattern catalog, work on flaky tests
 reports/          a survey toward a generic dependency-graph solver (research_notes/ holds its notes per topic)
-proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter only), bench, flaky (7 runners), realworld (the bookshop)
+proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter only), bench, flaky (7 runners), realworld (the bookshop), self (ppr's own tests)
 ```
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§76). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§77). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -295,7 +303,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§76). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §76, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (173 items).
+- Every limit that remains as of §77, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (174 items).
 
 ## Map of documents (in Japanese)
 
@@ -306,8 +314,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§76). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§76), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §76 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§77), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §77 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

@@ -122,7 +122,7 @@ for (const suite of config.suites.map((x) => x.name)) {
 }
 console.log('\n## the makespan error, split at the batch that ended last (means: the four parts add up to the error)\n');
 console.log('| bench | runs | makespan, actual - replayed | its start, actual - replayed | its duration, actual - replayed | another batch ends the replay | wall time after it |\n|---|---:|---:|---:|---:|---:|---:|');
-for (const bench of [...new Set(makespan.map((m) => m.bench))]) {
+for (const bench of new Set(makespan.map((m) => m.bench))) {
   const ms = makespan.filter((m) => m.bench === bench);
   console.log(`| ${bench} | ${ms.length} | ${s(mean(ms.map((m) => m.errMs)))} | ${s(mean(ms.map((m) => m.lastStartErrMs)))} | ${s(mean(ms.map((m) => m.lastDurErrMs)))} | ${s(mean(ms.map((m) => m.otherMs)))} | ${s(mean(ms.map((m) => m.afterMs)))} |`);
 }

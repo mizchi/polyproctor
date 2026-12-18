@@ -79,7 +79,7 @@ try {
 
 console.log('\n| CI run | machine | time | planned |\n|---|---:|---:|---:|');
 for (const r of rows) console.log(`| ${r.run.split(':')[0]} | ${r.machine}/${N} | ${r.s.toFixed(1)}s | ${r.planned.toFixed(1)}s |`);
-for (const name of [...new Set(rows.map((r) => r.run))]) {
+for (const name of new Set(rows.map((r) => r.run))) {
   const rs = rows.filter((r) => r.run === name);
   console.log(`${name.split(':')[0]}: slowest machine ${Math.max(...rs.map((r) => r.s)).toFixed(1)}s, total ${rs.reduce((a, r) => a + r.s, 0).toFixed(1)}s of machine time`);
 }

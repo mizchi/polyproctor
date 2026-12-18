@@ -32,7 +32,8 @@ src/
   report.ts     ASCII ガントチャート, Chrome trace（Perfetto で開ける）
   cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage / state merge
   profile.ts    PROCTOR_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
-  verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）
+  verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）。reporter のない実行の最後に並べる、最後まで落ちたテスト（`failedText`、77）
+  runs.ts       `--keep-runs N`: 実行のディレクトリのうち新しい N 個を残し、古いものを消す（77）
   retry.ts      流し直す価値: 落ちた試行のあとで flake である確率と、赤の費用と、次の試行の時間で、流し直すかを決める（42）。壊れた unit が何回流し直されるかを、計画のために数える（44）
   shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
   statemerge.ts シャードの各機械の状態（履歴、カバレッジ map）を、出発点の状態に 3-way でまとめる（`ppr state merge`。examples/large）。失うコア（`machine`）は 1 つの記録として取る（72）
@@ -64,10 +65,11 @@ notes/          Playwright / e2e の機能メモ、パターン集、Google と 
 docs/           この実験の概念（concepts.md）、入れた最適化と効き目（optimizations.md）、見張りの統計（watch.md）のまとめ
 reports/        汎用の依存グラフ solver に向けた先行実装・研究の調査報告
 research_notes/ その調査の観点ごとのメモ（出典つき）
-test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知、テストごとの sources とブロック、ランナーと同じテストを流すこと（go test、cargo test、pytest。58）、suite の関所（gate.test.ts、60。Playwright も、61）の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ
+test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知、テストごとの sources とブロック、ランナーと同じテストを流すこと（go test、cargo test、pytest。58）、suite の関所（gate.test.ts、60。Playwright も、61）の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ。`npm test` は ppr 自身で流す（proctor.self.json、77）
 proctor.config.json サンプルの構成（4コア、5 suite、2 service）
 proctor.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .proctor/proctor.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
 proctor.bench.json  fixtures/bench を proctor から走らせる構成（16）
+proctor.self.json  ppr 自身の test/*.test.ts を ppr で流す構成（`npm test`）。node-each で、ファイルごとのプロセスとテストごとのカバレッジ（src/**）。リトライ 1 回。inputs は src、test、fixtures、scripts、bin と package のファイル（77）
 proctor.flaky.json  fixtures/flaky を node:test、pytest、cargo test、Playwright、moon test、OCaml、go test で流す構成。全 suite でリトライ 2 回（18）。node:test はカバレッジも取る（21）。ほかの 5 つも取る（29）。go はテストごと（31）、cargo もテストごと（32）
 proctor.realworld.json  fixtures/realworld の 5 つの suite（cargo、go-tap、node-each、pytest、Playwright と、e2e のスタック）。カバレッジをテストごとに取る（42）。e2e はテストのタイムアウト 30s と、ファイルの中のテストを並べて流すこと（43）
 ```

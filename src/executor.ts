@@ -593,11 +593,11 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     // and stops when the gate found an error); without one, the runner alone where it can be
     const gate = gates.get(s.name);
     const unitPaths = b.units.map((u) => u.path);
-    const base = { ...process.env, ...o.env, ...(s.env ?? {}), ...Object.assign({}, ...svc.map((x) => x.env)) };
+    const base = { ...process.env, ...o.env, ...s.env, ...Object.assign({}, ...svc.map((x) => x.env)) };
     const fast = gate ? undefined : await adapter.fast?.(cwd, unitPaths, b.workers, outDir, grep, tests, { ...base, PATH: pathFor(cwd, base.PATH) }).catch(() => undefined);
     const inv = fast ?? adapter.invocation(cwd, unitPaths, b.workers, outDir, grep, tests);
     const spanId = newSpanId();
-    const env0 = { ...base, ...(inv.env ?? {}) };
+    const env0 = { ...base, ...inv.env };
     // the runner is found as in an npm script: node_modules/.bin from the suite's directory up
     const env = {
       ...env0,

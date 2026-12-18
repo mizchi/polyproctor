@@ -1574,8 +1574,8 @@ export function unitVsE2e(covs: Coverage[], unit: string, e2e: string, root?: st
   const E = tests.filter((t) => t.c.suite === e2e);
   const uAll = union(U.map((t) => t.set));
   const eAll = union(E.map((t) => t.set));
-  const uFiles = new Set([...covs.filter((c) => c.suite === unit).flatMap((c) => [...c.executable.keys()])]);
-  const eFiles = new Set([...covs.filter((c) => c.suite === e2e).flatMap((c) => [...c.executable.keys()])]);
+  const uFiles = new Set(covs.filter((c) => c.suite === unit).flatMap((c) => [...c.executable.keys()]));
+  const eFiles = new Set(covs.filter((c) => c.suite === e2e).flatMap((c) => [...c.executable.keys()]));
   const spansOf = (ts: typeof tests) => {
     const m = new Map<string, Span[]>();
     for (const t of ts) for (const [f, sp] of t.c.spans ?? []) m.set(f, spanUnion(m.get(f) ?? [], sp));

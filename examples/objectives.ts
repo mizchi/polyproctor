@@ -48,7 +48,7 @@ function oneWorker(order: number[]) {
 function kWorkers(order: number[], k: number, trials = 4000) {
   const r = rng(22);
   const loads = (o: number[]) => {
-    const free = new Array(k).fill(0);
+    const free = Array.from({ length: k }, () => 0);
     const end = new Map<number, number>();
     for (const i of o) {
       let j = 0;

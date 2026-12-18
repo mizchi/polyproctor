@@ -36,7 +36,7 @@ for (const d of dirs) {
   }
 }
 console.log('| suite | k (anchor) | rate | batches | corrected / anchor (median, range) | raw / anchor |\n|---|---|---|---:|---|---:|');
-for (const s of [...anchorK.keys()])
+for (const s of anchorK.keys())
   for (const k of [...new Set(rows.filter((r) => r.suite === s).map((r) => r.k))].sort())
     for (const solo of [true, false])
       buckets.forEach(([lo, hi], i) => {

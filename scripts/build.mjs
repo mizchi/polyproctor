@@ -66,7 +66,10 @@ export async function build(files = stale()) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--check')) {
     const s = stale();
-    if (s.length) (console.error(`dist/ is stale: ${s.join(', ')}`), process.exit(1));
+    if (s.length) {
+      console.error(`dist/ is stale: ${s.join(', ')}`);
+      process.exit(1);
+    }
   } else {
     const t0 = performance.now();
     const done = await build();

@@ -127,6 +127,7 @@ export interface SuiteSpec {
 export interface Config {
   /** the project's directory, relative to this file (default: its directory): where suites' cwd, {root} and .proctor/ are */
   root?: string;
+  /** the cores the run may use (in the file, default: the machine's, os.availableParallelism) */
   cores: number;
   suites: SuiteSpec[];
   services: ServiceSpec[];

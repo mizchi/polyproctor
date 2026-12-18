@@ -58,7 +58,7 @@ export function lptMakespan(durations: number[], k: number): number {
 
 /** Each worker's load when LPT puts these durations on k workers (at most one worker per duration). */
 export function lptLoads(durations: number[], k: number): number[] {
-  const loads = new Array(Math.max(1, Math.min(k, durations.length))).fill(0);
+  const loads = Array.from({ length: Math.max(1, Math.min(k, durations.length)) }, () => 0);
   for (const d of [...durations].sort((a, b) => b - a)) {
     let i = 0;
     for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
@@ -489,7 +489,7 @@ export function knownTimes(ctx: PlanContext, s: ScheduledBatch[]): { unit: Unit;
     }
     const o = ctx.est.overheadMs(b.suite);
     const scale = b.estMs > 0 ? (x.endMs - x.startMs) / b.estMs : 1;
-    const loads = new Array(Math.max(1, b.workers)).fill(0);
+    const loads = Array.from({ length: Math.max(1, b.workers) }, () => 0);
     for (const u of b.units) {
       let i = 0;
       for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;

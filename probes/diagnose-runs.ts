@@ -58,7 +58,7 @@ const q = (xs: number[], p: number) => {
   return y[Math.min(y.length - 1, Math.max(0, Math.round(p * (y.length - 1))))];
 };
 console.log('\n| kind | runs | gap to LB (min / median / max) | busy share (median) | idle in the last batch\'s wait (median / max) | certificate holds |\n|---|---:|---|---:|---|---:|');
-for (const kind of [...new Set(rows.map((r) => r.kind as string))]) {
+for (const kind of new Set(rows.map((r) => r.kind as string))) {
   const rs = rows.filter((r) => r.kind === kind);
   const gaps = rs.flatMap((r) => (r.gap === undefined ? [] : [r.gap as number]));
   const busy = rs.flatMap((r) => ((r.cert as { busyShare?: number }).busyShare === undefined ? [] : [(r.cert as { busyShare: number }).busyShare]));

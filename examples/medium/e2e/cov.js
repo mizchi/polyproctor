@@ -42,7 +42,7 @@ export const test = base.extend({
       }
       mkdirSync(dir, { recursive: true });
       const name = info.titlePath.slice(info.titlePath.findIndex((t) => t && info.file.endsWith(t)) + 1);
-      writeFileSync(join(dir, `${info.testId}.json`), JSON.stringify({ test: { file: relative(process.cwd(), info.file), name }, result: result.map(({ source: _, ...s }) => s), ...(Object.keys(maps).length ? { 'source-map-cache': maps } : {}) }));
+      writeFileSync(join(dir, `${info.testId}.json`), JSON.stringify({ test: { file: relative(process.cwd(), info.file), name }, result: result.map((s) => ({ ...s, source: undefined })), ...(Object.keys(maps).length ? { 'source-map-cache': maps } : {}) }));
     },
     { auto: true },
   ],

@@ -32,7 +32,7 @@ import {
 import type { TestCase } from '../src/results.ts';
 import { CLUSTER_VERSION, failureCluster, ResultDb, testIdOf, variantHash } from '../src/resultdb.ts';
 import type { Triage } from '../src/verdict.ts';
-import { verdictsOf } from '../src/verdict.ts';
+import { failedText, verdictsOf } from '../src/verdict.ts';
 
 /** one invocation: per test name, its attempts in order; the sources digest of the suite */
 function record(db: ResultDb, id: string, tests: Record<string, TestCase['status'][]>, sources: string, triage?: Triage, message?: string) {
@@ -921,4 +921,20 @@ test('D counts breaks: the alarms on one test and code are one, however many lan
   assert.deepEqual(dOfY({ last: 10, alarms: 1, units: new Set(['another']), open: new Map() }), [1, 2]);
   assert.deepEqual(dOfY({ last: 10, alarms: 1, open: new Map() }), [1, 2]);
   db.close();
+});
+
+test('a run without a reporter names the tests that failed for good, with the first line of why', () => {
+  const vs = verdictsOf([
+    { suite: 'self', file: 'test/a.test.ts', name: ['adds', 'carries'], status: 'failed', message: 'Expected values to be strictly equal:\n\n2 !== 3\n' },
+    { suite: 'self', file: 'test/a.test.ts', name: ['adds', 'carries'], status: 'failed', attempt: 1, message: 'again' },
+    { suite: 'self', file: 'test/a.test.ts', name: ['passes'], status: 'passed' },
+    { suite: 'self', file: 'test/b.test.ts', name: ['flakes'], status: 'failed', message: 'once' },
+    { suite: 'self', file: 'test/b.test.ts', name: ['flakes'], status: 'passed', attempt: 1 },
+    { suite: 'go', name: ['TestX'], status: 'failed' },
+  ]);
+  assert.equal(
+    failedText(vs),
+    'failed (2):\n  1) self test/a.test.ts adds > carries (all 2 attempts)\n     Expected values to be strictly equal:\n  2) go TestX',
+  );
+  assert.equal(failedText(verdictsOf([{ suite: 'self', name: ['passes'], status: 'passed' }])), '');
 });

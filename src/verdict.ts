@@ -91,6 +91,19 @@ export function verdictsOf(cases: (TestCase & { attempt?: number })[], triage?: 
   return out;
 }
 
+/**
+ * The tests that failed for good, one per entry: where, which, how many attempts, and the first line
+ * of the first failure's message; empty when none did. A run without a reporter ends with it.
+ */
+export function failedText(vs: TestVerdict[]): string {
+  const f = vs.filter((v) => v.verdict === 'failed');
+  if (!f.length) return '';
+  const one = (v: TestVerdict, i: number) =>
+    `  ${i + 1}) ${v.suite}${v.file ? ` ${v.file}` : ''} ${v.name.join(' > ')}${v.attempts.length > 1 ? ` (all ${v.attempts.length} attempts)` : ''}${v.note ? ` (${v.note})` : ''}` +
+    `${v.message ? `\n     ${v.message.split('\n')[0]}` : ''}`;
+  return `failed (${f.length}):\n${f.map(one).join('\n')}`;
+}
+
 export function verdictCounts(vs: TestVerdict[]): Record<Verdict, number> {
   const n: Record<Verdict, number> = { passed: 0, failed: 0, flaky: 0, skipped: 0, exonerated: 0 };
   for (const v of vs) n[v.verdict]++;

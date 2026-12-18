@@ -228,7 +228,7 @@ export function fitUsl(anchor: number, points: (readonly [number, number])[]): {
 /** Non-negative least squares by projected coordinate descent (small problems). */
 export function nnls(X: number[][], y: number[]): number[] {
   const m = X[0]?.length ?? 0;
-  const x = new Array(m).fill(0);
+  const x = Array.from({ length: m }, () => 0);
   const col = (j: number) => X.map((r) => r[j]);
   const norms = Array.from({ length: m }, (_, j) => col(j).reduce((a, v) => a + v * v, 0));
   for (let it = 0; it < 500; it++) {

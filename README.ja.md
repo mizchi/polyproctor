@@ -134,6 +134,14 @@ node bin/ppr.mjs flaky --config proctor.flaky.json                        # flak
 npm test && npm run typecheck && npm run lint
 ```
 
+- `npm test` は、ppr 自身のテストを ppr で流す（[proctor.self.json](proctor.self.json)、§77）。
+  - `test/*.test.ts` を全部、node-each で、ファイルごとに 1 つのプロセスで流し、`src/` のカバレッジをテストごとに取る。
+  - 落ちたテストは 1 回流し直し、通れば flaky とする。実行の最後に、最後まで落ちたテストと、その理由の 1 行目を並べる。
+  - `.proctor/proctor.self/runs` には、新しい 10 回分の実行のディレクトリだけを残す（`--keep-runs 10`）。
+- `npm run test:changed` は、前回の実行からの変更が届くテストだけを流す（`--affected`）。
+  - どのテストのカバレッジにもない `src/` のファイルや、`test/`、`fixtures/`、`scripts/`、`bin/`、package のファイルの変更では、suite を全部流す。ドキュメントの変更では何も流さない。
+- `npm run test:node` は、同じファイルを素の `node --test` で流す。ppr 自身が壊れたとき用だ。
+- `npm run lint` は、警告が 1 つでもあれば落ちる（`oxlint --deny-warnings`。examples も見る）。
 - `bin/ppr.mjs` は、`src/` を JS にした `dist/` から速く起動する。`node src/cli.ts` でも同じ CLI が動く。
 - 実験で使ったコマンドの一覧は [docs/commands.md](docs/commands.md) にある。
   - probe、ベンチ、再生、シミュレーションのコマンドも含む。
@@ -192,7 +200,7 @@ npx ppr run --affected
 | 項目 | 意味 |
 |---|---|
 | `root` | プロジェクトのディレクトリ。構成からの相対パス（既定は構成のディレクトリ）。構成をほかの場所に置くとき |
-| `cores` | 使ってよいコアの数 |
+| `cores` | 使ってよいコアの数（既定は機械のコアの数） |
 | `services` | 起動して共有するもの: `browser`（Playwright の ws と CDP）、`static`、`command`（起動を待つ正規表現と、env に流す値） |
 | `resources` | 容量つきの共有資源（API のレート制限、端末など）。`per-worker` か `per-batch` で数える |
 | `suites[].adapter` | `command`（どのランナーでも）か、専用のアダプタ（`vitest`、`playwright`、`e2e`、`pytest`、`go`、`cargo`） |
@@ -214,7 +222,7 @@ npx ppr run --affected
 ```
 src/          proctor 本体（上の表のファイル）。ランナー固有のコードは adapters.ts と、ランナーの横に置く reporter や plugin だけ
 bin/ppr.mjs   速く起動する入口
-test/         単体テスト（node --test）
+test/         単体テスト（node:test のファイル。ppr 自身で流す: proctor.self.json）
 fixtures/     各ランナーのサンプル。realworld/ は多言語の本屋（Rust、Go、TypeScript、Python、Playwright）
 probes/       確かめるためのスクリプト: ベンチ、再生、変異、シミュレーション
 examples/     ppr を使うプロジェクト（small、medium、large）と、実践例のシミュレーション
@@ -222,12 +230,12 @@ results/      実験の生データと表
 docs/         モデル、概念、最適化、見張り、実験の記録、コマンド、ファイル
 notes/        Playwright と e2e の機能、パターン集、flaky なテストの取り組み
 reports/      汎用の依存グラフ solver に向けた調査報告（research_notes/ はその観点ごとのメモ）
-proctor.*.json    構成: config（4 コア、5 suite）、generic（command アダプタだけ）、bench、flaky（7 つのランナー）、realworld（本屋）
+proctor.*.json    構成: config（4 コア、5 suite）、generic（command アダプタだけ）、bench、flaky（7 つのランナー）、realworld（本屋）、self（ppr 自身のテスト）
 ```
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§76）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§77）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -293,7 +301,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §76 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（173 項目）。
+- §77 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（174 項目）。
 
 ## 文書の地図
 
@@ -304,8 +312,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§76）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §76 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§77）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §77 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

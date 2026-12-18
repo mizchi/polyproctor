@@ -104,7 +104,7 @@ export async function startService(spec: ServiceSpec, root: string): Promise<Run
     const onData = (d: Buffer) => {
       buf += d.toString();
       const m = re.exec(buf);
-      if (m) res({ ...(m.groups ?? {}) });
+      if (m) res({ ...m.groups });
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);

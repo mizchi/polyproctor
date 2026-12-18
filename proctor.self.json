@@ -1,0 +1,23 @@
+{
+  "suites": [
+    {
+      "name": "self",
+      "adapter": "command",
+      "cwd": ".",
+      "defaultWorkers": 4,
+      "retries": 1,
+      "command": {
+        "run": ["node", "{ppr}/src/node-each.mjs", "--concurrency={workers}", "--coverage={out}/coverage", "--grep={grep}", "--", "{units}"],
+        "discover": { "glob": "test/*.test.ts" },
+        "format": "tap"
+      },
+      "coverage": {
+        "format": "v8",
+        "path": "coverage",
+        "include": ["src/**"],
+        "role": "unit",
+        "inputs": ["src/**", "test/**", "fixtures/**", "scripts/**", "bin/**", "package.json", "package-lock.json", "tsconfig.json", "proctor.self.json"]
+      }
+    }
+  ]
+}

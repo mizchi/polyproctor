@@ -6081,6 +6081,70 @@ vitest、go、pytest の学んだ時間（学習する 8 回の後）の、seque
   - 1 つの tick の需要が 1 の実行の後に 1.1 の実行が来ると、EWMA は 1.05 で 1 スレッドのままだ。もう 1 回 1.1 が来ると 1.075 になり、段の傾き（0.9）に回る。
 - `test/executor.test.ts`: 学んだ需要に `of: 'calm'` が付く。
 
+## 77. lint を全部通し、ppr 自身のテストを ppr で流す（2026-12-18）
+
+lint の警告（src、test、probes、scripts の 18 と、examples の 6）をなくし、`npm run lint` は警告が 1 つでもあれば落ちるようにした（`oxlint --deny-warnings`。examples も見る）。`npm test` は、ppr 自身のテストを ppr で流す（`proctor.self.json`）。
+
+**lint**
+
+- 直した形: `for...of` や `new Set` に渡す前の余分な spread と `[...new Set()]`、`new Array(n).fill(0)`（`Array.from({ length: n }, () => 0)` に）、spread の中の `?? {}`、カンマ式、正規表現での前方一致（`startsWith` に）、使わない分割代入（`cases: undefined` に。JSON の出力は同じ）。
+- 残した 2 つは `no-control-regex` で、理由を書いて行ごとに外した: XML 1.0 が許さない制御文字を落とす正規表現（`src/reporters.ts`）と、ランナーのメッセージの色（ESC で始まる SGR）を落とす正規表現（`src/results.ts`）。
+
+**ppr で流す**
+
+- `proctor.self.json` は 1 つの suite（`self`）だ。command アダプターで `src/node-each.mjs` を通し、`test/*.test.ts` をファイルごとのプロセスで流す。テストごとの V8 カバレッジを `src/**` で取る。
+  - inputs は `src/**`、`test/**`、`fixtures/**`、`scripts/**`、`bin/**` と package のファイル、tsconfig、構成だ。どのテストのカバレッジにもないファイルの変更は、suite を全部流す。ドキュメントは何も流さない。
+  - リトライ 1 回: 時間に頼るテストが混んだ機械で落ちても、flaky として通る。
+- `npm test` は `--keep-runs 10` で流す。カバレッジのある実行のディレクトリは 1 つ 15MB だ。`--keep-runs N` は、`.proctor/<構成>/runs` の新しい N 個を残し、古いものを消す（`src/runs.ts`）。履歴、coverage-map、結果の DB はそのままだ。何も流さなかった実行は、ディレクトリを作らず、消しもしない。
+- reporter のない `run` は、判定の数（`verdicts: 311 passed, ...`）を毎回出し、最後まで落ちたテストを最後に並べる（`failedText`）。テスト、試行の数、理由の 1 行目だ:
+
+  ```
+  failed (1):
+    1) self test/zz-dogfood-fail.test.ts a deliberate failure
+       Expected values to be strictly equal:
+  ```
+- 構成に `cores` がなければ、機械のコアの数（`os.availableParallelism()`）を使う。
+
+**時間**（4 コア。ppr は計画の 1×3 で流した）
+
+| 流し方 | テスト | 時間 |
+|---|---:|---:|
+| `npm test`（ppr、カバレッジとリトライつき） | 311 | 53.9s、57.8s |
+| `npm run test:node`（`node --test`） | 311 | 58.7s |
+| ppr、カバレッジなし（テストを足す前） | 309 | 51.6s |
+| `node --test`（同じ時点） | 309 | 54.8s |
+
+- 同じ流し方でも、実行ごとに数秒ぶれる。ppr で流しても、`node --test` より遅くはならなかった。
+
+- クリティカルパスは `test/gate.test.ts`（57.0s）で、次が `test/cargo.test.ts`（44.0s）だ。どちらも 1 つのファイルなので、実行は gate.test.ts より短くならない。見積もり 53.0〜54.0s に対して 53.9〜57.8s だった。
+
+**`--affected`**
+
+| 変更 | 流した unit |
+|---|---|
+| なし | 0 |
+| `failedText` のコード | 1（flaky.test.ts の、その 1 件だけ。0.2s） |
+| コメントだけ | 0 |
+| `src/cli.ts` | 30 のうち 30（CLI はテストの子プロセスでしか動かず、どのテストのカバレッジにもない） |
+| `src/go-tap.mjs`、`src/pytest_proctor.py`、`fixtures/go/go.mod`、`package.json` | 全部 |
+| `docs/limits.md` | 0 |
+
+**直したテスト**
+
+- `test/gate.test.ts` のメモリーで放す batch のテストは、b2 を待たせたときにメモリーを減らしていた。b2 が集め終わる前だと、集め終わった b1 を放す（executor は、待っている batch のうち集め終わったものを放す）。テストの競争で、8 つの CPU を使い切るプロセスと並べると 6 回に 1 回落ちた。b2 が集め終わった（`collected-b2.json` ができた）後にメモリーを減らすようにした。同じ負荷で 18 回、負荷なしで 10 回通った。
+- もう 1 つ、一度だけ落ちた gate のテスト（別の batch のパッケージが組めないと全部止まる。`'1' !== '101'`）は、負荷をかけて 4 回流しても再現しなかった。リトライ 1 回で拾う。
+
+**限界**
+
+- テストごとのカバレッジは、テストのプロセスの中だけを見る。テストが起動した子プロセス（ppr の CLI、node-each、fixtures のランナー）が走らせた行は入らない。ほかのテストが同じファイルをプロセスの中で走らせていれば、`--affected` は子プロセスで届くテストを見落とす（[limits.md](limits.md) の 7 の 29）。
+- ppr 自身が壊れると、`npm test` は結果を出せない。そのときは `npm run test:node` で流す。
+
+**テスト**
+
+- 311 件が通る（`npm test` で 2 回、`npm run test:node` で 1 回）。tsc と tsrs の型チェック、lint（警告 0）も通る。
+- `test/runs.test.ts`: 4 つの実行のディレクトリのうち新しい 2 つを残し、古い 2 つを消す。実行の名前でないディレクトリとファイルは残す。2 回目は何も消さない。5、0、NaN も何も消さない。ディレクトリがなければ空だ。
+- `test/flaky.test.ts`: reporter のない実行が並べる、最後まで落ちたテスト（試行の数と、理由の 1 行目）。落ちたテストがなければ何も出さない。
+
 ## 節ごとの結論
 
 

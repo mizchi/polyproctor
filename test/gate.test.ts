@@ -180,13 +180,15 @@ test('gate: held batches leave room for what the running ones are to take, and l
   assert.ok(logs.some((l) => /^hold  tap: the running batches to grow by \d+ MB$/.test(l)), logs.join('\n'));
   assert.deepEqual(one.batches.map((b) => [b.code, b.cases]), passed);
   // both held, then the memory runs short while the first runs: the last to run, once it has
-  // collected, lets go of its memory, and collects again at its turn; the other stays held
+  // collected, lets go of its memory, and collects again at its turn; the other stays held. The
+  // memory runs short once the last has collected: before, the one that has would let go (b1)
   writeFileSync(imports, '');
   logs.length = 0;
   let low = false;
+  const collected = join(dir, 'run', 'gates', 'tap', 'collected-b2.json');
   const released = await inBatches(dir, suite, units, 'sequential', {
     history: history(),
-    memAvailableMb: () => (low ? 0 : 2000),
+    memAvailableMb: () => (low && existsSync(collected) ? 0 : 2000),
     heldReserveMb: 100,
     log: (l) => {
       logs.push(l);

@@ -201,7 +201,7 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
         return [];
       }
       const depth = Math.floor(indent / 4);
-      if (/^Bail out!/.test(line)) {
+      if (line.startsWith('Bail out!')) {
         bailed = true;
         const out = flush();
         held.push({ c: { suite, name: [], status: 'failed', message: line.replace(/^Bail out!\s*/, '') || 'bailed out' }, groups: open.slice(0, depth), leaf: 'Bail out!' });
@@ -684,6 +684,8 @@ export function parseE2eJson(text: string, suite: string, rel: (p: string) => st
     });
 }
 
+// the colours of a runner's messages: SGR escapes, which begin with ESC
+// oxlint-disable-next-line no-control-regex
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
 
 // ---- from cases to the scheduler's units ---------------------------------------------------------

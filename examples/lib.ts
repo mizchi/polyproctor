@@ -116,7 +116,7 @@ export function compareTable(rows: [string, Compared][]): string {
 
 /** Greedy list scheduling in the given order on k identical workers. Returns the makespan. */
 export function listMakespan(durations: number[], k: number): number {
-  const loads = new Array(Math.max(1, k)).fill(0);
+  const loads = Array.from({ length: Math.max(1, k) }, () => 0);
   for (const d of durations) {
     let i = 0;
     for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;

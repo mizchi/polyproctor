@@ -77,8 +77,11 @@ node src/go-tap.mjs [--coverage DIR] [--go-flag F] [--test-flag -short] [--grep 
 python3 -m pytest --collect-only -p no:cacheprovider -p no:terminal -p pytest_proctor --proctor-files  # pytest が集めるファイル（PYTHONPATH=src。pytest の suite の discover、58）
 node src/cargo-each.mjs [--each] [--coverage DIR] [--only UNIT:NAME] -- UNIT ...  # cargo アダプターの cargo test（パッケージごと、doc tests も。58。全部を組んでから流す、プロジェクトの runner を通す、PROCTOR_CARGO_RUNNER=node で sh なし、59。パッケージが 1 つなら cargo test をそのまま流す、PROCTOR_GATE_WRITE で関所、PROCTOR_GATE で関所の答えを使う、60。cargo test が組むパッケージを全部 -p で渡す、ワークスペースも直に流す、cargo metadata の答えを ~/.cache/proctor に覚える、61。sh のない環境の別の doc tests はディレクトリの filter で、--each はバイナリを cargo の順に書く、62。関所のない batch の cargo test は、ppr が cargo-each を通さず直に流す。sh のない環境の別の doc tests は cargo test --list の名前で選ぶ、63）
 npm run typecheck                               # tsrs で型チェック（npm run typecheck:tsc で tsc）
-npm run lint                                    # oxlint
-npm test                                        # 単体テスト
+npm run lint                                    # oxlint。警告が 1 つでもあれば落ちる（--deny-warnings、77）
+npm test                                        # 単体テストを ppr 自身で流す（proctor.self.json。node-each でテストごとのカバレッジ、リトライ 1 回、新しい 10 回分の実行だけを残す。77）
+npm run test:changed                            # 前回からの変更が届くテストだけを流す（--affected、77）
+npm run test:node                               # 同じテストを素の node --test で（ppr が壊れたとき用、77）
+node bin/ppr.mjs run --config proctor.self.json --keep-runs 3  # 実行の後、.proctor/<構成>/runs に新しい 3 回分だけを残す（履歴、coverage-map、結果の DB はそのまま。77）
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）
 node examples/multi-machine.ts
 node examples/objectives.ts

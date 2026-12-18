@@ -38,10 +38,12 @@
     "vitest": "^5.1.2"
   },
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node bin/ppr.mjs run --config proctor.self.json --keep-runs 10",
+    "test:changed": "node bin/ppr.mjs run --config proctor.self.json --keep-runs 10 --affected",
+    "test:node": "node --test test/*.test.ts",
     "typecheck": "tsrs -p .",
     "typecheck:tsc": "tsc -p .",
-    "lint": "oxlint src test probes scripts bin",
+    "lint": "oxlint --deny-warnings src test probes scripts bin examples",
     "build": "node scripts/build.mjs",
     "ppr": "node bin/ppr.mjs",
     "discover": "node src/cli.ts discover",

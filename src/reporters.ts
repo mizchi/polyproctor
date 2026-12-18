@@ -145,6 +145,8 @@ export function toTap(cs0: TestCase[]): string {
 
 // ---- JUnit / xUnit XML ----
 
+// XML 1.0 allows no control characters but tab, LF and CR: they are dropped
+// oxlint-disable-next-line no-control-regex
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const cdata = (s: string) => `<![CDATA[${s.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
 const sec = (ms?: number) => ((ms ?? 0) / 1000).toFixed(3);
