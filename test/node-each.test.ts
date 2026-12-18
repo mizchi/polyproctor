@@ -164,9 +164,60 @@ test('node-each: what the processes a test starts ran is the test\'s, with the e
   assert.deepEqual([...(own.find((c) => c.name.join(' > ') === 'in process')?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2]);
 });
 
+test('node-each: the files the processes a test starts read are its reads: by the env they inherit or one of their own, theirs, their workers\', one killed', () => {
+  const dir = project();
+  mkdirSync(join(dir, 'data'));
+  for (const f of ['a.json', 'b.txt', 'c.txt', 'd.txt', 'e.txt', 'f.txt', 'g.txt']) writeFileSync(join(dir, 'data', f), '{}\n');
+  // by an ES import of node:fs, by a require, relative to the child's own cwd
+  writeFileSync(join(dir, 'src', 'read.mjs'), "import { readFileSync } from 'node:fs';\nreadFileSync(process.argv[2]);\n");
+  writeFileSync(join(dir, 'src', 'req.cjs'), "require('../data/a.json');\n");
+  writeFileSync(join(dir, 'src', 'parent.mjs'), "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, ['src/read.mjs', 'data/d.txt']);\n");
+  writeFileSync(join(dir, 'src', 'wread.mjs'), "import { readFileSync } from 'node:fs';\nimport { workerData } from 'node:worker_threads';\nreadFileSync(workerData);\n");
+  writeFileSync(join(dir, 'src', 'worker.mjs'), "import { Worker } from 'node:worker_threads';\nnew Worker(new URL('./wread.mjs', import.meta.url), { workerData: 'data/e.txt' });\n");
+  writeFileSync(join(dir, 'src', 'hold.mjs'), "import { readFileSync } from 'node:fs';\nreadFileSync('data/f.txt');\nconsole.log('read');\nsetInterval(() => {}, 1000);\n");
+  writeFileSync(join(dir, 'k.test.mjs'), [
+    "import assert from 'node:assert/strict';",
+    "import { execFileSync, spawn, spawnSync } from 'node:child_process';",
+    "import { test } from 'node:test';",
+    "test('a child', () => { assert.equal(spawnSync(process.execPath, ['src/read.mjs', 'data/b.txt']).status, 0); });",
+    "test('an env of its own', () => { execFileSync(process.execPath, ['src/req.cjs'], { env: { PATH: process.env.PATH } }); });",
+    "test('its NODE_OPTIONS', () => { execFileSync(process.execPath, ['src/read.mjs', 'data/g.txt'], { env: { ...process.env, NODE_OPTIONS: '--no-warnings' } }); });",
+    "test('its cwd', () => { assert.equal(spawnSync(process.execPath, ['../src/read.mjs', 'c.txt'], { cwd: 'data' }).status, 0); });",
+    "test('a grandchild', () => { assert.equal(spawnSync(process.execPath, ['src/parent.mjs']).status, 0); });",
+    "test('a worker', () => { assert.equal(spawnSync(process.execPath, ['src/worker.mjs']).status, 0); });",
+    "test('killed', async () => { const c = spawn(process.execPath, ['src/hold.mjs'], { stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise((r) => c.stdout.once('data', r)); c.kill('SIGKILL'); await new Promise((r) => c.on('close', r)); });",
+    "test('none', () => {});",
+    '',
+  ].join('\n'));
+  const r = run(dir, [], ['k.test.mjs']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const readsIn = (d: string) => {
+    const cov = readV8(join(dir, d), { suite: 'unit', root: dir, include: ['src/**'], units: ['k.test.mjs'] });
+    return (n: string) => [...(cov.find((c) => c.name.join(' > ') === n)?.reads ?? [])].filter((f) => f.startsWith('data/')).sort();
+  };
+  const reads = readsIn('cov');
+  assert.deepEqual(reads('a child'), ['data/b.txt']);
+  assert.deepEqual(reads('an env of its own'), ['data/a.json']);
+  assert.deepEqual(reads('its NODE_OPTIONS'), ['data/g.txt']);
+  assert.deepEqual(reads('its cwd'), ['data/c.txt']);
+  assert.deepEqual(reads('a grandchild'), ['data/d.txt']);
+  assert.deepEqual(reads('a worker'), ['data/e.txt']);
+  assert.deepEqual(reads('killed'), ['data/f.txt']);
+  assert.deepEqual(reads('none'), []);
+  // --no-children: the test's process alone
+  const alone = spawnSync(process.execPath, [each, '--coverage', 'cov-alone', '--no-children', '--', 'k.test.mjs'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(alone.status, 0, alone.stdout + alone.stderr);
+  assert.deepEqual(readsIn('cov-alone')('a child'), []);
+});
+
 test("node-each in a test node-each runs: the outer test has all the inner tests ran (each inner take reset V8's counts), the inner tests theirs", () => {
   const dir = project();
-  writeFileSync(join(dir, 'inner.test.mjs'), "import { test } from 'node:test';\nimport { one, two } from './src/lib.mjs';\ntest('i1', () => { one(); });\ntest('i2', () => { two(); });\n");
+  mkdirSync(join(dir, 'data'));
+  writeFileSync(join(dir, 'data', 'x.txt'), 'x\n');
+  writeFileSync(join(dir, 'data', 'y.txt'), 'y\n');
+  writeFileSync(join(dir, 'src', 'read.mjs'), "import { readFileSync } from 'node:fs';\nreadFileSync(process.argv[2]);\n");
+  // the inner tests read, in their process and by a child
+  writeFileSync(join(dir, 'inner.test.mjs'), "import { spawnSync } from 'node:child_process';\nimport { readFileSync } from 'node:fs';\nimport { test } from 'node:test';\nimport { one, two } from './src/lib.mjs';\ntest('i1', () => { one(); readFileSync('data/x.txt'); });\ntest('i2', () => { two(); spawnSync(process.execPath, ['src/read.mjs', 'data/y.txt']); });\n");
   writeFileSync(join(dir, 'outer.test.mjs'), [
     "import assert from 'node:assert/strict';",
     "import { spawnSync } from 'node:child_process';",
@@ -182,6 +233,11 @@ test("node-each in a test node-each runs: the outer test has all the inner tests
   const lines = (n: string) => [...(inner.find((c) => c.name.join(' > ') === n)?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y);
   assert.deepEqual(lines('i1'), [1, 2]);
   assert.deepEqual(lines('i2'), [4, 5]);
+  // and their reads
+  const reads = (cs: typeof inner, n: string) => [...(cs.find((c) => c.name.join(' > ') === n)?.reads ?? [])].filter((f) => f.startsWith('data/')).sort();
+  assert.deepEqual(reads(outer, 'nested'), ['data/x.txt', 'data/y.txt']);
+  assert.deepEqual(reads(inner, 'i1'), ['data/x.txt']);
+  assert.deepEqual(reads(inner, 'i2'), ['data/y.txt']);
 });
 
 test('node-each: a TS file node transformed (--experimental-transform-types), by the maps the hook writes', { skip: !process.allowedNodeEnvironmentFlags.has('--experimental-transform-types') }, () => {

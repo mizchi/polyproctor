@@ -31,7 +31,9 @@ const probe = (dir: string, cov: string, file: string) => {
 };
 // a V8 coverage record of a directory: its scripts of files but the hook's, with no script ids; the source-map cache
 const record = (dir: string) => JSON.parse(readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith('.json'))!), 'utf8')) as { result: { url: string; scriptId?: string }[]; 'source-map-cache': unknown };
-const mine = (j: ReturnType<typeof record>) => ({ result: j.result.filter((s) => s.url.startsWith('file:') && s.url !== TEXTS_HOOK).map((s) => ({ ...s, scriptId: undefined })).sort((a, b) => (a.url < b.url ? -1 : 1)), cache: j['source-map-cache'] });
+// the scripts of the run's own: not ppr's hooks (src/node-reads-hook.cjs is in the processes the tests start under node-each)
+const READS_HOOK = new URL('../src/node-reads-hook.cjs', import.meta.url).href;
+const mine = (j: ReturnType<typeof record>) => ({ result: j.result.filter((s) => s.url.startsWith('file:') && s.url !== TEXTS_HOOK && s.url !== READS_HOOK).map((s) => ({ ...s, scriptId: undefined })).sort((a, b) => (a.url < b.url ? -1 : 1)), cache: j['source-map-cache'] });
 
 // a TS file whose code node's transform moves (an enum, a namespace, parameter properties)
 const LIB = [

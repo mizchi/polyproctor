@@ -6219,6 +6219,74 @@ lint の警告（src、test、probes、scripts の 18 と、examples の 6）を
   - 直す前のコードでは落ちる。
 - 314 件が通る（`npm test` で 2 回、`npm run test:node` で 1 回）。tsc と tsrs の型チェック、lint（警告 0）も通る。
 
+## 79. 子プロセスの読んだファイルの見落としを直す（2026-12-18）
+
+[limits.md](limits.md)（§78 の時点の 174 項目）の 7 の 29 の残りを直した。テストが起動した子プロセスが読んだファイルは、記録していなかった。issue では [#7](https://github.com/mizchi/polyproctor/issues/7) の項目だ。
+
+**直したこと**
+
+1. 子プロセスが読んだファイル（`src/node-reads-hook.cjs`、`src/node-each-hook.mjs`、`src/node-each.mjs`）
+   - node-each のフックは、テストのプロセスの env の NODE_OPTIONS の先頭に、新しいフック `src/node-reads-hook.cjs` の `--require` を足す。区切り（chunk）のディレクトリは `PROCTOR_EACH_READS` で渡し、取るたびに `NODE_V8_COVERAGE` と一緒に替える。自分の env を渡す子には、その env にないものを足す。`NODE_V8_COVERAGE`、`PROCTOR_EACH_READS`、NODE_OPTIONS のフック（ほかの option の前）だ。
+   - 子の node は、始まるときにフックを読み込む。フックは、テストのプロセスのフックと同じ node:fs の関数（readFile、open、createReadStream。読むためのもの。node_modules のものは除く）を包み、パスを子の cwd で絶対パスにする。
+   - 初めて読んだパスを、読んだときに 1 行（JSON の文字列）ずつ `reads-<pid>-<ns>.txt` に書く。殺された子や、ファイルが終わった時にまだ走っている子でも、それまでに読んだものは残る。何も読まないプロセスは、ファイルを作らない。
+   - 子の子は env を受け継ぐので、フックも受け継ぐ。子の worker にも、node がフックを読み込む。`--require` は `--import` より先に走る。そのため、node-each の中の node-each のテストのプロセスでも、フックは外の区切りのディレクトリを取る。
+   - node-each は、区切りのディレクトリの `reads-*.txt` を読み、その区切りを持つケースの `reads` に足す。割り当てはカバレッジと同じだ。外の node-each の区切り（`PROCTOR_EACH_READS`）のもとで流したときは、読んだファイルをそこに移す。
+   - `--no-children` では、フックも渡さない。
+   - 子の child_process は包まない。子が env を一から作って孫に渡すと、孫のものは入らない。包むには子で child_process を読み込むことになり、子が 1 つ約 2ms 遅くなる。
+
+2. テストの直し（`test/sourcemap.test.ts`）
+   - 3 つのテストは、テストが起動した子の `NODE_V8_COVERAGE` の記録を、texts のフックがあるときとないときで比べる。これが node-each の下で落ちた。どちらの子にも読むフックが入り、フックの関数の回数が、読んだファイルの数で違った。
+   - 比べる記録から、ppr のフックを外した。`node-texts-hook.cjs` と同じく、`node-reads-hook.cjs` もだ。
+
+**ppr 自身のテストでの効き目**
+
+§78 と §79 のコードで流した実行の、ケースごとの reads を比べた。子だけが読んでいたファイルは 3 つで、20 のケースの reads が増えた。それぞれのファイルを変えたときの `ppr affected`（30 のファイル）は、それぞれのコードで流した新しい状態で測った。§78 の状態は §78 のテストで作ったので、テストのファイルの差で選ぶもの（node-each.test.ts、sourcemap.test.ts）は数えていない:
+
+| ファイル | reads が増えたケース | §78 | §79 |
+|---|---|---|---|
+| `tsconfig.json` | 4（gate.test.ts。Playwright が TS を読むときに読む） | 30（どのテストのカバレッジにもない） | 1 |
+| `src/node-reads-hook.cjs` | 10 | 30（新しいファイル） | 10 |
+| `src/cargo-exit.c` | 6（同じファイルのほかの 6 件は、前からプロセスの中で読んでいた） | 1 | 1 |
+
+- `tsconfig.json` を読むテストは、どれも Playwright を起動する関所のテストだ。ほかのテストは、tsconfig を読まない（node の型の除去は読まない）。
+- ほかの fixtures と test/data のファイルは、前からテストのプロセスの中で読んでいた。
+
+**費用**
+
+| コード | 新しい状態からの実行（4 回） | 実行のディレクトリ |
+|---|---|---|
+| §78 | 61.2s、62.1s、61.9s、62.3s（平均 61.9s） | 21MB |
+| §79 | 65.3s、66.8s、60.9s、64.7s（平均 64.4s） | 22MB |
+
+- 4 回の平均で +2.5s（+4%）だが、§79 の実行は 60.9〜66.8s と振れた。ファイルごとの平均では、gate.test.ts が 57.2 → 59.5s、cargo.test.ts が 15.7 → 17.6s だ。
+- フック自身の費用:
+  - プロセスが 1 つ約 0.9ms 遅くなる（`node -e ''` の 60 回の平均で 17.4〜17.8ms → 18.3〜18.8ms）。
+  - 素の `node --test test/cargo.test.ts` を、フックあり（テストのプロセスにも入る）となしで 4 回ずつ流した。28.9〜32.6s と 28.4〜31.1s で、差は実行ごとの振れ（±2s）の中だった。154 のプロセスが、2682 のパスを書いた。
+- 実行の平均の +2.5s のうち、フックで説明できない分は確かめていない。
+
+**限界**（[limits.md](limits.md) の 7 の 29 を書き直した）
+
+- node でない子（Python、Go、cargo のバイナリ、シェルのコマンド）が読んだファイルは入らない。
+- 子が env を一から作って渡した孫は、読んだファイルもカバレッジも入らない。
+- 子の env の NODE_OPTIONS にフックが入り、子の `NODE_V8_COVERAGE` の記録にフックのスクリプトが入る。子の記録をそのまま比べるテストでは、それを外すことになる（test/sourcemap.test.ts）。
+- node の子が一度読んだファイルは、テストのプロセスの中で読んだファイルと同じく、変わると読んだテストだけを流す。node でない子だけがそれを読むテスト（Rust の tsrs で tsconfig を読むテストなど）は、もう suite 全体では流れない。
+
+**テスト**
+
+- `test/node-each.test.ts`:
+  - 子が読んだファイルは、それを起動したテストの reads に入る。次で確かめた:
+    - 受け継ぐ env
+    - 自分の env（`{ PATH }`。require した JSON）
+    - 自分の NODE_OPTIONS
+    - 子の cwd からのパス
+    - 孫
+    - 子の worker
+    - 読んだ後に殺された子
+  - 何もしないテストには入らない。`--no-children` では入らない。
+  - node-each の中の node-each では、外のテストに、内のテストのプロセスとその子が読んだファイルが入る。内のテストには、それぞれのものが入る。
+  - どちらも直す前のコードでは落ちる。
+- 315 件が通る（`npm test` で 2 回、60.7s と 60.3s。`npm run test:node` で 1 回）。tsc と tsrs の型チェック、lint（警告 0）も通る。
+
 ## 節ごとの結論
 
 

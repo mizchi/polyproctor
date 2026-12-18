@@ -235,7 +235,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§78）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§79）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -259,6 +259,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - V8 の位置は、V8 が走らせたコードのものだ。変換したり生成したりしたコード（node の `--experimental-transform-types`、ビルドの出力、バンドル、開発サーバーの配った TS）は、source map で元のソースに戻す（§51）。前は、変換した TS のファイルで、だれも呼ばない関数を走ったとし、走った行を見落としていた。粗い map は、生成したテキストとソースが共有するトークンまで細かくする。index map も読む。ブラウザーのテストのカバレッジには、開発サーバーの map を入れる（§52）。バンドルが消したコードのうち、呼んだときに走るもの（関数、クラスのメソッドとインスタンスのフィールド）は走らなかったとみる。読み込むときに走るもの（定数、enum、クラスの頭と static のメンバー）は、変えれば残るようになりうるので、走ったとみる。変換が作ったコードの走らなかった範囲は、map が指すソースについて何も言わない（§53）。map がなく、テキストがファイルと違うスクリプト（長さと、関数の名前の位置で見る）は、ファイル全体を走ったとみる。map がなくても、見落としではなく、選びすぎになる。変換したファイルの初めの読みは、同じ結果のまま 15〜50% 速くなった（§54）。mapper を平らな配列にし、コメントを隠さずにトークンから捨て、AST を 1 回だけたどり、V8 の行で文字ごとに正規表現を試すのをやめた。node-each は、フックが手にしている生成したテキストを書くので、変換し直さない。NODE_V8_COVERAGE の記録も変換し直さない（§55）。ppr が先に読み込むフックが、ES モジュールを node の代わりに node と同じ呼び出しで変換し、走らせたテキストを記録の横に書く。node が走らせるものと記録は、フックがあってもなくても同じで、9 ファイルの初めの読みは 248 → 201ms になった。require と CommonJS の TS も変換し直さない（§56）。フックを `--require` で読み込み、node の CommonJS の読み込みが変換するところ（`Module.prototype._compile`）でも、node と同じ名前で変換する。23 の例で、node 22、24、25 の出力と記録はフックがあってもなくても同じで、readV8 の変換し直しは 50 回から 4 回になった。re-export する TS、require したグラフの CommonJS、worker も変換し直さない（§57）。エクスポートの字句には node と同じく TS を渡し、モジュールの `_compile` を getter にして、テキストを bind した node の `_compile` を返す。スタックにフレームは増えない。31 の例で出力と記録はフックがあってもなくても同じで、readV8 の変換し直しは 72 回から 0 回（node 24 は 2 回）になった。
   - その場で呼ぶ関数（ファイルのコードを包む IIFE）、AMD の `define`、メソッドのオブジェクト（`Object.assign(X.prototype, {...})`、`module.exports = {...}`）のメンバーもブロックにする（§68）。テストが呼ばない関数やメソッドの変更は、そのテストの新しいコードにならない。
   - テストが起動した子プロセスが走らせた行も、そのテストのものにする（§78）。node-each は、テストごとに子プロセスのカバレッジのディレクトリを渡す（`NODE_V8_COVERAGE`）。node-each の中で node-each を流すテストには、内のテストが走らせた行が全部入る。ppr 自身のテストでは、`src/node-each.mjs` や `src/go-tap.mjs` の変更が、全部でなく 30 のうち 3 つのファイルを流すようになった。
+  - テストが起動した子プロセスが読んだファイルも、そのテストが読んだものにする（§79）。node-each は、テストが起動する node のプロセスに小さなフックを読み込ませる（`NODE_OPTIONS`）。フックは子が読んだファイルを読んだときに書くので、殺された子や走り続ける子の分も入る。ppr 自身のテストでは、関所のテストが起動する Playwright だけが読む `tsconfig.json` の変更が、全部でなく 30 のうち 1 つのファイルを流すようになった。
   - JS、TS、Python のモジュールの一番上に足した文は、モジュールを読み込むときに走るので、ファイルを読み込んだテスト全部に触れる（§78）。前は、最後の関数の後に足すと、周りの行を走らせたテストにしか触れず、たいてい何も選ばなかった（`src/coverage.ts` の最後に足しても何も流れなかった）。
 - **落ちるときの時間も計画に入れる**（§43、§44）。
   - 30s のタイムアウトが k=1 の batch に直列に並ぶと、通るときの計画では見えない。
@@ -303,7 +304,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §78 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（174 項目）。
+- §79 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（174 項目）。
 
 ## 文書の地図
 
@@ -314,8 +315,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§78）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §78 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§79）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §79 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

@@ -29,6 +29,10 @@
 // A process that itself started with NODE_V8_COVERAGE (an outer node-each's child, a suite's command
 // that sets it): taking resets V8's counts, so what node writes at the exit holds only what ran since
 // the last take; the hook writes there as well, at the exit, all it took (itself too), as one file.
+// And the files they read: src/node-reads-hook.cjs, preloaded in each (NODE_OPTIONS, --require), writes
+// them in the chunk's directory too (PROCTOR_EACH_READS), the env's from now on, and in an env a child
+// is given: NODE_OPTIONS with the hook, ahead of the env's own options (a program that is not node
+// does not read them: none of its reads).
 
 import cp from 'node:child_process';
 import fs, { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,6 +42,12 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+
+/** An option as one argument of NODE_OPTIONS: in double quotes, \\ and " escaped, where it has blanks, quotes or backslashes (src/executor.ts). */
+const nodeOption = (arg) => (/[\s"\\]/.test(arg) ? `"${arg.replace(/[\\"]/g, '\\$&')}"` : arg);
+const readsHook = nodeOption(`--require=${fileURLToPath(new URL('./node-reads-hook.cjs', import.meta.url))}`);
+/** NODE_OPTIONS with the reads hook, first: as they are where they have it */
+const withReads = (o) => (typeof o === 'string' && o.includes('node-reads-hook.') ? o : [readsHook, o].filter(Boolean).join(' '));
 
 const out = process.env.PROCTOR_EACH_OUT;
 if (out) {
@@ -88,15 +98,30 @@ if (out) {
   delete process.env.PROCTOR_EACH_CHILDREN;
   const kids = `${out}.kids`;
   let kid = 0;
-  if (children) process.env.NODE_V8_COVERAGE = join(kids, String(kid));
-  // and in an env a child is given, where it has none: its options are after the command's arguments
+  const chunkDir = () => {
+    process.env.NODE_V8_COVERAGE = join(kids, String(kid));
+    process.env.PROCTOR_EACH_READS = join(kids, String(kid));
+  };
+  if (children) {
+    mkdirSync(kids, { recursive: true });
+    chunkDir();
+    process.env.NODE_OPTIONS = withReads(process.env.NODE_OPTIONS);
+  }
+  // and in an env a child is given, what it has not: its options are after the command's arguments
   // (spawn, execFile, fork and their sync forms) or after the command (exec, execSync)
   const withCov = (f, argsAt) =>
     function (...a) {
       const i = argsAt && Array.isArray(a[1]) ? 2 : 1;
       const o = a[i];
-      if (o !== null && typeof o === 'object' && !Array.isArray(o) && o.env !== null && typeof o.env === 'object' && !('NODE_V8_COVERAGE' in o.env))
-        a[i] = { ...o, env: { ...o.env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE } };
+      if (o !== null && typeof o === 'object' && !Array.isArray(o) && o.env !== null && typeof o.env === 'object') {
+        const e = o.env;
+        const add = {
+          ...('NODE_V8_COVERAGE' in e ? {} : { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE }),
+          ...('PROCTOR_EACH_READS' in e ? {} : { PROCTOR_EACH_READS: process.env.PROCTOR_EACH_READS }),
+          ...(typeof e.NODE_OPTIONS === 'string' && e.NODE_OPTIONS.includes('node-reads-hook.') ? {} : { NODE_OPTIONS: withReads(e.NODE_OPTIONS) }),
+        };
+        a[i] = { ...o, env: { ...e, ...add } };
+      }
       return f.apply(this, a);
     };
   for (const [n, argsAt] of children ? [['spawn', true], ['spawnSync', true], ['execFile', true], ['execFileSync', true], ['fork', true], ['exec', false], ['execSync', false]] : []) {
@@ -130,7 +155,7 @@ if (out) {
     reads = new Set();
     if (!children) return { result, reads: r };
     const k = String(kid++);
-    process.env.NODE_V8_COVERAGE = join(kids, String(kid));
+    chunkDir();
     return { result, reads: r, kids: k };
   };
   const chunks = [];

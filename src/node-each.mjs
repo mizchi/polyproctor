@@ -24,14 +24,17 @@
 // only when a test ran. The processes a chunk's tests started (child_process) write node's own
 // coverage in the chunk's directory (src/node-each-hook.mjs): their scripts that ran are in the
 // files of the cases the chunk is theirs, as the case's own. Run where NODE_V8_COVERAGE is set (an
-// outer node-each's test started this one), those directories go there as well, once read. With
-// --no-children, a test's coverage is its process's alone (the children's costs V8's counting in
-// them, and the files they write: 3.4MB a process, most of it node's own scripts).
+// outer node-each's test started this one), those directories go there as well, once read. And
+// the files those processes read (src/node-reads-hook.cjs, reads-*.txt in the chunk's directory): in
+// the reads of the chunk's cases (under PROCTOR_EACH_READS, an outer node-each's chunk, they go there
+// as well). With --no-children, a test's coverage and reads are its process's alone (the children's
+// coverage costs V8's counting in them, and the files they write: 3.4MB a process, most of it node's
+// own scripts).
 
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -48,6 +51,8 @@ const isolation = process.allowedNodeEnvironmentFlags.has('--test-isolation') ? 
 const work = cov ? mkdtempSync(join(tmpdir(), 'proctor-node-each-')) : undefined;
 // an outer coverage this runs under: the test processes' children's go there too
 const outer = cov ? process.env.NODE_V8_COVERAGE : undefined;
+// and their reads (src/node-reads-hook.cjs): an outer node-each's chunk
+const outerReads = cov ? process.env.PROCTOR_EACH_READS : undefined;
 // the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
 // as bin/ppr.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
 const parseAll = cov || a.grep ? await (async () => {
@@ -66,6 +71,9 @@ const emit = (out) => {
   if (text) process.stdout.write(`${text}\n`);
 };
 
+/** the files chunks' tests read, and the processes they started */
+const readsOf = (chunks) => [...new Set(chunks.flatMap((k) => [...(k.reads ?? []), ...(k.kidReads ?? [])]))];
+
 /** each case's chunks (src/node-each-hook.mjs): its own and its parents', those beside it, the file's load and end */
 function perCase(log, cases) {
   const out = [];
@@ -74,7 +82,7 @@ function perCase(log, cases) {
     if (!log.chunks.some((k) => k.at === 'test' && k.test === key)) continue; // its hooks did not run (skipped)
     const mine = new Set(c.name.map((_, i) => c.name.slice(0, i + 1).join(' > ')));
     const own = log.chunks.filter((k) => k.at === 'import' || k.at === 'end' || (k.at === 'test' && mine.has(k.test)) || (k.at === 'between' && (mine.has(k.prev) || mine.has(k.next))));
-    out.push({ name: c.name, ms: c.ms, result: own.flatMap((k) => k.result), reads: [...new Set(own.flatMap((k) => k.reads ?? []))], kids: own.flatMap((k) => k.kidRecords ?? []) });
+    out.push({ name: c.name, ms: c.ms, result: own.flatMap((k) => k.result), reads: readsOf(own), kids: own.flatMap((k) => k.kidRecords ?? []) });
   }
   return out;
 }
@@ -116,10 +124,24 @@ function parentsToRun(file, names, ran) {
 }
 
 const ran = (x) => x.url.startsWith('file:') && !x.url.includes('/node_modules/') && x.functions.some((f) => f.ranges.some((r) => r.count > 0));
-/** node's coverage of the processes a chunk's tests started: per process, its scripts that ran and their maps; the files */
+/**
+ * node's coverage of the processes a chunk's tests started: per process, its scripts that ran and their
+ * maps; the files they read (src/node-reads-hook.cjs); the files of each
+ */
 function kidsOf(dir) {
   const records = [];
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)) : [];
+  const names = existsSync(dir) ? readdirSync(dir).sort() : [];
+  const files = names.filter((f) => f.endsWith('.json')).map((f) => join(dir, f));
+  const readFiles = names.filter((f) => /^reads-.*\.txt$/.test(f)).map((f) => join(dir, f));
+  const reads = [];
+  for (const f of readFiles)
+    for (const l of readFileSync(f, 'utf8').split('\n')) {
+      try {
+        if (l) reads.push(JSON.parse(l));
+      } catch {
+        // a line cut short (its process killed as it wrote)
+      }
+    }
   for (const f of files) {
     let j;
     try {
@@ -131,7 +153,7 @@ function kidsOf(dir) {
     const maps = j['source-map-cache'] ?? {};
     if (result.length) records.push({ result, maps: Object.fromEntries(result.filter((x) => maps[x.url]).map((x) => [x.url, maps[x.url]])) });
   }
-  return { records, files };
+  return { records, reads, files, readFiles };
 }
 
 let n = 0;
@@ -163,11 +185,14 @@ async function once(file, id, pattern) {
     const texts = l.texts ?? {};
     // the chunks' children's coverage
     const kidFiles = [];
+    const kidReadFiles = [];
     for (const k of l.chunks) {
       if (k.kids === undefined) continue;
-      const { records, files } = kidsOf(join(`${log}.kids`, k.kids));
+      const { records, reads, files, readFiles } = kidsOf(join(`${log}.kids`, k.kids));
       k.kidRecords = records;
+      k.kidReads = reads;
       kidFiles.push(...files);
+      kidReadFiles.push(...readFiles);
     }
     const write = (j, kids) => {
       const mine = Object.fromEntries(j.result.filter((x) => maps[x.url]).map((x) => [x.url, maps[x.url]]));
@@ -182,18 +207,32 @@ async function once(file, id, pattern) {
     };
     if (!cases.length) {
       // no test ran: nothing to keep
-    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result), reads: [...new Set(l.chunks.flatMap((k) => k.reads ?? []))] }, l.chunks.flatMap((k) => k.kidRecords ?? []));
+    } else if (l.overlap) write({ result: l.chunks.flatMap((k) => k.result), reads: readsOf(l.chunks) }, l.chunks.flatMap((k) => k.kidRecords ?? []));
     else for (const c of perCase(l, cases)) write({ result: c.result, reads: c.reads, test: { file, name: c.name, ms: c.ms } }, c.kids);
+    const move = (f, to) => {
+      try {
+        renameSync(f, to);
+      } catch {
+        copyFileSync(f, to);
+      }
+    };
     if (outer) {
       mkdirSync(outer, { recursive: true });
-      kidFiles.forEach((f, i) => {
-        const to = join(outer, `coverage-${process.pid}-${id}-${i}-kid.json`);
+      kidFiles.forEach((f, i) => move(f, join(outer, `coverage-${process.pid}-${id}-${i}-kid.json`)));
+    }
+    if (outerReads && kidReadFiles.length) {
+      try {
+        mkdirSync(outerReads);
+      } catch {
+        // there (or its parent gone: the outer file ended)
+      }
+      for (const f of kidReadFiles) {
         try {
-          renameSync(f, to);
+          move(f, join(outerReads, basename(f)));
         } catch {
-          copyFileSync(f, to);
+          // the outer file ended
         }
-      });
+      }
     }
     // read: the disk they took back (a file's children can write hundreds of MB)
     rmSync(`${log}.kids`, { recursive: true, force: true });
