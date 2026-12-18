@@ -346,19 +346,40 @@ test('a suite whose crowded demand per busy worker stays within a core runs a th
   const crowded: [number, number, number][] = [[100, 200, 0.5], [100, 200, 0.5], [60, 200, 0.3]];
   assert.equal(h.aloneDensity('vitest', [], crowded), 1);
   h.observeCrowdedDemand('vitest', crowded);
-  assert.deepEqual(h.data.aloneDensities!.vitest.demand, { w: 1, n: 1 });
+  assert.deepEqual(h.data.aloneDensities!.vitest.demand, { w: 1, n: 1, of: 'calm' });
   assert.equal(h.aloneDensity('vitest'), 1);
-  // 1.15 cores wanted per worker, as go's idle threads wait too: past a core, the ticks that hardly waited
-  // say (the demand learned as an EWMA: 1.075 is still within)
-  h.observeCrowdedDemand('vitest', [[115, 200, 0.5], [115, 200, 0.5], [115, 200, 0.5]]);
-  assert.deepEqual(h.data.aloneDensities!.vitest.demand, { w: 1.075, n: 2 });
-  assert.equal(h.aloneDensity('vitest'), 1.075);
-  h.observeCrowdedDemand('vitest', [[115, 200, 0.5], [115, 200, 0.5], [115, 200, 0.5]]);
+  // 1.1 cores wanted per worker, as go's idle threads wait too: past 1.07, the ticks that hardly waited
+  // say (the demand learned as an EWMA: 1.05 is still within)
+  h.observeCrowdedDemand('vitest', [[110, 200, 0.5], [110, 200, 0.5], [110, 200, 0.5]]);
+  assert.deepEqual(h.data.aloneDensities!.vitest.demand, { w: 1.05, n: 2, of: 'calm' });
+  assert.equal(h.aloneDensity('vitest'), 1.05);
+  h.observeCrowdedDemand('vitest', [[110, 200, 0.5], [110, 200, 0.5], [110, 200, 0.5]]);
   assert.equal(h.aloneDensity('vitest'), 0.9);
   // under 500 busy ms: nothing learned
   const few = new History('/nonexistent/f.json');
   few.observeCrowdedDemand('go', [[100, 200, 0.5]]);
   assert.equal(few.data.aloneDensities, undefined);
+});
+
+test('the demand is that of the less crowded half of the crowded ticks: crowded hard, a thread per worker reads more than a core (§76)', () => {
+  const h = new History('/nonexistent/h.json');
+  h.observeAloneDensity('vitest', [[480, 600, 0.85]]);
+  // 4 ticks at a share of 0.4 that read 1.15 cores per worker, 3 at 0.7 that read 1: those at 0.7, and
+  // one at 0.4 to reach half the busy time, say 1 (all of them, 1.15: the median of the ticks at 0.8 to 0.9, 0.8)
+  const hard: [number, number, number][] = [[92, 200, 0.4], [92, 200, 0.4], [92, 200, 0.4], [92, 200, 0.4]];
+  const mild: [number, number, number][] = [[140, 200, 0.7], [140, 200, 0.7], [140, 200, 0.7]];
+  assert.equal(h.aloneDensity('vitest', [], [...hard, ...mild]), 1);
+  // go's idle threads wait at every share: past 1.07 in the calmer ticks too (1.15)
+  assert.equal(h.aloneDensity('vitest', [], [...hard, [161, 200, 0.7], [161, 200, 0.7], [161, 200, 0.7]]), 0.8);
+  // a few ticks: from the highest share down to 500 busy ms at least, here 3 of the 4 (1, 1.15, 1.15)
+  assert.equal(h.aloneDensity('vitest', [], [[140, 200, 0.7], [92, 200, 0.4], [92, 200, 0.4], [92, 200, 0.4]]), 0.8);
+  // the demand learned from all the crowded ticks (§74, §75) is dropped; the ticks stay
+  const s = new History('/nonexistent/s.json');
+  s.data.aloneDensities = { vitest: { ticks: [[0.9, 600, 0.95]], n: 3, busy: 'tail', demand: { w: 1.02, n: 3 } } };
+  assert.equal(s.aloneDensity('vitest'), 0.9);
+  s.observeCrowdedDemand('vitest', mild);
+  assert.deepEqual(s.data.aloneDensities.vitest, { ticks: [[0.9, 600, 0.95]], n: 3, busy: 'tail', demand: { w: 1, n: 1, of: 'calm' } });
+  assert.equal(s.aloneDensity('vitest'), 1);
 });
 
 test('ticks counted by the units\' windows alone (§73) or by the workers\' chained spans (§74) are not mixed with those by the workers busy while some unit has not begun', () => {
@@ -374,7 +395,7 @@ test('ticks counted by the units\' windows alone (§73) or by the workers\' chai
   s.data.aloneDensities = { vitest: { ticks: [[1.04, 3000, 0.95]], n: 8, busy: 'spans', demand: { w: 1.03, n: 8 } } };
   assert.equal(s.aloneDensity('vitest'), undefined);
   s.observeCrowdedDemand('vitest', [[500, 1000, 0.5]]);
-  assert.deepEqual(s.data.aloneDensities.vitest, { ticks: [], n: 0, busy: 'tail', demand: { w: 1, n: 1 } });
+  assert.deepEqual(s.data.aloneDensities.vitest, { ticks: [], n: 0, busy: 'tail', demand: { w: 1, n: 1, of: 'calm' } });
 });
 
 test('the density alone is the trend of the density over the share, at a share of 1: go\'s share falls where its density does not, pytest\'s with it', () => {

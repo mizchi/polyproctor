@@ -1,0 +1,1215 @@
+{
+  "date": "2026-12-18",
+  "config": "proctor.generic.json",
+  "reps": 3,
+  "summary": [
+    {
+      "n": 2,
+      "by": "count",
+      "makespanMs": 7197,
+      "makespans": [
+        7197,
+        7569,
+        6856
+      ],
+      "perShardMs": [
+        7197,
+        4143
+      ],
+      "runMs": 6759,
+      "perShardRunMs": [
+        6759,
+        3922
+      ],
+      "perShardEstMs": [
+        6522,
+        3646
+      ],
+      "plannedMaxMs": 6500,
+      "plannedMs": [
+        6500,
+        3600
+      ],
+      "digests": [
+        "77effa174119"
+      ]
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "makespanMs": 5133,
+      "makespans": [
+        5239,
+        4954,
+        5133
+      ],
+      "perShardMs": [
+        5133,
+        4785
+      ],
+      "runMs": 4850,
+      "perShardRunMs": [
+        4850,
+        4586
+      ],
+      "perShardEstMs": [
+        4934,
+        4916
+      ],
+      "plannedMaxMs": 4900,
+      "plannedMs": [
+        4900,
+        4900
+      ],
+      "digests": [
+        "0f39b04da977"
+      ]
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "makespanMs": 5486,
+      "makespans": [
+        5029,
+        5995,
+        5486
+      ],
+      "perShardMs": [
+        5486,
+        5008
+      ],
+      "runMs": 5174,
+      "perShardRunMs": [
+        5174,
+        4760
+      ],
+      "perShardEstMs": [
+        4991,
+        4850
+      ],
+      "plannedMaxMs": 5000,
+      "plannedMs": [
+        5000,
+        4800
+      ],
+      "digests": [
+        "c85697ed377f"
+      ]
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "makespanMs": 5840,
+      "makespans": [
+        5507,
+        6076,
+        5840
+      ],
+      "perShardMs": [
+        5840,
+        3438,
+        3198
+      ],
+      "runMs": 5500,
+      "perShardRunMs": [
+        5500,
+        3205,
+        2959
+      ],
+      "perShardEstMs": [
+        5303,
+        2849,
+        2934
+      ],
+      "plannedMaxMs": 5300,
+      "plannedMs": [
+        5300,
+        2800,
+        2900
+      ],
+      "digests": [
+        "e0c1eb81094b"
+      ]
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "makespanMs": 4227,
+      "makespans": [
+        4237,
+        3986,
+        4227
+      ],
+      "perShardMs": [
+        4227,
+        3992,
+        3693
+      ],
+      "runMs": 3956,
+      "perShardRunMs": [
+        3956,
+        3696,
+        3535
+      ],
+      "perShardEstMs": [
+        3512,
+        3596,
+        3736
+      ],
+      "plannedMaxMs": 3700,
+      "plannedMs": [
+        3500,
+        3600,
+        3700
+      ],
+      "digests": [
+        "af5ba72157f3"
+      ]
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "makespanMs": 4111,
+      "makespans": [
+        4111,
+        3919,
+        4402
+      ],
+      "perShardMs": [
+        4111,
+        4080,
+        3253
+      ],
+      "runMs": 3829,
+      "perShardRunMs": [
+        3829,
+        3740,
+        3115
+      ],
+      "perShardEstMs": [
+        3444,
+        3643,
+        3556
+      ],
+      "plannedMaxMs": 3600,
+      "plannedMs": [
+        3400,
+        3600,
+        3600
+      ],
+      "digests": [
+        "aa0f3955d7da"
+      ]
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "makespanMs": 5144,
+      "makespans": [
+        4728,
+        5230,
+        5144
+      ],
+      "perShardMs": [
+        5144,
+        3367,
+        2935,
+        1551
+      ],
+      "runMs": 4891,
+      "perShardRunMs": [
+        4891,
+        3095,
+        2743,
+        1455
+      ],
+      "perShardEstMs": [
+        4753,
+        2799,
+        2837,
+        1547
+      ],
+      "plannedMaxMs": 4800,
+      "plannedMs": [
+        4800,
+        2800,
+        2800,
+        1500
+      ],
+      "digests": [
+        "a142d35d40f4"
+      ]
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "makespanMs": 3449,
+      "makespans": [
+        3457,
+        3427,
+        3449
+      ],
+      "perShardMs": [
+        3449,
+        2712,
+        2921,
+        3031
+      ],
+      "runMs": 3315,
+      "perShardRunMs": [
+        3315,
+        2546,
+        2791,
+        2842
+      ],
+      "perShardEstMs": [
+        3265,
+        2786,
+        3359,
+        2764
+      ],
+      "plannedMaxMs": 3400,
+      "plannedMs": [
+        3300,
+        2800,
+        3400,
+        2800
+      ],
+      "digests": [
+        "311faee7eb00"
+      ]
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "makespanMs": 3491,
+      "makespans": [
+        3577,
+        3426,
+        3491
+      ],
+      "perShardMs": [
+        3491,
+        2762,
+        2921,
+        3358
+      ],
+      "runMs": 3373,
+      "perShardRunMs": [
+        3373,
+        2605,
+        2770,
+        3171
+      ],
+      "perShardEstMs": [
+        3265,
+        2786,
+        3359,
+        2764
+      ],
+      "plannedMaxMs": 3400,
+      "plannedMs": [
+        3300,
+        2800,
+        3400,
+        2800
+      ],
+      "digests": [
+        "311faee7eb00"
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "n": 2,
+      "by": "count",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 7197,
+      "runMs": 6759,
+      "estMs": 6522,
+      "code": 0,
+      "digest": "77effa174119"
+    },
+    {
+      "n": 2,
+      "by": "count",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 4203,
+      "runMs": 3980,
+      "estMs": 3646,
+      "code": 0,
+      "digest": "77effa174119"
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 5239,
+      "runMs": 4909,
+      "estMs": 4934,
+      "code": 0,
+      "digest": "0f39b04da977"
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 4785,
+      "runMs": 4565,
+      "estMs": 4916,
+      "code": 0,
+      "digest": "0f39b04da977"
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 5029,
+      "runMs": 4766,
+      "estMs": 4991,
+      "code": 0,
+      "digest": "c85697ed377f"
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 4630,
+      "runMs": 4413,
+      "estMs": 4850,
+      "code": 0,
+      "digest": "c85697ed377f"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 5507,
+      "runMs": 5213,
+      "estMs": 5303,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 3315,
+      "runMs": 3050,
+      "estMs": 2849,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 1,
+      "shard": 3,
+      "wallMs": 3198,
+      "runMs": 2959,
+      "estMs": 2934,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 4237,
+      "runMs": 3982,
+      "estMs": 3512,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 3992,
+      "runMs": 3696,
+      "estMs": 3596,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 1,
+      "shard": 3,
+      "wallMs": 3693,
+      "runMs": 3535,
+      "estMs": 3736,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 4111,
+      "runMs": 3829,
+      "estMs": 3444,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 4080,
+      "runMs": 3740,
+      "estMs": 3643,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 1,
+      "shard": 3,
+      "wallMs": 3253,
+      "runMs": 3115,
+      "estMs": 3556,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 4728,
+      "runMs": 4481,
+      "estMs": 4753,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 3367,
+      "runMs": 3095,
+      "estMs": 2799,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 1,
+      "shard": 3,
+      "wallMs": 2935,
+      "runMs": 2743,
+      "estMs": 2837,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 1,
+      "shard": 4,
+      "wallMs": 1765,
+      "runMs": 1663,
+      "estMs": 1547,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 3457,
+      "runMs": 3331,
+      "estMs": 3265,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 2712,
+      "runMs": 2546,
+      "estMs": 2786,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 1,
+      "shard": 3,
+      "wallMs": 2921,
+      "runMs": 2791,
+      "estMs": 3359,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 1,
+      "shard": 4,
+      "wallMs": 3277,
+      "runMs": 3093,
+      "estMs": 2764,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 1,
+      "shard": 1,
+      "wallMs": 3577,
+      "runMs": 3443,
+      "estMs": 3265,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 1,
+      "shard": 2,
+      "wallMs": 3368,
+      "runMs": 3159,
+      "estMs": 2786,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 1,
+      "shard": 3,
+      "wallMs": 3346,
+      "runMs": 3186,
+      "estMs": 3359,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 1,
+      "shard": 4,
+      "wallMs": 3499,
+      "runMs": 3277,
+      "estMs": 2764,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 2,
+      "by": "count",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 7569,
+      "runMs": 7096,
+      "estMs": 6522,
+      "code": 0,
+      "digest": "77effa174119"
+    },
+    {
+      "n": 2,
+      "by": "count",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 4143,
+      "runMs": 3922,
+      "estMs": 3646,
+      "code": 0,
+      "digest": "77effa174119"
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 4933,
+      "runMs": 4651,
+      "estMs": 4934,
+      "code": 0,
+      "digest": "0f39b04da977"
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 4954,
+      "runMs": 4737,
+      "estMs": 4916,
+      "code": 0,
+      "digest": "0f39b04da977"
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 5995,
+      "runMs": 5642,
+      "estMs": 4991,
+      "code": 0,
+      "digest": "c85697ed377f"
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 5561,
+      "runMs": 5301,
+      "estMs": 4850,
+      "code": 0,
+      "digest": "c85697ed377f"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 6076,
+      "runMs": 5685,
+      "estMs": 5303,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 3438,
+      "runMs": 3205,
+      "estMs": 2849,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 2,
+      "shard": 3,
+      "wallMs": 3157,
+      "runMs": 2921,
+      "estMs": 2934,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 3986,
+      "runMs": 3745,
+      "estMs": 3512,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 3763,
+      "runMs": 3528,
+      "estMs": 3596,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 2,
+      "shard": 3,
+      "wallMs": 3520,
+      "runMs": 3381,
+      "estMs": 3736,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 3867,
+      "runMs": 3622,
+      "estMs": 3444,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 3919,
+      "runMs": 3601,
+      "estMs": 3643,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 2,
+      "shard": 3,
+      "wallMs": 3144,
+      "runMs": 3013,
+      "estMs": 3556,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 5230,
+      "runMs": 5008,
+      "estMs": 4753,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 3080,
+      "runMs": 2817,
+      "estMs": 2799,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 2,
+      "shard": 3,
+      "wallMs": 2711,
+      "runMs": 2554,
+      "estMs": 2837,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 2,
+      "shard": 4,
+      "wallMs": 1551,
+      "runMs": 1455,
+      "estMs": 1547,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 3427,
+      "runMs": 3298,
+      "estMs": 3265,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 3050,
+      "runMs": 2851,
+      "estMs": 2786,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 2,
+      "shard": 3,
+      "wallMs": 3023,
+      "runMs": 2884,
+      "estMs": 3359,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 2,
+      "shard": 4,
+      "wallMs": 3031,
+      "runMs": 2842,
+      "estMs": 2764,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 2,
+      "shard": 1,
+      "wallMs": 3426,
+      "runMs": 3298,
+      "estMs": 3265,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 2,
+      "shard": 2,
+      "wallMs": 2762,
+      "runMs": 2605,
+      "estMs": 2786,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 2,
+      "shard": 3,
+      "wallMs": 2885,
+      "runMs": 2746,
+      "estMs": 3359,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 2,
+      "shard": 4,
+      "wallMs": 3116,
+      "runMs": 2941,
+      "estMs": 2764,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 2,
+      "by": "count",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 6856,
+      "runMs": 6441,
+      "estMs": 6522,
+      "code": 0,
+      "digest": "77effa174119"
+    },
+    {
+      "n": 2,
+      "by": "count",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 4045,
+      "runMs": 3846,
+      "estMs": 3646,
+      "code": 0,
+      "digest": "77effa174119"
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 5133,
+      "runMs": 4850,
+      "estMs": 4934,
+      "code": 0,
+      "digest": "0f39b04da977"
+    },
+    {
+      "n": 2,
+      "by": "work",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 4785,
+      "runMs": 4586,
+      "estMs": 4916,
+      "code": 0,
+      "digest": "0f39b04da977"
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 5486,
+      "runMs": 5174,
+      "estMs": 4991,
+      "code": 0,
+      "digest": "c85697ed377f"
+    },
+    {
+      "n": 2,
+      "by": "bound",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 5008,
+      "runMs": 4760,
+      "estMs": 4850,
+      "code": 0,
+      "digest": "c85697ed377f"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 5840,
+      "runMs": 5500,
+      "estMs": 5303,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 3821,
+      "runMs": 3560,
+      "estMs": 2849,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "count",
+      "rep": 3,
+      "shard": 3,
+      "wallMs": 3368,
+      "runMs": 3141,
+      "estMs": 2934,
+      "code": 0,
+      "digest": "e0c1eb81094b"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 4227,
+      "runMs": 3956,
+      "estMs": 3512,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 4201,
+      "runMs": 3889,
+      "estMs": 3596,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "work",
+      "rep": 3,
+      "shard": 3,
+      "wallMs": 3804,
+      "runMs": 3648,
+      "estMs": 3736,
+      "code": 0,
+      "digest": "af5ba72157f3"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 4174,
+      "runMs": 3913,
+      "estMs": 3444,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 4402,
+      "runMs": 4046,
+      "estMs": 3643,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 3,
+      "by": "bound",
+      "rep": 3,
+      "shard": 3,
+      "wallMs": 3491,
+      "runMs": 3348,
+      "estMs": 3556,
+      "code": 0,
+      "digest": "aa0f3955d7da"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 5144,
+      "runMs": 4891,
+      "estMs": 4753,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 3461,
+      "runMs": 3154,
+      "estMs": 2799,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 3,
+      "shard": 3,
+      "wallMs": 2977,
+      "runMs": 2781,
+      "estMs": 2837,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "count",
+      "rep": 3,
+      "shard": 4,
+      "wallMs": 1494,
+      "runMs": 1394,
+      "estMs": 1547,
+      "code": 0,
+      "digest": "a142d35d40f4"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 3449,
+      "runMs": 3315,
+      "estMs": 3265,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 2670,
+      "runMs": 2497,
+      "estMs": 2786,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 3,
+      "shard": 3,
+      "wallMs": 2765,
+      "runMs": 2629,
+      "estMs": 3359,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "work",
+      "rep": 3,
+      "shard": 4,
+      "wallMs": 2978,
+      "runMs": 2795,
+      "estMs": 2764,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 3,
+      "shard": 1,
+      "wallMs": 3491,
+      "runMs": 3373,
+      "estMs": 3265,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 3,
+      "shard": 2,
+      "wallMs": 2636,
+      "runMs": 2467,
+      "estMs": 2786,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 3,
+      "shard": 3,
+      "wallMs": 2921,
+      "runMs": 2770,
+      "estMs": 3359,
+      "code": 0,
+      "digest": "311faee7eb00"
+    },
+    {
+      "n": 4,
+      "by": "bound",
+      "rep": 3,
+      "shard": 4,
+      "wallMs": 3358,
+      "runMs": 3171,
+      "estMs": 2764,
+      "code": 0,
+      "digest": "311faee7eb00"
+    }
+  ]
+}

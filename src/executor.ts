@@ -985,7 +985,9 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
   // looked done while it imported the next file: vitest's units shorter than a
   // tick were learned 12% long in the ticks where such a span ended (§75). rho_alone is the suite's demand per
   // busy worker crowded where that stays at a core (a thread per worker, whose
-  // share reads its progress: pytest, vitest), else the trend of the density
+  // share reads its progress: pytest, vitest; by the less crowded half of the
+  // run's crowded ticks: crowded hard, vitest read 1.14 in a first run and was
+  // learned 18% long there, §76), else the trend of the density
   // over the share at a share of 1 (src/history.ts, aloneDensity): from the
   // median of the ticks at 0.9, vitest read 0.85 where it was crowded all along
   // (0.98 alone) and was learned 25% long. A unit shorter than a tick reads the

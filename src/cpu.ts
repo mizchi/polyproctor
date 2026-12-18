@@ -407,7 +407,8 @@ export const CROWDED_TICK_SHARES = [0.3, 0.8] as const;
  * those in which its threads got CROWDED_TICK_SHARES of what they wanted. Their CPU over the
  * share is what the threads wanted, the demand; per busy worker it stays where each worker runs
  * one thread (pytest 0.98-1.00, vitest 1.00-1.04 by state) and grows past a core where idle
- * threads wait too (go 1.14-1.22: History, aloneDensity, §74).
+ * threads wait too (go 1.14-1.22: History, aloneDensity, §74). The history reads the less crowded
+ * half of them: crowded hard, vitest's read more than a core too (§76).
  */
 export function crowdedTicks(samples: CpuSample[], id: string, windows: [number, number][]): [number, number, number][] {
   return coveredTicks(samples, id, windows, CROWDED_TICK_SHARES[0], CROWDED_TICK_SHARES[1]);

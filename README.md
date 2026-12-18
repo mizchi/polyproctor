@@ -229,7 +229,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§75). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§76). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -243,6 +243,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§75). The ma
   - go's test binaries move the goroutine between the runtime's threads, and the thread it leaves waits for a CPU with nothing to do, so the CPU share reads go's progress low (0.47 where it ran at 0.56). §73 de-crowds units that have start times by their CPU density over the density where the batch's threads hardly waited; go's learned times went from −12 to +11% off its times alone, by state, to −2 to +5%, and the 4 shards split by count from −18% to −10%.
   - vitest's JUnit `timestamp` is when the report was written, so its units had no start times. §74 reads them from the JSON reporter, counts a worker busy from its first file to its last (the imports between files included), and takes the density alone from the demand per busy worker when crowded: it stays within a core for suites that run a thread per worker (pytest and vitest 0.98–1.04), while go's goes past it (1.14–1.22). vitest's learned times went from +19% off its times alone to +3 to +5%; go and pytest stayed within −4 to +3%.
   - §74 gave each unit to the free worker that had finished last, so a worker importing the next file could look done, and the CPU of that tick went to the short units of the workers left (+9 to +12% for vitest units under 200ms in those ticks). §75 counts every worker busy while some unit has not begun, then frees them one by one; that tick bias is gone, and units under 200ms are learned about 2% short. In one state the first, heavily crowded run read vitest's demand at 1.14, above a core, so its density alone came from the 0.8–0.9 ticks (0.80) and the base k=3 kept +9%; the plan estimates got worse there (the fixed plan −12%).
+  - Crowded hard, vitest's demand reads above a core too: at a share of 0.3 to 0.6 its first runs read 1.14, where its later, short files ran. §76 takes the demand from the less crowded half of a run's crowded ticks and counts a thread per worker up to 1.07, between vitest's first runs (up to 1.06) and go's (from 1.09). Replayed over 15 states, vitest's first-run correction went from +3.9% (up to +21.8%) to +1.3% (up to +8.7%); shard plans were off by 3.3% on average, and planned runs −4.7% (−4.0% for the same plan run again).
 - **Selection works without misses when coverage goes down to character ranges within lines, import lines and blocks** (§14, §28, §34, §36).
   - Over 26 commits of the bookshop, it ran 10% of the tests in 51% of the time (§42).
   - What it missed lay outside coverage: comments, data, added helpers, retries of timeouts. Each was fixed.
@@ -294,7 +295,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§75). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §75, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (173 items).
+- Every limit that remains as of §76, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (173 items).
 
 ## Map of documents (in Japanese)
 
@@ -305,8 +306,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§75). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§75), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §75 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§76), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §76 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

@@ -112,7 +112,7 @@ test('a unit shorter than a tick reads the density of the ticks it ran in, again
   const rates = results[0].unitRates!;
   // the density alone is the demand, 1, not the 0.9 of the ticks that hardly waited (0.5 / 0.9 = 0.56)
   assert.ok(Math.abs(rates[1] - 0.5) < 1e-9 && Math.abs(rates[2] - 0.5) < 1e-9, `${rates}`);
-  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1, n: 1 });
+  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1, n: 1, of: 'calm' });
   assert.equal(history.aloneDensity('v'), 1);
 });
 
@@ -135,7 +135,7 @@ test('a worker that finished a unit while another is left to begin is busy impor
   const samples: CpuSample[] = Array.from({ length: 6 }, (_, i) => ({ t: 200 * (i + 1), busyCores: 4, demand: {}, sched: { v: [200, 200, 100, 0, 0, 0] }, cpu: { v: i < 5 ? 200 : 150 }, saturated: true }) as CpuSample);
   const history = new History('/nonexistent/h.json');
   learnFromRun({ config, history, variant: (s) => s, perUnitPrior: () => 100, learn: false, learnAlone: true }, results, samples, epochMs);
-  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1, n: 1 });
+  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1, n: 1, of: 'calm' });
   // c ran at half its speed; counted by the worker that took it alone, its tick read 0.75
   assert.ok(Math.abs(results[0].unitRates![2] - 0.5) < 1e-9, `${results[0].unitRates}`);
 });
@@ -161,5 +161,5 @@ test('a batch alone that crowds itself does not teach the demand of a batch crow
   const crowded: BatchRun[] = [results[0], { batch: { id: 'x', suite: 'other', units: [{ suite: 'other', path: 'z' }], workers: 1, estMs: 3000 }, startMs: 0, endMs: 3000, code: 0, residualMs: 0, units: [{ path: 'z', ms: 3000, ok: true }] }];
   delete crowded[0].solo;
   learnFromRun({ config: { ...config, suites: [...config.suites, { name: 'other', adapter: 'vitest', cwd: '.' }] }, history, variant: (s) => s, perUnitPrior: () => 100, learn: false, learnAlone: true }, crowded, samples, epochMs);
-  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1.2, n: 1 });
+  assert.deepEqual(history.data.aloneDensities!.v.demand, { w: 1.2, n: 1, of: 'calm' });
 });

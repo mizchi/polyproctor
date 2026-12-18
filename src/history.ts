@@ -208,12 +208,15 @@ export interface HistoryData {
    * observeCrowdedDemand, from batches beside others): it stays at a core where each worker runs one
    * thread (pytest 0.98-1.00, vitest 1.00-1.04 by state), and there it is the density alone; go's is
    * 1.14-1.22. vitest alone at k=4 and 5 on 4 cores read 1.2 in the few ticks it crowded itself (4.7s).
+   * Crowded hard, vitest's reads more than a core too: at a share of 0.3 to 0.6, 1.14 in the first
+   * run of each state and 1.01 in the others (where its short files run beside the others), so the
+   * demand is that of the less crowded half of a run's crowded ticks (demandOf, §76).
    * go gets ticks at 0.9 where it runs at most one package per core (0.1-1.9s a run) and hardly any
    * where 6 packages share 4 cores (0.06s in 8 runs; 1.9s at 0.8). A tick in which the next
    * package's link ran and exited reads more CPU than the threads ran (412 against 304ms): such
    * ticks pooled made go's 1.07, their median 1.00 (§73).
    */
-  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number; busy?: 'spans' | 'tail'; demand?: { w: number; n: number } }>;
+  aloneDensities?: Record<string, { ticks: [number, number, number][]; n: number; busy?: 'spans' | 'tail'; demand?: { w: number; n: number; of?: 'calm' } }>;
   /** unit duration with n of the suite's workers running over that at the anchor n, by suite (see the top of the file) */
   stretch?: Record<string, { anchor: number; f: Record<string, Factor> }>;
   /** progress rate (s / s_alone) of warm batches that ran alone, by variant and k: below 1 where their own threads wait for each other more than at the default k */
@@ -243,9 +246,16 @@ const MIN_DENSITY_HALF_MS = 500;
 const DENSITY_TICKS = 300;
 // how the ticks' busy time was counted: by the workers busy while some unit had not begun (src/cpu.ts, workerSpans)
 const BUSY = 'tail' as const;
-// A suite's crowded demand per busy worker at or under this: a thread per worker (pytest 0.98-1.00,
-// vitest 1.00-1.04 by state, go 1.14-1.22: src/cpu.ts, crowdedTicks)
-const ONE_THREAD_DEMAND = 1.08;
+// A suite's crowded demand per busy worker at or under this: a thread per worker. By the less crowded
+// half of a run's crowded ticks (demandOf), the first runs of the states read pytest 0.96-1.02,
+// vitest 0.95-1.06 and go 1.09-1.18, and all their runs vitest up to 1.10 (p90 1.05), go from 1.01
+// (p10 1.10), learned as an EWMA; this is between the first runs' (§76: at 1.05, a first run of
+// vitest that read 1.056 was taken for go's and learned 10% long). By all the crowded ticks,
+// vitest's first runs read up to 1.14, past 1.08 in 3 of 13 (§75).
+const ONE_THREAD_DEMAND = 1.07;
+// which crowded ticks the demand was learned from: the less crowded half of each run's (demandOf);
+// the demand learned from all of them (§74, §75) is dropped
+const DEMAND = 'calm' as const;
 /** the median of [value, weight] pairs, weighted */
 const weightedMedian = (xs: [number, number][]): number => {
   const sorted = [...xs].sort((a, b) => a[0] - b[0]);
@@ -255,11 +265,24 @@ const weightedMedian = (xs: [number, number][]): number => {
   return sorted.at(-1)![0];
 };
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
-/** a run's crowded ticks' demand per busy worker (their density over their share; the median, weighted by busy time), from MIN_DENSITY_SAMPLE_MS */
+/**
+ * a run's demand per busy worker crowded (density over share; the median, weighted by busy time), from
+ * MIN_DENSITY_SAMPLE_MS: that of its less crowded ticks, from the highest share down to half their busy
+ * time (and MIN_DENSITY_SAMPLE_MS). Crowded hard, a thread per worker can read more than a core: in the
+ * first runs, vitest's ticks at a share of 0.3 to 0.6 read 1.14 and those at 0.6 to 0.8 1.00, and all
+ * of them 1.14 in one, where go's read 1.09-1.18 (§76).
+ */
 const demandOf = (ticks: [number, number, number][]): number | undefined => {
-  const xs = ticks.filter(([c, b, sh]) => b > 0 && sh > 0 && c >= 0 && Number.isFinite(c));
-  if (!(xs.reduce((n, [, b]) => n + b, 0) >= MIN_DENSITY_SAMPLE_MS)) return undefined;
-  return weightedMedian(xs.map(([c, b, sh]): [number, number] => [c / b / sh, b]));
+  const xs = ticks.filter(([c, b, sh]) => b > 0 && sh > 0 && c >= 0 && Number.isFinite(c)).sort((x, y) => y[2] - x[2]);
+  const total = xs.reduce((n, [, b]) => n + b, 0);
+  if (!(total >= MIN_DENSITY_SAMPLE_MS)) return undefined;
+  const calm: [number, number][] = [];
+  let acc = 0;
+  for (const [c, b, sh] of xs) {
+    calm.push([c / b / sh, b]);
+    if ((acc += b) >= Math.max(MIN_DENSITY_SAMPLE_MS, total / 2)) break;
+  }
+  return weightedMedian(calm);
 };
 /** [CPU, busy, share] ticks as [density, busy, share], rounded for the state file */
 const densityTicks = (ticks: [number, number, number][]): [number, number, number][] =>
@@ -706,8 +729,8 @@ export class History {
     if (w === undefined) return;
     const all = (this.data.aloneDensities ??= {});
     if (all[variant]?.busy !== BUSY) all[variant] = { ticks: [], n: 0, busy: BUSY };
-    const d = all[variant].demand;
-    all[variant].demand = d ? { w: round3(ALPHA * w + (1 - ALPHA) * d.w), n: d.n + 1 } : { w: round3(w), n: 1 };
+    const d = all[variant].demand?.of === DEMAND ? all[variant].demand : undefined;
+    all[variant].demand = d ? { w: round3(ALPHA * w + (1 - ALPHA) * d.w), n: d.n + 1, of: DEMAND } : { w: round3(w), n: 1, of: DEMAND };
   }
   /**
    * The density alone, with this run's ticks if given. A suite whose crowded demand per busy worker
@@ -718,7 +741,7 @@ export class History {
    */
   aloneDensity(variant: string, run: [number, number, number][] = [], crowded: [number, number, number][] = []): number | undefined {
     const kept = this.data.aloneDensities?.[variant];
-    const keptW = kept?.busy === BUSY ? kept.demand?.w : undefined;
+    const keptW = kept?.busy === BUSY && kept.demand?.of === DEMAND ? kept.demand.w : undefined;
     const runW = demandOf(crowded);
     const w = runW === undefined ? keptW : keptW === undefined ? runW : ALPHA * runW + (1 - ALPHA) * keptW;
     if (w !== undefined && w <= ONE_THREAD_DEMAND) return w;
