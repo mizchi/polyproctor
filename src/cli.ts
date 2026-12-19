@@ -96,7 +96,8 @@
 //          code: the CI's run and commit (a re-run keeps them: GitHub's "Re-run failed jobs";
 //          PPR_RESUME_KEY for another CI), else git's HEAD and the changed files' contents. When
 //          they passed all, it runs all again. Every run that records writes the checkpoint
-//          (.proctor/<config>/checkpoint.json), --resume or not
+//          (.proctor/<config>/checkpoint.json), --resume or not. PPR_RESUME=off (0, false, no): all
+//          again under --resume, the checkpoint aside (ppr's CI sets it on a re-run with debug logging)
 // --pass-with-no-tests: a suite that finds no tests, or whose units ran whole and reported none, does
 //          not fail the run (by default it does: a glob that matches nothing is not a pass)
 // --no-kpi: run adds no line to .proctor/<config>/kpi.jsonl (by default each run adds its KPIs:
@@ -196,7 +197,7 @@ import type { SuiteChoice } from './affected.ts';
 import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 import { mergeHistory, mergeMaps } from './statemerge.ts';
-import { CHECKPOINT_FILE, carriedOf, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, writeCheckpoint } from './checkpoint.ts';
+import { CHECKPOINT_FILE, carriedOf, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, resumeSwitch, writeCheckpoint } from './checkpoint.ts';
 import { appendKpi, KPI_FILE, kpiGroups, kpiLine, kpiOfRun, kpiText, readKpis } from './kpi.ts';
 import { githubStatusTarget, statusPoster } from './status.ts';
 
@@ -1421,6 +1422,10 @@ async function main() {
   }
 
   if (cmd === 'run') {
+    // PPR_RESUME=off: every test again under --resume (the CI's switch: a re-run with debug logging)
+    const resumeOn = flags.resume ? resumeSwitch(process.env.PPR_RESUME) : 'off';
+    if (resumeOn === undefined)
+      throw new UsageError(`PPR_RESUME must be on or off, not ${process.env.PPR_RESUME}`, 'PPR_RESUME=off runs every test again under --resume (the checkpoint aside); on or unset, --resume leaves out what passed');
     // the code the run is of, as it starts (the checkpoint's key: a run that records writes it)
     const keyOf = flags.resume || !flags['no-record'] ? codeKeyOf(root, { exclude: [join(root, '.proctor'), stateDir, ...['', '-wal', '-shm', '-journal'].map((x) => dbPath() + x)] }) : undefined;
     const keepRuns = Number(flags['keep-runs']);
@@ -1474,7 +1479,8 @@ async function main() {
     const old = code ? readCheckpoint(cpFile) : undefined;
     let carried = 0;
     let carriedFrom = '';
-    if (flags.resume) {
+    if (flags.resume && resumeOn === 'off') console.error(`resume: off (PPR_RESUME=${process.env.PPR_RESUME}): running all, the checkpoint aside`);
+    else if (flags.resume) {
       const suites = (config ?? st.config).suites;
       const c = code ? carriedOf(old, code, suites, st.units) : { carried: new Map<string, Set<string>>(), why: key && 'none' in key ? key.none : 'no key' };
       const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => suites.some((x) => x.name === s)));

@@ -306,7 +306,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§86). The ma
   - CI installs its toolchains at once. It posts a failure as the commit status `ppr` the moment the failure is final, before the job ends. A TAP failure with no details is reported after 100ms of quiet, instead of when the next line comes.
 - **A re-run of the same code runs only what did not pass** (§86).
   - Every run that records writes a checkpoint: the units that passed, with a key for the code. In CI the key is the run, job and commit (a re-run keeps them; `PPR_RESUME_KEY` for other CIs). Locally it is git's HEAD and the contents of the changed files.
-  - `ppr run --resume` leaves out the units that passed under the same key and suite config. When everything passed, it runs everything again.
+  - `ppr run --resume` leaves out the units that passed under the same key and suite config. When everything passed, it runs everything again. `PPR_RESUME=off` runs everything again anyway; in ppr's CI, a re-run with "Enable debug logging" sets it.
   - ppr's own tests with one test broken, run to the end, then re-run after the fix: the re-run took 1.9s instead of 63.1s. A run that `--bail` stops early has finished little: on a draft pull request, "Re-run failed jobs" restored the first attempt's state and left out the 3 units it had passed.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
@@ -332,7 +332,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§86). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §86, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (195 items).
+- Every limit that remains as of §86, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (196 items).
 
 ## Map of documents (in Japanese)
 

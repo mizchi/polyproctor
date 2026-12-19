@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { type Checkpoint, CHECKPOINT_FILE, carriedOf, type CodeKey, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, suiteDigest, writeCheckpoint } from '../src/checkpoint.ts';
+import { type Checkpoint, CHECKPOINT_FILE, carriedOf, type CodeKey, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, resumeSwitch, suiteDigest, writeCheckpoint } from '../src/checkpoint.ts';
 import type { BatchRun, RunResult } from '../src/executor.ts';
 import { readKpis } from '../src/kpi.ts';
 import type { SuiteSpec, Unit } from '../src/model.ts';
@@ -45,6 +45,12 @@ test('passedUnits: a unit passes when it ran whole, its tests told and none fail
   // a retry that died with no test saying why: the batch passes nothing
   const died = result([run('s#1', ['a', 'b'], [tc('a', 'a1', 'passed'), tc('b', 'b1', 'failed')], { retries: [run('s#1~1', ['b'], [], { code: 1, error: 'segfault' })] })]);
   assert.equal(passedUnits(died, verdictsOfRun(died)).size, 0);
+});
+
+test('resumeSwitch: PPR_RESUME off, 0, false, no turn --resume off; on, 1, true, yes or unset leave it on; anything else is not a value', () => {
+  for (const v of [undefined, '', 'on', '1', 'TRUE', ' yes ']) assert.equal(resumeSwitch(v), 'on', String(v));
+  for (const v of ['off', '0', 'False', 'no']) assert.equal(resumeSwitch(v), 'off', v);
+  for (const v of ['maybe', '2', 'full']) assert.equal(resumeSwitch(v), undefined, v);
 });
 
 const key = (k: string, o: Partial<CodeKey> = {}): CodeKey => ({ key: k, of: `code ${k}`, ...o });
@@ -143,7 +149,7 @@ test('codeKeyOf: PPR_RESUME_KEY, else the GitHub run and commit, else git: HEAD 
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 // not the CI's run this test may be in: the runs here name their code by PPR_RESUME_KEY
-const NO_CI = { GITHUB_EVENT_NAME: '', GITHUB_RUN_ID: '', GITHUB_SHA: '', GITHUB_RUN_NUMBER: '', GITHUB_RUN_ATTEMPT: '', PROCTOR_RUN_ATTEMPT: '', CI: '', PPR_KPI_TAG: '', PPR_RESUME_KEY: '' };
+const NO_CI = { GITHUB_EVENT_NAME: '', GITHUB_RUN_ID: '', GITHUB_SHA: '', GITHUB_RUN_NUMBER: '', GITHUB_RUN_ATTEMPT: '', PROCTOR_RUN_ATTEMPT: '', CI: '', PPR_KPI_TAG: '', PPR_RESUME_KEY: '', PPR_RESUME: '' };
 const ppr = (dir: string, args: string[], env: Record<string, string> = {}) =>
   spawnSync(process.execPath, [cli, ...args, '--config', join(dir, 'cfg.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, ...NO_CI, ...env } });
 
@@ -200,17 +206,26 @@ test('run --resume: a run again of the same code runs what did not pass; all aga
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /^resume: 3 units passed in PPR_RESUME_KEY run-10, not run again; 1 to run$/m);
   assert.deepEqual(JSON.parse(readFileSync(join(state, CHECKPOINT_FILE), 'utf8')).suites.unit.passed, ['test/a.test.js', 'test/b.test.js', 'test/d.test.js']);
-  // without --resume: all run, and the checkpoint learns c passed
-  r = ppr(dir, ['run'], { PPR_RESUME_KEY: 'run-10' });
+  // PPR_RESUME=off: all of them under --resume (the checkpoint aside), and the checkpoint learns c passed
+  r = ppr(dir, ['run', '--resume'], { PPR_RESUME_KEY: 'run-10', PPR_RESUME: 'off' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^resume: off \(PPR_RESUME=off\): running all, the checkpoint aside$/m);
+  assert.deepEqual([kpi().units, kpi().carried], [4, undefined]);
+  assert.deepEqual(JSON.parse(readFileSync(join(state, CHECKPOINT_FILE), 'utf8')).suites.unit.passed.length, 4);
+  // not a value PPR_RESUME takes: a usage error, with the fix
+  r = ppr(dir, ['run', '--resume'], { PPR_RESUME_KEY: 'run-10', PPR_RESUME: 'maybe' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /^error: PPR_RESUME must be on or off, not maybe$/m);
+  // without --resume, PPR_RESUME means nothing; all run
+  r = ppr(dir, ['run'], { PPR_RESUME_KEY: 'run-10', PPR_RESUME: 'maybe' });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(kpi().units, 4);
-  assert.deepEqual(JSON.parse(readFileSync(join(state, CHECKPOINT_FILE), 'utf8')).suites.unit.passed.length, 4);
   // the KPIs' groups keep the resumed runs apart (attempt 2's, --no-record's)
   r = ppr(dir, ['kpi', '--json']);
   assert.deepEqual(
     JSON.parse(r.stdout).map((g: { key: string; runs: number }) => [g.key, g.runs]),
     [
-      ['local makespan', 4],
+      ['local makespan', 5],
       ['local makespan+resumed', 2],
     ],
   );

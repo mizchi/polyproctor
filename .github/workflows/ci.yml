@@ -7,7 +7,8 @@
 # Both post ppr's verdict as the commit status `ppr` the moment it is known (--status github: a
 # failure before the job ends), and add the run's KPIs to the job's summary (docs/kpi.md, §85).
 # A re-run ("Re-run failed jobs") goes on from the attempt before: the units that passed in it are not
-# run again (--resume: the state's checkpoint of this run and commit, from the cache; §86).
+# run again (--resume: the state's checkpoint of this run and commit, from the cache; §86). A re-run
+# with "Enable debug logging" runs every test again.
 name: ci
 on:
   push:
@@ -94,6 +95,9 @@ jobs:
           # (ppr takes it out of what the tests see)
           PPR_STATUS_TOKEN: ${{ github.token }}
           PPR_STATUS_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # every test again, the checkpoint aside: a re-run with "Enable debug logging" (the one choice
+          # a re-run offers), or the repository variable PPR_RESUME=off for every run (§86)
+          PPR_RESUME: ${{ runner.debug == '1' && 'off' || vars.PPR_RESUME }}
         run: node bin/ppr.mjs run --config proctor.self.json --keep-runs 3 --status github --resume ${{ github.event_name == 'pull_request' && '--order fail-first --bail' || '' }}
 
       # the CI's side of the KPIs (the queue, the setup) into the run's line, the KPIs into the summary

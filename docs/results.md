@@ -6833,6 +6833,11 @@ GitHub Actions の「Re-run failed jobs」は、落ちたジョブを最初か�
 - CI（`.github/workflows/ci.yml`）は、push でも PR でも `--resume` を付ける。状態のキャッシュは、同じ run の前の試行のものを先に探す（`ppr-self-<ref>-<run_id>-`）。前の試行は、テストが落ちても状態を保存している（§84）。最初の試行では、キャッシュから来た checkpoint は別の run のものなので、全部を流す。
 - `scripts/ci-kpi.mjs` は、再実行の試行の時間を、run ができた時刻ではなく、その試行が始まった時刻（`run_started_at`）から数える。
 
+**全部を流し直す**
+
+- `PPR_RESUME=off`（0、false、no）なら、`--resume` でも checkpoint を使わず、全部を流す（`resume: off (PPR_RESUME=off): running all, the checkpoint aside`）。checkpoint は書く（次の再実行は、この実行から続ける）。on、1、true、yes、空なら `--resume` のとおり。ほかの値は、使い方の誤り（終了コード 2、直し方つき）にする。
+- 前の試行が落ちていると、「Re-run all jobs」でも続きから流れる。GitHub の再実行の画面で試行ごとに選べるのは「Enable debug logging」だけなので、CI はそれを全部を流すスイッチにした（`PPR_RESUME: ${{ runner.debug == '1' && 'off' || vars.PPR_RESUME }}`）。repository variable の `PPR_RESUME=off` は、どの run でも全部を流す（`--resume` を止める）。
+
 **測定**（手元、4 コア、自分の suite（39 ユニット、366 テスト）を状態の写しで流した。PPR_RESUME_KEY で CI の run を真似た）
 
 | 場合 | 1 回目（src/retry.ts を壊す） | 2 回目（直して `--resume`） |
@@ -6867,12 +6872,13 @@ GitHub Actions の「Re-run failed jobs」は、落ちたジョブを最初か�
 
 **テスト**
 
-- `test/checkpoint.test.ts`（5 件）:
+- `test/checkpoint.test.ts`（6 件）:
   - 通ったユニットの判定: 落ちた、殺した、理由なく死んだ、flaky、どのユニットか分からない失敗、一部だけのユニット、報告なし、skip、リトライが死んだ。
   - 引き継ぐもの: 構成の digest、なくなったユニット、違う鍵の理由、git の違うファイル。
   - 次の checkpoint: 同じ鍵で合わせる、走らせて落ちたものを外す、違う鍵、構成が変わった suite、書いて読む、壊れたファイル。
   - 鍵: PPR_RESUME_KEY、GitHub、git の外、HEAD、ppr の状態と出力を除く、変えたとき、中身、元に戻したとき、追跡しないソース、出力の名前の下の追跡するファイル。
-  - CLI の端から端まで: 1 回目に落ちる、2 回目は落ちたユニットだけ、全部通ったら全部、違う鍵、`--no-record` は書かない、`--resume` なしでも書く、KPI の表。
+  - CLI の端から端まで: 1 回目に落ちる、2 回目は落ちたユニットだけ、全部通ったら全部、違う鍵、`--no-record` は書かない、`PPR_RESUME=off` は全部を流して書く、ほかの値は終了コード 2、`--resume` なしでも書く、KPI の表。
+  - `PPR_RESUME` の値: off、0、false、no と、on、1、true、yes、空と、それ以外。
 
 ## 節ごとの結論
 

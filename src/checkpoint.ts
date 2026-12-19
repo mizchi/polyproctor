@@ -26,6 +26,18 @@ import { caseKey, type TestVerdict } from './verdict.ts';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
 
+/**
+ * PPR_RESUME: off (0, false, no) runs everything again under --resume, the checkpoint aside (it is
+ * still written); on (1, true, yes) or unset, --resume leaves out what passed. undefined: not a value
+ * it takes.
+ */
+export function resumeSwitch(v: string | undefined): 'on' | 'off' | undefined {
+  const x = (v ?? '').trim().toLowerCase();
+  if (['', 'on', '1', 'true', 'yes'].includes(x)) return 'on';
+  if (['off', '0', 'false', 'no'].includes(x)) return 'off';
+  return undefined;
+}
+
 /** the code a run is of: a key, and what it names in words */
 export interface CodeKey {
   key: string;

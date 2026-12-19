@@ -33,7 +33,7 @@ src/
   cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage / state merge / kpi。終了コードは 0 通った、1 テストが落ちた（何も報告しなかった、も）、2 使い方や構成の誤り（`UsageError`: `error: …` と直し方の 1 行ずつ）、3 ppr 自身の誤り。テストを見つけない suite と、何も報告しない suite は落とす（`--pass-with-no-tests` で通す、84）
   profile.ts    PROCTOR_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
   kpi.ts        実行ごとの KPI（docs/kpi.md）: 起動、確定した最初の失敗、終わり、見積もり（E[V | 失敗] も）、影響範囲の予測と落ちたテスト、予測の外、最初に落ちた unit の順位。状態の kpi.jsonl に 1 行ずつ足し（新しい 2000 行）、`ppr kpi` がイベントと流し方ごとに中央値と p90 でまとめる（85）
-  checkpoint.ts `--resume`: 同じコード（CI の run と commit、手元は git の HEAD と変えたファイルの中身）の実行で通ったユニットを、状態の checkpoint.json に書き、再実行（「Re-run failed jobs」）で流さない（86）
+  checkpoint.ts `--resume`: 同じコード（CI の run と commit、手元は git の HEAD と変えたファイルの中身）の実行で通ったユニットを、状態の checkpoint.json に書き、再実行（「Re-run failed jobs」）で流さない。PPR_RESUME=off なら全部を流す（86）
   status.ts     `--status github`: 判定を commit status にする。pending、確定した瞬間の failure、最後の success。書く順を保ち、書けなくても実行は落とさない（85）
   verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）。reporter のない実行の最後に並べる、最後まで落ちたテスト（`failedText`、77）
   runs.ts       `--keep-runs N`: 実行のディレクトリのうち新しい N 個を残し、古いものを消す（77）
