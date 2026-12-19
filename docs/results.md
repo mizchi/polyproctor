@@ -6837,6 +6837,7 @@ GitHub Actions の「Re-run failed jobs」は、落ちたジョブを最初か�
 
 - `PPR_RESUME=off`（0、false、no）なら、`--resume` でも checkpoint を使わず、全部を流す（`resume: off (PPR_RESUME=off): running all, the checkpoint aside`）。checkpoint は書く（次の再実行は、この実行から続ける）。on、1、true、yes、空なら `--resume` のとおり。ほかの値は、使い方の誤り（終了コード 2、直し方つき）にする。
 - 前の試行が落ちていると、「Re-run all jobs」でも続きから流れる。GitHub の再実行の画面で試行ごとに選べるのは「Enable debug logging」だけなので、CI はそれを全部を流すスイッチにした（`PPR_RESUME: ${{ runner.debug == '1' && 'off' || vars.PPR_RESUME }}`）。repository variable の `PPR_RESUME=off` は、どの run でも全部を流す（`--resume` を止める）。
+- CI で確かめた: main の push の run 50521708623（e1d054d）の test の job を、「Enable debug logging」を付けて再実行した。試行 2 の環境は `PPR_RESUME: off` で、`resume: off (PPR_RESUME=off): running all, the checkpoint aside` と出し、367 テストを全部流した（tests 74.7s、試行の始まりから ppr の終わりまで 119.1s）。試行 1 は `PPR_RESUME` が空で、前の run の checkpoint だったので全部を流した。
 
 **測定**（手元、4 コア、自分の suite（39 ユニット、366 テスト）を状態の写しで流した。PPR_RESUME_KEY で CI の run を真似た）
 
