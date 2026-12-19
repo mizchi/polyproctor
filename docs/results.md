@@ -6664,6 +6664,19 @@ ppr 自身のテスト（34 ファイル、343 件。4 コア）。HEAD に §84
 - 手元に 1.100.1 を入れて流すと、もう 1 つ見つかった。`llvm-profdata` は、rustup の最初のツールチェーンのもの（ここでは 1.97 の）を使っていた。1.100 のプロファイルは版が 11 で、1.97 の llvm-profdata は 10 までしか読めない。今は、そのディレクトリで build する rustc の llvm-tools を先に使う（`rustc --print sysroot`。`RUSTC`、`rust-toolchain.toml`、`RUSTUP_TOOLCHAIN` に従う）。
 - test/cargo.test.ts の 19 件は、1.97.0 と 1.100.1 の両方で通る。直したところを 1 つずつ戻すと、1.100.1 で落ちる（preload は workspace のテスト、探す場所は pieces のテスト、llvm-profdata は新しいテスト）。
 
+**CI での確認**（pull request の側。確かめたあと閉じた）
+
+- 検証用の draft PR [mizchi/polyproctor#13](https://github.com/mizchi/polyproctor/pull/13) に、2 つの commit を push した。1 つ目は src/retry.ts に変異（`k < retries` を `k <= retries` に）を入れ、2 つ目でそれを戻した。
+
+| commit | ppr の状態の復元元 | 順 | 最初の失敗 | ppr の終わり | test ジョブ全体 | テスト |
+|---|---|---|---|---|---|---|
+| 変異 | main のキャッシュ | fail-first と `--bail` | 0.7s | 5.6s | 37s | 13 件が通り、1 件が落ちた |
+| 戻した | この PR の前回のキャッシュ | fail-first と `--bail` | — | 76.8s | 1m48s | 344 件が通った |
+| （比べる: main への push） | main の前回のキャッシュ | makespan | — | 99.3s | 2m15s | 344 件が通った |
+
+- 変異の commit では、プローブの batch（retry.test.ts ほか 1 件）から流した。`retries: 1` なので、batch の終わり（5.1s）とリトライ（0.4s）を待ってから止めた。殺した batch は 1 つ（15 unit）、始めなかった batch も 1 つ（17 unit）だった。
+- どちらの commit でも、ppr の状態はこの PR のキー（`ppr-self-refs/pull/13/merge-…`）に保存した。test-node は 2 回とも skipped だった（push のときだけ動く）。
+
 **限界**（[limits.md](limits.md) の 1 の 17、4 の 14〜18、6 の 10、9 の 37、10 の 6、12 の 6 に書いた）
 
 - 止めた実行からは、時間も ρ も学ばない。CI では PR が止まるので、学ぶのは main への push の、最後まで流した実行からだけだ。
