@@ -47,6 +47,8 @@ async function api(path) {
 }
 
 const ms = (iso) => (iso ? Date.parse(iso) : undefined);
+/** when a run's attempt began: the run's creation for the first, its start for a re-run's ("Re-run failed jobs") */
+const startOf = (run) => ms((run.run_attempt ?? 1) > 1 ? run.run_started_at : run.created_at);
 const sec = (x) => (x === undefined || !Number.isFinite(x) ? '-' : `${(x / 1000).toFixed(1)}s`);
 
 /** the job of a run attempt: its start, end, and steps */
@@ -61,9 +63,10 @@ if (flags.runs === undefined) {
   const file = join(flags.state, 'kpi.jsonl');
   try {
     if (!repo || !runId) throw new Error('GITHUB_REPOSITORY, GITHUB_RUN_ID not set: not in a workflow');
-    const run = await api(`repos/${repo}/actions/runs/${runId}`);
+    // a re-run's attempt: from when it started (the run was created for the first)
+    const run = await api(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}`);
     const j = await jobOf(repo, runId, attempt, job ?? flags.job).catch(() => undefined);
-    const ci = { createdAt: ms(run.created_at), ...(j?.started_at ? { jobStartedAt: ms(j.started_at) } : {}) };
+    const ci = { createdAt: startOf(run), ...(j?.started_at ? { jobStartedAt: ms(j.started_at) } : {}) };
     if (!existsSync(file)) throw new Error(`${file}: no KPI line (did ppr run?)`);
     const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim());
     let i = lines.length - 1;
@@ -79,7 +82,7 @@ if (flags.runs === undefined) {
     renameSync(`${file}.tmp`, file);
     const runAt = r.startedAt + r.startupMs;
     const told = r.failed.length && r.verdictMs !== undefined ? runAt + r.verdictMs : r.endedAt;
-    const line = `run created → ${r.failed.length ? 'first failure for good' : 'ppr ends'}: ${sec(told - ci.createdAt)} (queue ${sec(ci.jobStartedAt - ci.createdAt)}, setup ${sec(r.startedAt - ci.jobStartedAt)}, ppr start ${sec(r.startupMs)}, ${r.failed.length ? `verdict ${sec(r.verdictMs)}` : `tests ${sec(r.wallMs)}`})`;
+    const line = `run ${Number(attempt) > 1 ? `attempt ${attempt} started` : 'created'} → ${r.failed.length ? 'first failure for good' : 'ppr ends'}: ${sec(told - ci.createdAt)} (queue ${sec(ci.jobStartedAt - ci.createdAt)}, setup ${sec(r.startedAt - ci.jobStartedAt)}, ppr start ${sec(r.startupMs)}, ${r.failed.length ? `verdict ${sec(r.verdictMs)}` : `tests ${sec(r.wallMs)}`}${r.carried ? `; ${r.carried} units passed in the attempt before, not run again` : ''})`;
     console.log(`kpi: ${line}`);
     if (summary) {
       const table = spawnSync(process.execPath, [join(root, 'bin', 'ppr.mjs'), 'kpi', '--state', flags.state, '--last', '50', '--markdown'], { encoding: 'utf8' });
@@ -99,7 +102,7 @@ if (flags.runs === undefined) {
     if (run.status !== 'completed') continue;
     const j = await jobOf(repo, run.id, run.run_attempt ?? 1, flags.job).catch(() => undefined);
     if (!j) continue;
-    const created = ms(run.created_at);
+    const created = startOf(run);
     const steps = j.steps ?? [];
     const test = steps.find((s) => /ppr\.mjs run|^test$/.test(s.name));
     const sha = run.pull_requests?.[0]?.head?.sha ?? run.head_sha;
@@ -112,6 +115,7 @@ if (flags.runs === undefined) {
     const end = ms(j.completed_at);
     rows.push({
       run: run.id,
+      attempt: run.run_attempt ?? 1,
       event: run.event,
       conclusion: j.conclusion,
       queueMs: ms(j.started_at) - created,
@@ -125,6 +129,6 @@ if (flags.runs === undefined) {
   if (flags.json) console.log(JSON.stringify(rows, null, 2));
   else {
     console.log('| run | event | job | queue | setup | ppr | after | red | green |\n|---|---|---|---|---|---|---|---|---|');
-    for (const r of rows) console.log(`| ${r.run} | ${r.event} | ${r.conclusion} | ${sec(r.queueMs)} | ${sec(r.setupMs)} | ${sec(r.pprMs)} | ${sec(r.afterMs)} | ${r.redMs === undefined ? '-' : `${sec(r.redMs)} (${r.redBy})`} | ${sec(r.greenMs)} |`);
+    for (const r of rows) console.log(`| ${r.run}${r.attempt > 1 ? ` (attempt ${r.attempt})` : ''} | ${r.event} | ${r.conclusion} | ${sec(r.queueMs)} | ${sec(r.setupMs)} | ${sec(r.pprMs)} | ${sec(r.afterMs)} | ${r.redMs === undefined ? '-' : `${sec(r.redMs)} (${r.redBy})`} | ${sec(r.greenMs)} |`);
   }
 }

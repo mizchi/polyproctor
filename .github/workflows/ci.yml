@@ -6,6 +6,8 @@
 #                 results database) is saved for the pull requests after it
 # Both post ppr's verdict as the commit status `ppr` the moment it is known (--status github: a
 # failure before the job ends), and add the run's KPIs to the job's summary (docs/kpi.md, §85).
+# A re-run ("Re-run failed jobs") goes on from the attempt before: the units that passed in it are not
+# run again (--resume: the state's checkpoint of this run and commit, from the cache; §86).
 name: ci
 on:
   push:
@@ -54,12 +56,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      # ppr's state: this branch's latest, else main's
+      # ppr's state: a re-run's, the attempt before it (its checkpoint: what passed); else this
+      # branch's latest, else main's
       - uses: actions/cache/restore@v4
         with:
           path: .proctor/proctor.self
           key: ppr-self-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            ppr-self-${{ github.ref }}-${{ github.run_id }}-
             ppr-self-${{ github.ref }}-
             ppr-self-refs/heads/main-
 
@@ -90,7 +94,7 @@ jobs:
           # (ppr takes it out of what the tests see)
           PPR_STATUS_TOKEN: ${{ github.token }}
           PPR_STATUS_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node bin/ppr.mjs run --config proctor.self.json --keep-runs 3 --status github ${{ github.event_name == 'pull_request' && '--order fail-first --bail' || '' }}
+        run: node bin/ppr.mjs run --config proctor.self.json --keep-runs 3 --status github --resume ${{ github.event_name == 'pull_request' && '--order fail-first --bail' || '' }}
 
       # the CI's side of the KPIs (the queue, the setup) into the run's line, the KPIs into the summary
       - name: kpi

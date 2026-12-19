@@ -88,6 +88,7 @@ node bin/ppr.mjs run --config proctor.self.json --status github  # ppr の判定
 node bin/ppr.mjs kpi --config proctor.self.json --last 50 --markdown  # 実行ごとの KPI（.proctor/<構成>/kpi.jsonl）を、どこで、どう流したか（イベント、順序、--bail、--affected）ごとに中央値と p90 の表にする。--json で数のまま。定義は docs/kpi.md（85）
 PPR_KPI_TAG=mutation node bin/ppr.mjs run --no-kpi  # run は既定で KPI の 1 行を kpi.jsonl に足し、最後に kpi: の 1 行を出す。--no-kpi で足さない。PPR_KPI_TAG で何のための実行かを書く（: より前で表を分ける、85）
 node scripts/ci-kpi.mjs --runs 8                # GitHub Actions の最近の 8 回: 待ち、準備、ppr、後片付け、赤（最初の failure の status、なければジョブの終わり）と緑までの時間（--json、--repo、--workflow、--job。ワークフローの中では、引数なしでその run の時刻を KPI の行に足し、表をジョブの summary に書く、85）
+node bin/ppr.mjs run --config proctor.self.json --resume  # 同じコードのそれまでの実行で通らなかったものだけを流す: 落ちたユニット、--bail で止めた、始めなかったユニット、理由をテストが言わずに死んだ batch のユニット。同じコードとは、CI なら run と commit（GitHub の GITHUB_RUN_ID、GITHUB_JOB、GITHUB_SHA。「Re-run failed jobs」はそのまま。ほかの CI は PPR_RESUME_KEY）、手元なら git の HEAD と変えたファイルの中身（ppr の状態と、追跡しない出力 coverage/ や target/ などは除く）。suite の構成が変わればその suite は流し直す。全部通っていたら全部を流し直す。記録する実行はどれも（--resume でなくても）.proctor/<構成>/checkpoint.json を書く（86）
 node bin/ppr.mjs run --pass-with-no-tests       # テストを見つけない suite、テストを 1 つも報告しない suite でも落とさない（既定は落とす、84）
 node bin/ppr.mjs run --config proctor.self.json --keep-runs 3  # 実行の後、.proctor/<構成>/runs に新しい 3 回分だけを残す（履歴、coverage-map、結果の DB はそのまま。77）
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）

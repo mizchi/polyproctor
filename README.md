@@ -140,7 +140,7 @@ npm run check
   - It stops at the first step that fails, and its last line names the steps that passed, failed and did not run.
   - The tests run likeliest to fail first, and stop at the first that fails for good (`--order fail-first --bail`). `npm run check -- --full` adds `npm run test:node`.
 - ppr's exit code says which kind of failure it was (§84): 0 passed; 1 a test failed (or none reported anything); 2 a usage or config error, said on one line `error: …` with its fix on the next; 3 ppr's own error, with its stack.
-- CI ([.github/workflows/ci.yml](.github/workflows/ci.yml), §84): a pull request runs the tests likeliest to fail first and stops at the first failure; a push to main runs every test to the end. ppr's state (times, coverage map, results database) goes from run to run through actions/cache. It installs its toolchains at once, posts ppr's verdict as the commit status `ppr` the moment the first failure is known for good (`--status github`), and writes the run's KPIs to the job's summary (§85).
+- CI ([.github/workflows/ci.yml](.github/workflows/ci.yml), §84): a pull request runs the tests likeliest to fail first and stops at the first failure; a push to main runs every test to the end. ppr's state (times, coverage map, results database) goes from run to run through actions/cache. It installs its toolchains at once, posts ppr's verdict as the commit status `ppr` the moment the first failure is known for good (`--status github`), and writes the run's KPIs to the job's summary (§85). A re-run ("Re-run failed jobs") goes on from the attempt before it: the units that passed there do not run again (`--resume`, §86).
 - `npm test` runs ppr's own tests with ppr ([proctor.self.json](proctor.self.json), §77):
   - It runs every `test/*.test.ts` through node-each, one process per file, with per-test coverage of `src/`.
   - A failed test is retried once and is flaky if it then passes. The run ends with the tests that failed for good, with the first line of why.
@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§85). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§86). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -304,6 +304,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§85). The ma
   - A suite with retries now runs its risky units each in a batch of its own, so a failure is final after that unit's retry alone. On ppr's own tests with src/retry.ts broken, `--order fail-first --bail` stopped at 0.9–1.0s instead of 6.5–7.9s. The whole process took 2.4–2.5s instead of 8.3–10.1s.
   - ppr's start went from 1.7–1.9s to 1.4s. The selection had lexed the same change once for every test that ran the file; now it lexes it once.
   - CI installs its toolchains at once. It posts a failure as the commit status `ppr` the moment the failure is final, before the job ends. A TAP failure with no details is reported after 100ms of quiet, instead of when the next line comes.
+- **A re-run of the same code runs only what did not pass** (§86).
+  - Every run that records writes a checkpoint: the units that passed, with a key for the code. In CI the key is the run, job and commit (a re-run keeps them; `PPR_RESUME_KEY` for other CIs). Locally it is git's HEAD and the contents of the changed files.
+  - `ppr run --resume` leaves out the units that passed under the same key and suite config. When everything passed, it runs everything again.
+  - ppr's own tests with one test broken, run to the end, then re-run after the fix: the re-run took 1.9s instead of 63.1s. A run that `--bail` stopped at 1.3s had finished nothing, so its re-run runs everything.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -328,7 +332,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§85). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §85, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (191 items).
+- Every limit that remains as of §86, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (195 items).
 
 ## Map of documents (in Japanese)
 
@@ -339,9 +343,9 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§85). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §85 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§85), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §85 |
+| [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§86), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §86 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

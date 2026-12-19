@@ -138,7 +138,7 @@ npm run check
   - 最初に落ちた段で止まり、最後の行に、通った段、落ちた段、流さなかった段を書く。
   - テストは落ちそうなものから流し、確定した最初の失敗で止める（`--order fail-first --bail`）。`npm run check -- --full` で `npm run test:node` も流す。
 - ppr の終了コードで、何が落ちたかが分かる（§84）。0 は通った。1 はテストが落ちた（テストを 1 つも報告しなかった、も含む）。2 は使い方か構成の誤りで、`error: …` の 1 行と、次の行に直し方を書く。3 は ppr 自身の誤りで、スタックを出す。
-- CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)、§84）: pull request では、落ちそうなテストから流し、最初の失敗で止める。main への push では、全部を最後まで流す。ppr の状態（時間、カバレッジの map、結果の DB）は、actions/cache で実行から実行へ渡す。ツールは同時に入れ、ppr の判定は、最初の失敗が確定した瞬間に commit status の `ppr` に書き（`--status github`）、実行の KPI をジョブの summary に書く（§85）。
+- CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)、§84）: pull request では、落ちそうなテストから流し、最初の失敗で止める。main への push では、全部を最後まで流す。ppr の状態（時間、カバレッジの map、結果の DB）は、actions/cache で実行から実行へ渡す。ツールは同時に入れ、ppr の判定は、最初の失敗が確定した瞬間に commit status の `ppr` に書き（`--status github`）、実行の KPI をジョブの summary に書く（§85）。再実行（「Re-run failed jobs」）は、前の試行の続きから流し、そこで通ったユニットは流さない（`--resume`、§86）。
 - `npm test` は、ppr 自身のテストを ppr で流す（[proctor.self.json](proctor.self.json)、§77）。
   - `test/*.test.ts` を全部、node-each で、ファイルごとに 1 つのプロセスで流し、`src/` のカバレッジをテストごとに取る。
   - 落ちたテストは 1 回流し直し、通れば flaky とする。実行の最後に、最後まで落ちたテストと、その理由の 1 行目を並べる。
@@ -240,7 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§85）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§86）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -302,6 +302,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - リトライのある suite では、危ない unit を 1 つずつの batch で流すようにした。失敗は、その unit のリトライだけで確定する。ppr 自身のテストで src/retry.ts を壊すと、`--order fail-first --bail` が止まるまでが 6.5〜7.9s から 0.9〜1.0s に、プロセス全体が 8.3〜10.1s から 2.4〜2.5s になった。
   - ppr の起動は 1.7〜1.9s から 1.4s になった。選択が、同じ変更を、そのファイルを走らせたテストごとに字句解析し直していたのを、1 回にした。
   - CI は、ツールを同時に入れる。失敗は、確定した瞬間に commit status の `ppr` に書き、ジョブの終わりを待たない。詳細のない TAP の失敗は、次の行を待たず、静かになって 100ms で出す。
+- **同じコードの再実行は、通らなかったものだけを流す**（§86）。
+  - 記録する実行は、通ったユニットを、コードの鍵と一緒に checkpoint に書く。鍵は、CI では run、job、commit（再実行はこれを変えない。ほかの CI は `PPR_RESUME_KEY`）、手元では git の HEAD と変えたファイルの中身だ。
+  - `ppr run --resume` は、同じ鍵と suite の構成で通ったユニットを流さない。全部通っていたら、全部を流し直す。
+  - ppr 自身のテストで 1 つを壊して最後まで流し、直して再実行すると、再実行は 63.1s から 1.9s になった。`--bail` で 1.3s で止まった実行は何も終えていないので、その再実行は全部を流す。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -326,7 +330,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §85 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（191 項目）。
+- §86 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（195 項目）。
 
 ## 文書の地図
 
@@ -337,9 +341,9 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/optimizations.md](docs/optimizations.md) | 入れた最適化と測った効き目（効かなかったものも） |
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
-| [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§85 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§85）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §85 の時点で残っている限界 |
+| [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§86）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §86 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

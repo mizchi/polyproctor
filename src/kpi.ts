@@ -59,6 +59,8 @@ export interface KpiRecord {
   firstFailRank?: number;
   /** --bail stopped the run: what failed is what was known by then */
   bailed: boolean;
+  /** --resume: the units that passed in an earlier run of the same code, not run (src/checkpoint.ts) */
+  carried?: number;
   /** what the CI's side took (scripts/ci-kpi.mjs): the run created, the job started (epoch ms) */
   ci?: { createdAt?: number; jobStartedAt?: number };
 }
@@ -109,6 +111,7 @@ export function kpiOfRun(o: {
   order: string;
   bail: boolean;
   affected: boolean;
+  carried?: number;
   env?: NodeJS.ProcessEnv;
 }): KpiRecord {
   const starts = plannedStarts(o.plan);
@@ -150,6 +153,7 @@ export function kpiOfRun(o: {
     escaped: predicted ? failedVs.filter((v) => !named.has(unitOfV(v))).map(testOfVerdict) : [],
     ...(rank !== undefined ? { firstFailRank: rank } : {}),
     bailed: !!o.result.bail,
+    ...(o.carried ? { carried: o.carried } : {}),
   };
 }
 
@@ -159,7 +163,7 @@ const sec = (ms: number | undefined) => (ms === undefined ? '-' : `${(ms / 1000)
 export function kpiLine(r: KpiRecord): string {
   const parts = [`startup ${sec(r.startupMs)}`];
   if (r.failed.length) parts.push(`first failure for good ${sec(r.verdictMs)} (expected ${sec(r.estFailingVerdictMs)} when one fails)`);
-  parts.push(`${r.bailed ? 'bailed' : 'ran'} ${sec(r.wallMs)} (estimated ${sec(r.estWallMs)})`);
+  parts.push(`${r.bailed ? 'bailed' : 'ran'} ${sec(r.wallMs)} (estimated ${sec(r.estWallMs)})${r.carried ? `, resumed: ${r.carried} units passed before` : ''}`);
   if (r.predicted) parts.push(`predicted ${r.predicted.units.length} of ${r.units} units`);
   if (r.failed.length) parts.push(`${r.failed.length} failed${r.predicted ? `, ${r.escaped.length} outside the prediction` : ''}, the first failing unit ${r.firstFailRank === undefined ? '-' : `#${r.firstFailRank}`} in the plan`);
   return `kpi: ${parts.join('; ')}`;
@@ -242,7 +246,7 @@ const isNum = (x: number | undefined): x is number => typeof x === 'number' && N
 export function kpiGroups(rs: KpiRecord[]): KpiGroup[] {
   const groups = new Map<string, KpiRecord[]>();
   for (const r of rs) {
-    const key = `${r.event}${r.tag ? ` [${r.tag.replace(/:.*/, '')}]` : ''} ${r.order}${r.bail ? '+bail' : ''}${r.affected ? '+affected' : ''}`;
+    const key = `${r.event}${r.tag ? ` [${r.tag.replace(/:.*/, '')}]` : ''} ${r.order}${r.bail ? '+bail' : ''}${r.affected ? '+affected' : ''}${r.carried ? '+resumed' : ''}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups].map(([key, g]) => {

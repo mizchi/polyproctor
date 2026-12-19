@@ -33,6 +33,7 @@ src/
   cli.ts        discover / plan / run / analyze / calibrate / bench / bench-search / report / exec / coverage / state merge / kpi。終了コードは 0 通った、1 テストが落ちた（何も報告しなかった、も）、2 使い方や構成の誤り（`UsageError`: `error: …` と直し方の 1 行ずつ）、3 ppr 自身の誤り。テストを見つけない suite と、何も報告しない suite は落とす（`--pass-with-no-tests` で通す、84）
   profile.ts    PROCTOR_PROFILE=1 のとき、段ごとの時刻を stderr に出す（16）
   kpi.ts        実行ごとの KPI（docs/kpi.md）: 起動、確定した最初の失敗、終わり、見積もり（E[V | 失敗] も）、影響範囲の予測と落ちたテスト、予測の外、最初に落ちた unit の順位。状態の kpi.jsonl に 1 行ずつ足し（新しい 2000 行）、`ppr kpi` がイベントと流し方ごとに中央値と p90 でまとめる（85）
+  checkpoint.ts `--resume`: 同じコード（CI の run と commit、手元は git の HEAD と変えたファイルの中身）の実行で通ったユニットを、状態の checkpoint.json に書き、再実行（「Re-run failed jobs」）で流さない（86）
   status.ts     `--status github`: 判定を commit status にする。pending、確定した瞬間の failure、最後の success。書く順を保ち、書けなくても実行は落とさない（85）
   verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）。reporter のない実行の最後に並べる、最後まで落ちたテスト（`failedText`、77）
   runs.ts       `--keep-runs N`: 実行のディレクトリのうち新しい N 個を残し、古いものを消す（77）
@@ -64,7 +65,7 @@ bin/ppr.mjs     速く起動する入口: src/ を oxc-transform で JS にし�
 scripts/build.mjs  src/*.ts → dist/*.js（oxc-transform、変わったファイルだけ。source map つき）（16）。変わったかは中身の hash で見る（`dist/.sources.json`、65）
 scripts/ci-kpi.mjs  CI の側の KPI: ワークフローでは、その run ができた時刻とジョブの始まった時刻を kpi.jsonl の行に足し、表をジョブの summary に書く。`--runs N` で、最近の run の待ち、準備、ppr、赤と緑までの時間（85）
 scripts/check.mjs  `npm run check`: lint、tsrs、tsc、ppr でのテスト（fail-first、`--bail`）を安い順に流し、最初に落ちた段で止まる。最後の行に、通った段、落ちた段、流さなかった段（`--full` で test:node も、`--keep-going` で全部。84）
-.github/workflows/ci.yml  ppr 自身の CI。pull request は fail-first と `--bail`、main は全部を最後まで流して学ぶ。`.proctor/proctor.self` を actions/cache で渡す。main では test:node も（84）。ツールは同時に入れ、判定は commit status の `ppr` に確定した瞬間に書き、KPI を summary に出す（85）
+.github/workflows/ci.yml  ppr 自身の CI。pull request は fail-first と `--bail`、main は全部を最後まで流して学ぶ。`.proctor/proctor.self` を actions/cache で渡す。main では test:node も（84）。ツールは同時に入れ、判定は commit status の `ppr` に確定した瞬間に書き、KPI を summary に出す（85）。再実行は、同じ run の前の試行の状態から、通ったユニットを流さずに続ける（`--resume`、86）
 AGENTS.md       エージェント向けの道案内: 「通った」の定義（`npm run check`）、どこに何があるか、変更の作法、チェックを正直に通す規則。CLAUDE.md は `@AGENTS.md` だけ（84）
 fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 7 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP、go test）の 36 件で、10 件が既知の率で落ちる（正解は truth.json、18、29、31。原因の行も、35）。realworld/ は本屋のモノレポ（Rust、Go、TypeScript、Python、Playwright と共有の contracts/、42）
 probes/         ブラウザ共有や CPU の測り方などを確かめた使い捨てのスクリプト、ベンチの集計、混雑の補正の比較。見積もりの偏り（`estimate-bias.ts`）と、シャードごとの実行の時計と見積もり（`shard-compare.ts`、72）
@@ -73,7 +74,7 @@ notes/          Playwright / e2e の機能メモ、パターン集、Google と 
 docs/           この実験の概念（concepts.md）、入れた最適化と効き目（optimizations.md）、見張りの統計（watch.md）のまとめ
 reports/        汎用の依存グラフ solver に向けた先行実装・研究の調査報告
 research_notes/ その調査の観点ごとのメモ（出典つき）
-test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知、テストごとの sources とブロック、ランナーと同じテストを流すこと（go test、cargo test、pytest。58）、suite の関所（gate.test.ts、60。Playwright も、61。§85 でクリティカルパスを割るため、Playwright の分を gate-playwright.test.ts と gate-playwright-held.test.ts に分け、共通の部分を gate-lib.ts に置いた）、KPI（kpi.test.ts）と commit status（status.test.ts、85）の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ。`npm test` は ppr 自身で流す（proctor.self.json、77）。テストの一時ディレクトリは test/tmp.ts の `tempDir` で作り、ファイルのプロセスが終わるときに消す（`PPR_KEEP_TMP=1` なら残す。80）。bail.test.ts は `--bail`、exit-codes.test.ts は終了コードと空の実行、docs.test.ts はドキュメントのリンクと ppr のフラグを、今あるものと比べる（84）
+test/           プランナー、グラフ、探索、診断、見積もりのモデル、CPU の測定、履歴、結果の形式、command アダプター、カバレッジ、テストの選択、失敗の見積もりと fail-first、リトライとシャード、結果の DB と flaky の検知、テストごとの sources とブロック、ランナーと同じテストを流すこと（go test、cargo test、pytest。58）、suite の関所（gate.test.ts、60。Playwright も、61。§85 でクリティカルパスを割るため、Playwright の分を gate-playwright.test.ts と gate-playwright-held.test.ts に分け、共通の部分を gate-lib.ts に置いた）、KPI（kpi.test.ts）と commit status（status.test.ts、85）、再実行の checkpoint（checkpoint.test.ts、86）の単体テスト（node:test）。data/ に実際のランナーの出力とカバレッジ。`npm test` は ppr 自身で流す（proctor.self.json、77）。テストの一時ディレクトリは test/tmp.ts の `tempDir` で作り、ファイルのプロセスが終わるときに消す（`PPR_KEEP_TMP=1` なら残す。80）。bail.test.ts は `--bail`、exit-codes.test.ts は終了コードと空の実行、docs.test.ts はドキュメントのリンクと ppr のフラグを、今あるものと比べる（84）
 proctor.config.json サンプルの構成（4コア、5 suite、2 service）
 proctor.generic.json 同じ fixtures と shop を、command アダプターだけで動かす構成（13）。状態は .proctor/proctor.generic/ に分ける。shop-e2e は Playwright の TAP reporter を使う（15）
 proctor.bench.json  fixtures/bench を proctor から走らせる構成（16）

@@ -1,6 +1,6 @@
 # KPI: どれだけ早く落ちたと知るか、予測はどれだけ当たったか
 
-ppr と ppr 自身の CI の KPI の定義、§85 の時点の値、目標を書く。どれも実行ごとに記録する。§85 で入れた（経緯と測り方は [results.md](results.md) の §85）。
+ppr と ppr 自身の CI の KPI の定義、§85 の時点の値、目標を書く。どれも実行ごとに記録する。§85 で入れた（経緯と測り方は [results.md](results.md) の §85）。再実行を前の試行の続きから流すのは §86 だ。
 
 ## 1. 何を測るか
 
@@ -36,6 +36,7 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 - `ppr run` は、実行ごとに 1 行を `.proctor/<構成>/kpi.jsonl` に足す（新しい 2000 行を残す）。`--no-kpi` で足さない。`PPR_KPI_TAG=名前` で、何のための実行かを記録に書く（`:` より前で表を分ける）。
 - 実行の最後に 1 行で出す: `kpi: startup 1.4s; first failure for good 0.9s (expected 6.2s when one fails); bailed 0.9s (estimated 57.1s); predicted 11 of 38 units; 1 failed, 0 outside the prediction, the first failing unit #1 in the plan`
 - `ppr kpi [--last N] [--json] [--markdown]` で、どこで（push、pull_request、local）、どう流したか（順序、`--bail`、`--affected`）ごとに、中央値と p90 を出す。
+- `--resume` の実行は、前の実行で通ったので流さなかったユニットの数を `carried` に書く。`units` は流したユニットだけだ。表では `+resumed` で分ける（流したものが少ないので、速さを全部の実行と混ぜない。§86）。
 - CI では、ppr の後の `scripts/ci-kpi.mjs` が、run ができた時刻とジョブの始まった時刻を API から読んでその実行の行に足し、表をジョブの summary に書く。kpi.jsonl は ppr の状態と一緒に actions/cache に載るので、表はそのブランチ（なければ main）の過去の実行も含む。
 - `node scripts/ci-kpi.mjs --runs N` で、外から最近の N 回の run の内訳（待ち、準備、ppr、後片付け）と、赤（最初の failure の status、なければジョブの終わり）、緑までの時間を出す。
 
@@ -50,6 +51,7 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 5. 知らせる: `--status github` で、最初の失敗が確定した瞬間に commit status の `ppr` を failure にする。ジョブの終わりを待たない（push では最後まで流し、PR では `--bail` で止める）。
 6. 止める: PR では `--bail` で、確定した最初の失敗で実行を止める（§84）。
 7. ppr の起動: 変更が触れるテストを求めるとき、同じファイルの同じ変更を、それを走らせたテストごとに字句解析し直していた。ファイルと 2 つのテキストごとに 1 回にし、ファイルごと・記録ごとに求めていたパスも 1 回にした。ppr の自分の状態で、risk と予測が 1.1s から 0.4s になった。
+8. 再実行（§86）: 「Re-run failed jobs」の試行は、同じ run の前の試行の状態から、通ったユニットを流さずに続ける（`--resume`）。最後まで流して 1 つ落ちた自分の suite の再実行は、手元で 63.1s から 1.9s になった。`--bail` で止まった実行には、終わったユニットがほとんどない。
 
 ## 4. §85 の時点の値
 

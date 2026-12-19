@@ -91,6 +91,12 @@
 // --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
 //          the batches running are killed, no other starts, and the run learns no times; the last line
 //          says what did not run (src/executor.ts, ExecOptions.bail)
+// --resume: run only what the runs of the same code did not pass (src/checkpoint.ts): the units
+//          that failed, that --bail stopped or never started, that ran in a batch that died. The same
+//          code: the CI's run and commit (a re-run keeps them: GitHub's "Re-run failed jobs";
+//          PPR_RESUME_KEY for another CI), else git's HEAD and the changed files' contents. When
+//          they passed all, it runs all again. Every run that records writes the checkpoint
+//          (.proctor/<config>/checkpoint.json), --resume or not
 // --pass-with-no-tests: a suite that finds no tests, or whose units ran whole and reported none, does
 //          not fail the run (by default it does: a glob that matches nothing is not a pass)
 // --no-kpi: run adds no line to .proctor/<config>/kpi.jsonl (by default each run adds its KPIs:
@@ -190,6 +196,7 @@ import type { SuiteChoice } from './affected.ts';
 import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 import { mergeHistory, mergeMaps } from './statemerge.ts';
+import { CHECKPOINT_FILE, carriedOf, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, writeCheckpoint } from './checkpoint.ts';
 import { appendKpi, KPI_FILE, kpiGroups, kpiLine, kpiOfRun, kpiText, readKpis } from './kpi.ts';
 import { githubStatusTarget, statusPoster } from './status.ts';
 
@@ -282,6 +289,8 @@ function parseFlags() {
     order: { type: 'string' },
     /** run: stop at the first test that fails for good (after its retries) */
     bail: { type: 'boolean', default: false },
+    /** run: only what the runs of the same code did not pass (src/checkpoint.ts) */
+    resume: { type: 'boolean', default: false },
     /** run: a suite that finds no tests, or whose tests report none, does not fail the run */
     'pass-with-no-tests': { type: 'boolean', default: false },
     /** run: add no KPI line; kpi: the newest N runs, as a Markdown table */
@@ -1412,6 +1421,8 @@ async function main() {
   }
 
   if (cmd === 'run') {
+    // the code the run is of, as it starts (the checkpoint's key: a run that records writes it)
+    const keyOf = flags.resume || !flags['no-record'] ? codeKeyOf(root, { exclude: [join(root, '.proctor'), stateDir, ...['', '-wal', '-shm', '-journal'].map((x) => dbPath() + x)] }) : undefined;
     const keepRuns = Number(flags['keep-runs']);
     if (flags['keep-runs'] !== undefined && !(Number.isInteger(keepRuns) && keepRuns >= 1)) throw new UsageError('--keep-runs must be a whole number of runs, 1 or more');
     const reporters = flags.reporter?.length ? openReporters(flags.reporter) : undefined;
@@ -1456,25 +1467,59 @@ async function main() {
       }
       chosen = { units: mine, share: chosen?.share ?? new Map(), ...(chosen?.risk ? { risk: chosen.risk } : {}) };
     }
+    // --resume: what passed in the runs of this code does not run again
+    const cpFile = join(stateDir, CHECKPOINT_FILE);
+    const key = keyOf && (await keyOf);
+    const code = key && !('none' in key) ? key : undefined;
+    const old = code ? readCheckpoint(cpFile) : undefined;
+    let carried = 0;
+    let carriedFrom = '';
+    if (flags.resume) {
+      const suites = (config ?? st.config).suites;
+      const c = code ? carriedOf(old, code, suites, st.units) : { carried: new Map<string, Set<string>>(), why: key && 'none' in key ? key.none : 'no key' };
+      const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => suites.some((x) => x.name === s)));
+      const rest = new Map([...pool].map(([s, us]) => [s, us.filter((u) => !c.carried.get(s)?.has(u.path))] as [string, Unit[]]).filter(([, us]) => us.length));
+      const count = (m: Map<string, Unit[]>) => [...m.values()].reduce((a, us) => a + us.length, 0);
+      const left = count(pool) - count(rest);
+      const from = old ? `${old.of}${old.attempt ? ` (attempt ${old.attempt})` : ''}` : '';
+      if (c.why) console.error(`resume: ${c.why}: running all`);
+      else if (!rest.size) console.error(`resume: every unit passed in ${from}: running all again`);
+      else if (!left) console.error(`resume: none of these units passed in ${from}: running all`);
+      else {
+        carried = left;
+        carriedFrom = old!.attempt ? `attempt ${old!.attempt}` : 'an earlier run';
+        console.error(`resume: ${left} unit${left === 1 ? '' : 's'} passed in ${from}, not run again; ${count(rest)} to run`);
+        config = { ...st.config, suites: suites.filter((s) => rest.has(s.name)) };
+        chosen = { units: rest, share: chosen?.share ?? new Map(), ...(chosen?.risk ? { risk: chosen.risk } : {}) };
+      }
+    }
+    const carriedText = carried ? `${carried} unit${carried === 1 ? '' : 's'} passed in ${carriedFrom}` : '';
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
     const learns = !flags['no-learn'] && strategy !== 'parallel';
     const predicted = flags['no-kpi'] ? undefined : predictedUnits(st);
     mark('kpi: prediction');
     const status = flags.status === undefined ? undefined : statusOf(flags.status);
-    status?.post('pending', 'running the tests');
+    status?.post('pending', `running the tests${carried ? ` (${carriedText}, not run again)` : ''}`);
     const onVerdict: ExecOptions['onVerdict'] = status
       ? (v) => status.post('failure', `${v.tests[0] ? `${v.tests[0].file ? `${v.tests[0].file} ` : ''}${v.tests[0].name.join(' > ')}` : v.batch} failed for good at ${(v.atMs / 1000).toFixed(1)}s${flags.bail ? ' (stopping: --bail)' : ''}`)
       : undefined;
     const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen, onVerdict });
     const kpi = flags['no-kpi']
       ? undefined
-      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected });
+      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, carried });
     if (kpi) appendKpi(join(stateDir, KPI_FILE), kpi);
+    // what passed, for a run again of this code (the units that started: what they did now is what counts)
+    if (code && !flags['no-record']) {
+      const ran = new Map<string, Set<string>>();
+      for (const b of result.batches) ran.set(b.batch.suite, new Set([...(ran.get(b.batch.suite) ?? []), ...b.batch.units.map((u) => u.path)]));
+      writeCheckpoint(cpFile, nextCheckpoint(old, code, st.config.suites, ran, passedUnits(result, vs)));
+      mark('checkpoint written');
+    }
     // a reporter on stdout keeps it: the run's own summary goes to stderr
     const say = reporters?.stdout ? console.error : console.log;
     say(summarizePlan(plan));
-    say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}`);
+    say(`actual ${(result.wallMs / 1000).toFixed(1)}s (estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s), ok=${result.ok}${carried ? `; ${carriedText} (--resume)` : ''}`);
     const vc = verdictCounts(vs);
     // no reporter counts the tests: the counts, always
     if ((!reporters && vs.length) || vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
@@ -1503,7 +1548,7 @@ async function main() {
     // the end's verdict, unless a failure was posted already (what failed for good fails the run)
     if (status) {
       if (status.last() !== 'failure')
-        status.post(process.exitCode === 0 ? 'success' : 'failure', `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s`);
+        status.post(process.exitCode === 0 ? 'success' : 'failure', `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s${carried ? `; ${carriedText}` : ''}`);
       await status.done();
       mark('status posted');
     }

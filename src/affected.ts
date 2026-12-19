@@ -184,7 +184,8 @@ export function loadMap(path: string): CoverageMap {
 }
 
 const hashOf = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 16);
-const IGNORED = /(^|\/)(node_modules|\.git|\.proctor|\.proctor-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage|target|_build|\.mooncakes)(\/|$)/;
+/** the tools' and the runs' outputs, not sources (what the inputs leave out; the checkpoint's key, of the untracked files) */
+export const IGNORED = /(^|\/)(node_modules|\.git|\.proctor|\.proctor-out|test-results|__pycache__|\.pytest_cache|\.e2e|coverage|target|_build|\.mooncakes)(\/|$)/;
 
 /**
  * The files a suite may depend on beyond its coverage: its inputs globs (default all) from its cwd
