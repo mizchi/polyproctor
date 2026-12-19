@@ -89,7 +89,7 @@ export interface RetryRule {
  */
 export function retriesWhenBroken(b: number, q: number, retries: number, redCostMs: number, ms: number): number {
   let k = 0;
-  while (k <= retries && flakeChance(b, q, k + 1) * redCostMs >= ms) k++;
+  while (k < retries && flakeChance(b, q, k + 1) * redCostMs >= ms) k++;
   return k;
 }
 
