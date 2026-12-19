@@ -133,9 +133,14 @@ node bin/ppr.mjs flaky --config proctor.flaky.json                        # flak
 ```
 
 ```bash
-npm test && npm run typecheck && npm run lint
+npm run check
 ```
 
+- `npm run check` is what passing means here ([AGENTS.md](AGENTS.md), §84): lint, typecheck (tsrs), tsc, then the tests through ppr, cheapest first.
+  - It stops at the first step that fails, and its last line names the steps that passed, failed and did not run.
+  - The tests run likeliest to fail first, and stop at the first that fails for good (`--order fail-first --bail`). `npm run check -- --full` adds `npm run test:node`.
+- ppr's exit code says which kind of failure it was (§84): 0 passed; 1 a test failed (or none reported anything); 2 a usage or config error, said on one line `error: …` with its fix on the next; 3 ppr's own error, with its stack.
+- CI ([.github/workflows/ci.yml](.github/workflows/ci.yml), §84): a pull request runs the tests likeliest to fail first and stops at the first failure; a push to main runs every test to the end. ppr's state (times, coverage map, results database) goes from run to run through actions/cache.
 - `npm test` runs ppr's own tests with ppr ([proctor.self.json](proctor.self.json), §77):
   - It runs every `test/*.test.ts` through node-each, one process per file, with per-test coverage of `src/`.
   - A failed test is retried once and is flaky if it then passes. The run ends with the tests that failed for good, with the first line of why.
@@ -237,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§83). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§84). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -286,6 +291,13 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§83). The ma
   - Each batch's process, and the gate's, gets a directory of its own (`PROCTOR_TMP`). ppr's runners (node-each, go-tap, cargo-each, Playwright's gate) make theirs in it, and ppr removes it when the process ends, so a batch killed for its timeout or let go for memory leaves nothing behind either. The tests' and tools' own temporary files are left where they put them.
   - ppr's own tests remove theirs as their process exits. One `npm test` used to leave 135 directories and files (576MB) in `/tmp`; now none.
   - When ppr itself is killed (SIGKILL, SIGTERM, Ctrl-C), a small reaper it starts in a session of its own sees its pipe from ppr end, kills the batches ppr did not see end (with the processes that have their directory in their environment) and removes their directories, within about 60ms (§81). Before, the directories stayed and the batches ran on. The reaper runs out of ppr's process tree, so a kill of the whole tree does not reach it, and ppr starts another if it is killed first; either way the directories are gone within about 10ms (§82). It is not named node, so `pkill node` leaves it to clean up (§83). A reaper killed at the same moment as ppr is made up for by another: as one starts, and every minute while one waits, it kills what is left of ppr processes gone with theirs and removes their directories (§83). It costs about 2ms of ppr's start, and the shell about 0.5ms more.
+- **A broken change is known in seconds: the tests it touches run first, and the run stops at the first that fails for good** (§84).
+  - `--bail` kills the running batches and starts no more once a test fails after its retries (at once, for a suite with no retries whose runner streams its results).
+  - On ppr's own tests (343, 4 cores) with one line of `src/` broken, `--order fail-first --bail` knew the failure at 0.3s and ended at 4.5–5.7s; the full run knew it at 19–54s and ended at 60–68s.
+  - Before, fail-first put the one test the change touched near the end (52.5s): files of many tests the change did not touch outranked it by their prior alone, and tests picked for one reason counted as failing apart. Now each test's rate with nothing touching it starts from every test's, tests picked for one reason fail as one, and the units the change touches go first however small their risk.
+  - polyproctor's CI runs its tests so on pull requests, and every test to the end on main, with ppr's state carried in the actions cache. `npm run check` is the one definition of green: lint, types, then the tests the same way; its last line says what did not run.
+  - A suite that finds no tests, or whose units report none, fails (`--pass-with-no-tests` allows it). Exit codes tell a failed test (1) from a usage error (2, with a fix) and ppr's own error (3). A test checks the docs' links and flags against ppr.
+  - These came from a survey of the practices of Anthropic's Rattle repository (mizchi/playground, `2026-12-18-rattle-survey/`).
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -310,7 +322,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§83). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §83, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (175 items).
+- Every limit that remains as of §84, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (184 items).
 
 ## Map of documents (in Japanese)
 
@@ -321,8 +333,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§83). The ma
 | [docs/optimizations.md](docs/optimizations.md) | The optimizations and their measured effects (including those that did not work) |
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§83), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §83 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§84), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §84 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

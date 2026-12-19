@@ -34,8 +34,9 @@
 //   E[V] = sum_i t_i p_i prod_{j<i} (1 - p_j) + T prod_j (1 - p_j)
 // over the units in the order their results are known (t_i: when a runner that streams its
 // results reports it, else its batch's end). One worker running in order of p/t minimizes it
-// (Simon & Kadane's search rule; notes/patterns.md O1). Here the risky units (risk >= PROBE_MIN)
-// go first in each batch by p/t and the rest longest first, a suite's riskiest units may go in a
+// (Simon & Kadane's search rule; notes/patterns.md O1). Here the risky units (risk >= PROBE_MIN, or
+// touched by the change however small their risk, §84) go first in each batch by p/t and the rest
+// longest first, a suite's riskiest units may go in a
 // small batch of their own ahead of the rest (a probe: Playwright orders files itself, so only a
 // batch of their own runs them first), and the queue may put batches by P(fails) / time.
 //
@@ -110,10 +111,12 @@ export interface PlanContext {
 }
 
 const riskOfUnit = (u: Unit) => u.risk ?? 0;
+/** fail-first: a unit at least PROBE_MIN likely to fail, or one the change touches */
+const isRisky = (u: Unit) => riskOfUnit(u) >= PROBE_MIN || u.touched === true;
 /** fail-first: risky units by p/t, then the rest longest first */
 export function failFirstOrder(ctx: PlanContext, units: Unit[], k: number): Unit[] {
   const t = (u: Unit) => Math.max(1, ctx.est.unitMs(u, k));
-  const risky = (u: Unit) => riskOfUnit(u) >= PROBE_MIN;
+  const risky = isRisky;
   return [...units].sort((a, b) => Number(risky(b)) - Number(risky(a)) || (risky(a) ? riskOfUnit(b) / t(b) - riskOfUnit(a) / t(a) : t(b) - t(a)));
 }
 const anyFails = (us: Unit[]) => 1 - us.reduce((a, u) => a * (1 - riskOfUnit(u)), 1);
@@ -144,7 +147,7 @@ export function shapesFor(ctx: PlanContext, suite: SuiteSpec): Shape[] {
   const budget = workerBudget(ctx, suite);
   const mMax = suite.splittable === false ? 1 : Math.max(1, Math.min(budget, n));
   // fail-first: a probe of the j riskiest units, for a few j up to all the risky ones
-  const risky = units.filter((u) => riskOfUnit(u) >= PROBE_MIN).length;
+  const risky = units.filter(isRisky).length;
   const probes = ctx.order === 'fail-first' && suite.splittable !== false ? [...new Set([1, 2, 3, 4, risky])].filter((j) => j <= risky && j < n) : [];
   const out: Shape[] = [];
   for (let m = 1; m <= mMax; m++)

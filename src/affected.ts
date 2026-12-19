@@ -639,7 +639,7 @@ export interface UnitChoice {
   picks: Pick[];
   /** run whole for a reason of the unit's own (its test file, an input): that reason */
   kind?: RiskKind;
-  /** the chance that it fails: of any of its picks, or, run whole for a reason no record covers, its kind's */
+  /** the chance that it fails: of any of its picks (those picked for the same reason fail together), or, run whole for a reason no record covers, its kind's */
   risk: number;
   /** what the chosen part cost when it last ran, and the whole unit, ms (from the map) */
   ms?: number;
@@ -847,7 +847,12 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
       for (const e of es) if (!chosen.has(e)) skipped.push({ unit: u, name: e.name, ...(e.ms !== undefined ? { ms: e.ms } : {}) });
       if (!picked.length) continue;
       const whole = picked.length === es.length || picked.some((p) => p.e.name.length === 0);
-      const risks = picked.map((p) => p.p.risk);
+      // picks for the same reason (the same changed lines, the same files read) fail together, as
+      // one: the likeliest of them; reasons apart, independently. As independent, the 7 tests of a
+      // file that all read a changed file outranked the one test whose line changed (§84)
+      const byWhy = new Map<string, number>();
+      for (const p of picked) byWhy.set(p.p.why, Math.max(byWhy.get(p.p.why) ?? 0, p.p.risk));
+      const risks = [...byWhy.values()];
       choices.push({
         unit: u,
         ...(whole ? {} : { tests: picked.map((p) => p.e.name) }),

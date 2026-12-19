@@ -30,7 +30,7 @@ export interface Tally {
 export type RiskKind = 'line' | 'unit' | 'again' | 'input' | 'idle';
 
 export interface RiskHistory {
-  /** per reason: every test's rate */
+  /** per reason: every test's rate (idle: decayed once a run, which reports hundreds of them) */
   kinds: Partial<Record<RiskKind, Tally>>;
   /** per test, when a change touched lines it ran */
   tests: Record<string, Tally>;
@@ -61,7 +61,7 @@ export const DECAY = 0.9;
 export const A = 2;
 /** before anything is seen: the rate for each reason */
 export const PRIOR: Record<RiskKind, number> = { line: 0.3, unit: 0.3, again: 0.5, input: 0.2, idle: 0.01 };
-/** a test's own rate with nothing touching it takes this many observations to move from the prior */
+/** a test's own rate with nothing touching it takes this many observations to move from every test's */
 const IDLE_WEIGHT = 10;
 
 export const emptyHistory = (): RiskHistory => ({ kinds: {}, tests: {}, idle: {}, files: {}, lines: {} });
@@ -75,9 +75,13 @@ const smooth = (t: Tally | undefined, prior: number, a = A) => (a === Infinity ?
 
 /** Count a run's observations. */
 export function observe(h: RiskHistory, obs: Observation[]): RiskHistory {
+  let idleN = 0;
+  let idleF = 0;
   for (const o of obs) {
     if (o.kind === 'idle') {
       h.idle[o.test] = add(h.idle[o.test], o.failed);
+      idleN++;
+      if (o.failed) idleF++;
       continue;
     }
     h.kinds[o.kind] = add(h.kinds[o.kind], o.failed);
@@ -85,6 +89,12 @@ export function observe(h: RiskHistory, obs: Observation[]): RiskHistory {
     h.tests[o.test] = add(h.tests[o.test], o.failed);
     for (const f of new Set(o.touched.map((t) => t.file))) h.files[fileKey(f, o.test)] = add(h.files[fileKey(f, o.test)], o.failed);
     for (const k of new Set(o.touched.map((t) => lineKey(t, o.test)))) h.lines[k] = add(h.lines[k], o.failed);
+  }
+  // every test's rate with nothing touching it, the prior of each test's own: by the run, not by the
+  // observation (decayed by the observation, a run's hundreds would leave only its last few)
+  if (idleN) {
+    const t = h.kinds.idle;
+    h.kinds.idle = { n: (t?.n ?? 0) * DECAY + idleN, f: (t?.f ?? 0) * DECAY + idleF };
   }
   return h;
 }
@@ -118,7 +128,9 @@ export type RiskWeights = Partial<Record<'test' | 'file' | 'line', number>>;
 /** The chance that a test fails, for this reason and these changed lines it ran. */
 export function riskOf(h: RiskHistory | undefined, test: string, kind: RiskKind, touched: Touch[] = [], level: RiskLevel = 'line', w: RiskWeights = {}): number {
   const hist = h ?? emptyHistory();
-  const idle = smooth(hist.idle[test], PRIOR.idle, IDLE_WEIGHT);
+  // its own rate, from every test's (PRIOR.idle until a run is seen): else a file of many tests no
+  // change touches outranks one the change touches, by the prior alone (§84)
+  const idle = smooth(hist.idle[test], smooth(hist.kinds.idle, PRIOR.idle), IDLE_WEIGHT);
   if (kind === 'idle') return idle;
   const pk = smooth(hist.kinds[kind], PRIOR[kind]);
   if (kind !== 'line' || level === 'kind') return Math.max(idle, pk);

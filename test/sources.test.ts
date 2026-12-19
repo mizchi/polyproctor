@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
 import { emptyMap } from '../src/affected.ts';
 import type { SuiteSpec } from '../src/model.ts';
-import { blobHash, fileBlobs } from '../src/resultdb.ts';
+import { blobHash, fileBlobs, sourcesOf } from '../src/resultdb.ts';
 import { testSourcesOf } from '../src/sources.ts';
 import { tempDir } from './tmp.ts';
 
@@ -78,4 +79,33 @@ test("a test the map has no entry for keeps its suite's digest; a test's own ent
   assert.deepEqual(d.files(A)!.own, ['n/src/b.mjs', 'n/tests/a.test.mjs']);
   assert.deepEqual(d.files({ ...A, name: ['another'] })!.own, ['n/src/a.mjs', 'n/src/shared.mjs', 'n/tests/a.test.mjs']);
   rmSync(p.root, { recursive: true, force: true });
+});
+
+test('the sources digest: an untracked link to a directory, and a repository inside, as git takes them (they do not stop the run)', () => {
+  const root = tempDir('proctor-blobs-');
+  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, stdio: 'ignore' });
+  git(root, 'init', '-q', '.');
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src', 'a.mjs'), 'export const a = 1;\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'init');
+  // node_modules a link to another checkout's (git lists a link to a directory as the link), and an inner repository
+  mkdirSync(join(root, 'elsewhere'));
+  symlinkSync(join(root, 'elsewhere'), join(root, 'src', 'node_modules'));
+  mkdirSync(join(root, 'src', 'inner'));
+  git(join(root, 'src', 'inner'), 'init', '-q', '.');
+  writeFileSync(join(root, 'src', 'inner', 'x.txt'), 'x');
+  const d1 = sourcesOf(root, [join(root, 'src')]).get(join(root, 'src'));
+  assert.ok(d1, 'a digest, not an error');
+  const blob = fileBlobs(root, [join(root, 'src')]);
+  assert.equal(blob('src/node_modules'), blobHash(Buffer.from(join(root, 'elsewhere'))), "a link's blob is its target, as git's");
+  assert.equal(blob('src/inner'), 'directory');
+  // the link elsewhere: another digest; what is inside the inner repository: none of this one's
+  rmSync(join(root, 'src', 'node_modules'));
+  symlinkSync(join(root, 'src', 'inner'), join(root, 'src', 'node_modules'));
+  const d2 = sourcesOf(root, [join(root, 'src')]).get(join(root, 'src'));
+  assert.notEqual(d2, d1);
+  writeFileSync(join(root, 'src', 'inner', 'x.txt'), 'y');
+  assert.equal(sourcesOf(root, [join(root, 'src')]).get(join(root, 'src')), d2);
+  assert.equal(blob('src/gone.mjs'), 'deleted');
 });

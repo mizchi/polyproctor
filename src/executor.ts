@@ -79,6 +79,8 @@ export interface BatchRun {
   attempt?: number;
   /** the retries that followed this batch, in order (src/verdict.ts adds their cases up) */
   retries?: BatchRun[];
+  /** --bail: its process was killed when another batch's test failed for good (its times are cut short; its tests did not all run) */
+  stopped?: boolean;
   /** ms it waited (at the gate, for its turn when held) between its start and its end, which its overhead and CPU leave out */
   waitedMs?: number;
   /** held until its turn: the memory (MB) it took then */
@@ -130,6 +132,11 @@ export interface RunResult {
   decisions?: AdmissionDecision[];
   /** ms from the start until the first failure was known (the run's verdict, if it fails) */
   firstFailureMs?: number;
+  /**
+   * --bail: the run stopped when a test of this batch failed for good (after its retries; an
+   * exonerated one does not stop it), at bailMs; the batches killed then, and those never started
+   */
+  bail?: { batch: string; atMs: number; stopped: string[]; notStarted: string[] };
 }
 
 /** W3C trace context ids: 16 bytes for a trace, 8 for a span, as lowercase hex. */
@@ -314,6 +321,12 @@ export interface ExecOptions {
    * watched (retried past the suite's retries, then excused or failed); the rest are ordinary
    */
   triage?: Triage;
+  /**
+   * stop at the first test that fails for good (after its retries): no batch starts after it, the
+   * running ones are killed, no retry starts, and the run learns no times (those cut short are not
+   * the batches' times, and the batches beside them were crowded by batches that ended early)
+   */
+  bail?: boolean;
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
@@ -580,6 +593,23 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   // to take is not there for the held ones
   const memAvail = o.memAvailableMb ?? memAvailableMb;
   const runningNow = new Map<string, { pid: number; suite: string; workers: number }>();
+  // --bail: the processes of the attempts running now, those it killed, and the batch that failed
+  const active = new Set<Proc>();
+  const stopping = new Set<Proc>();
+  let bailed: RunResult['bail'] | undefined;
+  const failsNow = (b: Batch, c: TestCase) => {
+    const t = o.triage?.(c, [c]);
+    return t === undefined ? (o.retries?.(b.suite) ?? suiteOf(b).retries ?? 0) === 0 : t !== 'retry' && 'fail' in t;
+  };
+  const bail = (b: Batch) => {
+    if (bailed) return;
+    bailed = { batch: b.id, atMs: now(), stopped: [], notStarted: [] };
+    o.log(`bail  ${b.id}: a test failed for good; stopping ${active.size} running`);
+    for (const p of active) {
+      stopping.add(p);
+      p.kill();
+    }
+  };
   const growthMb = () => {
     let mb = 0;
     for (const [id, r] of runningNow) {
@@ -667,7 +697,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       for (const c of r.cases ?? []) seen.set(caseKey(c), [...(seen.get(caseKey(c)) ?? []), c]);
     };
     note(first);
-    for (let i = 1; i <= n + WATCH_RETRIES_MAX; i++) {
+    for (let i = 1; i <= n + WATCH_RETRIES_MAX && !bailed; i++) {
       // a failed test runs again while its suite's retries last; past them only when the triage says so
       const pick = (c: TestCase) => {
         const t = o.triage?.(c, seen.get(caseKey(c)) ?? [c]);
@@ -681,6 +711,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       (first.retries ??= []).push(last);
     }
     await release(b);
+    if (o.bail && !first.stopped && !runOk([first], o.triage)) bail(b);
     return first;
   };
 
@@ -785,6 +816,12 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const { s, adapter, cwd, outDir, tests, gate, unitPaths, fast, spanId, statFile } = p;
     if (proc.pid) sampler?.addBatch(b.id, proc.pid, s.services ?? [], b.workers);
     if (proc.pid) runningNow.set(b.id, { pid: proc.pid, suite: s.name, workers: b.workers });
+    active.add(proc);
+    // one that starts as the run bails (its process was on its way): it stops too
+    if (bailed) {
+      stopping.add(proc);
+      proc.kill();
+    }
     const startMs = now();
     // a held batch's process started before its turn: what it prepared is not in the turn's time
     const launchMs = heldMs === undefined ? Math.max(0, startMs - turnMs) : undefined;
@@ -798,6 +835,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
         streamed.push(c);
         if (c.status === 'failed') firstFailureMs ??= now();
         o.onCase?.(c, b);
+        // --bail: a failure that nothing retries or excuses is final as it streams in
+        if (c.status === 'failed' && o.bail && !attempt && failsNow(b, c)) bail(b);
       }
     };
     if (live) {
@@ -816,6 +855,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const code = await proc.code;
     clearTimeout(timer);
     runningNow.delete(b.id);
+    active.delete(proc);
+    const cut = stopping.has(proc);
+    if (cut && !attempt) bailed!.stopped.push(b.id);
     const { stdout, stderr } = proc;
     const endMs = now();
     const wrapped = readWrappedCpuMs(statFile);
@@ -864,8 +906,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     } catch (e) {
       error = stopped ? `${stopped.why}\n${stderr.slice(-2000)}` : `could not read the report: ${(e as Error).message}\n${stderr.slice(-2000)}`;
     }
+    if (cut) error = `stopped by --bail: a test of ${bailed!.batch} failed for good`;
     if (code !== 0 && !error) error = stderr.slice(-2000);
-    if (code !== 0 || error) firstFailureMs ??= endMs;
+    if ((code !== 0 || error) && !cut) firstFailureMs ??= endMs;
     const residualMs = busyMs - lptMakespan(units.map((u) => u.ms), b.workers);
     mark(`parsed ${b.id}`);
     if (adapter.outDirInCwd) {
@@ -874,7 +917,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       rmSync(outDir, { recursive: true, force: true });
     }
     const cpuNote =
-      (cpu?.demandCores !== undefined ? `, wanted ${cpu.demandCores.toFixed(2)} cores, CPU share ${(cpu.share ?? 1).toFixed(2)}` : '') +
+      (cpu?.demandCores !== undefined && Number.isFinite(cpu.demandCores) ? `, wanted ${cpu.demandCores.toFixed(2)} cores, CPU share ${(cpu.share ?? 1).toFixed(2)}` : '') +
       (isCold(cpu?.ioStallMs, endMs - startMs) ? `, cold: machine stalled on I/O ${((cpu!.ioStallMs! / (endMs - startMs)) * 100).toFixed(0)}% of the time` : '');
     o.log(`done  ${b.id} in ${((endMs - startMs) / 1000).toFixed(1)}s exit=${code} (overhead ${(residualMs / 1000).toFixed(1)}s${waits.ms >= 50 ? `, waited ${(waits.ms / 1000).toFixed(1)}s` : ''}${cpuNote})`);
     return {
@@ -891,6 +934,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       ...(firstFailureMs !== undefined ? { firstFailureMs } : {}),
       ...(launchMs !== undefined ? { launchMs } : {}),
       ...(attempt ? { attempt } : {}),
+      ...(cut ? { stopped: true } : {}),
       ...(waits.ms > 0 ? { waitedMs: waits.ms } : {}),
       ...(heldRssMb !== undefined ? { heldRssMb } : {}),
     };
@@ -903,6 +947,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (o.plan.strategy === 'sequential') {
       let prev: string | undefined;
       for (const b of o.plan.batches) {
+        if (bailed) break;
         decide(b, { ...(prev ? { waitedFor: 'previous' as const } : {}), clearedBy: prev ? [prev] : [], admitted: coresOf(b), cap: Infinity, running: [] });
         results.push(await runBatch(b));
         prev = b.id;
@@ -911,7 +956,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       o.plan.batches.forEach((b, i) => decide(b, { clearedBy: [], admitted: o.plan.batches.slice(0, i + 1).reduce((a, x) => a + coresOf(x), 0), cap: Infinity, running: o.plan.batches.slice(0, i).map((x) => x.id) }));
       results.push(...(await Promise.all(o.plan.batches.map(runBatch))));
     } else {
-      results.push(...(await listExecute(o, runBatch, suiteOf, running, decide)));
+      results.push(...(await listExecute(o, runBatch, suiteOf, running, decide, () => !!bailed)));
     }
   } finally {
     await dropHeld();
@@ -923,8 +968,13 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   sampler?.stop();
   mark('batches done');
 
+  if (bailed) {
+    const ran = new Set(results.map((r) => r.batch.id));
+    bailed.notStarted = o.plan.batches.filter((b) => !ran.has(b.id)).map((b) => b.id);
+  }
+  // a run that bailed learns no times (ExecOptions.bail); what it shows is computed all the same
   learnFromRun(
-    { config: o.config, history: o.history, variant: o.variant, perUnitPrior: (suite) => o.adapters.get(suite)!.perUnitOverheadPriorMs, learn: o.learn, learnAlone: o.learnAlone, learnAloneShare: o.learnAloneShare },
+    { config: o.config, history: o.history, variant: o.variant, perUnitPrior: (suite) => o.adapters.get(suite)!.perUnitOverheadPriorMs, learn: o.learn && !bailed, learnAlone: o.learnAlone && !bailed, learnAloneShare: o.learnAloneShare },
     results,
     sampler?.samples ?? [],
     epochMs,
@@ -950,6 +1000,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     traceId,
     rootSpanId,
     decisions,
+    ...(bailed ? { bail: bailed } : {}),
     ...(results.some((r) => r.firstFailureMs !== undefined) ? { firstFailureMs: Math.min(...results.flatMap((r) => (r.firstFailureMs !== undefined ? [r.firstFailureMs] : []))) } : {}),
   };
 }
@@ -960,6 +1011,8 @@ async function listExecute(
   suiteOf: (b: Batch) => SuiteSpec,
   running: Map<string, Promise<RunningService>>,
   decide: (b: Batch, d: Omit<AdmissionDecision, 't' | 'batch'>) => void = () => {},
+  /** --bail: true once the run stops: no batch is admitted after it */
+  stopped: () => boolean = () => false,
 ): Promise<BatchRun[]> {
   const caps = new Map((o.config.resources ?? []).map((r) => [r.name, r.capacity]));
   const used = new Map<string, number>();
@@ -978,6 +1031,10 @@ async function listExecute(
   return new Promise((resolve, reject) => {
     // cleared: the batch that just ended, or the service that just got ready
     const pump = (cleared?: { batch?: string; service?: string }) => {
+      if (stopped()) {
+        if (inflight === 0) resolve(out);
+        return;
+      }
       for (let i = 0; i < queue.length; ) {
         const b = queue[i];
         const servicesUp = (suiteOf(b).services ?? []).every((n) => ready.has(n));
@@ -999,7 +1056,7 @@ async function listExecute(
               inflight--;
               live.delete(b.id);
               for (const [res, n] of usage(b)) used.set(res, (used.get(res) ?? 0) - n);
-              if (queue.length === 0 && inflight === 0) resolve(out);
+              if ((queue.length === 0 || stopped()) && inflight === 0) resolve(out);
               else pump({ batch: b.id });
             })
             .catch(reject);

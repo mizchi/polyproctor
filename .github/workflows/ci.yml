@@ -1,0 +1,103 @@
+# polyproctor's own CI: what `npm run check` runs, the tests through ppr itself.
+#   pull request: the tests the change is likeliest to break first (fail-first: the risk ppr learned
+#                 from the lines each test ran), stopping at the first that fails for good (--bail):
+#                 a broken change is known in seconds, not at the end of the run
+#   push to main: every test, to the end; what ppr learns from it (times, the coverage map, the
+#                 results database) is saved for the pull requests after it
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # lint, tsrs, tsc: a second; a change that does not build is known before a test runs
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npx tsc --noEmit -p .
+
+  test:
+    runs-on: ubuntu-latest # 4 cores: proctor.self.json takes the machine's
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # the toolchains of the adapters' tests: pytest (sys.monitoring: 3.12+), go, cargo with LLVM's tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest coverage
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - run: rustup component add llvm-tools
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      # ppr's state: this branch's latest, else main's
+      - uses: actions/cache/restore@v4
+        with:
+          path: .proctor/proctor.self
+          key: ppr-self-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ppr-self-${{ github.ref }}-
+            ppr-self-refs/heads/main-
+
+      - name: test
+        run: node bin/ppr.mjs run --config proctor.self.json --keep-runs 3 ${{ github.event_name == 'pull_request' && '--order fail-first --bail' || '' }}
+
+      # saved when the tests fail too: the failures are what fail-first and the flaky detection learn from
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .proctor/proctor.self
+          key: ppr-self-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # main: the same tests under plain node --test, which does not depend on ppr working
+  test-node:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest coverage
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - run: rustup component add llvm-tools
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: npm run test:node

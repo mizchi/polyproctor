@@ -33,7 +33,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
@@ -171,6 +171,23 @@ export function failureCluster(reason: string): { pattern: string; id: string } 
 }
 
 /** git's blob hash of a file's content (sha1 of "blob <length>\0<content>"): the same whether git tracks the file or not */
+/**
+ * A path's blob hash as git takes it: a file's bytes, a symbolic link's target (a link to a
+ * directory: node_modules made a link to another checkout's); a directory git lists but does not look
+ * into (a repository inside, untracked: `sub/`) by the name 'directory'; 'deleted' when it is gone
+ */
+export function pathBlob(abs: string): string {
+  let st;
+  try {
+    st = lstatSync(abs);
+  } catch {
+    return 'deleted';
+  }
+  if (st.isSymbolicLink()) return blobHash(Buffer.from(readlinkSync(abs)));
+  if (st.isDirectory()) return 'directory';
+  return blobHash(readFileSync(abs));
+}
+
 export function blobHash(content: Buffer): string {
   return createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
 }
@@ -196,7 +213,7 @@ function listBlobs(root: string, dirs: string[]): { top: string; blob: Map<strin
   }
   for (const p of z(['ls-files', '-m', '-o', '--exclude-standard', '-z', '--', ...rels])) {
     const abs = join(top, p);
-    blob.set(p, existsSync(abs) ? blobHash(readFileSync(abs)) : 'deleted');
+    blob.set(p, pathBlob(abs));
   }
   return { top, blob };
 }
@@ -230,7 +247,7 @@ export function fileBlobs(root: string, dirs: string[]): (file: string) => strin
     let h = known.get(file);
     if (h === undefined) {
       const abs = join(root, file);
-      h = existsSync(abs) ? blobHash(readFileSync(abs)) : 'deleted';
+      h = pathBlob(abs);
       known.set(file, h);
     }
     return h;

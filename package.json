@@ -38,6 +38,7 @@
     "vitest": "^5.1.2"
   },
   "scripts": {
+    "check": "node scripts/check.mjs",
     "test": "node bin/ppr.mjs run --config proctor.self.json --keep-runs 10",
     "test:changed": "node bin/ppr.mjs run --config proctor.self.json --keep-runs 10 --affected",
     "test:node": "node --test test/*.test.ts",

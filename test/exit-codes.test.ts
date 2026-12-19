@@ -1,0 +1,92 @@
+// What ppr's exit code says (src/cli.ts, the head): 0 passed, 1 a test failed or none ran, 2 a usage
+// or config error (one line `error: ...` and its fix, no stack), 3 ppr's own error (its stack). And
+// a run that finds or reports no test does not pass (--pass-with-no-tests lets it).
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { tempDir } from './tmp.ts';
+
+const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+const ppr = (dir: string, ...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8' });
+
+/** a suite of TAP files: each unit's runner prints what the unit file holds */
+function project(glob = 'tests/*.t') {
+  const dir = tempDir('proctor-exit-');
+  writeFileSync(join(dir, 'cfg.json'), JSON.stringify({ cores: 1, services: [], suites: [{ name: 's', adapter: 'command', cwd: '.', defaultWorkers: 1, command: { run: ['node', 't.mjs', '{units}'], discover: { glob }, format: 'tap' } }] }));
+  writeFileSync(join(dir, 't.mjs'), "import { readFileSync } from 'node:fs';\nconst out = process.argv.slice(2).map((f) => readFileSync(f, 'utf8')).join('');\nprocess.stdout.write(out);\nprocess.exitCode = /^not ok/m.test(out) ? 1 : 0;\n");
+  mkdirSync(join(dir, 'tests'));
+  return dir;
+}
+
+/** a usage error: exit 2, `error: ...` first, the fix after, and no stack */
+function usage(r: ReturnType<typeof ppr>, what: RegExp) {
+  assert.equal(r.status, 2, r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.match(lines[0], /^error: /);
+  assert.match(lines[0], what);
+  assert.ok(!/^\s+at /m.test(r.stderr), `no stack:\n${r.stderr}`);
+}
+
+test('exit 0 when the tests pass, 1 when one fails', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');
+  assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 0);
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nnot ok 1 - a\n1..1\n');
+  assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 1);
+});
+
+test('exit 2, one line and its fix: an unknown flag, a bad value, an unknown command, a config not there or not JSON', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');
+  const unknown = ppr(dir, 'run', '--config', 'cfg.json', '--no-such-flag');
+  usage(unknown, /--no-such-flag/);
+  assert.match(unknown.stderr, /^ {2}fix: /m);
+  usage(ppr(dir, 'run', '--config', 'cfg.json', '--order', 'sideways'), /--order must be one of makespan, fail-first/);
+  usage(ppr(dir, 'frobnicate', '--config', 'cfg.json'), /unknown command frobnicate/);
+  const missing = ppr(dir, 'run', '--config', 'nope.json');
+  usage(missing, /no config at nope\.json/);
+  assert.match(missing.stderr, /^ {2}fix: /m);
+  writeFileSync(join(dir, 'bad.json'), '{\n  "suites": [,]\n}\n');
+  usage(ppr(dir, 'run', '--config', 'bad.json'), /bad\.json is not JSON/);
+  writeFileSync(join(dir, 'empty.json'), '{}\n');
+  usage(ppr(dir, 'run', '--config', 'empty.json'), /has no "suites" list/);
+});
+
+test('exit 3 for ppr\'s own error: its stack, and that it is not a test failure', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');
+  assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 0);
+  // its own state, broken: not the person's error, nor a test's
+  writeFileSync(join(dir, '.proctor', 'cfg', 'history.json'), '{');
+  const r = ppr(dir, 'run', '--config', 'cfg.json');
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /^\s+at /m);
+  assert.match(r.stderr, /internal error \(exit 3\), not a test failure/);
+});
+
+test('a suite that finds no tests fails the run (exit 2: its discovery is wrong), unless --pass-with-no-tests', () => {
+  const dir = project('nothing/*.t');
+  const r = ppr(dir, 'run', '--config', 'cfg.json');
+  usage(r, /suite s found no tests/);
+  assert.match(r.stderr, /fix: fix the suite's discovery in cfg\.json, or pass --pass-with-no-tests/);
+  const ok = ppr(dir, 'run', '--config', 'cfg.json', '--pass-with-no-tests');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stderr, /no tests: suite s found none \(--pass-with-no-tests\)/);
+});
+
+test('a suite whose units ran whole and reported no test fails the run (exit 1), unless --pass-with-no-tests', () => {
+  const dir = project();
+  // a runner that found no test in its file: TAP's empty plan
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\n1..0\n');
+  const r = ppr(dir, 'run', '--config', 'cfg.json');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^no tests: suite s ran 1 units and they reported no test \(--pass-with-no-tests allows it\)$/m);
+  assert.equal(ppr(dir, 'run', '--config', 'cfg.json', '--pass-with-no-tests').status, 0);
+  // a skipped test is a test the runner found
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a # SKIP not here\n1..1\n');
+  assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 0);
+});

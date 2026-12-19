@@ -19,9 +19,11 @@ test('risk: the priors before anything is seen, the idle rate a floor', () => {
   near(riskOf(undefined, 't', 'line'), PRIOR.line);
   near(riskOf(undefined, 't', 'again'), PRIOR.again);
   near(riskOf(undefined, 't', 'idle'), PRIOR.idle);
-  // a test that fails with nothing touching it: its own rate holds under every reason
+  // a test that fails with nothing touching it: its own rate holds under every reason (each run, the
+  // 30 other tests nothing touched pass: every test's rate, which each test's starts from, §84)
   const h = emptyHistory();
-  for (let i = 0; i < 10; i++) observe(h, [{ test: 'flaky', kind: 'idle', touched: [], failed: true }]);
+  const others = Array.from({ length: 30 }, (_, i) => ({ test: `o${i}`, kind: 'idle' as const, touched: [], failed: false }));
+  for (let i = 0; i < 10; i++) observe(h, [{ test: 'flaky', kind: 'idle', touched: [], failed: true }, ...others]);
   for (let i = 0; i < 20; i++) observe(h, [{ test: 'x', kind: 'line', touched: [{ file: 'a', text: 'l' }], failed: false }]);
   assert.ok(riskOf(h, 'flaky', 'idle') > 0.4);
   assert.ok(riskOf(h, 'flaky', 'line', [{ file: 'a', text: 'l' }]) >= riskOf(h, 'flaky', 'idle'));
@@ -99,6 +101,50 @@ test('selection: each pick says why and which old lines it ran; the history lear
   assert.equal(map.history.tests[testKey('s', 't/a.test.mjs', ['neg'])].f, 1);
 });
 
+test('risk: a test\'s own rate with nothing touching it starts from every test\'s, learned by the run (§84)', () => {
+  const h = emptyHistory();
+  const run = (n: number, failing = 0) => observe(h, Array.from({ length: n }, (_, i) => ({ test: `t${i}`, kind: 'idle' as const, touched: [], failed: i < failing })));
+  // one run of 300 tests nothing touched, all passed: a test never seen is far below the prior
+  run(300);
+  near(h.kinds.idle!.n, 300);
+  assert.ok(riskOf(h, 'unseen', 'idle') < PRIOR.idle / 20, String(riskOf(h, 'unseen', 'idle')));
+  // decayed once a run, not once an observation (else the run's last few would be all it keeps)
+  run(300, 3);
+  near(h.kinds.idle!.n, 300 * DECAY + 300);
+  near(h.kinds.idle!.f, 3);
+  // so a file of 13 tests the change does not touch is less likely to fail than one test whose line changed
+  const line = riskOf(h, 'x', 'line', [{ file: 'a', text: 'l' }]);
+  const file13 = 1 - (1 - riskOf(h, 'unseen', 'idle')) ** 13;
+  assert.ok(file13 < line, `${file13} >= ${line}`);
+  // a test that fails on its own still stands out
+  for (let i = 0; i < 5; i++) observe(h, [{ test: 'flaky', kind: 'idle', touched: [], failed: true }]);
+  assert.ok(riskOf(h, 'flaky', 'idle') > 0.25);
+});
+
+test('selection: tests picked for the same reason fail together, as one; for reasons apart, independently (§84)', () => {
+  const root = tempDir('proctor-sel-');
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 't'));
+  const SRC = ['export function f(x) {', '  if (x > 0) return 1;', '  return 2;', '}', ''].join('\n');
+  writeFileSync(join(root, 'src/a.mjs'), SRC);
+  writeFileSync(join(root, 't/a.test.mjs'), 'tests\n');
+  const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['src/**', 't/**'] } };
+  const cov = (name: string[], lines: number[]): Coverage => ({ suite: 's', unit: 't/a.test.mjs', name, lines: new Map([['src/a.mjs', new Set(lines)]]), executable: new Map([['src/a.mjs', new Set([1, 2, 3])]]), ok: true, ms: 10 });
+  const units = new Map([['s', ['t/a.test.mjs']]]);
+  const o = { root, suites: [suite], wholeUnits: new Set(['s:t/a.test.mjs']), wholeSuites: new Set(['s']) };
+  const read = (now: string) => (f: string) => (f === 'src/a.mjs' ? now : f === 't/a.test.mjs' ? 'tests\n' : undefined);
+  // three tests that ran the changed line: one reason, the chance of one of them
+  const same = recordRun(emptyMap(), [cov(['a'], [1, 2, 3]), cov(['b'], [1, 2, 3]), cov(['c'], [1, 2, 3])], o);
+  const [u] = selectAffected(same, { root, suites: [suite], units, read: read(SRC.replace('return 2;', 'return 3;')) })[0].units;
+  assert.equal(u.picks.length, 3);
+  near(u.risk, PRIOR.line);
+  // two tests, each of a changed line of its own: either may fail
+  const apart = recordRun(emptyMap(), [cov(['p'], [1, 2]), cov(['q'], [1, 3])], o);
+  const [v] = selectAffected(apart, { root, suites: [suite], units, read: read(SRC.replace('return 1;', 'return 5;').replace('return 2;', 'return 3;')) })[0].units;
+  assert.deepEqual(v.picks.map((p) => p.why), ['src/a.mjs:2', 'src/a.mjs:3']);
+  near(v.risk, 1 - (1 - PRIOR.line) ** 2);
+});
+
 test('carry: a recorded change moves each changed line\'s history to its new text', () => {
   const root = tempDir('proctor-carry-');
   mkdirSync(join(root, 'src'));
@@ -138,6 +184,18 @@ function ctxOf(cores: number, ds: { ms: number; risk?: number }[], o: { live?: b
 test('fail-first order: risky units by p/t, the rest longest first', () => {
   const ctx = ctxOf(1, [{ ms: 100 }, { ms: 1000, risk: 0.5 }, { ms: 300 }, { ms: 100, risk: 0.2 }, { ms: 50, risk: 0.01 }]);
   assert.deepEqual(failFirstOrder(ctx, ctx.units.get('s')!, 1).map((u) => u.path), ['f3', 'f1', 'f2', 'f0', 'f4']);
+});
+
+test('fail-first order: a unit the change touches goes ahead of those it does not, however small its risk (§84)', () => {
+  // f2: one test whose line changed (0.03), short; f0, f1: long files of many tests nothing touched
+  const ctx = ctxOf(1, [{ ms: 5000, risk: 0.04 }, { ms: 3000, risk: 0.02 }, { ms: 200, risk: 0.03 }, { ms: 8000, risk: 0.2 }]);
+  const us = ctx.units.get('s')!;
+  us[2].touched = true;
+  us[3].touched = true;
+  assert.deepEqual(failFirstOrder(ctx, us, 1).map((u) => u.path), ['f2', 'f3', 'f0', 'f1']);
+  // untouched, it would go last (the rest longest first)
+  delete us[2].touched;
+  assert.deepEqual(failFirstOrder(ctx, us, 1).map((u) => u.path), ['f3', 'f0', 'f1', 'f2']);
 });
 
 test('expected verdict: one worker, in order of p/t, is the hand-computed E[V], and beats the reverse', () => {

@@ -142,6 +142,8 @@ export interface Unit {
   tests?: string[][];
   /** the chance that it fails, when known (src/risk.ts): fail-first plans run the risky ones first */
   risk?: number;
+  /** the change touches it (its risk is more than its own rate when nothing does): fail-first runs it ahead of those it does not touch, however small its risk */
+  touched?: boolean;
 }
 
 export const unitId = (u: Unit) => `${u.suite}:${u.path}`;

@@ -83,6 +83,14 @@
 // --order makespan | fail-first: plan for the end, or for the first failure: the tests most likely to
 //          fail first (src/risk.ts learns how likely a test is to fail from the changed lines it ran),
 //          and a small probe batch of them in front (default fail-first with --affected, else makespan)
+// --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
+//          the batches running are killed, no other starts, and the run learns no times; the last line
+//          says what did not run (src/executor.ts, ExecOptions.bail)
+// --pass-with-no-tests: a suite that finds no tests, or whose units ran whole and reported none, does
+//          not fail the run (by default it does: a glob that matches nothing is not a pass)
+//
+// The exit code: 0 the run passed; 1 a test failed (or reported nothing, or was stopped); 2 a usage or
+// config error, said on one line `error: ...` with the fix on the next; 3 ppr's own error (its stack).
 // --shapes suite=MxK,...: optimized keeps these shapes (M batches of K workers) instead of searching them
 // --search descent | full: optimized searches the shapes by coordinate descent (default), or with
 //          src/search.ts (Perotin-Sun starts, upward rank, SGS with forward-backward improvement,
@@ -168,7 +176,31 @@ import { mergeHistory, mergeMaps } from './statemerge.ts';
 // relative to it. --config defaults to proctor.config.json in the current directory.
 const defaultConfig = 'proctor.config.json';
 
-const { values: flags, positionals } = parseArgs({
+/** what the person running ppr can fix: exit 2, one line and its fix, no stack */
+class UsageError extends Error {
+  fix?: string;
+  constructor(message: string, fix?: string) {
+    super(message);
+    this.fix = fix;
+  }
+}
+
+function usageExit(e: UsageError): never {
+  console.error(`error: ${e.message}`);
+  if (e.fix) console.error(`  fix: ${e.fix}`);
+  process.exit(2);
+}
+
+const { values: flags, positionals } = (() => {
+  try {
+    return parseFlags();
+  } catch (e) {
+    return usageExit(new UsageError((e as Error).message, 'the flags are listed at the head of src/cli.ts (and in README.md, How to run it)'));
+  }
+})();
+
+function parseFlags() {
+  return parseArgs({
   allowPositionals: true,
   options: {
     strategy: { type: 'string', default: 'optimized' },
@@ -227,8 +259,13 @@ const { values: flags, positionals } = parseArgs({
     json: { type: 'boolean', default: false },
     /** plan for the end (makespan) or for the first failure (fail-first; the default with --affected) */
     order: { type: 'string' },
+    /** run: stop at the first test that fails for good (after its retries) */
+    bail: { type: 'boolean', default: false },
+    /** run: a suite that finds no tests, or whose tests report none, does not fail the run */
+    'pass-with-no-tests': { type: 'boolean', default: false },
   },
-});
+  });
+}
 
 // the project: the config's directory, or its root (relative to it), for a config kept elsewhere
 const root = (() => {
@@ -245,7 +282,7 @@ const root = (() => {
 const ORDERS = ['makespan', 'fail-first'] as const;
 function planOrder(): (typeof ORDERS)[number] {
   const o = flags.order ?? (flags.affected ? 'fail-first' : 'makespan');
-  if (!(ORDERS as readonly string[]).includes(o)) throw new Error(`--order must be one of ${ORDERS.join(', ')}`);
+  if (!(ORDERS as readonly string[]).includes(o)) throw new UsageError(`--order must be one of ${ORDERS.join(', ')}`);
   return o as (typeof ORDERS)[number];
 }
 
@@ -261,7 +298,7 @@ function openReporters(specs: string[]): { onCase(c: TestCase): void; end(summar
   let stdout = false;
   for (const spec of specs.flatMap((x) => x.split(','))) {
     const [name, file] = spec.split('=') as [ReporterName, string | undefined];
-    if (!REPORTERS.includes(name)) throw new Error(`--reporter must be one of ${REPORTERS.join(', ')} (optionally =FILE)`);
+    if (!REPORTERS.includes(name)) throw new UsageError(`--reporter must be one of ${REPORTERS.join(', ')} (optionally =FILE)`);
     if (!file || file === '-') {
       stdout = true;
       rs.push({ r: reporter(name, (x) => process.stdout.write(x)) });
@@ -278,7 +315,7 @@ function openReporters(specs: string[]): { onCase(c: TestCase): void; end(summar
 }
 
 const formatOf = (f: string): Format => {
-  if (!FORMATS.includes(f as Format)) throw new Error(`format must be one of ${FORMATS.join(', ')}`);
+  if (!FORMATS.includes(f as Format)) throw new UsageError(`format must be one of ${FORMATS.join(', ')}`);
   return f as Format;
 };
 
@@ -320,8 +357,26 @@ interface Setup {
   chromium?: string;
 }
 
+/** the config as written: one that is not there, or does not parse, is a usage error */
+function readConfig(): Config {
+  let text: string;
+  try {
+    text = readFileSync(flags.config!, 'utf8');
+  } catch (e) {
+    throw new UsageError(`no config at ${flags.config} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`, `write one (README.md, Config), or point --config at it`);
+  }
+  let raw: Config;
+  try {
+    raw = JSON.parse(text) as Config;
+  } catch (e) {
+    throw new UsageError(`${flags.config} is not JSON: ${(e as Error).message}`, 'fix the JSON (README.md, Config has an example)');
+  }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.suites)) throw new UsageError(`${flags.config} has no "suites" list`, 'give it "suites": [{ "name", "adapter", "cwd", ... }] (README.md, Config)');
+  return raw;
+}
+
 async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
-  const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
+  const raw = readConfig();
   const chromium = findChromium();
   // --own-browser: Playwright workers launch their own Chromium (Playwright's default),
   // so the suite no longer waits for the shared browser service.
@@ -343,7 +398,7 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
   };
   const units0 = await discover(config, adapters, false);
   const ctx = (cfg = config, model = flags['cpu-model'] as CpuModel, flat = false, only?: Chosen): PlanContext => {
-    if (!CPU_MODELS.includes(model)) throw new Error(`--cpu-model must be one of ${CPU_MODELS.join(', ')}`);
+    if (!CPU_MODELS.includes(model)) throw new UsageError(`--cpu-model must be one of ${CPU_MODELS.join(', ')}`);
     const est0 = history.estimates(cfg, variant, (suite) => adapters.get(suite)!.perUnitOverheadPriorMs, flat);
     // a unit that runs some of its tests takes their share of its time (src/affected.ts)
     const est = only ? { ...est0, unitMs: (u: Unit, k: number) => est0.unitMs(u, k) * (only.share.get(unitId(u)) ?? 1) } : est0;
@@ -386,7 +441,7 @@ const parseShapes = (v?: string): Record<string, Shape> | undefined =>
     ? Object.fromEntries(
         v.split(',').map((x) => {
           const m = /^\s*([^=]+)=(\d+)x(\d+)\s*$/.exec(x);
-          if (!m) throw new Error(`--shapes: expected suite=MxK, got ${x}`);
+          if (!m) throw new UsageError(`--shapes: expected suite=MxK, got ${x}`);
           return [m[1], { m: Number(m[2]), k: Number(m[3]) }];
         }),
       )
@@ -457,6 +512,7 @@ async function runOnce(
     measureCpu: opts.learn || !!opts.learnAlone || !!opts.learnAloneShare || flags['measure-cpu'],
     ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
     ...(triage ? { triage } : {}),
+    ...(flags.bail ? { bail: true } : {}),
     env: st.chromium ? { PROCTOR_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
@@ -472,10 +528,12 @@ async function runOnce(
   if (learnFails) {
     st.history.observeCases(
       allCases.filter((c) => c.status === 'failed'),
-      result.batches.flatMap((b) => (b.cases ?? []).filter((c) => b.batch.units.some((u) => u.path === c.file && !u.tests))),
+      // (a batch --bail stopped did not run its units whole)
+      result.batches.flatMap((b) => (b.stopped ? [] : (b.cases ?? []).filter((c) => b.batch.units.some((u) => u.path === c.file && !u.tests)))),
     );
     const failed = new Set(verdicts.filter((v) => v.verdict === 'failed').map((v) => unitId({ suite: v.suite, path: v.file ?? '' })));
-    st.history.observeCoFailure(plan.batches.flatMap((b) => b.units).map((u) => ({ risk: u.risk ?? 0, failed: failed.has(unitId(u)) })));
+    // a run that bailed did not see whether the units it did not finish fail with the one that failed
+    if (!result.bail) st.history.observeCoFailure(plan.batches.flatMap((b) => b.units).map((u) => ({ risk: u.risk ?? 0, failed: failed.has(unitId(u)) })));
   }
   if (opts.learn || opts.learnAlone || learnFails) st.history.save();
   mark('history saved');
@@ -493,7 +551,8 @@ async function runOnce(
   // sent while the rest is recorded (where OTEL_EXPORTER_OTLP_* give an endpoint)
   const sending = exportOtlp(otlp);
   mark('cases, result, trace, otlp written');
-  for (const b of result.batches) if (b.error) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
+  // (what --bail stopped: the summary's last line says)
+  for (const b of result.batches) if (b.error && !b.stopped) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
   if (!flags['no-record']) recordCoverage(st, runDir, result);
   mark('coverage recorded');
   if (!flags['no-record']) recordSpectra(st, runId, runDir);
@@ -509,7 +568,7 @@ const dbPath = () => flags.db ?? join(stateDir, 'results.db');
 
 const shardBy = (): 'count' | 'work' | 'bound' => {
   const v = flags['shard-by'] ?? 'bound';
-  if (v !== 'count' && v !== 'work' && v !== 'bound') throw new Error(`--shard-by: count, work or bound, got ${v}`);
+  if (v !== 'count' && v !== 'work' && v !== 'bound') throw new UsageError(`--shard-by: count, work or bound, got ${v}`);
   return v;
 };
 
@@ -548,26 +607,26 @@ function watchPeriodOf(): Pick<WatchPolicy, 'period' | 'span'> {
   const spec = flags['watch-period'];
   const from = flags['watch-period-from'];
   if (spec === undefined) {
-    if (from !== undefined) throw new Error('--watch-period-from needs --watch-period with a time (90d, 3mo, ...)');
+    if (from !== undefined) throw new UsageError('--watch-period-from needs --watch-period with a time (90d, 3mo, ...)');
     return {};
   }
   if (/^\d+$/.test(spec)) {
-    if (from !== undefined) throw new Error(`--watch-period-from needs a period of time (90d, 3mo, ...), not of runs (${spec})`);
-    if (!(Number(spec) >= 1)) throw new Error(`--watch-period must be at least 1 run, not ${spec}`);
+    if (from !== undefined) throw new UsageError(`--watch-period-from needs a period of time (90d, 3mo, ...), not of runs (${spec})`);
+    if (!(Number(spec) >= 1)) throw new UsageError(`--watch-period must be at least 1 run, not ${spec}`);
     return { period: Number(spec) };
   }
   const m = /^(\d+(?:\.\d+)?)(h|d|w|mo|y)$/.exec(spec);
-  if (!m) throw new Error(`--watch-period must be a number of runs or a time (24h, 90d, 12w, 3mo, 1y), not ${spec}`);
+  if (!m) throw new UsageError(`--watch-period must be a number of runs or a time (24h, 90d, 12w, 3mo, 1y), not ${spec}`);
   const origin = from === undefined ? 0 : Date.parse(from);
-  if (!Number.isFinite(origin)) throw new Error(`--watch-period-from must be a date (2026-01-01, or an ISO time), not ${from}`);
+  if (!Number.isFinite(origin)) throw new UsageError(`--watch-period-from must be a date (2026-01-01, or an ISO time), not ${from}`);
   const n = Number(m[1]);
   if (m[2] === 'mo' || m[2] === 'y') {
     const months = n * (m[2] === 'y' ? 12 : 1);
-    if (!(Number.isInteger(months) && months >= 1)) throw new Error(`--watch-period: whole months only, not ${spec}`);
+    if (!(Number.isInteger(months) && months >= 1)) throw new UsageError(`--watch-period: whole months only, not ${spec}`);
     return { span: { months, origin } };
   }
   const ms = n * { h: 3_600_000, d: 86_400_000, w: 604_800_000 }[m[2] as 'h' | 'd' | 'w'];
-  if (!(ms >= 3_600_000)) throw new Error(`--watch-period must be at least 1h, not ${spec}`);
+  if (!(ms >= 3_600_000)) throw new UsageError(`--watch-period must be at least 1h, not ${spec}`);
   return { span: { ms, origin } };
 }
 
@@ -576,7 +635,7 @@ function runTimeOf(started: number): number {
   const now = process.env.PROCTOR_NOW;
   if (now === undefined || now === '') return started;
   const t = /^\d+$/.test(now) ? Number(now) : Date.parse(now);
-  if (!Number.isFinite(t)) throw new Error(`PROCTOR_NOW must be an ISO time or ms since 1970, not ${now}`);
+  if (!Number.isFinite(t)) throw new UsageError(`PROCTOR_NOW must be an ISO time or ms since 1970, not ${now}`);
   return t;
 }
 
@@ -594,13 +653,13 @@ function periodNote(policy: WatchPolicy, stream: WatchStream): string | undefine
 function parseLane(spec: string): { index: number; count: number; auto?: undefined } | { auto: true; count?: number } {
   const a = /^auto(?:\/(\d+))?$/.exec(spec);
   if (a) {
-    if (a[1] !== undefined && !(Number(a[1]) >= 1)) throw new Error(`--watch-lane: expected auto/W with W at least 1, not ${spec}`);
+    if (a[1] !== undefined && !(Number(a[1]) >= 1)) throw new UsageError(`--watch-lane: expected auto/W with W at least 1, not ${spec}`);
     return { auto: true, ...(a[1] !== undefined ? { count: Number(a[1]) } : {}) };
   }
   const m = /^(\d+)\/(\d+)$/.exec(spec);
   const index = Number(m?.[1]);
   const count = Number(m?.[2]);
-  if (!m || !(index >= 1 && index <= count)) throw new Error(`--watch-lane: expected i/L with i from 1 to L, auto or auto/W, not ${spec}`);
+  if (!m || !(index >= 1 && index <= count)) throw new UsageError(`--watch-lane: expected i/L with i from 1 to L, auto or auto/W, not ${spec}`);
   return { index, count };
 }
 const laneSpec = () => (flags['watch-lane'] === undefined ? undefined : parseLane(flags['watch-lane']));
@@ -677,15 +736,15 @@ function lanesReport(): string {
 function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane, run: { at: number; quiet?: boolean } = { at: Date.now() }): (ReturnType<typeof triageOf> & { correction: Correction }) | undefined {
   if (flags['no-quarantine'] || !existsSync(dbPath())) return undefined;
   const alpha = flags['watch-alpha'] === undefined ? DEFAULT_WATCH.alpha : Number(flags['watch-alpha']);
-  if (!(alpha > 0 && alpha < 1)) throw new Error(`--watch-alpha must be between 0 and 1, not ${flags['watch-alpha']}`);
+  if (!(alpha > 0 && alpha < 1)) throw new UsageError(`--watch-alpha must be between 0 and 1, not ${flags['watch-alpha']}`);
   const correction = (flags['watch-correction'] ?? DEFAULT_WATCH.correction) as Correction;
-  if (!CORRECTIONS.includes(correction)) throw new Error(`--watch-correction must be ${CORRECTIONS.join(', ')}, not ${correction}`);
+  if (!CORRECTIONS.includes(correction)) throw new UsageError(`--watch-correction must be ${CORRECTIONS.join(', ')}, not ${correction}`);
   // the executor runs a watched test at least 11 times (its suite's retries, then 10 more)
   const maxAttempts = flags['watch-attempts'] === undefined ? DEFAULT_WATCH.maxAttempts : Number(flags['watch-attempts']);
-  if (!(Number.isInteger(maxAttempts) && maxAttempts >= 1 && maxAttempts <= 11)) throw new Error(`--watch-attempts must be an integer from 1 to 11, not ${flags['watch-attempts']}`);
+  if (!(Number.isInteger(maxAttempts) && maxAttempts >= 1 && maxAttempts <= 11)) throw new UsageError(`--watch-attempts must be an integer from 1 to 11, not ${flags['watch-attempts']}`);
   const { period, span } = watchPeriodOf();
-  if ((period || span) && !online(correction)) throw new Error(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
-  if (laneSpec() && !online(correction)) throw new Error(`--watch-lane needs --watch-correction spend or lond, not ${correction}`);
+  if ((period || span) && !online(correction)) throw new UsageError(`--watch-period needs --watch-correction spend or lond, not ${correction}`);
+  if (laneSpec() && !online(correction)) throw new UsageError(`--watch-lane needs --watch-correction spend or lond, not ${correction}`);
   const lane = laneOfRun(ciLane);
   const db = new ResultDb(dbPath());
   const profiles = watchProfiles(db);
@@ -724,7 +783,7 @@ function quarantineOf(st: Setup, sources: SourcesOf, ciLane?: CiLane, run: { at:
  */
 function sourcesOfRun(st: Setup): RunSources {
   const by = flags['sources-by'] === 'tests' ? 'files' : (flags['sources-by'] ?? 'lines');
-  if (by !== 'lines' && by !== 'files' && by !== 'suite') throw new Error(`--sources-by must be lines, files or suite, not ${by}`);
+  if (by !== 'lines' && by !== 'files' && by !== 'suite') throw new UsageError(`--sources-by must be lines, files or suite, not ${by}`);
   const cwdOf = (s: string) => resolve(root, st.config.suites.find((x) => x.name === s)?.cwd ?? '.');
   const dirs = st.config.suites.map((s) => cwdOf(s.name));
   const bySuite = sourcesOf(root, dirs);
@@ -820,7 +879,8 @@ function attemptCoverage(config: Config, runDir: string, want: (k: TestCase) => 
     const spec = s.coverage;
     if (!spec) continue;
     const cwd = join(root, s.cwd);
-    for (const b of result.batches.filter((x) => x.batch.suite === s.name).flatMap(attemptsOf)) {
+    // (not what --bail stopped: its process was killed mid-write, and its tests did not all run)
+    for (const b of result.batches.filter((x) => x.batch.suite === s.name).flatMap(attemptsOf).filter((x) => !x.stopped)) {
       const units = b.batch.units.map((u) => u.path);
       const path = join(runDir, 'batches', b.batch.id, spec.path);
       if (!existsSync(path)) continue;
@@ -902,7 +962,21 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult) {
   if (!st.config.suites.some((s) => s.coverage)) return;
   const { covs } = readRunCoverage(st.config, runDir);
   mark('coverage: read');
-  if (!covs.length) return;
+  // what --bail stopped: its coverage is not read, its tests that ended before it are, from their
+  // cases (the one that stopped the run is often among them: its failure is what fail-first learns)
+  const cut = result.batches.filter((b) => b.stopped).flatMap((b) => {
+    const units = b.batch.units.map((u) => u.path);
+    const done = (b.cases ?? []).filter((c) => c.status === 'passed' || c.status === 'failed');
+    if (st.config.suites.find((s) => s.name === b.batch.suite)?.coverage)
+      return done.flatMap((c) => ((u) => (u === undefined ? [] : [{ suite: b.batch.suite, unit: u, name: c.name, ok: c.status !== 'failed' }]))(unitOfCase(c.file, units)));
+    const ok = new Map<string, boolean>();
+    for (const c of done) {
+      const u = unitOfCase(c.file, units);
+      if (u !== undefined) ok.set(u, (ok.get(u) ?? true) && c.status !== 'failed');
+    }
+    return [...ok].map(([unit, k]) => ({ suite: b.batch.suite, unit, name: [], ok: k }));
+  });
+  if (!covs.length && !cut.length) return;
   const map = loadMap(mapPath());
   // what the tests that ran did, against why they ran: the selection the map before the run makes
   // (the files are as they were when the run started)
@@ -910,11 +984,12 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult) {
   const ran = [
     ...covs.flatMap((c) => (c.unit === undefined ? [] : [{ suite: c.suite, unit: c.unit, name: c.name, ok: c.ok ?? true }])),
     // suites without coverage: their units, as a whole
-    ...result.batches.filter((b) => !st.config.suites.find((s) => s.name === b.batch.suite)?.coverage).flatMap((b) => b.units.map((u) => ({ suite: b.batch.suite, unit: u.path, name: [], ok: u.ok }))),
+    ...result.batches.filter((b) => !b.stopped && !st.config.suites.find((s) => s.name === b.batch.suite)?.coverage).flatMap((b) => b.units.map((u) => ({ suite: b.batch.suite, unit: u.path, name: [], ok: u.ok }))),
+    ...cut,
   ];
   mark('coverage: the selection before the run');
   map.history = observe(map.history ?? emptyHistory(), observationsOf(before, ran));
-  const wholeUnits = new Set(result.batches.flatMap((b) => b.batch.units.filter((u) => !u.tests).map((u) => `${u.suite}:${u.path}`)));
+  const wholeUnits = new Set(result.batches.flatMap((b) => (b.stopped ? [] : b.batch.units.filter((u) => !u.tests).map((u) => `${u.suite}:${u.path}`))));
   // a sharded run of every test: the machines run each suite whole between them, on the same code, so
   // this machine's share of a suite stands for the suite (its inventory: src/affected.ts, recordRun)
   const unitsOf = (s: SuiteSpec) => (shardShare?.get(s.name)?.length ? shardShare.get(s.name)! : (st.units.get(s.name) ?? []));
@@ -933,7 +1008,7 @@ function affectedChoice(st: Setup): { sel: SuiteChoice[]; chosen: Chosen } {
   const units = new Map<string, Unit[]>();
   const share = new Map<string, number>();
   for (const c of sel) {
-    units.set(c.suite, c.units.map((u) => ({ suite: c.suite, path: u.unit, ...(u.tests ? { tests: u.tests } : {}), risk: u.risk })));
+    units.set(c.suite, c.units.map((u) => ({ suite: c.suite, path: u.unit, ...(u.tests ? { tests: u.tests } : {}), risk: u.risk, ...(u.kind !== 'idle' ? { touched: true } : {}) })));
     for (const u of c.units) if (u.tests && u.ms !== undefined && u.wholeMs) share.set(`${c.suite}:${u.unit}`, Math.min(1, Math.max(0.05, u.ms / u.wholeMs)));
   }
   return { sel, chosen: { units, share, risk: testRisks(sel, loadMap(mapPath())) } };
@@ -956,7 +1031,7 @@ function retryRuleOf(st: Setup, chosen: Chosen | undefined): RetryRule | undefin
   const cost = flags['red-cost'] ?? String(DEFAULT_RED_COST_MS / 1000);
   if (cost === 'off' || !chosen?.risk) return undefined;
   const redCostMs = Number(cost) * 1000;
-  if (!(redCostMs >= 0)) throw new Error(`--red-cost must be seconds or off, not ${cost}`);
+  if (!(redCostMs >= 0)) throw new UsageError(`--red-cost must be seconds or off, not ${cost}`);
   const db = existsSync(dbPath()) ? new ResultDb(dbPath()) : undefined;
   const counts = db ? flakeCounts(db) : { tests: new Map(), suites: new Map() };
   db?.close();
@@ -988,7 +1063,29 @@ function riskChoice(st: Setup): Chosen {
     const ps = map.entries.filter((e) => e.suite === u.suite && e.unit === u.path).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
     return ps.length ? 1 - ps.reduce((a, p) => a * (1 - p), 1) : riskOf(map.history, testKey(u.suite, u.path, []), 'idle');
   };
-  return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u) }))])), share: new Map(), risk: testRisks(sel, map) };
+  const touched = new Set(sel.flatMap((c) => c.units.filter((u) => u.kind !== 'idle').map((u) => `${c.suite}:${u.unit}`)));
+  return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u), ...(touched.has(unitId(u)) ? { touched: true } : {}) }))])), share: new Map(), risk: testRisks(sel, map) };
+}
+
+/** the suites whose units all ran whole and whose runs reported no test at all (not even a skipped one), with their unit counts */
+function silentSuites(plan: Plan, result: RunResult): [string, number][] {
+  const out: [string, number][] = [];
+  for (const suite of new Set(plan.batches.map((b) => b.suite))) {
+    const bs = plan.batches.filter((b) => b.suite === suite);
+    if (bs.some((b) => b.units.some((u) => u.tests))) continue;
+    const told = result.batches.filter((r) => r.batch.suite === suite).flatMap(attemptsOf).some((r) => r.cases?.length);
+    if (!told) out.push([suite, bs.reduce((a, b) => a + b.units.length, 0)]);
+  }
+  return out;
+}
+
+/** --bail: the batch that stopped the run, and what did not run to the end (the last line of the run's summary) */
+function bailText(result: RunResult, plan: Plan): string {
+  const b = result.bail!;
+  const units = (ids: string[]) => ids.reduce((a, id) => a + (plan.batches.find((x) => x.id === id)?.units.length ?? 0), 0);
+  // (a runner's cases need not say their file: the tests a killed batch reported, not its units)
+  const told = result.batches.filter((r) => r.stopped).reduce((a, r) => a + (r.cases ?? []).filter((c) => c.status !== 'skipped').length, 0);
+  return `bail: stopped at ${(b.atMs / 1000).toFixed(1)}s by a test of ${b.batch} that failed for good; not run to the end: ${b.stopped.length} batches killed (${units(b.stopped)} units, ${told} tests reported before), ${b.notStarted.length} never started (${units(b.notStarted)} units)`;
 }
 
 function selectionSummary(sel: SuiteChoice[], st: Setup): string {
@@ -1000,7 +1097,7 @@ function selectionSummary(sel: SuiteChoice[], st: Setup): string {
 }
 
 function planWith(ctx: PlanContext, strategy: Strategy, admitFactors: number[], search: Search): Plan {
-  if (!SEARCHES.includes(search)) throw new Error(`--search must be one of ${SEARCHES.join(', ')}`);
+  if (!SEARCHES.includes(search)) throw new UsageError(`--search must be one of ${SEARCHES.join(', ')}`);
   const fixed = parseShapes(flags.shapes);
   return strategy === 'optimized' && search === 'full' ? planSearch(ctx, { admitFactors, fixed, margin: Number(flags['search-margin']) }) : makePlan(ctx, strategy, { admitFactors, fixed });
 }
@@ -1051,7 +1148,7 @@ async function main() {
     const out = openReporters(flags.reporter?.length ? flags.reporter : ['list']);
     for (const arg of positionals.slice(1)) {
       const m = /^(?:([^=:]+)=)?([\w-]+):(.+)$/.exec(arg);
-      if (!m) throw new Error(`report: ${arg}: expected [suite=]FORMAT:FILE`);
+      if (!m) throw new UsageError(`report: ${arg}: expected [suite=]FORMAT:FILE`);
       const format = formatOf(m[2]);
       const p = parser(format, m[1] ?? format);
       const text = m[3] === '-' ? readFileSync(0, 'utf8') : readFileSync(m[3], 'utf8');
@@ -1064,7 +1161,7 @@ async function main() {
   if (cmd === 'exec') {
     // any test command: its stdout (or --results FILE afterwards) read in --format, reported as it comes
     const argv = positionals.slice(1);
-    if (!argv.length) throw new Error('exec: give the command after --');
+    if (!argv.length) throw new UsageError('exec: give the command after --');
     const format = formatOf(flags.format!);
     const out = openReporters(flags.reporter?.length ? flags.reporter : ['dot']);
     const p = parser(format, flags.suite ?? basename(argv[0]));
@@ -1139,7 +1236,7 @@ async function main() {
       console.log(lanesReport());
       return;
     }
-    if (positionals[1] !== 'merge') throw new Error('db: expected `db merge FILE ...` or `db lanes`');
+    if (positionals[1] !== 'merge') throw new UsageError('db: expected `db merge FILE ...` or `db lanes`');
     const db = new ResultDb(dbPath());
     const m = db.merge(positionals.slice(2));
     storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
@@ -1157,9 +1254,9 @@ async function main() {
 
   if (cmd === 'state') {
     // the machines of a sharded run, each with its own copy of the state: their learning into this one
-    if (positionals[1] !== 'merge' || positionals.length < 3) throw new Error('state: expected `state merge DIR ...` (each a .proctor/<config>/ of a machine that started from this state)');
+    if (positionals[1] !== 'merge' || positionals.length < 3) throw new UsageError('state: expected `state merge DIR ...` (each a .proctor/<config>/ of a machine that started from this state)');
     const dirs = positionals.slice(2);
-    for (const d of dirs) if (!existsSync(d)) throw new Error(`state merge: no ${d}`);
+    for (const d of dirs) if (!existsSync(d)) throw new UsageError(`state merge: no ${d}`);
     const json = <T>(f: string, empty: T): T => (existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as T) : empty);
     const noHistory: HistoryData = { units: {}, overhead: {}, services: {} };
     mkdirSync(stateDir, { recursive: true });
@@ -1186,7 +1283,7 @@ async function main() {
   }
 
   if (cmd === 'discover') {
-    const raw = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
+    const raw = readConfig();
     const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
     const units = await discover(raw, adapters, true);
     for (const [s, us] of units) console.log(`${s.padEnd(12)} ${us.length} units`);
@@ -1248,11 +1345,19 @@ async function main() {
 
   if (cmd === 'run') {
     const keepRuns = Number(flags['keep-runs']);
-    if (flags['keep-runs'] !== undefined && !(Number.isInteger(keepRuns) && keepRuns >= 1)) throw new Error('--keep-runs must be a whole number of runs, 1 or more');
+    if (flags['keep-runs'] !== undefined && !(Number.isInteger(keepRuns) && keepRuns >= 1)) throw new UsageError('--keep-runs must be a whole number of runs, 1 or more');
     const reporters = flags.reporter?.length ? openReporters(flags.reporter) : undefined;
     const only = flags.only?.split(',');
-    if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new Error(`--only: no suite ${n}`);
+    if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new UsageError(`--only: no suite ${n}`);
     let config = only ? { ...st.config, suites: st.config.suites.filter((s) => only.includes(s.name)) } : undefined;
+    // a suite that finds no tests is not a pass: its discovery (a glob, a cwd) is wrong, or its tests went
+    const none = (config ?? st.config).suites.filter((s) => !st.units.get(s.name)?.length);
+    if (none.length && !flags['pass-with-no-tests'])
+      throw new UsageError(
+        `${none.map((s) => `suite ${s.name}`).join(', ')} found no tests (in ${[...new Set(none.map((s) => join(root, s.cwd)))].join(', ')})`,
+        `fix the suite's discovery in ${flags.config}, or pass --pass-with-no-tests`,
+      );
+    if (none.length) console.error(`no tests: ${none.map((s) => `suite ${s.name}`).join(', ')} found none (--pass-with-no-tests)`);
     let chosen: Chosen | undefined;
     if (flags.affected) {
       const a = affectedChoice(st);
@@ -1271,7 +1376,7 @@ async function main() {
       const { i, n } = parseShard(flags.shard);
       const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => (config ?? st.config).suites.some((x) => x.name === s)));
       const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : shardSplit(st, n, pool, shardBy());
-      if (split.n !== n) throw new Error(`--shard-plan has ${split.n} shards, --shard says ${n}`);
+      if (split.n !== n) throw new UsageError(`--shard-plan has ${split.n} shards, --shard says ${n}`);
       const mine = new Map(Object.entries(split.shards[i - 1]));
       if (!flags.affected) shardShare = mine;
       console.error(`shard ${i}/${n} of split ${split.digest}: ${[...mine].map(([s, us]) => `${s} ${us.length}`).join(', ') || 'nothing'} (estimated work ${(split.workMs[i - 1] / 1000).toFixed(1)}s)`);
@@ -1307,8 +1412,14 @@ async function main() {
     say(`trace: ${join(runDir, 'trace.json')}`);
     // no reporter shows the cases: the tests that failed for good, last
     if (!reporters && failedText(vs)) say(failedText(vs));
+    // a suite whose units ran whole and told of no test passed nothing (a runner that found no test
+    // in its files, a report it did not write): not a pass either
+    const quiet = result.bail || flags['pass-with-no-tests'] ? [] : silentSuites(plan, result);
+    if (quiet.length) say(`no tests: ${quiet.map(([n, k]) => `suite ${n} ran ${k} units and they reported no test`).join('; ')} (--pass-with-no-tests allows it)`);
+    // what --bail left out, last (the run is not a verdict on those tests)
+    if (result.bail) say(bailText(result, plan));
     if (flags['keep-runs'] !== undefined) pruneRuns(join(stateDir, 'runs'), keepRuns);
-    process.exitCode = result.ok ? 0 : 1;
+    process.exitCode = result.ok && !quiet.length ? 0 : 1;
     mark('summary printed');
     profileReport();
     return;
@@ -1329,7 +1440,7 @@ async function main() {
     await bench(st, Number(flags.reps));
     return;
   }
-  throw new Error(`unknown command ${cmd}`);
+  throw new UsageError(`unknown command ${cmd}`);
 }
 
 /**
@@ -1345,7 +1456,7 @@ function readRunCoverage(config: Config, runDir: string): { covs: Coverage[]; co
     const spec = s.coverage;
     if (!spec) continue;
     const cwd = join(root, s.cwd);
-    for (const b of result.batches.filter((x) => x.batch.suite === s.name)) {
+    for (const b of result.batches.filter((x) => x.batch.suite === s.name && !x.stopped)) {
       const units = b.batch.units.map((u) => u.path);
       const path = join(runDir, 'batches', b.batch.id, spec.path);
       if (!existsSync(path)) continue;
@@ -1379,12 +1490,12 @@ function coverage(inputs: string[]) {
     const cwd = process.cwd();
     for (const arg of inputs) {
       const m = /^([^=]+)=([\w-]+):(.+)$/.exec(arg);
-      if (!m || !COVERAGE_FORMATS.includes(m[2] as CoverageFormat)) throw new Error(`coverage: ${arg}: expected SUITE=FORMAT:PATH, FORMAT one of ${COVERAGE_FORMATS.join(', ')}`);
+      if (!m || !COVERAGE_FORMATS.includes(m[2] as CoverageFormat)) throw new UsageError(`coverage: ${arg}: expected SUITE=FORMAT:PATH, FORMAT one of ${COVERAGE_FORMATS.join(', ')}`);
       covs.push(...readCoverage(m[2] as CoverageFormat, m[3], { suite: m[1], root: cwd, cwd, webRoot: flags['web-root'], include: flags.include }));
     }
     if (flags.include) for (const [f, ls] of sourceCode(cwd, cwd, flags.include)) code.set(f, ls);
   } else {
-    const config = JSON.parse(readFileSync(flags.config!, 'utf8')) as Config;
+    const config = readConfig();
     const runs = join(stateDir, 'runs');
     // default: the last run that left coverage
     const runDir = flags.run ?? readdirSync(runs).sort().reverse().map((d) => join(runs, d)).find((d) => existsSync(join(d, 'result.json')) && readRunCoverage(config, d).covs.length) ?? join(runs, readdirSync(runs).sort().pop()!);
@@ -1397,7 +1508,7 @@ function coverage(inputs: string[]) {
       for (const u of role('unit')) for (const e of role('e2e')) pairs.push([u, e]);
     }
   }
-  if (!covs.length) throw new Error('coverage: no coverage found');
+  if (!covs.length) throw new UsageError('coverage: no coverage found');
   const report = overlap(covs, code);
   const vs = pairs.map(([u, e]) => unitVsE2e(covs, u, e, inputs.length ? process.cwd() : root));
   console.log(coverageText(report, vs));
@@ -1600,6 +1711,8 @@ async function benchSearch(st: Setup, reps: number) {
 }
 
 main().catch((e) => {
+  if (e instanceof UsageError) usageExit(e);
   console.error(e);
-  process.exit(1);
+  console.error('ppr: an internal error (exit 3), not a test failure: the stack above says where');
+  process.exit(3);
 });

@@ -48,6 +48,7 @@ node src/cli.ts run --config proctor.generic.json --affected --order makespan  #
 node probes/fail-first-mutants.ts                        # 変異の正解を取り、順序ごとの最初の失敗までの時間と、実際の実行を比べる（15。--truth <前の結果の json> で正解を使い回す、--cores 1）
 node src/cli.ts report unit=tap:a.tap py=junit:b.xml go=go-json:c.jsonl --reporter list  # 複数のランナーの結果を 1 つの報告に
 node src/cli.ts exec --format tap -- node --test --test-reporter=./src/node-test-reporter.mjs test/graph.test.ts  # 任意のコマンドの出力を読みながら報告
+node src/cli.ts exec --format junit --suite py --results out.xml -- npx some-runner  # 標準出力ではなく、コマンドが書いたファイルを終わってから読む（--suite で報告の suite の名前）
 node fixtures/bench/gen.mjs                     # node:test と vitest のベンチの fixture を作る（16）
 node probes/bench-native.ts --reps 10           # proctor と、node --test・vitest run を直接走らせたときを比べる（16。--only node-tiny で選ぶ）
 PROCTOR_PROFILE=1 node bin/ppr.mjs run --config proctor.bench.json --only node-tiny --strategy parallel --no-learn  # 段ごとの時刻
@@ -81,6 +82,9 @@ npm run lint                                    # oxlint。警告が 1 つでも
 npm test                                        # 単体テストを ppr 自身で流す（proctor.self.json。node-each でテストごとのカバレッジ、リトライ 1 回、新しい 10 回分の実行だけを残す。77）
 npm run test:changed                            # 前回からの変更が届くテストだけを流す（--affected、77）
 npm run test:node                               # 同じテストを素の node --test で（ppr が壊れたとき用、77）
+npm run check                                   # 「通った」の定義: lint → tsrs → tsc → ppr でのテスト（fail-first、--bail）。最初に落ちた段で止まり、最後の行に通った段、落ちた段、流さなかった段を書く（--full で test:node も、--keep-going で全部、84）
+node bin/ppr.mjs run --config proctor.self.json --order fail-first --bail  # 落ちそうなテストから流し、確定した最初の失敗で止める。走っている batch を殺し、残りは始めず、時間を学ばない。最後の行に流さなかったものを書く（84）
+node bin/ppr.mjs run --pass-with-no-tests       # テストを見つけない suite、テストを 1 つも報告しない suite でも落とさない（既定は落とす、84）
 node bin/ppr.mjs run --config proctor.self.json --keep-runs 3  # 実行の後、.proctor/<構成>/runs に新しい 3 回分だけを残す（履歴、coverage-map、結果の DB はそのまま。77）
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）
 node examples/multi-machine.ts
@@ -90,5 +94,10 @@ node examples/objectives.ts
 `--strategy` は `sequential`（`a && b && c`）、`parallel`（全部同時）、`optimized`。
 `--order makespan|fail-first` で、終わりを早くするか、最初の失敗を早く知るかを選ぶ（`--affected` のときの既定は fail-first）。
 `--admit 1` で投入上限をコア数に固定する（過剰投入しない）。`--shapes vitest=1x3,e2e=2x1` で、optimized の suite の形（batch の数 × ワーカー数）を固定する（残りの suite は探索する）。
+`--own-browser` で、Playwright のワーカーが自分で Chromium を起動する（共有のブラウザのサービスを待たない）。`--quiet` で batch ごとのログを出さない。`--measure-cpu` で、学ばない実行でも batch の CPU を測る。
+`--red-cost S|off` で、fail-first のときのリトライの基準（リトライで緑になったはずの赤い実行の費用、秒。既定 600）を変える。`off` なら suite のリトライの回数どおりに流し直す。
+`coverage --compare A:B` で、2 つの suite のカバレッジを比べる（unit と e2e など）。
 `--cpu-model workers|util|learned` で需要のモデルを選ぶ（既定は `learned`）。CPU の測定は Linux の `/proc` を使い、ほかの OS では測らずに w = 1 のまま動く。
 fixtures を作り直すときは `node fixtures/gen.mjs` を実行する。各言語のループの速さを測り、1ms あたりの反復回数を焼き込む。
+
+終了コード: 0 は通った。1 はテストが落ちた（テストを 1 つも報告しなかった、`--bail` で止めた、も含む）。2 は使い方か構成の誤りで、`error: …` の 1 行と、次の行に直し方を書く（スタックは出さない）。3 は ppr 自身の誤りで、スタックを出す（84）。
