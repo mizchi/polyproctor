@@ -146,7 +146,7 @@ npm run check
   - A failed test is retried once and is flaky if it then passes. The run ends with the tests that failed for good, with the first line of why.
   - It keeps the 10 newest runs' directories in `.proctor/proctor.self/runs` (`--keep-runs 10`).
 - `npm run test:changed` runs only the tests that the changes since the last run reach (`--affected`).
-  - A change to a file under `src/` that no test's coverage names, or to `test/`, `fixtures/`, `scripts/`, `bin/` or the package files, runs the whole suite. Docs run nothing.
+  - A change to a file under `src/` that no test's coverage names, or to `test/`, `fixtures/`, `scripts/`, `bin/` or the package files, runs the whole suite. A change to the docs runs only test/docs.test.ts, which reads them (§84).
 - `npm run test:node` runs the same files with plain `node --test`, for when ppr itself is broken.
 - `npm run lint` fails on any warning (`oxlint --deny-warnings`), examples included.
 - `bin/ppr.mjs` starts fast from `dist/`, which is `src/` compiled to JS. `node src/cli.ts` runs the same CLI.
@@ -322,7 +322,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§84). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §84, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (184 items).
+- Every limit that remains as of §84, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (185 items).
 
 ## Map of documents (in Japanese)
 

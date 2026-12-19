@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { type Adapter, cargoAdapter } from '../src/adapters.ts';
 import { causesOf, keyId, keyText, lineKeysOf } from '../src/causes.ts';
-import { readLlvm } from '../src/coverage.ts';
+import { llvmTool, readLlvm } from '../src/coverage.ts';
 import { parseAll } from '../src/results.ts';
 import { tempDir } from './tmp.ts';
 
@@ -74,6 +74,11 @@ function workspace(files: Record<string, string>): string {
   }
   return dir;
 }
+/** the test binaries of a profile's directory: deps/<name>-<hash>, or build/<package>/<hash>/out/<name>-<hash> as cargo lays a build out since 1.100 */
+const testBinaries = (profile: string) => [
+  ...(existsSync(join(profile, 'deps')) ? readdirSync(join(profile, 'deps')).map((f) => join(profile, 'deps', f)) : []),
+  ...globSync('build/*/*/out/*', { cwd: profile }).filter((f) => f.endsWith(`-${basename(dirname(dirname(f)))}`)).map((f) => join(profile, f)),
+];
 const pkg = (name: string, more = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${more}`;
 const shown = (c: { file?: string; name: string[]; status: string; message?: string }) => `${c.file} ${c.name.join('::')} ${c.status}${c.status === 'skipped' ? `: ${c.message}` : ''}`;
 
@@ -220,7 +225,7 @@ test("cargo: the project's runner, as cargo runs the binaries through it; withou
       // a run of the binary whole; with --each its list, then each test
       const runs = readFileSync(log, 'utf8').trim().split('\n');
       assert.equal(runs.length, mode.length ? 4 : 1, `${what} ${mode} ${runner}: ${runs.join(' | ')}`);
-      assert.ok(runs.every((x) => x.includes('/deps/alpha-')), runs.join(' | '));
+      assert.ok(runs.every((x) => /\/deps\/alpha-|\/build\/alpha\/([0-9a-f]{16})\/out\/alpha-\1(\s|$)/.test(x)), runs.join(' | '));
     }
   }
   // two cfg runners that match: cargo refuses them, and so does this
@@ -312,7 +317,7 @@ test('cargo: some units of a workspace build only their packages\' targets, when
     'crates/c/src/lib.rs': 'pub fn f_on() -> bool { cfg!(feature = "f") }\n',
   });
   const a = cargoAdapter();
-  const built = () => readdirSync(join(dir, 'target/debug/deps')).filter((f) => /^(it|alpha|beta|gamma)-[0-9a-f]{16}$/.test(f)).map((f) => f.replace(/-.*/, '')).sort();
+  const built = () => testBinaries(join(dir, 'target/debug')).map((f) => basename(f)).filter((f) => /^(it|alpha|beta|gamma)-[0-9a-f]{16}$/.test(f)).map((f) => f.replace(/-.*/, '')).sort();
   const go = (units: string[]) => {
     const inv = a.invocation(dir, units, 1, join(dir, 'out'));
     const r = spawnSync(inv.argv[0], inv.argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
@@ -873,4 +878,21 @@ test('cargo: src/cargo-exit.c names the threads past 16384 (the table grows)', {
   // then each number's first name
   assert.equal(lines.length, 3 + 20001);
   assert.deepEqual([lines[3], lines[3 + 16384], lines[3 + 20000]], ['t0', 't16384', 't20000']);
+});
+
+test('cargo: llvm-profdata of the toolchain that builds in the directory (its LLVM wrote the profiles), not the first toolchain rustup has', () => {
+  const dir = tempDir('proctor-llvm-tool-');
+  const root = join(dir, 'sysroot');
+  mkdirSync(join(root, 'lib/rustlib/x86_64-unknown-linux-gnu/bin'), { recursive: true });
+  writeFileSync(join(root, 'lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata'), '');
+  const rustc = join(dir, 'rustc');
+  writeFileSync(rustc, `#!/bin/sh\n[ "$1 $2" = "--print sysroot" ] && echo '${root}'\n`, { mode: 0o755 });
+  const was = process.env.RUSTC;
+  process.env.RUSTC = rustc;
+  try {
+    assert.equal(llvmTool('llvm-profdata', dir), join(root, 'lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata'));
+  } finally {
+    if (was === undefined) delete process.env.RUSTC;
+    else process.env.RUSTC = was;
+  }
 });

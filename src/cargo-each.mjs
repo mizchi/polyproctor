@@ -325,7 +325,8 @@ export function fast(cwd, units, threads, out, { tests, coverage, env: base = pr
     Object.assign(env, {
       LD_PRELOAD: was ? `${pre} ${was}` : pre,
       PROCTOR_CARGO_EXIT_DIR: out,
-      PROCTOR_CARGO_EXIT_UNDER: base.CARGO_TARGET_DIR ? resolve(cwd, base.CARGO_TARGET_DIR) : meta.target_directory,
+      // where the test binaries are: the build directory (cargo's build-dir, the target directory unless set)
+      PROCTOR_CARGO_EXIT_UNDER: base.CARGO_BUILD_BUILD_DIR ? resolve(cwd, base.CARGO_BUILD_BUILD_DIR) : meta.build_directory && meta.build_directory !== meta.target_directory ? meta.build_directory : base.CARGO_TARGET_DIR ? resolve(cwd, base.CARGO_TARGET_DIR) : meta.target_directory,
       ...(was !== undefined ? { PROCTOR_CARGO_EXIT_LD: was } : {}),
       ...(skip.length ? { PROCTOR_CARGO_EXIT_SKIP: skip.join('\n'), PROCTOR_CARGO_EXIT_WS: meta.workspace_root } : {}),
       ...(docDir ? { PROCTOR_CARGO_EXIT_DOC: docDir } : {}),
@@ -1495,10 +1496,15 @@ function mainLine(r, tools, work) {
   }
 }
 
-/** llvm-profdata and llvm-cov: rustup's llvm-tools (rustc's LLVM) when there, else those on PATH (src/coverage.ts's) */
+/**
+ * llvm-profdata and llvm-cov: the llvm-tools of the toolchain that builds here (its LLVM wrote the
+ * profiles), else rustup's of any toolchain, else those on PATH (src/coverage.ts's)
+ */
 function llvmTool(name) {
   const env = process.env[`PROCTOR_${name.toUpperCase().replace(/-/g, '_')}`];
   if (env) return env;
+  const root = spawnSync(process.env.RUSTC || 'rustc', ['--print', 'sysroot'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).stdout?.trim();
+  if (root) for (const b of globSync('lib/rustlib/*/bin', { cwd: root })) if (existsSync(join(root, b, name))) return join(root, b, name);
   const home = process.env.RUSTUP_HOME ?? join(homedir(), '.rustup');
   for (const tc of globSync('toolchains/*/lib/rustlib/*/bin', { cwd: home })) if (existsSync(join(home, tc, name))) return join(home, tc, name);
   return name;

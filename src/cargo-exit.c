@@ -15,7 +15,8 @@
  * $PROCTOR_CARGO_EXIT_EXE (where it is set), and leaves the environment to the others (a runner
  * that runs the binary passes it on). Given to cargo itself (src/cargo-each.mjs fast: cargo test
  * with nothing of ours between it and the binaries), it acts in each test binary of the target
- * directory ($PROCTOR_CARGO_EXIT_UNDER/.../deps/<binary>), not in cargo, rustc, rustdoc or a build
+ * directory ($PROCTOR_CARGO_EXIT_UNDER/.../deps/<binary>, or .../build/<package>/<hash>/out/<binary>
+ * as cargo 1.100 lays a build out), not in cargo, rustc, rustdoc or a build
  * script: there it writes $PROCTOR_CARGO_EXIT_DIR/<binary>.exit, and records the binary's
  * arguments, directory and environment (<binary>.argv, .cwd, .env, as src/cargo-run.sh does), for
  * what is found of a binary that ended early. A binary $PROCTOR_CARGO_EXIT_SKIP names (one the target flags take
@@ -297,7 +298,9 @@ static int is_it(const char *exe) {
   return strcmp(a, b) == 0;
 }
 
-/* a test binary of the target directory: under/.../deps/<name> (its name, else 0) */
+/* a test binary of the build directory (its name, else 0): under/.../deps/<name>, or, as cargo lays
+   a build out since 1.100, under/.../build/<package>/<hash>/out/<name>-<hash> (there the binary of a
+   [[bin]] that is not a test is out/<name>, and a build script's out/build_script_build) */
 static const char *test_binary(const char *under, char *self, size_t n) {
   char root[PATH_MAX];
   ssize_t k = readlink("/proc/self/exe", self, n - 1);
@@ -305,7 +308,17 @@ static const char *test_binary(const char *under, char *self, size_t n) {
   self[k] = 0;
   size_t r = strlen(root);
   char *name = strrchr(self, '/');
-  if (strncmp(self, root, r) != 0 || self[r] != '/' || !name || name - self < 5 || strncmp(name - 5, "/deps", 5) != 0) return 0;
+  if (strncmp(self, root, r) != 0 || self[r] != '/' || !name) return 0;
+  if (name - self >= 5 && strncmp(name - 5, "/deps", 5) == 0) return name + 1;
+  const char *top = self + r, *out = name - 4;
+  if (out <= top || strncmp(out, "/out", 4) != 0) return 0;
+  const char *hash = out - 1;
+  while (hash > top && *hash != '/') hash--;
+  const char *pkg = hash - 1;
+  while (pkg > top && *pkg != '/') pkg--;
+  size_t h = (size_t)(out - hash - 1);
+  const char *dash = strrchr(name + 1, '-');
+  if (h == 0 || pkg - top < 6 || strncmp(pkg - 6, "/build", 6) != 0 || hash - pkg < 2 || !dash || strlen(dash + 1) != h || strncmp(dash + 1, hash + 1, h) != 0) return 0;
   return name + 1;
 }
 

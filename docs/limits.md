@@ -35,6 +35,10 @@
     - pytest やプラグイン（`-p`、conftest の外）が読み込んだファイルは、全部のテストに渡す。
     - 子のプロセスを起動したテストは、全部の import の行と、import のときの読みを受け取る。
 16. Playwright の `.last-run.json` を全部の batch で合わせるのは、Playwright の lastRun reporter が ppr の reporter のあとに onEnd を呼ぶこと（reporter の並びは内部）と、ファイルの更新時刻（batch が始まる 1 秒前より新しいもの）に頼る — §66
+17. cargo 1.100 の配置（`build/<package>/<hash>/out/`）のテストのバイナリは、名前の後ろのハッシュがディレクトリのハッシュと同じことで見分ける。cargo がこの名前の付け方を変えると、また見分けられなくなる — 84
+    - カバレッジの build（`target/llvm-cov`）でバイナリを探すのは、target の下だけだ。`build.build-dir` を target の外に置く設定では、`objects` で場所を渡す。
+    - llvm-profdata は、そのディレクトリで build する rustc のツールチェーンのものを使う。そのツールチェーンに llvm-tools がないときは、前のとおり rustup のどれかのツールチェーンのものを使うので、プロファイルの版を読めないことがある。
+    - CI は ubuntu-latest の stable だけで流す。1.99 以前の `deps/` の配置は、手元（1.97.0）でしか確かめていない。
 
 ## 2. スケジューラ、プランナー
 

@@ -56,8 +56,11 @@ export type CoverageFormat = 'v8' | 'lcov' | 'go' | 'istanbul' | 'coveralls' | '
 export const COVERAGE_FORMATS: CoverageFormat[] = ['v8', 'lcov', 'go', 'istanbul', 'coveralls', 'bisect', 'llvm'];
 /** llvm: where the cargo adapter builds with -C instrument-coverage (relative to the suite's cwd), apart from the plain build */
 export const LLVM_TARGET_DIR = 'target/llvm-cov';
-/** llvm: the binaries a profile may belong to, by default (globs relative to cwd) */
-export const LLVM_OBJECTS = [`${LLVM_TARGET_DIR}/debug/deps/*`];
+/**
+ * llvm: the binaries a profile may belong to, by default (globs relative to cwd): deps/, and
+ * build/<package>/<hash>/out/ as cargo lays a build out since 1.100 (less its build scripts)
+ */
+export const LLVM_OBJECTS = [`${LLVM_TARGET_DIR}/debug/deps/*`, `${LLVM_TARGET_DIR}/debug/build/*/*/out/*`];
 
 /** What one test ran (or one unit, when the tool measures a whole process). */
 export interface Coverage {
@@ -1051,10 +1054,28 @@ export function elfBuildId(file: string): string | undefined {
   }
 }
 
-/** llvm-profdata and llvm-cov: rustup's llvm-tools (rustc's LLVM) when there, else those on PATH */
-function llvmTool(name: string): string {
+/** the sysroot of the rustc that builds in cwd ($RUSTC, else rustup's for cwd: rust-toolchain.toml, RUSTUP_TOOLCHAIN), once per cwd */
+const sysroots = new Map<string, string | undefined>();
+export function rustSysroot(cwd: string): string | undefined {
+  if (!sysroots.has(cwd)) {
+    let root: string | undefined;
+    try {
+      root = execFileSync(process.env.RUSTC || 'rustc', ['--print', 'sysroot'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+    } catch {}
+    sysroots.set(cwd, root);
+  }
+  return sysroots.get(cwd);
+}
+
+/**
+ * llvm-profdata and llvm-cov: the llvm-tools of the toolchain that builds in cwd (its LLVM wrote the
+ * profiles: another's may not read their version), else rustup's of any toolchain, else those on PATH
+ */
+export function llvmTool(name: string, cwd = process.cwd()): string {
   const env = process.env[`PROCTOR_${name.toUpperCase().replace(/-/g, '_')}`];
   if (env) return env;
+  const root = rustSysroot(cwd);
+  if (root) for (const b of globSync('lib/rustlib/*/bin', { cwd: root })) if (existsSync(join(root, b, name))) return join(root, b, name);
   for (const tc of globSync('toolchains/*/lib/rustlib/*/bin', { cwd: join(process.env.RUSTUP_HOME ?? join(homedir(), '.rustup')) })) {
     const p = join(process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'), tc, name);
     if (existsSync(p)) return p;
@@ -1070,7 +1091,7 @@ function llvmTool(name: string): string {
 export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
   if (!existsSync(dir)) return [];
-  const profdata = llvmTool('llvm-profdata');
+  const profdata = llvmTool('llvm-profdata', cwd);
   let objects: Map<string, string> | undefined;
   // the binaries by build id, found once
   const objectOf = (id: string) => {
@@ -1079,7 +1100,7 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
       // and the doc tests' binaries, which rustdoc does not keep (src/cargo-each.mjs keeps them here)
       const kept = existsSync(join(dir, 'objects')) ? readdirSync(join(dir, 'objects')).map((f) => join(dir, 'objects', f)) : [];
       for (const p of [...(o.objects ?? LLVM_OBJECTS).flatMap((g) => globSync(g, { cwd }).map((f) => join(cwd, f))), ...kept]) {
-        if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p)) continue;
+        if (!statSync(p).isFile() || /\.(?:d|rlib|rmeta|so|o|a|dylib)$/.test(p) || /[\\/]build[-_]script[-_][^\\/]*$/.test(p)) continue;
         const b = elfBuildId(p);
         if (b && !objects.has(b)) objects.set(b, p);
       }
@@ -1125,7 +1146,7 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
   // merged and exported several at once (src/llvm-export.mjs)
   if (jobs.length)
     execFileSync(process.execPath, [fileURLToPath(new URL('../src/llvm-export.mjs', import.meta.url))], {
-      input: JSON.stringify({ profdata, cov: llvmTool('llvm-cov'), ignore: '/(\\.cargo/registry|\\.rustup|rustc)/', jobs: jobs.map((j) => ({ files: j.files, merged: j.merged, bin: j.bin, out: j.out, ...(j.json ? { json: j.json } : {}) })) }),
+      input: JSON.stringify({ profdata, cov: llvmTool('llvm-cov', cwd), ignore: '/(\\.cargo/registry|\\.rustup|rustc)/', jobs: jobs.map((j) => ({ files: j.files, merged: j.merged, bin: j.bin, out: j.out, ...(j.json ? { json: j.json } : {}) })) }),
       stdio: ['pipe', 'ignore', 'pipe'],
       maxBuffer: 64 << 20,
     });

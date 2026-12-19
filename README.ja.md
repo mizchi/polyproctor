@@ -144,7 +144,7 @@ npm run check
   - 落ちたテストは 1 回流し直し、通れば flaky とする。実行の最後に、最後まで落ちたテストと、その理由の 1 行目を並べる。
   - `.proctor/proctor.self/runs` には、新しい 10 回分の実行のディレクトリだけを残す（`--keep-runs 10`）。
 - `npm run test:changed` は、前回の実行からの変更が届くテストだけを流す（`--affected`）。
-  - どのテストのカバレッジにもない `src/` のファイルや、`test/`、`fixtures/`、`scripts/`、`bin/`、package のファイルの変更では、suite を全部流す。ドキュメントの変更では何も流さない。
+  - どのテストのカバレッジにもない `src/` のファイルや、`test/`、`fixtures/`、`scripts/`、`bin/`、package のファイルの変更では、suite を全部流す。ドキュメントの変更では、それを読む test/docs.test.ts だけを流す（§84）。
 - `npm run test:node` は、同じファイルを素の `node --test` で流す。ppr 自身が壊れたとき用だ。
 - `npm run lint` は、警告が 1 つでもあれば落ちる（`oxlint --deny-warnings`。examples も見る）。
 - `bin/ppr.mjs` は、`src/` を JS にした `dist/` から速く起動する。`node src/cli.ts` でも同じ CLI が動く。
@@ -320,7 +320,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §84 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（184 項目）。
+- §84 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（185 項目）。
 
 ## 文書の地図
 

@@ -13,7 +13,7 @@ export interface CoverageSpec {
   webRoot?: string;
   /** source files to count, globs relative to cwd */
   include?: string[];
-  /** llvm: the binaries the profiles may belong to, globs relative to cwd (default the cargo adapter's, target/llvm-cov/debug/deps/*) */
+  /** llvm: the binaries the profiles may belong to, globs relative to cwd (default the cargo adapter's: the files of target/llvm-cov/debug/deps/, and of build/<package>/<hash>/out/ there as cargo 1.100 lays a build out) */
   objects?: string[];
   /** cargo (llvm): a process per test, for coverage per test (src/cargo-each.mjs), not per test binary */
   perTest?: boolean;

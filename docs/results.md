@@ -6627,6 +6627,7 @@ ppr 自身のテスト（34 ファイル、343 件。4 コア）。HEAD に §84
 - fail-first だけ（`--bail` なし）では、終わりは makespan の順と変わらない（60〜70s。makespan の順も 60.5〜68.3s とぶれる）。
 - verdict.ts の変異では、`--bail` は 7 件のうち 6 件を見た。残りの 1 件は、殺した batch の中にあった。
 - CI の PR では、これに checkout、npm ci、道具のインストール、キャッシュの復元が加わる。
+- ドキュメントだけの変更（README.md に 1 行足す）では、`ppr affected` は test/docs.test.ts だけを選んだ（34 件の unit のうち 1 件。ほかの 340 件は前の実行で 161.5s かかっていた）。docs のテストが README.md と docs/*.md を読むので、§77 の「ドキュメントは何も流さない」は変わった。
 
 **費用**
 
@@ -6649,7 +6650,21 @@ ppr 自身のテスト（34 ファイル、343 件。4 コア）。HEAD に §84
 - 計測のために worktree を作り、node_modules をシンボリックリンクで置いた。すると ppr が EISDIR で落ちた（終了コード 3）。sources digest を作るとき、追跡していないファイルを読むが、ディレクトリを指すリンクも読もうとしたからだ。中に別のリポジトリがあるときも、同じように落ちた。
 - 今は git と同じく、リンクはリンク先の名前で、ディレクトリは `directory` として数える。
 
-**限界**（[limits.md](limits.md) の 4 の 14〜18、6 の 10、9 の 37、10 の 6、12 の 6 に書いた）
+**CI で見つけて直したもの**（cargo 1.100 の配置。`src/cargo-exit.c`、`src/coverage.ts`、`src/cargo-each.mjs`）
+
+- 最初の CI の実行（main への push）で、test/cargo.test.ts の 5 件が落ちた。GitHub のランナーの Rust は 1.100.1 で、手元は 1.97.0 だった。
+- cargo 1.100 は、テストのバイナリを `target/debug/deps/<name>-<hash>` ではなく、`target/debug/build/<package>/<hash>/out/<name>-<hash>` に置く。`deps/` はない。
+- 落ちた理由:
+  - preload（`src/cargo-exit.c`）は、テストのバイナリを `/deps/` で見分けていた。そのため、バイナリを終えたテストのスレッドも、読んだファイルも書かなかった。
+  - カバレッジでバイナリを探す既定の場所（`LLVM_OBJECTS`）も `deps/*` だけだった。プロファイルのバイナリが見つからず、行の pieces も読みも空になった。
+  - テストの 2 件は、`deps/` を直に見ていた。
+- 直したこと:
+  - どちらの配置も見る。新しい配置では、名前の後ろのハッシュがディレクトリのハッシュと同じものだけを、テストのバイナリとする。テストでない `[[bin]]` は `out/<name>`、build script は `out/build_script_build` で、名前にハッシュがない。カバレッジでも build script を外す。
+  - preload は、cargo の build-dir（`CARGO_BUILD_BUILD_DIR`、`cargo metadata` の `build_directory`）の下を見る。
+- 手元に 1.100.1 を入れて流すと、もう 1 つ見つかった。`llvm-profdata` は、rustup の最初のツールチェーンのもの（ここでは 1.97 の）を使っていた。1.100 のプロファイルは版が 11 で、1.97 の llvm-profdata は 10 までしか読めない。今は、そのディレクトリで build する rustc の llvm-tools を先に使う（`rustc --print sysroot`。`RUSTC`、`rust-toolchain.toml`、`RUSTUP_TOOLCHAIN` に従う）。
+- test/cargo.test.ts の 19 件は、1.97.0 と 1.100.1 の両方で通る。直したところを 1 つずつ戻すと、1.100.1 で落ちる（preload は workspace のテスト、探す場所は pieces のテスト、llvm-profdata は新しいテスト）。
+
+**限界**（[limits.md](limits.md) の 1 の 17、4 の 14〜18、6 の 10、9 の 37、10 の 6、12 の 6 に書いた）
 
 - 止めた実行からは、時間も ρ も学ばない。CI では PR が止まるので、学ぶのは main への push の、最後まで流した実行からだけだ。
 - 流れてくる結果で止めるのは、リトライのない suite だけだ。ppr の自分の suite は `retries: 1` なので、落ちたテストのリトライを待ってから止まる。最初の失敗から止まるまでが、リトライの分だけ延びる。
@@ -6662,6 +6677,7 @@ ppr 自身のテスト（34 ファイル、343 件。4 コア）。HEAD に §84
 - アダプタの中で投げる設定の誤り（command アダプタに `command` がない、など）は、まだ終了コード 3 だ。2 になるのは、src/cli.ts で見つける誤りだけだ。
 - 空の実行の検査は suite ごとだ。suite の中の 1 つの unit がテストを報告しなくても、ほかの unit が報告すれば通る。
 - docs のテストは、リンクとフラグだけを見る。コマンドの出力は比べない。
+- cargo の新しい配置は、名前とディレクトリのハッシュの決まりで見分けている。CI は ubuntu-latest の stable だけで流すので、1.99 以前の `deps/` の配置は手元でしか確かめていない。
 - CI は GitHub Actions の ubuntu-latest で、Python 3.12（pytest、coverage）、Go 1.24、Rust の llvm-tools を入れて流す。Playwright のブラウザは入れない（ppr のテストはブラウザを起動しない）。OCaml と MoonBit のテストは、道具がなければ飛ばす。ppr の状態のキャッシュは、ブランチごとに最新のものを使う。なければ main のものを使う。
 
 **テスト**
@@ -6674,6 +6690,7 @@ ppr 自身のテスト（34 ファイル、343 件。4 コア）。HEAD に §84
 - `test/exit-codes.test.ts`: 0、1、2（知らないフラグ、知らない `--order`、知らないコマンド、ない設定、JSON でない設定、`suites` のない設定）、3（壊れた history.json）、何も見つけない glob、テストを報告しない TAP（`1..0`）。
 - `test/docs.test.ts`: リンク（100 本以上）、ドキュメントのフラグ（50 個以上）、docs/commands.md のフラグ。
 - `test/sources.test.ts`: 追跡していない、ディレクトリへのリンクと、中のリポジトリ。
+- `test/cargo.test.ts`: 2 件が、どちらの配置のバイナリも見る。新しいテスト: llvm-profdata は、そのディレクトリで build する rustc のツールチェーンのものを使う。
 - `test/risk.test.ts`
   - 何も触れないときの率: 300 件の通った実行の後、見たことのないテストの率は事前値の 1/20 未満になる。減衰は実行ごとだ。触れない 13 件のファイルは、行の変わった 1 件より落ちにくい。
   - 同じ理由で選んだ 3 件は、1 件分の risk。別の行で選んだ 2 件は、独立に合わせる。
