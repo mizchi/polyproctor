@@ -136,6 +136,7 @@ export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, {
     `gap to lower bound ${(((plan.estMakespanMs - lb.ms) / lb.ms) * 100).toFixed(1)}%`,
   ];
   if (plan.estEndMs !== undefined) lines.push(`expected end ${s1(plan.estEndMs)} (the units the change may break failing, together or apart, with their retries)`);
+  if (plan.estVerdictMs !== undefined) lines.push(`expected verdict ${s1(plan.estVerdictMs)} (fail-first: the first failure known for good, after its retries, or the end)`);
   if (plan.batches.some((b) => b.cores !== undefined && Math.abs(b.cores - b.workers) > 1e-9))
     lines.push(`cores asked (per busy worker): ${plan.batches.map((b) => `${b.id}=${coresOf(b).toFixed(1)}/${b.workers} (${(b.weight ?? 1).toFixed(2)})`).join(' ')}`);
   if (plan.search) {

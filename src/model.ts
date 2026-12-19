@@ -232,6 +232,8 @@ export interface Plan {
   estMakespanMs: number;
   /** fail-first: the expected time to the verdict (the first failure known, or the end) */
   estVerdictMs?: number;
+  /** with risks: the expected time to the first failure known for good, in a run that has one (§85) */
+  estFailingVerdictMs?: number;
   /** with risks: the expected time to the end, the units the change breaks taking their failing time */
   estEndMs?: number;
   lowerBound: LowerBound;

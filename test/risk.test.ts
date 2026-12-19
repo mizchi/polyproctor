@@ -7,7 +7,7 @@ import type { Coverage } from '../src/coverage.ts';
 import type { Batch, Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
-import { batchMsWhen, batchOf, expectedEndMs, expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
+import { batchMsWhen, batchOf, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
 import { DECAY, emptyHistory, observe, PRIOR, riskOf, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
@@ -356,4 +356,55 @@ test('playwright TAP reporter: each test as it ends, groups as subtests, read ba
     ],
   );
   assert.equal(cases[1].message, 'expected 3');
+});
+
+test('known times: a unit its suite retries when it breaks is known for good when its batch\'s retries end, not when it ends (§85)', () => {
+  // one worker, a live runner: f0 (100ms, 50%) then f1 (300ms); one retry
+  const base = ctxOf(1, [{ ms: 100, risk: 0.5 }, { ms: 300 }], { live: true, retries: 1 });
+  const ctx = failing(base, (u) => ({ tests: 1, testMs: u.path === 'f0' ? 100 : 300 }));
+  const batches = makeBatches(ctx, ctx.config.suites[0], { m: 1, k: 1 });
+  const s = sequentialSchedule(ctx, batches);
+  const at = (c: PlanContext) => Object.fromEntries(knownTimes(c, s).map((x) => [x.unit.path, x.ms]));
+  // f0 fails at 100, the attempt goes on to 400, f0's retry ends at 500
+  near(at(ctx).f0, 500);
+  near(batchMsWhen(ctx, batches[0], (u) => u.path === 'f0'), 500);
+  // no retries (none in the suite, or the retry rule says none is worth it): as it streams in
+  near(at(failing(ctxOf(1, [{ ms: 100, risk: 0.5 }, { ms: 300 }], { live: true }), (u) => ({ tests: 1, testMs: u.path === 'f0' ? 100 : 300 }))).f0, 100);
+  near(at({ ...ctx, retriesWhenBroken: () => 0 }).f0, 100);
+  // without failing times: its batch's end
+  near(at({ ...base }).f0, 400);
+});
+
+test('fail-first plan: risky units apart, each in a batch of its own, so a failure\'s retry does not wait for the others (§85)', () => {
+  // 3 cores, a live runner, one retry: two risky files, one short and one long, among long safe ones
+  const ds = [{ ms: 100, risk: 0.5 }, { ms: 2000, risk: 0.3 }, { ms: 2000 }, { ms: 2000 }, { ms: 2000 }];
+  const ctx = failing(ctxOf(3, ds, { live: true, retries: 1, maxWorkers: 2 }), (u) => ({ tests: 1, testMs: ctx0.est.unitMs(u, 1) }));
+  const ctx0 = ctxOf(3, ds);
+  const suite = ctx.config.suites[0];
+  const shapes = shapesFor(ctx, suite);
+  assert.ok(shapes.some((s) => s.probe === 2 && s.apart));
+  // (one unit on one worker apart is the probe as it was)
+  assert.ok(!shapes.some((s) => s.probe === 1 && s.k === 1 && s.apart));
+  const apart = makeBatches(ctx, suite, { m: 1, k: 2, probe: 2, apart: true });
+  assert.deepEqual(apart.filter((b) => b.id.startsWith('s#probe')).map((b) => [b.id, b.workers, b.units.map((u) => u.path)]), [
+    ['s#probe1', 1, ['f0']],
+    ['s#probe2', 1, ['f1']],
+  ]);
+  const together = makeBatches(ctx, suite, { m: 1, k: 2, probe: 2 });
+  const ev = (bs: Batch[]) => expectedVerdictMs(ctx, simulate(ctx, bs));
+  // together f0's retry waits for f1's 2s attempt; apart it runs at 100ms
+  assert.ok(ev(apart) < ev(together) - 300, `${ev(apart)} vs ${ev(together)}`);
+  const plan = planOptimized(ctx);
+  assert.ok(plan.batches.some((b) => b.id === 's#probe1'), plan.batches.map((b) => b.id).join(' '));
+  near(plan.estVerdictMs!, expectedVerdictMs(ctx, plan.schedule));
+  assert.ok(plan.estVerdictMs! <= ev(together), `${plan.estVerdictMs} vs ${ev(together)}`);
+  // E[V] = P(a failure)·E[V | a failure] + P(none)·the end: a failing run's verdict is compared with the first (src/kpi.ts)
+  const none = (1 - 0.5) * (1 - 0.3);
+  near(plan.estFailingVerdictMs!, expectedFailingVerdictMs(ctx, plan.schedule)!);
+  near(plan.estVerdictMs!, (1 - none) * plan.estFailingVerdictMs! + none * plan.estMakespanMs);
+  assert.ok(plan.estFailingVerdictMs! < plan.estVerdictMs!);
+  // nothing risky: none
+  const safe = ctxOf(3, [{ ms: 100 }, { ms: 200 }]);
+  assert.equal(expectedFailingVerdictMs(safe, planOptimized(safe).schedule), undefined);
+  assert.equal(planOptimized(safe).estFailingVerdictMs, undefined);
 });

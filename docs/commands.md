@@ -84,6 +84,10 @@ npm run test:changed                            # 前回からの変更が届く
 npm run test:node                               # 同じテストを素の node --test で（ppr が壊れたとき用、77）
 npm run check                                   # 「通った」の定義: lint → tsrs → tsc → ppr でのテスト（fail-first、--bail）。最初に落ちた段で止まり、最後の行に通った段、落ちた段、流さなかった段を書く（--full で test:node も、--keep-going で全部、84）
 node bin/ppr.mjs run --config proctor.self.json --order fail-first --bail  # 落ちそうなテストから流し、確定した最初の失敗で止める。走っている batch を殺し、残りは始めず、時間を学ばない。最後の行に流さなかったものを書く（84）
+node bin/ppr.mjs run --config proctor.self.json --status github  # ppr の判定を commit status の `ppr` に書く。始めに pending、最初の失敗が確定した瞬間に failure（ジョブの終わりを待たない）、落ちなければ最後に success。PPR_STATUS_TOKEN か GITHUB_TOKEN（statuses: write）、GITHUB_REPOSITORY、PPR_STATUS_SHA か GITHUB_SHA を読む。PPR_STATUS_TOKEN はテストのプロセスに渡さない。書けなくても実行は落とさない（85）
+node bin/ppr.mjs kpi --config proctor.self.json --last 50 --markdown  # 実行ごとの KPI（.proctor/<構成>/kpi.jsonl）を、どこで、どう流したか（イベント、順序、--bail、--affected）ごとに中央値と p90 の表にする。--json で数のまま。定義は docs/kpi.md（85）
+PPR_KPI_TAG=mutation node bin/ppr.mjs run --no-kpi  # run は既定で KPI の 1 行を kpi.jsonl に足し、最後に kpi: の 1 行を出す。--no-kpi で足さない。PPR_KPI_TAG で何のための実行かを書く（: より前で表を分ける、85）
+node scripts/ci-kpi.mjs --runs 8                # GitHub Actions の最近の 8 回: 待ち、準備、ppr、後片付け、赤（最初の failure の status、なければジョブの終わり）と緑までの時間（--json、--repo、--workflow、--job。ワークフローの中では、引数なしでその run の時刻を KPI の行に足し、表をジョブの summary に書く、85）
 node bin/ppr.mjs run --pass-with-no-tests       # テストを見つけない suite、テストを 1 つも報告しない suite でも落とさない（既定は落とす、84）
 node bin/ppr.mjs run --config proctor.self.json --keep-runs 3  # 実行の後、.proctor/<構成>/runs に新しい 3 回分だけを残す（履歴、coverage-map、結果の DB はそのまま。77）
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）

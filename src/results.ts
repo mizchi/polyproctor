@@ -36,6 +36,11 @@ export const FORMATS: Format[] = ['tap', 'junit', 'go-json', 'libtest', 'ctrf', 
 export interface StreamParser {
   push(chunk: string): TestCase[];
   end(): TestCase[];
+  /**
+   * the stream has been quiet a while (src/executor.ts, STREAM_IDLE_MS): what can be told now. TAP: a
+   * top-level failure whose diagnostics would have come with it (§85)
+   */
+  idle?(): TestCase[];
 }
 
 /** Whole-document parsers become stream parsers that answer at the end. */
@@ -51,9 +56,10 @@ function whole(parse: (text: string) => TestCase[]): StreamParser {
 }
 
 /** Line-based parsers: complete lines go to the handler, the rest waits for the next chunk. */
-function lines(onLine: (line: string) => TestCase[], onEnd: () => TestCase[] = () => []): StreamParser {
+function lines(onLine: (line: string) => TestCase[], onEnd: () => TestCase[] = () => [], onIdle?: () => TestCase[]): StreamParser {
   let rest = '';
   return {
+    ...(onIdle ? { idle: () => (rest ? [] : onIdle()) } : {}),
     push(chunk) {
       const parts = (rest + chunk).split(/\r?\n/);
       rest = parts.pop()!;
@@ -132,6 +138,8 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
   let held: Held[] = [];
   let pending: Point | undefined;
   let bailed = false;
+  // a failure given when the stream went quiet (idle): diagnostics that come after all the same go to its case
+  let late: { c: TestCase; yaml?: string[] } | undefined;
 
   const fileOf = (diag: Record<string, string>) => {
     const location = diag.location !== undefined ? yamlScalar(diag.location) : undefined;
@@ -183,11 +191,38 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
     return d === 0 ? release() : [];
   };
 
+  const lateYaml = (raw: string, indent: number, line: string): boolean => {
+    if (!late) return false;
+    if (!late.yaml) {
+      if (line.trim() !== '---' || indent !== 2) return (late = undefined), false;
+      late.yaml = [];
+      return true;
+    }
+    if (line.trim() === '...' && indent <= 2) {
+      const diag = yamlMap(late.yaml);
+      const file = fileOf(diag);
+      const ms = diag.duration_ms !== undefined ? Number(diag.duration_ms) : undefined;
+      const startedAt = diag.started_at !== undefined ? Number(diag.started_at) : undefined;
+      Object.assign(late.c, {
+        ...(file && late.c.file === undefined ? { file } : {}),
+        ...(ms !== undefined && Number.isFinite(ms) ? { ms } : {}),
+        ...(startedAt !== undefined && Number.isFinite(startedAt) && startedAt > 0 ? { startedAt } : {}),
+        message: diag.error !== undefined ? firstLine(yamlScalar(diag.error)) : firstLine(late.yaml.join('\n')),
+        ...(late.yaml.length ? { details: late.yaml.join('\n') } : {}),
+      });
+      late = undefined;
+      return true;
+    }
+    late.yaml.push(raw.slice(Math.min(indent, 2)));
+    return true;
+  };
+
   return lines(
     (raw) => {
       if (bailed) return [];
       const indent = /^ */.exec(raw)![0].length;
       const line = raw.slice(indent);
+      if (lateYaml(raw, indent, line)) return [];
       if (pending?.inYaml) {
         if (line.trim() === '...' && indent <= pending.depth * 4 + 2) {
           // the point is complete: a stream gives its cases now, not at the next line
@@ -231,6 +266,15 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
       return out;
     },
     () => [...flush(), ...release()],
+    // a top-level test that failed by itself (no subtests) and said nothing more: its failure now,
+    // not at the next line (which may be a long test away)
+    () => {
+      if (!pending || pending.ok || pending.directive || pending.inYaml || pending.depth !== 0 || starts[0] !== undefined || bailed) return [];
+      const out = flush();
+      const c = out.at(-1);
+      if (c) late = { c };
+      return out;
+    },
   );
 }
 

@@ -88,6 +88,11 @@ export interface Shape {
   k: number;
   /** fail-first: this many of the riskiest units (by p/t) in a batch of their own, ahead of the m */
   probe?: number;
+  /**
+   * fail-first: the probe's units each in a batch of its own (one worker), so that a unit that fails
+   * runs again as soon as it ends, not when the others of its batch do (§85)
+   */
+  apart?: boolean;
 }
 
 /** a unit at least this likely to fail counts as risky in fail-first plans */
@@ -154,7 +159,7 @@ export function shapesFor(ctx: PlanContext, suite: SuiteSpec): Shape[] {
     for (let k = 1; k <= kMax; k++) {
       if (m * k > budget) continue;
       out.push({ m, k });
-      for (const probe of probes) if (m <= n - probe) out.push({ m, k, probe });
+      for (const probe of probes) if (m <= n - probe) out.push({ m, k, probe }, ...(probe > 1 || k > 1 ? [{ m, k, probe, apart: true }] : []));
     }
   return out;
 }
@@ -165,7 +170,8 @@ export function makeBatches(ctx: PlanContext, suite: SuiteSpec, shape: Shape): B
   const out: Batch[] = [];
   if (failFirst && shape.probe) {
     const order = failFirstOrder(ctx, units, shape.k);
-    out.push(batchOf(ctx, suite, order.slice(0, shape.probe), shape.k, `${suite.name}#probe`));
+    if (shape.apart) order.slice(0, shape.probe).forEach((u, i) => out.push(batchOf(ctx, suite, [u], 1, `${suite.name}#probe${i + 1}`)));
+    else out.push(batchOf(ctx, suite, order.slice(0, shape.probe), shape.k, `${suite.name}#probe`));
     units = order.slice(shape.probe);
   }
   const groups = lptPartition(units, (u) => ctx.est.unitMs(u, shape.k), shape.m);
@@ -478,26 +484,35 @@ export function sequentialDirect(ctx: PlanContext, batches: Batch[]): ScheduledB
 export const makespan = (s: ScheduledBatch[]) => Math.max(0, ...s.map((x) => x.endMs));
 
 /**
- * When each unit's result is known in a schedule: a runner that streams results reports a unit
- * when it ends (its batch's units in order on k workers, scaled to the batch's simulated length),
- * any other at its batch's end.
+ * When each unit's failure would be known for good in a schedule. A unit its suite retries when it
+ * breaks (ctx.retriesWhenBroken, else the suite's retries) is known when its last retry ends: the
+ * retries follow its batch's attempt, every unit of it (src/executor.ts runBatch), so its batch's
+ * length when it fails (batchMsWhen; a unit less likely than PROBE_MIN to fail, the batch's estimate
+ * and its retries; without failing times, the batch's end). Else a runner that
+ * streams results reports a unit when it ends (its batch's units in order on k workers, scaled to
+ * the batch's simulated length), any other at its batch's end.
  */
 export function knownTimes(ctx: PlanContext, s: ScheduledBatch[]): { unit: Unit; ms: number }[] {
   const out: { unit: Unit; ms: number }[] = [];
   for (const x of s) {
     const b = x.batch;
-    if (!ctx.live?.(b.suite)) {
-      for (const u of b.units) out.push({ unit: u, ms: x.endMs });
-      continue;
-    }
-    const o = ctx.est.overheadMs(b.suite);
     const scale = b.estMs > 0 ? (x.endMs - x.startMs) / b.estMs : 1;
+    const suite = suiteOf(ctx, b.suite);
+    const fc = ctx.est.failCase;
+    const retried = (u: Unit) => (fc ? (ctx.retriesWhenBroken?.(u, fc(u, b.workers).testMs) ?? suite.retries ?? 0) : (suite.retries ?? 0)) > 0;
+    const live = ctx.live?.(b.suite);
+    const o = ctx.est.overheadMs(b.suite);
     const loads = Array.from({ length: Math.max(1, b.workers) }, () => 0);
+    // (each unit's time once: the batch's length when one of them fails asks for all of them)
+    const ms = new Map(b.units.map((u) => [u, ctx.est.unitMs(u, b.workers)]));
+    const msOf = (u: Unit) => ms.get(u)!;
     for (const u of b.units) {
       let i = 0;
       for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
-      loads[i] += ctx.est.unitMs(u, b.workers);
-      out.push({ unit: u, ms: x.startMs + (o + loads[i]) * scale });
+      loads[i] += msOf(u);
+      // (the attempt worked out again only for a unit likely enough to fail to count: E[V] weighs each by its chance)
+      if (retried(u)) out.push({ unit: u, ms: x.startMs + (!fc ? b.estMs : riskOfUnit(u) >= PROBE_MIN ? batchMsWhen(ctx, b, (v) => v === u, msOf) : b.estMs + retriesMsOf(ctx, b, u)) * scale });
+      else out.push({ unit: u, ms: live ? x.startMs + (o + loads[i]) * scale : x.endMs });
     }
   }
   return out.sort((a, b) => a.ms - b.ms);
@@ -505,14 +520,30 @@ export function knownTimes(ctx: PlanContext, s: ScheduledBatch[]): { unit: Unit;
 
 /** E[time to the verdict]: the first failure known, or the end if nothing fails (independent risks). */
 export function expectedVerdictMs(ctx: PlanContext, s: ScheduledBatch[]): number {
+  const { failing, pass } = verdictParts(ctx, s);
+  return failing + pass * makespan(s);
+}
+
+/**
+ * E[V | a failure]: when the first failure is known for good, in a run that has one (undefined: no
+ * unit with a risk). What a failing run's verdict is to be compared with (src/kpi.ts, §85): E[V]
+ * also counts the end of the runs that pass.
+ */
+export function expectedFailingVerdictMs(ctx: PlanContext, s: ScheduledBatch[]): number | undefined {
+  const { failing, pass } = verdictParts(ctx, s);
+  return pass < 1 - 1e-9 ? failing / (1 - pass) : undefined;
+}
+
+/** Σ t_i p_i Π_{j<i}(1 − p_j), in the order the units are known, and the chance that none fails */
+function verdictParts(ctx: PlanContext, s: ScheduledBatch[]): { failing: number; pass: number } {
   let pass = 1;
-  let e = 0;
+  let failing = 0;
   for (const { unit, ms } of knownTimes(ctx, s)) {
     const p = riskOfUnit(unit);
-    e += pass * p * ms;
+    failing += pass * p * ms;
     pass *= 1 - p;
   }
-  return e + pass * makespan(s);
+  return { failing, pass };
 }
 
 /**
@@ -525,24 +556,21 @@ export function expectedVerdictMs(ctx: PlanContext, s: ScheduledBatch[]): number
  * its workers (parallelTests) has the failing tests as items of their own in the LPT, any other
  * the unit's tests one after another. Without failing times, the estimate.
  */
-export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => boolean): number {
+export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => boolean, unitMs = (u: Unit) => ctx.est.unitMs(u, b.workers)): number {
   const fc = ctx.est.failCase;
   if (!fc || !b.units.some(failing)) return b.estMs;
   const suite = suiteOf(ctx, b.suite);
   const overhead = ctx.est.overheadMs(b.suite);
-  const items = (c: { failing: number; testMs: number; fixedMs: number }, passingMs = 0) =>
-    suite.parallelTests
-      ? [c.fixedMs + c.testMs, ...Array.from({ length: c.failing - 1 }, () => c.testMs), ...(passingMs > 0 ? [passingMs] : [])]
-      : [c.fixedMs + c.failing * c.testMs + passingMs];
+  const items = (c: FailItems, passingMs = 0) => failItems(suite, c, passingMs);
   const broken: { u: Unit; failing: number; retries: number }[] = [];
   const first: number[] = [];
   for (const u of b.units) {
     if (!failing(u)) {
-      first.push(ctx.est.unitMs(u, b.workers));
+      first.push(unitMs(u));
       continue;
     }
     const c = fc(u, b.workers);
-    first.push(...items(c, (ctx.est.unitMs(u, b.workers) * (c.tests - c.failing)) / c.tests));
+    first.push(...items(c, (unitMs(u) * (c.tests - c.failing)) / c.tests));
     broken.push({ u, failing: c.failing, retries: ctx.retriesWhenBroken?.(u, c.testMs) ?? suite.retries ?? 0 });
   }
   let ms = overhead + lptMakespan(first, b.workers);
@@ -553,6 +581,23 @@ export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => bo
     ms += overhead + lptMakespan(again.flatMap((x) => items(fc(x.u, k))), k);
   }
   return ms;
+}
+
+type FailItems = { failing: number; testMs: number; fixedMs: number };
+/** a failing unit's items in a batch's LPT: its failing tests (apart where the runner spreads a file's tests), and its passing ones' time */
+const failItems = (suite: SuiteSpec, c: FailItems, passingMs = 0) =>
+  suite.parallelTests ? [c.fixedMs + c.testMs, ...Array.from({ length: c.failing - 1 }, () => c.testMs), ...(passingMs > 0 ? [passingMs] : [])] : [c.fixedMs + c.failing * c.testMs + passingMs];
+
+/** the retries of one broken unit after its batch's attempt (batchMsWhen's, for that unit alone) */
+function retriesMsOf(ctx: PlanContext, b: Batch, u: Unit): number {
+  const fc = ctx.est.failCase;
+  if (!fc) return 0;
+  const suite = suiteOf(ctx, b.suite);
+  const c = fc(u, b.workers);
+  const retries = ctx.retriesWhenBroken?.(u, c.testMs) ?? suite.retries ?? 0;
+  if (!retries) return 0;
+  const k = Math.max(1, Math.min(b.workers, c.failing));
+  return retries * (ctx.est.overheadMs(b.suite) + lptMakespan(failItems(suite, fc(u, k)), k));
 }
 
 /** the schedule again, in the order given (the executor's queue: the plan's batches by start), under an admission cap */
@@ -722,8 +767,10 @@ export function planSequential(ctx: PlanContext): Plan {
 }
 
 const hasRisk = (ctx: PlanContext) => [...ctx.units.values()].some((us) => us.some((u) => riskOfUnit(u) > 0));
+const failingVerdictOf = (ctx: PlanContext, schedule: ScheduledBatch[]) => ((ms) => (ms === undefined ? {} : { estFailingVerdictMs: ms }))(expectedFailingVerdictMs(ctx, schedule));
 const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[], resim: (bs: Batch[]) => ScheduledBatch[]) => ({
   ...(ctx.order === 'fail-first' ? { estVerdictMs: expectedVerdictMs(ctx, schedule) } : {}),
+  ...(hasRisk(ctx) ? failingVerdictOf(ctx, schedule) : {}),
   ...(hasRisk(ctx) && ctx.est.failCase ? { estEndMs: expectedEndMs(ctx, schedule, resim) } : {}),
 });
 
@@ -814,6 +861,7 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
     schedule: current.schedule,
     estMakespanMs: current.ms,
     ...(failFirst ? { estVerdictMs: current.verdict } : {}),
+    ...(risky ? failingVerdictOf(ctx, current.schedule) : {}),
     ...(risky && ctx.est.failCase ? { estEndMs: current.end } : {}),
     lowerBound: lowerBound(ctx),
     search: { shapes: Object.fromEntries(shapes), priority: current.priority, admitFactor: current.admitFactor, evaluations },

@@ -154,3 +154,26 @@ test('--bail: what a killed batch reported goes into fail-first\'s history, its 
   // the tests it killed are not seen as run (nor failed)
   for (const i of [1, 2, 3]) assert.equal(map.history.tests[`u\u0000test/s${i}.test.mjs\u0000slow ${i}`], undefined);
 });
+
+test('verdictMs: the first failure for good, as it streams in where nothing retries it, else when its batch\'s retries end (§85)', () => {
+  // one batch, a then b on one worker: a fails at 0.3s, b ends at 1.8s
+  const dir = tapProject({ 'a.t': { ms: 300, fail: true }, 'b.t': { ms: 1500 } });
+  let r = ppr(dir, '--shapes', 's=1x1');
+  assert.equal(r.status, 1, r.stderr);
+  let res = lastRun(dir);
+  assert.ok(res.verdictMs !== undefined && res.firstFailureMs !== undefined, JSON.stringify(res));
+  assert.ok(res.verdictMs - res.firstFailureMs < 200, `no retry: the failure is final as it streams in (${res.firstFailureMs}, ${res.verdictMs})`);
+  assert.ok(res.verdictMs < 1500);
+  // one retry: a is known for good when its retry, after the batch's attempt (b's 1.5s too), fails again
+  r = ppr(dir, '--shapes', 's=1x1', '--retries', '1');
+  assert.equal(r.status, 1, r.stderr);
+  res = lastRun(dir);
+  const attempt = res.batches[0];
+  assert.ok(res.verdictMs >= attempt.retries[0].endMs - 50 && res.verdictMs >= 2000, `after the retry: ${res.verdictMs}, ${JSON.stringify(attempt.retries.map((x: { endMs: number }) => x.endMs))}`);
+  assert.ok(res.firstFailureMs < 1000);
+  // a run with no failure has none
+  writeFileSync(join(dir, 'a.t'), JSON.stringify({ ms: 300 }));
+  r = ppr(dir, '--shapes', 's=1x1');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(lastRun(dir).verdictMs, undefined);
+});

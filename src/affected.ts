@@ -556,21 +556,60 @@ const lineStarts = (text: string) => {
   return out;
 };
 
+/** what touches reads of a change to a file, whoever ran it: its code hunks, and the code and import lines on each side */
+interface TextDiff {
+  hunks: Hunk[];
+  sides?: { oldCode: Set<number>; newCode: Set<number>; oldMod: Set<number>; newMod: Set<number>; oldLines: string[]; newLines: string[]; starts: number[] };
+  fresh?: [number, number][];
+}
+const diffMemo = new Map<string, Map<string, Map<string, TextDiff>>>();
+let diffMemoSize = 0;
+
+/**
+ * The change from one text of a file to another, once per file and pair of texts: a selection asks
+ * touches for every test that ran the file, and lexing both texts each time was most of ppr's start
+ * on its own state (§85). The newest 256 are kept.
+ */
+function textDiff(file: string, oldText: string, newText: string): TextDiff {
+  const known = diffMemo.get(file)?.get(oldText)?.get(newText);
+  if (known) return known;
+  if (diffMemoSize >= 256) {
+    diffMemo.clear();
+    diffMemoSize = 0;
+  }
+  const hunks = codeHunks(file, oldText, newText);
+  const d: TextDiff = hunks.length
+    ? {
+        hunks,
+        sides: {
+          oldCode: codeSet(file, oldText),
+          newCode: codeSet(file, newText),
+          oldMod: moduleLines(file, oldText),
+          newMod: moduleLines(file, newText),
+          oldLines: oldText.split('\n'),
+          newLines: newText.split('\n'),
+          starts: lineStarts(oldText),
+        },
+      }
+    : { hunks };
+  const byOld = diffMemo.get(file) ?? new Map<string, Map<string, TextDiff>>();
+  const byNew = byOld.get(oldText) ?? new Map<string, TextDiff>();
+  byNew.set(newText, d);
+  byOld.set(oldText, byNew);
+  diffMemo.set(file, byOld);
+  diffMemoSize++;
+  return d;
+}
+
 /** The old lines of a recorded file where a change lands on what a test that ran `f` ran there, if any. */
 export function touches(file: string, f: MapFile, oldText: string, newText: string): number[] | undefined {
-  const hunks = codeHunks(file, oldText, newText);
-  if (!hunks.length) return undefined;
+  const d = textDiff(file, oldText, newText);
+  const { hunks } = d;
+  if (!d.sides) return undefined;
   const run = new Set(f.lines);
-  const oldCode = codeSet(file, oldText);
-  const newCode = codeSet(file, newText);
-  const oldMod = moduleLines(file, oldText);
-  const newMod = moduleLines(file, newText);
-  const oldLines = oldText.split('\n');
-  const newLines = newText.split('\n');
-  const starts = lineStarts(oldText);
+  const { oldCode, newCode, oldMod, newMod, oldLines, newLines, starts } = d.sides;
   const ranChar = (s: number, e: number) => (f.spans ?? []).some(([x, y]) => x < e && s < y);
-  let fresh: [number, number][] | undefined;
-  const inFresh = (l: number) => (fresh ??= isBlockFile(file) ? freshFunctions(oldText, newText, file) : []).some(([a, b]) => a <= l && l <= b);
+  const inFresh = (l: number) => (d.fresh ??= isBlockFile(file) ? freshFunctions(oldText, newText, file) : []).some(([a, b]) => a <= l && l <= b);
   // a statement at the top of a module that runs as it loads: at column 0, not a closing bracket, not
   // a function's or a class's declaration, not a new function
   const loads = /\.([cm]?[jt]sx?|py)$/.test(file);
@@ -704,7 +743,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
     const ran = new Set(ranBlocks(oldText, f, mf.lines));
     const reached = (l: number) => ranBlocks(oldText, f, [l]).filter((id) => !r.skip.has(id) && !ran.has(id));
     const hit = new Set<number>();
-    for (const hk of codeHunks(f, oldText, newText)) {
+    for (const hk of textDiff(f, oldText, newText).hunks) {
       for (let l = hk.a + 1; l <= hk.b; l++) if (reached(l).length) hit.add(l);
       // an insertion inside such a block (a field, an item of a group)
       if (hk.a === hk.b && hk.a > 0) {
@@ -749,7 +788,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
       }
       const reached = (l: number) => ranBlocks(was, unitFile, [l]).some((id) => !before.skip.has(id));
       const hit = new Set<number>();
-      for (const hk of codeHunks(unitFile, was, text)) {
+      for (const hk of textDiff(unitFile, was, text).hunks) {
         for (let l = hk.a + 1; l <= hk.b; l++) if (reached(l)) hit.add(l);
         if (hk.a === hk.b && hk.a > 0 && reached(hk.a) && reached(hk.a + 1)) hit.add(hk.a);
       }
@@ -776,8 +815,11 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
     const unitFiles = new Set(units.map((u) => relative(o.root, join(o.root, s.cwd, u))));
     const covered = new Set(entries.flatMap((e) => Object.keys(e.files)));
     const files = new Set([...Object.keys(inv), ...inputFiles(o.root, s)]);
+    // the records' test files (one path each, not one per file and record: 0.25s of ppr's start on its own state, §85)
+    const recordedUnits = new Set(entries.map((e) => e.unit));
+    const recordedFiles = new Set([...recordedUnits].map((u) => relative(o.root, join(o.root, s.cwd, u))));
     const other = [...files].filter(
-      (f) => !unitFiles.has(f) && !covered.has(f) && !entries.some((e) => relative(o.root, join(o.root, s.cwd, e.unit)) === f) && inv[f] !== nowHash(f) && !sameCode(f, inv[f] ? map.snapshots[inv[f]] : undefined, now(f)),
+      (f) => !unitFiles.has(f) && !covered.has(f) && !recordedFiles.has(f) && inv[f] !== nowHash(f) && !sameCode(f, inv[f] ? map.snapshots[inv[f]] : undefined, now(f)),
     );
     if (other.length) return all(`changed: ${other.join(', ')} (no test's coverage names it)`, 'input');
 

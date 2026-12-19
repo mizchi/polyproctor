@@ -1,6 +1,6 @@
 # docs
 
-polyproctor（コマンドは ppr。言語に依存しないテストオーケストレーター）の文書。proctor が何をするものかは [README](../README.ja.md)（[English](../README.md)）にある。経緯、表、生データへの道筋は [results.md](results.md) の各節（§1〜§69）にある。概念と最適化の文書は、それを横に読むための索引だ。
+polyproctor（コマンドは ppr。言語に依存しないテストオーケストレーター）の文書。proctor が何をするものかは [README](../README.ja.md)（[English](../README.md)）にある。経緯、表、生データへの道筋は [results.md](results.md) の各節（§1〜§85）にある。概念と最適化の文書は、それを横に読むための索引だ。
 
 | 文書 | 中身 |
 |---|---|
@@ -8,8 +8,9 @@ polyproctor（コマンドは ppr。言語に依存しないテストオーケ�
 | [optimizations.md](optimizations.md) | 入れた最適化と、測った効き目（実行時間、見積もりの精度、上乗せ、選択、flaky、見張り）。効かなかったものも |
 | [model.md](model.md) | プランナーとシミュレータのモデルの定義: batch の時間、需要、CPU 重み、履歴（f(n)、干渉、単独での進行率）、混雑の補正、落ちるときの終わり（E[T]）、ドライバの管理 |
 | [watch.md](watch.md) | 隔離中のテストの見張りの統計: 1 回の判断（e 値）、Bonferroni、α-spending と e-LOND、期間の配り方、並んで走る実行のレーンとマージでの修復、CI の番号からのレーンの割り当て、e-LOND の D を故障の単位で数えること、期間を時間で区切ること。それぞれの保証の証明のあらすじ |
-| [results.md](results.md) | 実験の記録（§1〜§84）。行った順に、目的、方法、表、限界。最後に節ごとの結論 |
-| [limits.md](limits.md) | §84 の時点で残っている限界の一覧。層ごとに、述べた節と一緒に |
+| [kpi.md](kpi.md) | KPI の定義、§85 の時点の値、目標: 赤と緑までの時間（CI の待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。早く落とすための設計 |
+| [results.md](results.md) | 実験の記録（§1〜§85）。行った順に、目的、方法、表、限界。最後に節ごとの結論 |
+| [limits.md](limits.md) | §85 の時点で残っている限界の一覧。層ごとに、述べた節と一緒に |
 | [commands.md](commands.md) | 実験で使ったコマンドの一覧（CLI、probe、ベンチ、再生、シミュレーション） |
 | [files.md](files.md) | ファイルの地図: src/ のファイルごとの役割と、それを入れた節 |
 
@@ -20,6 +21,7 @@ polyproctor（コマンドは ppr。言語に依存しないテストオーケ�
 3. 何がどれだけ効いたかは [optimizations.md](optimizations.md) の表で引く。
 4. flaky と見張りを使うなら [watch.md](watch.md) の 9（方式の選び方）から。
 5. まだできないことは [limits.md](limits.md) で引く。
+6. CI がどれだけ早く落ちたと知らせるか、予測がどれだけ当たったかは [kpi.md](kpi.md) で見る。
 
 ## 一言でいうと
 

@@ -4,6 +4,8 @@
 #                 a broken change is known in seconds, not at the end of the run
 #   push to main: every test, to the end; what ppr learns from it (times, the coverage map, the
 #                 results database) is saved for the pull requests after it
+# Both post ppr's verdict as the commit status `ppr` the moment it is known (--status github: a
+# failure before the job ends), and add the run's KPIs to the job's summary (docs/kpi.md, §85).
 name: ci
 on:
   push:
@@ -38,25 +40,19 @@ jobs:
   test:
     runs-on: ubuntu-latest # 4 cores: proctor.self.json takes the machine's
     timeout-minutes: 20
+    permissions:
+      contents: read
+      statuses: write # ppr --status github
+      actions: read # scripts/ci-kpi.mjs: when the run was created, when this job started
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      # the toolchains of the adapters' tests: pytest (sys.monitoring: 3.12+), go, cargo with LLVM's tools
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pytest coverage
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
-          cache: false
-      - run: rustup component add llvm-tools
-      - run: npm ci
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
       # ppr's state: this branch's latest, else main's
       - uses: actions/cache/restore@v4
@@ -67,8 +63,41 @@ jobs:
             ppr-self-${{ github.ref }}-
             ppr-self-refs/heads/main-
 
+      # the toolchains of the adapters' tests at once: pytest (sys.monitoring: 3.12+), go, cargo with
+      # LLVM's tools, the packages and ppr's dist/. One after another they took 13.5s (pip 2.6s, Go 6.2s
+      # with setup-go's copy into the tool cache, rustup 2.7s, npm ci 2.0s): the setup is most of the
+      # time to red of a pull request (§85)
+      - name: toolchains
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          GO_VERSION: '1.24.13'
+        run: |
+          log="$RUNNER_TEMP/setup"
+          mkdir -p "$log"
+          pip install -q pytest coverage > "$log/pip" 2>&1 & pip=$!
+          rustup component add llvm-tools > "$log/rustup" 2>&1 & rustup=$!
+          (curl -fsSL "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" | tar -C "$RUNNER_TEMP" -xz) > "$log/go" 2>&1 & go=$!
+          (npm ci --no-audit --no-fund && node scripts/build.mjs) > "$log/npm" 2>&1 & npm=$!
+          failed=0
+          for t in pip:$pip rustup:$rustup go:$go npm:$npm; do
+            wait "${t#*:}" || { echo "::error::${t%%:*} failed"; cat "$log/${t%%:*}"; failed=1; }
+          done
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          exit $failed
+
       - name: test
-        run: node bin/ppr.mjs run --config proctor.self.json --keep-runs 3 ${{ github.event_name == 'pull_request' && '--order fail-first --bail' || '' }}
+        env:
+          # (ppr takes it out of what the tests see)
+          PPR_STATUS_TOKEN: ${{ github.token }}
+          PPR_STATUS_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node bin/ppr.mjs run --config proctor.self.json --keep-runs 3 --status github ${{ github.event_name == 'pull_request' && '--order fail-first --bail' || '' }}
+
+      # the CI's side of the KPIs (the queue, the setup) into the run's line, the KPIs into the summary
+      - name: kpi
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-kpi.mjs
 
       # saved when the tests fail too: the failures are what fail-first and the flaky detection learn from
       - uses: actions/cache/save@v4

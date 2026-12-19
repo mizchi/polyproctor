@@ -238,3 +238,36 @@ test('e2e JSON: the title path, attempts summed', () => {
   assert.deepEqual(rows(cs), ['passed tests/journey01.e2e.ts journey01 increments the counter', 'passed tests/journey02.e2e.ts journey02 increments the counter']);
   assert.ok(cs[0].ms! > 1000);
 });
+
+test('tap stream: a top-level failure that says nothing more is told when the stream goes quiet; diagnostics after it go to its case (§85)', () => {
+  const p = parser('tap', 's');
+  assert.deepEqual(p.push('TAP version 13\nnot ok 1 - a\n'), [], 'a YAML block may follow: not yet');
+  const [c] = p.idle!();
+  assert.deepEqual(c, { suite: 's', name: ['a'], status: 'failed' });
+  assert.deepEqual(p.idle!(), [], 'once');
+  // the diagnostics came after all: they go to the case told
+  assert.deepEqual(p.push("  ---\n  duration_ms: 12.5\n  location: '/r/t/a.test.js:3:1'\n  error: 'boom'\n  ...\n"), []);
+  assert.equal(c.message, 'boom');
+  assert.equal(c.ms, 12.5);
+  assert.equal(c.file, '/r/t/a.test.js');
+  assert.match(c.details!, /error: 'boom'/);
+  // the next point is read as ever
+  assert.deepEqual(p.push('ok 2 - b\n').length + p.end().length, 1);
+  // not told early: a pass (its duration may follow), a partial line, a group's point, a SKIP
+  const q = parser('tap', 's');
+  q.push('ok 1 - a\n');
+  assert.deepEqual(q.idle!(), []);
+  q.push('not ok 2 - b');
+  assert.deepEqual(q.idle!(), [], 'a line not ended');
+  q.push('\n# Subtest: g\n    not ok 1 - inner\n');
+  assert.deepEqual(q.idle!(), [], 'a subtest: its group closes it');
+  const r = parser('tap', 's');
+  r.push('not ok 1 - x # SKIP later\n');
+  assert.deepEqual(r.idle!(), []);
+  // a failure told early, then the next point as it comes: no case twice
+  const t = parser('tap', 's');
+  t.push('not ok 1 - a\n');
+  const early = t.idle!();
+  const rest = [...t.push('ok 2 - b\n1..2\n'), ...t.end()];
+  assert.deepEqual([...early, ...rest].map((x) => `${x.name.join('>')}:${x.status}`), ['a:failed', 'b:passed']);
+});

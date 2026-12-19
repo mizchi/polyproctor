@@ -16,6 +16,11 @@
 //                                                  tests, unit beside e2e (src/coverage.ts)
 //   node src/cli.ts coverage SUITE=FORMAT:PATH ... the same from any tool's files (v8 dir, lcov, go, istanbul)
 //   node src/cli.ts affected                       the tests a change since they last ran touches, and why
+//   node src/cli.ts kpi [--last N] [--json] [--markdown]
+//                                                  the runs' KPIs (src/kpi.ts, docs/kpi.md): how soon they told
+//                                                  (startup, first failure for good, end; the CI's queue and setup
+//                                                  where scripts/ci-kpi.mjs added them), the estimates' errors,
+//                                                  and the change's predicted impact against what failed
 //   node src/cli.ts shards N [--out FILE]          the split over N machines by learned cost, against an equal count
 //   node src/cli.ts merge RUN_DIR ...              the runs of the shards as one: verdicts, reporters, exit code
 //   node src/cli.ts flaky [--json]                 flaky tests from the results database: evidence, flake and flip
@@ -88,6 +93,15 @@
 //          says what did not run (src/executor.ts, ExecOptions.bail)
 // --pass-with-no-tests: a suite that finds no tests, or whose units ran whole and reported none, does
 //          not fail the run (by default it does: a glob that matches nothing is not a pass)
+// --no-kpi: run adds no line to .proctor/<config>/kpi.jsonl (by default each run adds its KPIs:
+//          src/kpi.ts; `kpi` sums them up). PPR_KPI_TAG: what the run was for, in its line
+// --status github: run posts a commit status (src/status.ts): pending at its start, failure as soon as
+//          a test fails for good (before the run, and the CI's job, end), else the end's verdict.
+//          PPR_STATUS_TOKEN (statuses: write; the tests' processes do not get it) or GITHUB_TOKEN,
+//          GITHUB_REPOSITORY, PPR_STATUS_SHA (a pull request's head) or GITHUB_SHA; PPR_STATUS_CONTEXT
+//          its name (default ppr). What fails to post is a warning
+// --last N: kpi sums up the N newest runs (default all kept, the newest 2000)
+// --markdown: kpi prints a Markdown table (the CI's step summary)
 //
 // The exit code: 0 the run passed; 1 a test failed (or reported nothing, or was stopped); 2 a usage or
 // config error, said on one line `error: ...` with the fix on the next; 3 ppr's own error (its stack).
@@ -108,6 +122,11 @@
 
 import { mark, profileReport } from './profile.ts';
 mark('cli: modules loaded');
+
+// --status github's token: out of the environment at once, so that no process ppr starts (discovery,
+// the tests) gets it (src/status.ts)
+const statusToken = process.env.PPR_STATUS_TOKEN;
+delete process.env.PPR_STATUS_TOKEN;
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -147,7 +166,7 @@ import {
   triageOf,
   watchProfiles,
 } from './flaky.ts';
-import type { RunResult } from './executor.ts';
+import type { ExecOptions, RunResult } from './executor.ts';
 import type { HistoryData } from './history.ts';
 import { History } from './history.ts';
 import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -171,6 +190,8 @@ import type { SuiteChoice } from './affected.ts';
 import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 import { mergeHistory, mergeMaps } from './statemerge.ts';
+import { appendKpi, KPI_FILE, kpiGroups, kpiLine, kpiOfRun, kpiText, readKpis } from './kpi.ts';
+import { githubStatusTarget, statusPoster } from './status.ts';
 
 // The project is the config's directory: suites' cwd, the coverage's paths and the state (.proctor/) are
 // relative to it. --config defaults to proctor.config.json in the current directory.
@@ -263,6 +284,12 @@ function parseFlags() {
     bail: { type: 'boolean', default: false },
     /** run: a suite that finds no tests, or whose tests report none, does not fail the run */
     'pass-with-no-tests': { type: 'boolean', default: false },
+    /** run: add no KPI line; kpi: the newest N runs, as a Markdown table */
+    'no-kpi': { type: 'boolean', default: false },
+    /** run: post the verdict as a commit status as soon as it is known (github) */
+    status: { type: 'string' },
+    last: { type: 'string' },
+    markdown: { type: 'boolean', default: false },
   },
   });
 }
@@ -464,6 +491,7 @@ async function runOnce(
     search?: Search;
     reporters?: ReturnType<typeof openReporters>;
     chosen?: Chosen;
+    onVerdict?: ExecOptions['onVerdict'];
   },
 ) {
   // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units.
@@ -516,6 +544,7 @@ async function runOnce(
     env: st.chromium ? { PROCTOR_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
+    ...(opts.onVerdict ? { onVerdict: opts.onVerdict } : {}),
   });
   mark('execute');
   opts.reporters?.end({ wallMs: result.wallMs });
@@ -1002,11 +1031,37 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult) {
 
 const unitPaths = (st: Setup) => new Map([...st.units].map(([s, us]) => [s, us.map((u) => u.path)]));
 
+/** --status: where to post the run's commit statuses (undefined, said on stderr, when the CI does not say) */
+function statusOf(kind: string) {
+  if (kind !== 'github') throw new UsageError(`--status: github, not ${kind}`);
+  const t = githubStatusTarget({ ...process.env, ...(statusToken ? { PPR_STATUS_TOKEN: statusToken } : {}) });
+  if ('missing' in t) {
+    console.error(`status: none posted (${t.missing.join(', ')} not set)`);
+    return undefined;
+  }
+  return statusPoster(t, (l) => console.error(l));
+}
+
+/** the units a selection says the change touches (not those it runs for their own reasons: idle) */
+const touchedOf = (sel: SuiteChoice[]) => sel.flatMap((c) => c.units.filter((u) => u.kind !== 'idle').map((u) => `${c.suite}:${u.unit}`));
+/** what affectedChoice or riskChoice found touched, for the run's KPIs */
+let choiceTouched: string[] | undefined;
+
+/**
+ * The change's predicted impact for the KPIs: the units it touches by the coverage map (undefined:
+ * no map). Before the run: the run's coverage updates the map's snapshots.
+ */
+function predictedUnits(st: Setup): string[] | undefined {
+  if (!existsSync(mapPath())) return undefined;
+  return choiceTouched ?? touchedOf(selectAffected(loadMap(mapPath()), { root, suites: st.config.suites, units: unitPaths(st) }));
+}
+
 /** The tests a change touches, as units for the planner, with the share of each unit's time and its risk. */
 function affectedChoice(st: Setup): { sel: SuiteChoice[]; chosen: Chosen } {
   const sel = selectAffected(loadMap(mapPath()), { root, suites: st.config.suites, units: unitPaths(st) });
   const units = new Map<string, Unit[]>();
   const share = new Map<string, number>();
+  choiceTouched = touchedOf(sel);
   for (const c of sel) {
     units.set(c.suite, c.units.map((u) => ({ suite: c.suite, path: u.unit, ...(u.tests ? { tests: u.tests } : {}), risk: u.risk, ...(u.kind !== 'idle' ? { touched: true } : {}) })));
     for (const u of c.units) if (u.tests && u.ms !== undefined && u.wholeMs) share.set(`${c.suite}:${u.unit}`, Math.min(1, Math.max(0.05, u.ms / u.wholeMs)));
@@ -1063,7 +1118,8 @@ function riskChoice(st: Setup): Chosen {
     const ps = map.entries.filter((e) => e.suite === u.suite && e.unit === u.path).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
     return ps.length ? 1 - ps.reduce((a, p) => a * (1 - p), 1) : riskOf(map.history, testKey(u.suite, u.path, []), 'idle');
   };
-  const touched = new Set(sel.flatMap((c) => c.units.filter((u) => u.kind !== 'idle').map((u) => `${c.suite}:${u.unit}`)));
+  choiceTouched = touchedOf(sel);
+  const touched = new Set(choiceTouched);
   return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u), ...(touched.has(unitId(u)) ? { touched: true } : {}) }))])), share: new Map(), risk: testRisks(sel, map) };
 }
 
@@ -1282,6 +1338,15 @@ async function main() {
     return;
   }
 
+  if (cmd === 'kpi') {
+    const last = flags.last === undefined ? undefined : Number(flags.last);
+    if (last !== undefined && !(Number.isInteger(last) && last >= 1)) throw new UsageError('--last must be a whole number of runs, 1 or more');
+    const rs = readKpis(join(stateDir, KPI_FILE));
+    const some = last ? rs.slice(-last) : rs;
+    console.log(flags.json ? JSON.stringify(kpiGroups(some), null, 2) : kpiText(kpiGroups(some), flags.markdown));
+    return;
+  }
+
   if (cmd === 'discover') {
     const raw = readConfig();
     const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
@@ -1294,7 +1359,10 @@ async function main() {
   mark('setup (config, units, history)');
 
   if (cmd === 'plan') {
-    const p = planWith(st.ctx(), strategy, parseAdmit(flags.admit!), flags.search as Search);
+    // the plan a run would make: fail-first with the change's risks, and the retries a broken test gets (runOnce's)
+    const chosen = planOrder() === 'fail-first' ? riskChoice(st) : undefined;
+    const ctx = { ...st.ctx(undefined, undefined, false, chosen), retriesWhenBroken: retriesOfBroken(st, retryRuleOf(st, chosen)) };
+    const p = planWith(ctx, strategy, parseAdmit(flags.admit!), flags.search as Search);
     console.log(summarizePlan(p));
     console.log(planGantt(p));
     return;
@@ -1391,7 +1459,18 @@ async function main() {
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
     const learns = !flags['no-learn'] && strategy !== 'parallel';
-    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen });
+    const predicted = flags['no-kpi'] ? undefined : predictedUnits(st);
+    mark('kpi: prediction');
+    const status = flags.status === undefined ? undefined : statusOf(flags.status);
+    status?.post('pending', 'running the tests');
+    const onVerdict: ExecOptions['onVerdict'] = status
+      ? (v) => status.post('failure', `${v.tests[0] ? `${v.tests[0].file ? `${v.tests[0].file} ` : ''}${v.tests[0].name.join(' > ')}` : v.batch} failed for good at ${(v.atMs / 1000).toFixed(1)}s${flags.bail ? ' (stopping: --bail)' : ''}`)
+      : undefined;
+    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen, onVerdict });
+    const kpi = flags['no-kpi']
+      ? undefined
+      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected });
+    if (kpi) appendKpi(join(stateDir, KPI_FILE), kpi);
     // a reporter on stdout keeps it: the run's own summary goes to stderr
     const say = reporters?.stdout ? console.error : console.log;
     say(summarizePlan(plan));
@@ -1401,6 +1480,7 @@ async function main() {
     if ((!reporters && vs.length) || vc.flaky || vc.exonerated || vs.some((v) => v.note || v.stopped) || result.batches.some((b) => b.retries?.length))
       say(`verdicts: ${vc.passed} passed, ${vc.failed} failed, ${vc.flaky} flaky (failed, then passed on a retry), ${vc.exonerated} exonerated, ${vc.skipped} skipped${vs.filter((v) => v.verdict === 'flaky' || v.verdict === 'exonerated' || v.note || v.stopped).map((v) => `\n  ${v.verdict} ${v.suite} ${v.file ?? ''} ${v.name.join(' > ')} [${v.attempts.join(', ')}]${v.exonerated ? ` (${v.exonerated})` : ''}${v.note ? ` (${v.note})` : ''}${v.stopped ? ` (${v.stopped})` : ''}`).join('')}`);
     if (plan.estEndMs !== undefined) say(`end: ${(result.wallMs / 1000).toFixed(1)}s (expected ${(plan.estEndMs / 1000).toFixed(1)}s, the units the change may break failing, together or apart, with their retries)`);
+    if (kpi) say(kpiLine(kpi));
     if (plan.estVerdictMs !== undefined || result.firstFailureMs !== undefined)
       say(`verdict: first failure ${result.firstFailureMs === undefined ? 'none' : `at ${(result.firstFailureMs / 1000).toFixed(1)}s`} (expected verdict ${plan.estVerdictMs === undefined ? '-' : `${(plan.estVerdictMs / 1000).toFixed(1)}s`})`);
     for (const b of result.batches)
@@ -1420,6 +1500,13 @@ async function main() {
     if (result.bail) say(bailText(result, plan));
     if (flags['keep-runs'] !== undefined) pruneRuns(join(stateDir, 'runs'), keepRuns);
     process.exitCode = result.ok && !quiet.length ? 0 : 1;
+    // the end's verdict, unless a failure was posted already (what failed for good fails the run)
+    if (status) {
+      if (status.last() !== 'failure')
+        status.post(process.exitCode === 0 ? 'success' : 'failure', `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s`);
+      await status.done();
+      mark('status posted');
+    }
     mark('summary printed');
     profileReport();
     return;

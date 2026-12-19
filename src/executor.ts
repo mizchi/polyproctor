@@ -132,6 +132,8 @@ export interface RunResult {
   decisions?: AdmissionDecision[];
   /** ms from the start until the first failure was known (the run's verdict, if it fails) */
   firstFailureMs?: number;
+  /** ms from the start until the first test failed for good (after its retries; ExecOptions.onVerdict) */
+  verdictMs?: number;
   /**
    * --bail: the run stopped when a test of this batch failed for good (after its retries; an
    * exonerated one does not stop it), at bailMs; the batches killed then, and those never started
@@ -327,9 +329,17 @@ export interface ExecOptions {
    * the batches' times, and the batches beside them were crowded by batches that ended early)
    */
   bail?: boolean;
+  /**
+   * once, when the first test fails for good (the run's verdict: a failure no retry is left for and
+   * nothing excuses): as it streams in where nothing retries it, else when its batch's retries end
+   * (an early commit status, src/status.ts; §85)
+   */
+  onVerdict?: (v: { batch: string; atMs: number; tests: TestCase[] }) => void;
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
+/** a runner's stream quiet this long: its parser tells what it can (StreamParser.idle: a TAP failure that said nothing more) */
+export const STREAM_IDLE_MS = 100;
 /** retries a watched test may get past its suite's (the triage decides sooner: src/flaky.ts) */
 const WATCH_RETRIES_MAX = 10;
 /** the memory a batch held until its turn takes, before a run has said (a Playwright run that loaded its files: some 150 MB; pytest's less) */
@@ -597,6 +607,15 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   const active = new Set<Proc>();
   const stopping = new Set<Proc>();
   let bailed: RunResult['bail'] | undefined;
+  // the first test that failed for good, when (ExecOptions.onVerdict)
+  let verdictMs: number | undefined;
+  const failedForGood = (b: Batch, tests: TestCase[]) => {
+    if (verdictMs !== undefined) return;
+    verdictMs = now();
+    try {
+      o.onVerdict?.({ batch: b.id, atMs: verdictMs, tests });
+    } catch {}
+  };
   const failsNow = (b: Batch, c: TestCase) => {
     const t = o.triage?.(c, [c]);
     return t === undefined ? (o.retries?.(b.suite) ?? suiteOf(b).retries ?? 0) === 0 : t !== 'retry' && 'fail' in t;
@@ -711,7 +730,10 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       (first.retries ??= []).push(last);
     }
     await release(b);
-    if (o.bail && !first.stopped && !runOk([first], o.triage)) bail(b);
+    if (!first.stopped && !runOk([first], o.triage)) {
+      failedForGood(b, (last.cases ?? []).filter((c) => c.status === 'failed'));
+      if (o.bail) bail(b);
+    }
     return first;
   };
 
@@ -830,21 +852,36 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const streamed: TestCase[] = [];
     let firstFailureMs: number | undefined;
     const caseDone = (cs0: TestCase[]) => {
-      const cs = attempt ? cs0.map((c) => ({ ...c, attempt })) : cs0;
+      // (the parser's own objects: diagnostics that come late go to them, StreamParser.idle)
+      const cs = attempt ? cs0.map((c) => Object.assign(c, { attempt })) : cs0;
       for (const c of cs) {
         streamed.push(c);
         if (c.status === 'failed') firstFailureMs ??= now();
         o.onCase?.(c, b);
-        // --bail: a failure that nothing retries or excuses is final as it streams in
-        if (c.status === 'failed' && o.bail && !attempt && failsNow(b, c)) bail(b);
+        // a failure that nothing retries or excuses is final as it streams in (--bail: the run stops;
+        // the triage asked now is the one the batch's end asks of its first attempt)
+        if (c.status === 'failed' && !attempt && verdictMs === undefined && failsNow(b, c)) {
+          failedForGood(b, [c]);
+          if (o.bail) bail(b);
+        }
       }
     };
+    let idle: NodeJS.Timeout | undefined;
     if (live) {
+      const quiet = () => {
+        try {
+          caseDone(live.idle!());
+        } catch {}
+      };
       const read = (d: string) => {
         try {
           caseDone(live.push(d));
         } catch {
           // a line the parser cannot read: the report at the end says what went wrong
+        }
+        if (live.idle) {
+          clearTimeout(idle);
+          idle = setTimeout(quiet, STREAM_IDLE_MS);
         }
       };
       // (what a held batch wrote while it was, then the rest as it comes)
@@ -854,6 +891,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const timer = setTimeout(proc.kill, BATCH_TIMEOUT_MS);
     const code = await proc.code;
     clearTimeout(timer);
+    clearTimeout(idle);
     runningNow.delete(b.id);
     active.delete(proc);
     const cut = stopping.has(proc);
@@ -1001,6 +1039,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     rootSpanId,
     decisions,
     ...(bailed ? { bail: bailed } : {}),
+    ...(verdictMs !== undefined ? { verdictMs } : {}),
     ...(results.some((r) => r.firstFailureMs !== undefined) ? { firstFailureMs: Math.min(...results.flatMap((r) => (r.firstFailureMs !== undefined ? [r.firstFailureMs] : []))) } : {}),
   };
 }
