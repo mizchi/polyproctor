@@ -80,3 +80,9 @@ test('retry: the flake counts are the attempts of runs a test passed or was flak
   assert.deepEqual(suites.get('s'), { x: 3, n: 8 });
   db.close();
 });
+
+// a throwaway draft pull request (§86): fails on a CI run's first attempt only, to measure the time
+// to red, then "Re-run failed jobs" going on from the first attempt's checkpoint (--resume)
+test('throwaway: fails on the first attempt of a CI run, passes on its re-run', () => {
+  assert.notEqual(process.env.GITHUB_RUN_ATTEMPT, '1', 'the first attempt fails on purpose (the §86 draft pull request)');
+});
