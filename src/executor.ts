@@ -16,7 +16,7 @@
 
 import { type SpawnOptions, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { availableParallelism, hostname, tmpdir, totalmem } from 'node:os';
 import { join, parse, resolve } from 'node:path';
@@ -157,7 +157,9 @@ let reaper: Socket | null | undefined;
 let reapers = 0;
 /** the directories the reaper is to remove, and their batches' processes: told again to a new reaper */
 const told = new Map<string, number | undefined>();
+/** this process's boot, pid namespace and start time (Linux), for its directories' owner */
 let boot: string | undefined | null;
+let ns: string | undefined | null;
 let start: string | undefined | null;
 
 function reaperOf(): Socket | null {
@@ -215,23 +217,27 @@ const tell = (m: unknown[]) => reaperOf()?.write(`${JSON.stringify(m)}\n`);
  * process it is given to (`started`), and when ppr is gone, kills the processes of those still there
  * and removes them. It runs out of ppr's tree, so that a kill of the tree does not end it with ppr;
  * killed while ppr runs, another is started and told it all again. Each directory says whose it is
- * (`.ppr-owner.json`), so that a reaper started later removes those of a ppr gone with its reaper
- * (both killed at once).
+ * (`.ppr-owner.json`), so that another reaper (as it starts, and every minute while it waits) kills
+ * the processes and removes the directories of a ppr gone with its reaper (both killed at once).
  */
 export function batchTmp(): { PROCTOR_TMP: string; started: (pid: number | undefined) => void; drop: () => void } {
   const d = mkdtempSync(join(tmpdir(), 'ppr-tmp-'));
   if (boot === undefined) {
     try {
       boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      // a container that shares the temporary directory, with the same host name: its pids are not ours
+      ns = readlinkSync('/proc/self/ns/pid');
       // this process's start time (the 22nd field of its stat): its pid, when used again, is not taken for it
       const st = readFileSync('/proc/self/stat', 'utf8');
       start = st.slice(st.lastIndexOf(')') + 2).split(' ')[19] ?? null;
     } catch {
-      boot = start = null;
+      boot ??= null;
+      ns ??= null;
+      start ??= null;
     }
   }
   try {
-    writeFileSync(join(d, '.ppr-owner.json'), JSON.stringify({ host: hostname(), boot: boot ?? undefined, pid: process.pid, start: start ?? undefined }));
+    writeFileSync(join(d, '.ppr-owner.json'), JSON.stringify({ host: hostname(), boot: boot ?? undefined, ns: ns ?? undefined, pid: process.pid, start: start ?? undefined }));
   } catch {
     // its reaper removes it all the same
   }
