@@ -300,14 +300,14 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§86). The ma
   - These came from a survey of the practices of Anthropic's Rattle repository (mizchi/playground, `2026-12-18-rattle-survey/`).
 - **How soon CI says red or green is a KPI, recorded on every run** (§85, [docs/kpi.md](docs/kpi.md)).
   - Each `ppr run` adds a line to `.proctor/<config>/kpi.jsonl`. It holds the run's start, when its first failure was known for good, and its end, each with its estimate. It also holds the change's predicted impact (the units the coverage map says the change touches), the tests that failed, and those the prediction missed. `ppr kpi` sums the lines up for each event and way of running. In CI, `scripts/ci-kpi.mjs` adds the queue and the setup, and writes the table to the job's summary.
-  - In polyproctor's last runs before §85, a broken pull request went red 48s after its run was created. 26s of that was setup and 9s was ppr.
+  - In polyproctor's last runs before §85, a broken pull request went red 48s after its run was created. 26s of that was setup and 9s was ppr. A draft pull request after §86 went red in 23.2s: 7.0s queue, 11.8s setup, 2.2s ppr's start and 2.3s to the failure for good.
   - A suite with retries now runs its risky units each in a batch of its own, so a failure is final after that unit's retry alone. On ppr's own tests with src/retry.ts broken, `--order fail-first --bail` stopped at 0.9–1.0s instead of 6.5–7.9s. The whole process took 2.4–2.5s instead of 8.3–10.1s.
   - ppr's start went from 1.7–1.9s to 1.4s. The selection had lexed the same change once for every test that ran the file; now it lexes it once.
   - CI installs its toolchains at once. It posts a failure as the commit status `ppr` the moment the failure is final, before the job ends. A TAP failure with no details is reported after 100ms of quiet, instead of when the next line comes.
 - **A re-run of the same code runs only what did not pass** (§86).
   - Every run that records writes a checkpoint: the units that passed, with a key for the code. In CI the key is the run, job and commit (a re-run keeps them; `PPR_RESUME_KEY` for other CIs). Locally it is git's HEAD and the contents of the changed files.
   - `ppr run --resume` leaves out the units that passed under the same key and suite config. When everything passed, it runs everything again.
-  - ppr's own tests with one test broken, run to the end, then re-run after the fix: the re-run took 1.9s instead of 63.1s. A run that `--bail` stopped at 1.3s had finished nothing, so its re-run runs everything.
+  - ppr's own tests with one test broken, run to the end, then re-run after the fix: the re-run took 1.9s instead of 63.1s. A run that `--bail` stops early has finished little: on a draft pull request, "Re-run failed jobs" restored the first attempt's state and left out the 3 units it had passed.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
