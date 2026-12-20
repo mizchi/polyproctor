@@ -240,7 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§92）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§93）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -328,6 +328,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - dist を source map で戻した記録で、map が関数の始まりを引数の中に置いても（`(k: LineKey) =>` の `k`）、宣言する行を関数の回数で数える。bin/ppr.mjs を起動するテストが届く src の関数のブロックは 321 個から 292 個、中の関数は 107 個から 79 個になった。
   - checkpoint を、batch が終わるたびに書く。途中で殺された実行（ジョブの時間切れ、取り消し）でも、終わった batch で通ったユニットが `--resume` に残る。
   - 頭の行で引数を書き始めるアロー関数（`const f = (a,`）と、引数の中に呼び出しのあるもの（`b = f()`）を関数に数える。その場で呼ぶ関数（`(() => {…})()`）は関数とみない。
+- **さらに次の簡単な限界を直す**（§93）。
+  - 失敗した実行は、終わったときに commit status の failure を、数と最初の失敗の説明に書き直す（`1 passed, 1 failed in 1.2s; first: a.t at 0.4s`）。前は最初の失敗の説明のままだった。
+  - 外を書かない `--scope FILE:inner` が 2 つ以上の関数に当たると、当たったものと、1 つに絞る書き方（`outer.inner`）を stderr に書く。受け持つのは全部のままだ。
+  - 3 段の呼び出しのある引数（`b = f(g(h()))`）と、括弧に包んだ関数の値（`f = ((x) => …) as T`）を関数に数える。その場で呼ぶ関数は、これまでどおり関数とみない。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -352,7 +356,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §92 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（227 項目）。
+- §93 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（227 項目）。
 
 ## 文書の地図
 
@@ -364,8 +368,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§92）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §92 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§93）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §93 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |
