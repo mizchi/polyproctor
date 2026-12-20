@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { Coverage } from '../src/coverage.ts';
-import { atoms, codeLines, elfBuildId, globRe, profrawBinaryIds, jsPieceStarts, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e } from '../src/coverage.ts';
+import { atoms, codeLines, elfBuildId, globRe, profrawBinaryIds, jsPieceStarts, keys, minimalCover, overlap, parseBisect, readBisect, readCoverage, readCoveralls, readGoProfile, readIstanbul, readLcov, readV8, sourceCode, spanMinus, spanUnion, toLcov, unitVsE2e, v8Lines } from '../src/coverage.ts';
 import { tempDir } from './tmp.ts';
 
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -137,6 +137,48 @@ test('v8: a ; or , that ends a line is of what holds it; a line that binds a fun
   const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['semi.mjs'] });
   assert.deepEqual(lineSet(c), { 'semi.mjs': [5, 7, 9, 11, 13, 14, 15, 16, 18] });
   assert.deepEqual([...c.executable.get('semi.mjs')!].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18]);
+});
+
+test('v8: a line that binds a function and goes on into a callback runs when the function is called: not when what holds it does, nor only with the callback (what --scope of a closure counts from its head on, §90)', () => {
+  const dir = tempDir('proctor-v8-cb-');
+  const src = [
+    'export function sim(nodes, held) {', // 1
+    '  const ok = (n) => (n.m ?? []).every((x) => {', // 2 ok's (V8 gives the callback's range only once ok ran)
+    '    return !held.has(x);', // 3 the callback's
+    '  });',
+    '  return nodes.filter((n) => ok(n)).length;', // 5
+    '}',
+    'sim(JSON.parse(process.argv[2]), new Set());', // 7
+  ].join('\n');
+  writeFileSync(join(dir, 'cb.mjs'), src);
+  const ran = (arg: string, i: number) => {
+    const r = spawnSync(process.execPath, [join(dir, 'cb.mjs'), arg], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, `cov${i}`) } });
+    assert.equal(r.status, 0);
+    const [c] = readV8(join(dir, `cov${i}`), { suite: 's', root: dir, include: ['cb.mjs'] });
+    return lineSet(c)['cb.mjs'];
+  };
+  assert.deepEqual(ran('[]', 0), [1, 5, 7]);
+  // ok called with nothing to go over: its line, not the callback's
+  assert.deepEqual(ran('[{}]', 1), [1, 2, 5, 7]);
+  assert.deepEqual(ran('[{"m":[1]}]', 2), [1, 2, 3, 5, 7]);
+  // node-each's take of a test after one that called ok (V8 has compiled the callback): sim ran, ok did not
+  const lib = src.replace(/\nsim\(JSON[^\n]*$/, '\n');
+  writeFileSync(join(dir, 'lib.mjs'), lib);
+  const probe = [
+    "import { Session } from 'node:inspector/promises';",
+    'const s = new Session(); s.connect();',
+    "await s.post('Profiler.enable');",
+    "await s.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });",
+    "const { sim } = await import('./lib.mjs');",
+    "const take = async () => (await s.post('Profiler.takePreciseCoverage')).result.find((r) => r.url.endsWith('lib.mjs'))?.functions ?? [];",
+    "sim([{ m: [1] }], new Set());",
+    'await take();',
+    'sim([], new Set());',
+    'console.log(JSON.stringify(await take()));',
+  ].join('\n');
+  writeFileSync(join(dir, 'probe.mjs'), probe);
+  const fns = JSON.parse(execFileSync(process.execPath, [join(dir, 'probe.mjs')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_V8_COVERAGE: '' } })) as Parameters<typeof v8Lines>[1];
+  assert.deepEqual([...v8Lines(lib, fns, 'lib.mjs').run].sort((a, b) => a - b), [1, 5]);
 });
 
 test('v8: TS by type stripping, a const with a type declares its function; the types after a line\'s code are not what holds it', () => {

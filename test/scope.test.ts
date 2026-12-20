@@ -281,15 +281,15 @@ test('innerFunctions: the functions inside a function, a method or a test, by th
     '});', // 35
     '',
   ].join('\n');
-  // a one-line closure: its head is its body; a type's member, a call's callback with no name: none
+  // JS/TS: from its head, which V8 runs when it is called (§90); a type's member, a call's callback with no name: none
   assert.deepEqual(ids(js, 'a.ts'), [
     '2-2@2 export function outer > const add',
-    '3-8@4 export function outer > function helper',
-    '4-6@5 export function outer > function helper > const step',
-    '10-12@11 export function outer > this.cb',
-    '19-21@20 export function outer > onClick',
-    '26-28@27 class Cart > total > const sum',
-    "32-34@33 test 'adds' > const make",
+    '3-8@3 export function outer > function helper',
+    '4-6@4 export function outer > function helper > const step',
+    '10-12@10 export function outer > this.cb',
+    '19-21@19 export function outer > onClick',
+    '26-28@26 class Cart > total > const sum',
+    "32-34@32 test 'adds' > const make",
   ]);
   // Python: a def (its decorator with it), a lambda; Rust: a closure, a nested fn, move; Go, MoonBit, OCaml
   const py = 'def outer(xs):\n    key = lambda x: x[1]\n\n    @wraps(f)\n    def inner(y):\n        return y\n    return inner\n';
@@ -312,18 +312,19 @@ test('partLines of a function inside another: by its name, under the names of wh
     const r = partLines(ts, 'a.ts', sel);
     return r && [...r].sort((a, b) => a - b);
   };
-  // its body, not its head (a closure's head runs where it is written); a one-line one, its line
-  assert.deepEqual(ls('outer.fee'), [4, 5]);
-  assert.deepEqual(ls('outer::fee'), [4, 5]);
-  assert.deepEqual(ls('outer > fee'), [4, 5]);
+  // JS/TS: from its head, which V8 runs when it is called (§90: its code may start there); a one-line one, its line
+  assert.deepEqual(ls('outer.fee'), [3, 4, 5]);
+  assert.deepEqual(ls('outer::fee'), [3, 4, 5]);
+  assert.deepEqual(ls('outer > fee'), [3, 4, 5]);
   assert.deepEqual(ls('outer.add'), [2]);
   // a name alone: every function of that name, inside one or not
-  assert.deepEqual(ls('fee'), [4, 5, 10, 11]);
-  assert.deepEqual(ls('other.fee'), [10, 11]);
+  assert.deepEqual(ls('fee'), [3, 4, 5, 9, 10, 11]);
+  assert.deepEqual(ls('other.fee'), [9, 10, 11]);
   // what holds it: all of it, the function inside too
   assert.deepEqual(ls('outer'), [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(ls('other.add'), undefined);
-  // Rust: a closure of a method, by its type and the method's name
+  // Rust: a closure of a method, by its type and the method's name; its body, not its head (a closure's
+  // head runs where it is written)
   const rs = 'struct S;\nimpl S {\n  pub fn of(x: &[u8]) -> u8 {\n    let mut entry = || -> Option<u8> {\n      Some(1)\n    };\n    entry().unwrap_or(0)\n  }\n}\n';
   assert.deepEqual([...partLines(rs, 'src/lib.rs', 'S::of::entry')!], [5, 6]);
   assert.deepEqual([...partLines(rs, 'src/lib.rs', 'of.entry')!], [5, 6]);

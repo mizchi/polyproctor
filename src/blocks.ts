@@ -78,6 +78,12 @@ export interface Lang {
   testOnly?: (text: string) => boolean;
   /** a statement inside a block's body that binds a function: a closure, a local function (innerFunctions) */
   inner?: RegExp;
+  /**
+   * the head of such a function runs when it is called, not where it is written: its lines start at its
+   * head (JS/TS: V8 counts a line that declares a function with it, §90; its code may start there, as
+   * in `const ok = (n) => (n.xs ?? []).every((x) => {`)
+   */
+  headRuns?: boolean;
 }
 
 const GO_LITERAL = /^(?:-?\d[\w.]*|"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'|true|false|nil)$/;
@@ -139,6 +145,7 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
         (JS_OBJECT.test(c) && (/^(?:(?:async|get|set)\s+)*\*?\s*(?:[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*(?:<[^>]*>)?\s*\(/.test(h) || /^(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*(?:async\s+)?(?:function\b|(?:\([^)]*\)|[\w$]+)\s*=>)/.test(h))),
       // function f(, const f = (x) => / function, f = / this.f = (x) =>, f: (x) => (an object's, in a function)
       inner: new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*[\\w$]+\\s*[(<]|(?:(?:const|let|var)\\s+[\\w$]+\\s*(?::[^=]*)?|(?:this\\.)?[\\w$]+(?:\\.[\\w$]+)*\\s*)=\\s*${JS_FN}|[\\w$]+\\s*:\\s*${JS_FN})`),
+      headRuns: true,
     },
   },
   {
@@ -556,7 +563,8 @@ export interface Inner {
   head: number;
   /**
    * the first of its lines that runs when it is called: the one after its head, when code follows it
-   * (its head runs where it is written: Python's def, a closure's let f = |x| {); else its head
+   * (its head runs where it is written: Python's def, a closure's let f = |x| {); else, and in JS/TS
+   * (Lang.headRuns), its head
    */
   body: number;
 }
@@ -593,7 +601,7 @@ export function innerFunctions(src: string, file: string): Inner[] {
         seen.set(base, n);
         const id = `${parent} > ${n > 1 ? `${base}#${n}` : base}`;
         const after = st.slice(headAt + 1).some((l) => !/^[\])}>;,]*$/.test(lines[l - 1].text.trim()));
-        out.push({ id, from: st[0], to: st[st.length - 1], head: st[headAt], body: after ? st[headAt] + 1 : st[headAt] });
+        out.push({ id, from: st[0], to: st[st.length - 1], head: st[headAt], body: after && !L.headRuns ? st[headAt] + 1 : st[headAt] });
         walk(st.slice(headAt + 1), id, new Map());
       } else walk(st.slice(headAt + 1), parent, seen);
     }
