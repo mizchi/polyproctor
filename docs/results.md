@@ -7382,6 +7382,59 @@ Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に�
 - `test/blocks.test.ts`: `newFunctions` に、cast で包んだ関数、包んでその場で呼ぶ関数、3 段の呼び出しのある引数、ファイルの先頭での代入を足した。直す前は、1 つ目と 3 つ目を見つけなかった。
 - `npm run check -- --full` は、ppr で流す 403 件と、`node --test` の 403 件の両方が通った。
 
+## 94. 続けて簡単な限界を直す（2026-12-20）
+
+[limits.md](limits.md) の §93 の時点の一覧から、次に小さな変更で直せるものを直した。どれにも、直す前のコードで落ちるテストを足した（直す前のコードに戻して、落ちることを確かめた）。
+
+**直したこと**
+
+1. suite の cwd の誤りを、終了コード 2（使い方の誤り）にする（§93 の時点の limits.md の 6 の 10。以下、番号は §93 の時点のもの）。`src/cli.ts` の `checkCwds`。
+   - これまでは、cwd のディレクトリがない command の suite は、batch の `spawn /bin/sh ENOENT` が ppr を落とした（終了コード 1。どの cwd かを言わない）。`cwd` を書かない suite は、`join` の TypeError で ppr 自身の誤り（3）になった。
+   - 設定を読んだところで、`cwd` を書かない suite と、cwd がディレクトリでない（ない、ファイルを指す）suite を、どの suite の、どこを指すかと一緒に書いて 2 で終わる。`discover` と、計画するコマンド（`plan`、`run` など）の両方で見る。
+2. run で、command の suite のランナーが起動できないとき、終了コード 2 にする（6 の 10）。`src/adapters.ts` の `missingProgram`、`src/cli.ts` の `checkPrograms`。
+   - これまでは、batch がすぐ終わり（shell の 127）、実行は `no tests: suite s ran 1 units and they reported no test` とだけ言って 1 で終わった。
+   - `run` の最初の語（`{root}`、`{ppr}`、`{cwd}` を埋めたもの）を、batch が探すのと同じに探す。`/` を含むなら suite の cwd からのパス、含まないなら、cwd から上の `node_modules/.bin` を前に足した PATH の上だ。PATH は、suite の `command.env` か `env` にあれば、それを使う。
+   - 実行できるファイルがなければ、理由を書く: `… is not there`、`… is not a file it can run`（実行の権限がない、ディレクトリ）、`… is in no directory of PATH, nor in a node_modules/.bin from … up`。
+   - 見ないもの: 埋められない placeholder が残るもの、PATH を exports するサービスを使う suite（サービスが起動するまで PATH が決まらない）、Windows（PATHEXT、.cmd）。`plan` は見ない。CI の計画のジョブには、ランナーがないことがある。
+3. 関数の中のオブジェクトとクラスのメソッドを、持ち主の名前の下の中の関数にする（7 の 44）。`src/blocks.ts` の `JS_METHOD`、`Lang.innerHolds`。
+   - 短い書き方のメソッドの頭（`async get(x) {`、`static #f<T>(x: T): T {`、`*gen() {`）を `Lang.inner` に足した。文の頭（`if (x) {`、`catch (e) {`、`while`、`switch` など）は除く。
+   - クラス（`class Box {`、`const Box = class {`）と、メンバーのオブジェクト（`const api = {`）は、それ自身は関数でないが、中の関数をその名前の下に置く: `make > const api > async get`、`make > class Box > open`。`--scope FILE:make.api.get` でも、持ち主を飛ばした `make.get` でも引ける（名前の部分を、id の語の部分列として見る）。
+   - 名前のないオブジェクト（`return {`）のメソッドは、外の関数の直下に置く（`make > size`）。
+   - V8 は、メソッドの範囲をメソッドの頭から始める。そのため、頭の行はメソッドを呼んだときに走り、持ち主を作ったときには走らない（`NODE_V8_COVERAGE` で確かめた）。これまでどおり、JS/TS の中の関数は頭の行から受け持つ。
+   - これまで見つけていた中の関数のうち、クラス、オブジェクト、メソッドの中にあるものは、id にその名前が入る（`monteCarlo > unitMs` は `monteCarlo > const est > unitMs` に、`goAdapter > const go` は `goAdapter > invocation > const go` に）。外と中の名前だけを書いた `monteCarlo.unitMs` は、前のとおり引ける。
+4. クラスの中で、前のメンバーの後ろに書いたジェネレーターのメソッド（`*gen() {`、`*[Symbol.iterator]() {`）を、メンバーのブロックにする（3 で見つけたもの）。
+   - 行の頭の `*` を、前の文の続き（複数行の掛け算）とみていたので、前のメソッドに混ざっていた。ファイルの先頭のクラスでも同じだった。
+   - 行の頭の `*` の後ろが、名前、引数、`{` で終わる形なら、続きとみない。掛け算の続き（`* 3;`、`* f(x)`）は、これまでどおり続きだ。
+5. 括弧に包んだ関数の値の後ろに `.bind(…)` が続くもの（`const bound = (function () {…}).bind(ctx);`）を、関数に数える（7 の 56）。
+   - `.bind` は関数を返す。§93 では、包む括弧の後ろに `.bind` が続くと、関数とみなかった。
+   - 包む括弧の後ろの `.bind(…)` を飛ばして、その後ろを §93 と同じに見る（`.bind(a).bind(b)` も）。`.call(…)` と `.apply(…)` は、その場で呼ぶので関数でない。
+
+**効いた範囲**
+
+- 1、2: 壊した設定（cwd がない、`cwd` を書かない、ランナーがない）は、どれも 2 で終わり、どの suite のどこがおかしいかを書いた。
+- 1、2: 誤報がないかを、ppr と newvcs の写しの設定の全部（13 個の設定の、31 個の command の suite）で確かめた。ないと言ったプログラムとディレクトリは、0 個だった。
+- 3: ppr のファイル（.ts、.mjs、.js。§93 と同じ数え方）を、直す前と後の `src/blocks.ts` で数えた。§93 の数との差は、その後に足したファイルの分だ。
+  - 中の関数は 1305 個から 1375 個になり、ファイルの関数は 2011 個のままだった。
+  - 増えた 70 個は、どれもメソッドだ。前からあった 1305 個のうち、36 個は id に包むものの名前（クラス、オブジェクト、メソッド）が入り、1269 個は同じだった。なくなったものはない。変わったのは 20 個のファイルだ。
+  - newvcs の写しでは、中の関数が 252 個から 287 個になった（メソッドが 35 個増え、6 個は id が変わった）。ファイルの関数は 300 個のままだった。
+  - 数える時間は、直す前と後でほぼ同じだった（ppr は 0.86s と 0.95s、newvcs は 0.32s と 0.31s）。
+- 3: `--scope src/adapters.ts:commandAdapter.invocation` と `src/reporters.ts:dot.onCase` は、直す前は `has nothing named` で終わった（2）。直した後は、ppr の self の map（402 件）で、それぞれ 34 件と 8 件のテストが届く（`commandAdapter` の全体は 38 件、2 つのファイルの全体は 74 件と 11 件）。
+- 4: ppr と newvcs のソースには、前のメンバーの後ろのジェネレーターのメソッドがなかった。bookshop の fixture（`fixtures/realworld`）の 2 個（`Database > *allOrders`、`OrderService > *all`）が、メンバーのブロックになった。これまでは前のメソッドに混ざり（`ordersByCustomer` は 226〜237 行、`transition` は 168〜179 行）、`--scope …/db.ts:Database.allOrders` は何も引けなかった。
+- 5: ppr と newvcs には `.bind` の形がなく、数は変わらなかった。
+
+**限界**（[limits.md](limits.md) の 6 の 10、7 の 44）
+
+- 確かめるランナーは、command の suite の `run` のプログラムだけだ。ほかのアダプタのランナー（python3、go、cargo、vitest）と、discover のコマンドのプログラムは見ない。PATH を exports するサービスを使う suite と、Windows でも見ない。`plan` は見ない。
+- 空の実行の検査は、これまでどおり suite ごとだ。
+- 名前を計算するメソッド（`[Symbol.iterator]() {`）は、関数の中では見つけない。名前のないオブジェクトのメソッドは、外の関数の直下に置く。名前のないコールバックと、引数の中の名前のある関数式は、これまでどおり見つけない。
+
+**テスト**
+
+- `test/exit-codes.test.ts`: `cwd` を書かない suite、ない cwd（run と discover）、ファイルを指す cwd、PATH にないランナー、ない `./bin/nope`、実行の権限のない `./plain.sh` が 2 で終わり、それぞれ理由と直し方を書く。`plan` はランナーがなくても 0 で終わり、`{root}/run.sh` は埋めて起動して 0 で終わる。直す前は 3 か 1 だった。
+- `test/scope.test.ts`: 関数の中のオブジェクトとクラスのメソッドの id と、`make.api.get`、`make.get`、`make.Box.open`、`make.size` の行。本物の V8（`NODE_V8_COVERAGE`）で、メソッドの頭の行が、メソッドを呼んだときに走ること。`innerFunctions` に、`.bind(ctx)` が続く包んだ関数と、`.call(…)` でその場で呼ぶものを足した。
+- `test/blocks.test.ts`: 前のメソッドの後ろのジェネレーターのメソッドが、ファイルの先頭のクラスでも関数の中のクラスでも、それぞれのものになる。掛け算の続きは続きのままだ。`newFunctions` に、`.bind(ctx)` が続く包んだ関数（新しい関数）と、`.call(null, 1)` で呼ぶもの（関数でない）を足した。
+- `npm run check -- --full` は、ppr で流す 406 件と、`node --test` の 406 件の両方が通った。
+
 ## 節ごとの結論
 
 
@@ -7471,4 +7524,5 @@ Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に�
 - **簡単に直せる限界から直す**（91）。クラスのフィールドの関数と、型の引数に `=` のある const を、V8 で宣言する行に数えた。引数を次の行から書くアロー関数を、中の関数に数えた。設定の suite の形の誤りを終了コード 2 にした。記録が測らないテストのファイルの関数を受け持つと、そのファイルで選んだテストを残す。ppr と newvcs には 1 と 2 の形がなく、届き方は変わらなかった。
 - **次に簡単な限界を直す**（92）。dist を source map で戻した記録で、宣言する行を関数の回数で数えた（bin/ppr.mjs を起動するテストが届く関数のブロックは 321 個から 292 個、中の関数は 107 個から 79 個）。checkpoint を batch が終わるたびに書き、途中で殺された実行でも、終わった batch で通ったユニットを再実行に残した。引数の中に括弧のあるアロー関数を数え、その場で呼ぶ関数を関数とみなくなった。
 - **さらに次の簡単な限界を直す**（93）。失敗した実行の commit status を、終わったときに数と最初の失敗の説明に書き直した。外を書かない `--scope` の名前が 2 つ以上に当たると、当たったものを stderr に書く。引数の中の括弧を 3 段まで見て、括弧に包んだ関数の値を関数に数えた（§92 で外れた cast の関数が、ppr で 3 個、newvcs で 1 個戻った）。
+- **続けて簡単な限界を直す**（94）。suite の cwd の誤りと、run で command の suite のランナーが起動できないものを、実行の前に終了コード 2 にした（ppr と newvcs の 31 個の command の suite で、誤報は 0 個）。関数の中のオブジェクトとクラスのメソッドを、持ち主の名前の下の中の関数にした（ppr で 70 個、newvcs で 35 個増えた）。前のメンバーの後ろのジェネレーターのメソッドを、前のメソッドから分けた。`.bind(…)` が続く、括弧に包んだ関数の値を関数に数えた。
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、開始時刻のない unit（shop-e2e、cargo）の混雑の補正を直す（73、74）、基準の n の初めの実行の補正の誤差を基準の値に戻す（74、75）、unit ごとの密度の違い（待つ unit、複数のコアを使う unit）を学ぶ（73）、混んだシャードでの go の伸びをモデルに入れる（73 の 4 シャード）、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

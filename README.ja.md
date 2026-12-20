@@ -240,7 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§93）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§94）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -332,6 +332,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - 失敗した実行は、終わったときに commit status の failure を、数と最初の失敗の説明に書き直す（`1 passed, 1 failed in 1.2s; first: a.t at 0.4s`）。前は最初の失敗の説明のままだった。
   - 外を書かない `--scope FILE:inner` が 2 つ以上の関数に当たると、当たったものと、1 つに絞る書き方（`outer.inner`）を stderr に書く。受け持つのは全部のままだ。
   - 3 段の呼び出しのある引数（`b = f(g(h()))`）と、括弧に包んだ関数の値（`f = ((x) => …) as T`）を関数に数える。その場で呼ぶ関数は、これまでどおり関数とみない。
+- **続けて簡単な限界を直す**（§94）。
+  - suite の cwd がない、ディレクトリでない、`cwd` を書かない設定と、run で command の suite のランナーが起動できない設定は、使い方の誤り（終了コード 2）だ。前は `spawn /bin/sh ENOENT`（1）、ppr の内部の誤り（3）、「テストを報告しなかった」（1）で終わった。
+  - 関数の中のオブジェクトとクラスのメソッド（`async get(x) {`）を、包むものの名前の下の中の関数にする（`--scope FILE:make.api.get`、`make.Box.open`）。ppr の中の関数は 1305 個から 1375 個に、newvcs の写しでは 252 個から 287 個になった。前のメンバーの後ろのジェネレーターのメソッド（`*gen() {`）は、前のメソッドに混ざらない。
+  - 括弧に包んだ関数の値の後ろに `.bind(…)` が続くものも、関数に数える。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -356,7 +360,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §93 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（227 項目）。
+- §94 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（226 項目）。
 
 ## 文書の地図
 
@@ -368,8 +372,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§93）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §93 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§94）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §94 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

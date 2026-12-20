@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§93). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§94). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -334,6 +334,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§93). The ma
   - A run that fails rewrites its failure commit status at the end with the counts and the first failure (`1 passed, 1 failed in 1.2s; first: a.t at 0.4s`), instead of keeping the first failure's text.
   - `--scope FILE:inner` that names two or more functions says which on stderr, and how to take one (`outer.inner`); it still takes them all.
   - Parameters that call three deep (`b = f(g(h()))`) and a function in parentheses as a value (`f = ((x) => …) as T`) are functions; a function called where it is written is still not.
+- **Yet more easy limits** (§94).
+  - A suite whose cwd is not there, is not a directory or is not given, and on run a command suite whose runner would not start, is a usage error (exit 2). They ended with `spawn /bin/sh ENOENT` (1), ppr's own error (3), and "reported no test" (1).
+  - A method inside a function, of an object or a class (`async get(x) {`), is an inner function under the name of what holds it (`--scope FILE:make.api.get`, `make.Box.open`). ppr has 1375 inner functions where it had 1305, the newvcs copy 287 where it had 252. A generator method after another member (`*gen() {`) no longer goes on the method before it.
+  - A function in parentheses followed by `.bind(…)` is a function too.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -358,7 +362,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§93). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §93, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (227 items).
+- Every limit that remains as of §94, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (226 items).
 
 ## Map of documents (in Japanese)
 
@@ -370,8 +374,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§93). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§93), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §93 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§94), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §94 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
