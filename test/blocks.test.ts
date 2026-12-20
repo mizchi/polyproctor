@@ -682,6 +682,9 @@ module.exports = {
   // a new function in the IIFE and a new method of the object run nothing until called
   const more = js.replace('  root.used = used;', '  function more() {}\n  root.used = used;').replace('  tax: 0.1,', '  clear() {\n    this.items = [];\n  },\n  n: make(),\n  tax: 0.1,');
   assert.deepEqual(newFunctions(js, more, 'lib.js'), ['( > function more', 'Object.assign > clear']);
+  // a const whose function's parameters start on the next line is a function too; a value in parentheses is not (§91)
+  const one = 'export const a = 1;\n';
+  assert.deepEqual(newFunctions(one, `${one}export const wrap = (\n  x,\n) => x;\nexport const total = (\n  1 + 2\n);\n`, 'w.js'), ['export const wrap']);
 });
 
 test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {

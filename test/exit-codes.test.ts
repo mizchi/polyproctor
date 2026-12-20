@@ -56,6 +56,24 @@ test('exit 2, one line and its fix: an unknown flag, a bad value, an unknown com
   usage(ppr(dir, 'run', '--config', 'empty.json'), /has no "suites" list/);
 });
 
+test('exit 2 for a suite its adapter cannot run: no name, a name twice, an unknown adapter, a command with no run or format (§91)', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');
+  const good = { name: 's', adapter: 'command', cwd: '.', command: { run: ['node', 't.mjs', '{units}'], discover: { glob: 'tests/*.t' }, format: 'tap' } };
+  const config = (f: string, ...suites: unknown[]) => {
+    writeFileSync(join(dir, f), JSON.stringify({ cores: 1, services: [], suites }));
+    return ppr(dir, 'run', '--config', f);
+  };
+  usage(config('a.json', { ...good, name: undefined }), /a\.json: suites\[0\] has no "name"/);
+  usage(config('b.json', good, { ...good }), /b\.json: suites\[1\] \(s\): another suite is named s too/);
+  usage(config('c.json', { ...good, adapter: 'jest' }), /suites\[0\] \(s\): "adapter" must be one of vitest, playwright, e2e, pytest, go, cargo, command, not "jest"/);
+  const noRun = config('d.json', { ...good, command: { format: 'tap' } });
+  usage(noRun, /adapter 'command' needs "command": \{ "run"/);
+  assert.match(noRun.stderr, /^ {2}fix: /m);
+  usage(config('e.json', { ...good, command: { ...good.command, format: 'xml' } }), /"command\.format" must be one of tap, junit, .*not "xml"/);
+  assert.equal(config('f.json', good).status, 0);
+});
+
 test('exit 3 for ppr\'s own error: its stack, and that it is not a test failure', () => {
   const dir = project();
   writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');

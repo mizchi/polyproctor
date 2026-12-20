@@ -1207,6 +1207,8 @@ export interface ScopeResult {
   sel: SuiteChoice[];
   /** the selected tests the scope left out (each also in its suite's skipped) */
   left: { suite: string; unit: string; name: string[]; ms?: number }[];
+  /** the files of the scope's parts that no record ran or read, and no unit is (outside the coverage's include): no test reaches them (§91) */
+  unseen?: string[];
 }
 
 /**
@@ -1226,6 +1228,8 @@ export function scopeChoice(map: CoverageMap, sel: SuiteChoice[], o: { root: str
   // files, directories, globs; parts of files (FILE:NAME, FILE:N-M), by their lines
   const scope = o.scope.filter((p) => !scopePart(p));
   const partsAt = partsOf(map, o.root, o.scope);
+  const partFiles = new Set(o.scope.flatMap((p) => scopePart(p)?.file ?? []));
+  const unitFiles = new Set<string>();
   const out = sel.map((c): SuiteChoice => {
     const s = o.suites.find((x) => x.name === c.suite);
     if (!s) return c;
@@ -1234,8 +1238,12 @@ export function scopeChoice(map: CoverageMap, sel: SuiteChoice[], o: { root: str
     let narrowed = false;
     for (const u of c.units) {
       const unitFile = relative(o.root, join(o.root, s.cwd, u.unit));
+      unitFiles.add(unitFile);
       const es = map.entries.filter((e) => e.suite === c.suite && e.unit === u.unit);
-      if (inScope(scope, unitFile) || !es.length || u.kind === 'unit') {
+      // a part of the unit's own test file (a helper of its tests) that its records do not measure (the
+      // file is outside the coverage's include): which of its tests use it, no record says (§91)
+      const ownPart = partFiles.has(unitFile) && !es.some((e) => e.files[unitFile]);
+      if (inScope(scope, unitFile) || ownPart || !es.length || u.kind === 'unit') {
         units.push(u);
         continue;
       }
@@ -1270,7 +1278,8 @@ export function scopeChoice(map: CoverageMap, sel: SuiteChoice[], o: { root: str
     }
     return { ...c, ...(c.whole ? { whole: narrowed ? `${c.whole}; what reaches the scope` : c.whole } : {}), units, skipped };
   });
-  return { sel: out, left };
+  const unseen = [...partFiles].filter((f) => !unitFiles.has(f) && !map.entries.some((e) => e.files[f])).sort();
+  return { sel: out, left, ...(unseen.length ? { unseen } : {}) };
 }
 
 /** the scope's line: what it is, how many units it kept, and the tests it left out (the first of them) */
@@ -1278,5 +1287,6 @@ export function scopeText(r: ScopeResult, scope: string[]): string {
   const ms = r.left.reduce((a, t) => a + (t.ms ?? 0), 0);
   const units = r.sel.reduce((a, c) => a + c.units.length, 0);
   const shown = r.left.slice(0, MAX_SHOWN).map((t) => `${t.unit}${t.name.length ? ` [${t.name.join(' > ')}]` : ''}`);
-  return `scope ${scope.map((p) => p || './').join(', ')}: ${units} units kept; ${r.left.length} selected tests left out that reach none of it (${(ms / 1000).toFixed(1)}s of their time when they last ran)${shown.length ? `: ${shown.join('; ')}${r.left.length > shown.length ? '; …' : ''}` : ''}`;
+  const unseen = r.unseen?.length ? `; no record ran or read ${r.unseen.join(', ')} (outside the coverage's include?), so no test reaches its part: give the test files that use it` : '';
+  return `scope ${scope.map((p) => p || './').join(', ')}: ${units} units kept; ${r.left.length} selected tests left out that reach none of it (${(ms / 1000).toFixed(1)}s of their time when they last ran)${shown.length ? `: ${shown.join('; ')}${r.left.length > shown.length ? '; …' : ''}` : ''}${unseen}`;
 }

@@ -187,7 +187,7 @@ import {
 import type { ExecOptions, RunResult } from './executor.ts';
 import type { HistoryData } from './history.ts';
 import { History } from './history.ts';
-import type { Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
+import type { AdapterName, Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
 import { coresOf, unitId } from './model.ts';
 import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, simulate } from './planner.ts';
 import type { PlanContext, Priority, Shape } from './planner.ts';
@@ -424,8 +424,25 @@ function readConfig(): Config {
     throw new UsageError(`${flags.config} is not JSON: ${(e as Error).message}`, 'fix the JSON (README.md, Config has an example)');
   }
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.suites)) throw new UsageError(`${flags.config} has no "suites" list`, 'give it "suites": [{ "name", "adapter", "cwd", ... }] (README.md, Config)');
+  // what an adapter would throw at its first batch (exit 3 until §91): the person's to fix
+  const seen = new Set<string>();
+  for (const [i, s] of (raw.suites as unknown[]).entries()) {
+    const suite = s as Partial<SuiteSpec> | null;
+    const name = typeof suite?.name === 'string' && suite.name ? suite.name : undefined;
+    const where = `${flags.config}: suites[${i}]${name ? ` (${name})` : ''}`;
+    if (!suite || typeof suite !== 'object' || !name) throw new UsageError(`${where} has no "name"`, 'give each suite a "name" (README.md, Config)');
+    if (seen.has(name)) throw new UsageError(`${where}: another suite is named ${name} too`, 'give each suite a name of its own: its state and records go by it');
+    seen.add(name);
+    if (!ADAPTERS.includes(suite.adapter as AdapterName)) throw new UsageError(`${where}: "adapter" must be one of ${ADAPTERS.join(', ')}, not ${JSON.stringify(suite.adapter)}`, 'README.md, Config lists them');
+    if (suite.adapter !== 'command') continue;
+    const c = suite.command;
+    if (!c || typeof c !== 'object' || !Array.isArray(c.run) || !c.run.length || c.run.some((x) => typeof x !== 'string'))
+      throw new UsageError(`${where}: adapter 'command' needs "command": { "run": [the runner and its arguments], "format": ... }`, 'README.md, Config (and src/model.ts, CommandSpec)');
+    if (!FORMATS.includes(c.format)) throw new UsageError(`${where}: "command.format" must be one of ${FORMATS.join(', ')}, not ${JSON.stringify(c.format)}`, 'the format the runner writes its results in (src/results.ts)');
+  }
   return raw;
 }
+const ADAPTERS: AdapterName[] = ['vitest', 'playwright', 'e2e', 'pytest', 'go', 'cargo', 'command'];
 
 async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
   const raw = readConfig();

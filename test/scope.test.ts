@@ -291,6 +291,27 @@ test('innerFunctions: the functions inside a function, a method or a test, by th
     '26-28@26 class Cart > total > const sum',
     "32-34@32 test 'adds' > const make",
   ]);
+  // JS/TS: an arrow function whose parameters start on the next line, to the line that closes them (§91);
+  // a parenthesized value that goes on to the next line is none
+  const open = [
+    'export function outer() {', // 1
+    '  const wrapped = async (', // 2
+    '    a,', // 3
+    '    b = 1,', // 4
+    '  ): Promise<number> => {', // 5
+    '    return a + b;', // 6
+    '  };', // 7
+    '  const total = (', // 8
+    '    1 + 2', // 9
+    '  );', // 10
+    '  this.on = <T,>(', // 11
+    '    e: T,', // 12
+    '  ) => e;', // 13
+    '  return wrapped(total);', // 14
+    '}', // 15
+    '',
+  ].join('\n');
+  assert.deepEqual(ids(open, 'w.ts'), ['2-7@2 export function outer > const wrapped', '11-13@11 export function outer > this.on']);
   // Python: a def (its decorator with it), a lambda; Rust: a closure, a nested fn, move; Go, MoonBit, OCaml
   const py = 'def outer(xs):\n    key = lambda x: x[1]\n\n    @wraps(f)\n    def inner(y):\n        return y\n    return inner\n';
   assert.deepEqual(ids(py, 'm.py'), ['2-2@2 def outer > key', '4-6@6 def outer > def inner']);
@@ -376,6 +397,35 @@ test('scope of a function: the tests whose records ran its lines, where the othe
   assert.deepEqual(kept(['shop/cart.mjs:tax', 'shop/']).kept, ['whole']);
   // what is not there now names nothing
   assert.deepEqual(kept(['shop/cart.mjs:gone']).kept, []);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('scope of a function of a test file no record measures: its tests whole; of a file no record has, none, and the line says so (§91)', () => {
+  const root = tempDir('proctor-scope-own-');
+  mkdirSync(join(root, 'shop'));
+  mkdirSync(join(root, 't'));
+  const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+  write('shop/cart.mjs', 'export function total(xs) {\n  return xs.length;\n}\n');
+  write('t/shop.test.mjs', "function helper(xs) {\n  return xs;\n}\ntest('total', () => {});\ntest('none', () => {});\n");
+  write('t/help.mjs', 'export function made() {\n  return [];\n}\n');
+  // the coverage's include is src/ and shop/: the test files are not measured
+  const all = [cov('t/shop.test.mjs', ['total'], { 'shop/cart.mjs': [1, 2] }), cov('t/shop.test.mjs', ['none'], {})];
+  const map = recordRun(emptyMap(), all, { root, suites: [suite], wholeUnits: new Set(['s:t/shop.test.mjs']), wholeSuites: new Set(['s']) });
+  write('shop/cart.mjs', 'export function total(xs) {\n  return xs.length + 0;\n}\n');
+  const units = new Map([['s', ['t/shop.test.mjs']]]);
+  const r = (scope: string[]) => scopeChoice(map, selectAffected(map, { root, suites: [suite], units }), { root, suites: [suite], scope });
+  // which of its tests call helper, no record says: what was selected of the file stays as it was
+  const own = r(['t/shop.test.mjs:helper']);
+  const sel = selectAffected(map, { root, suites: [suite], units });
+  assert.deepEqual(sel[0].units.map((u) => u.picks.map((p) => p.name.join(' > '))), [['total']]);
+  assert.deepEqual(own.sel[0].units, sel[0].units);
+  assert.deepEqual(own.left, []);
+  assert.equal(own.unseen, undefined);
+  // a helper file no record ran or read: no test reaches it, and the scope's line says why
+  const help = r(['t/help.mjs:made']);
+  assert.deepEqual(help.sel[0].units, []);
+  assert.deepEqual(help.unseen, ['t/help.mjs']);
+  assert.match(scopeText(help, ['t/help.mjs:made']), /no record ran or read t\/help\.mjs \(outside the coverage's include\?\), so no test reaches its part: give the test files that use it$/);
   rmSync(root, { recursive: true, force: true });
 });
 

@@ -84,6 +84,11 @@ export interface Lang {
    * in `const ok = (n) => (n.xs ?? []).every((x) => {`)
    */
   headRuns?: boolean;
+  /**
+   * a head that opens what goes on to the lines after it (JS/TS: a function's parameters, `const f = (`):
+   * the statement's lines to the first back at the head's column, joined, are what `inner` sees (§91)
+   */
+  innerOpens?: RegExp;
 }
 
 const GO_LITERAL = /^(?:-?\d[\w.]*|"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'|true|false|nil)$/;
@@ -122,6 +127,12 @@ const JS_OBJECT = /^(?:(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s
 /** a function bound to a name: const f = (x) => ..., const f = async function ... */
 /** a function's value: function (, (x) =>, x =>, async too (with TS's type parameters and return type) */
 const JS_FN = String.raw`(?:async\s+)?(?:function\b|(?:<[^>]*>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=]*)?=>)`;
+/** a text's lines to the first after its head that closes what the head opened (`) => {`), joined */
+function toClose(t: string): string {
+  const ls = t.split('\n').map((x) => x.trim());
+  const k = ls.findIndex((x, i) => i > 0 && x.startsWith(')'));
+  return k > 0 ? ls.slice(0, k + 1).join(' ') : ls[0];
+}
 const JS_FN_VALUE = /^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|(?:<[^>]*>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=]*)?=>)/;
 
 export const LANGS: { ext: RegExp; lang: Lang }[] = [
@@ -133,7 +144,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       block: ['/*', '*/'],
       attr: /^@/,
       goesOn: /^(?:[}\])]|\.|\?\.|\?|:|,|\+|-|\*|\/(?![/*])|&&|\|\||\?\?|=>)/,
-      fn: (h) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h) || JS_FN_VALUE.test(h),
+      // (§91: also one whose parameters start on the next line, `const f = (`, to the line that closes them)
+      fn: (h, t) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h) || JS_FN_VALUE.test(h) || (h.endsWith('(') && JS_FN_VALUE.test(toClose(t))),
       title: (h) => {
         const m = /^(?:test|it|describe|suite|context)(?:\.\w+)*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/.exec(h);
         return m && !(m[1] === '`' && m[2].includes('${')) ? m[2].replace(/\\(.)/g, '$1') : undefined;
@@ -146,6 +158,7 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       // function f(, const f = (x) => / function, f = / this.f = (x) =>, f: (x) => (an object's, in a function)
       inner: new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*[\\w$]+\\s*[(<]|(?:(?:const|let|var)\\s+[\\w$]+\\s*(?::[^=]*)?|(?:this\\.)?[\\w$]+(?:\\.[\\w$]+)*\\s*)=\\s*${JS_FN}|[\\w$]+\\s*:\\s*${JS_FN})`),
       headRuns: true,
+      innerOpens: /\($/,
     },
   },
   {
@@ -594,8 +607,14 @@ export function innerFunctions(src: string, file: string): Inner[] {
       if (headAt < 0) continue;
       const { text, code } = lines[st[headAt] - 1];
       const head = text.trim();
+      let joined = head;
+      if (L.innerOpens?.test(head) && !L.inner!.test(head)) {
+        const col = lines[st[headAt] - 1].indent;
+        const close = st.findIndex((l, k) => k > headAt && lines[l - 1].indent === col);
+        if (close > 0) joined = trimmedOf(lines, st.slice(headAt, close + 1)).join(' ');
+      }
       // TS: a type's member (onClick: (e) => void) is no code
-      if (L.inner!.test(head) && (code === undefined || code.trim())) {
+      if (L.inner!.test(joined) && (code === undefined || code.trim())) {
         const base = baseOf(L, head);
         const n = (seen.get(base) ?? 0) + 1;
         seen.set(base, n);

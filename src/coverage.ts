@@ -331,8 +331,13 @@ interface V8Script {
 }
 
 // (§90: also a TS const's type, `const f: Scorer =`, and what binds it to a name, `this.f =`, `o.f =`,
-// `f =`, an object's `f:`)
-const DECLARES = /^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*(?::(?:[^=]|=>)*)?=\s*|(?:this\.)?[\w$]+(?:\.[\w$]+)*\s*=\s*|(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*)?(?:async\s+)?(?:static\s+)?$/;
+// `f =`, an object's `f:`; §91: a class's field, `static f =`, `#f =`, `private readonly f: Fn<T> =`, and
+// a type with = in its type parameters, `const f: <T = string>(x: T) => T =`)
+const TS_TYPE = String.raw`(?::(?:[^=<]|=>|<(?:[^<>]|<[^<>]*>)*>)*)?`;
+const FIELD_MODS = String.raw`(?:(?:static|readonly|private|public|protected|override|declare|accessor)\s+)*`;
+const DECLARES = new RegExp(
+  String.raw`^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*${TS_TYPE}=\s*|${FIELD_MODS}(?:this\.)?#?[\w$]+(?:\.#?[\w$]+)*\s*[?!]?\s*${TS_TYPE}=\s*|(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*)?(?:async\s+)?(?:static\s+)?$`,
+);
 
 // each text's count of its characters that are not blank (/\s/) before each offset, across reads
 // (v8Lines reads it for each test that ran the file)

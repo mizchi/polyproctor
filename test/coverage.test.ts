@@ -207,6 +207,32 @@ test('v8: TS by type stripping, a const with a type declares its function; the t
   assert.deepEqual(lineSet(c), { 'tail.ts': [12, 13, 15] });
 });
 
+test('v8: a class field (static, #private, with TS modifiers and a type) and a const whose type has = in its type parameters declare their functions (§91)', () => {
+  const dir = tempDir('proctor-v8-fields-');
+  const src = [
+    'type Fn<T> = (x: T) => T;',
+    'export class K {', // 2 runs
+    '  static add = (a: number, b: number) =>', // 3 add's: the class's static initializer runs, add is never called
+    '    a + b;',
+    '  #inc = (x: number) =>', // 5 #inc's: new K() runs the fields' initializer
+    '    x + 1;',
+    '  private readonly twice: Fn<number> = (x) =>', // 7 twice's
+    '    x * 2;',
+    '  run() {', // 9 runs
+    '    return 1;', // 10 runs
+    '  }',
+    '}',
+    'export const gen: <T = string>(x: T) => T = (x) =>', // 13 gen's
+    '  x;',
+    'new K().run();', // 15
+  ].join('\n');
+  writeFileSync(join(dir, 'fields.ts'), src);
+  const r = spawnSync(process.execPath, [join(dir, 'fields.ts')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0, r.stderr.toString());
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['fields.ts'] });
+  assert.deepEqual(lineSet(c), { 'fields.ts': [2, 9, 10, 15] });
+});
+
 test('v8: a script another record ran transformed, with its map, maps nothing of a record that ran the file as it is', () => {
   const dir = tempDir('proctor-v8-twice-');
   const src = ['export class R {', '  constructor() {', '    this.n = 0;', '  }', '  version() {', "    return 'v2';", '  }', '}', 'export const plain = (s) => String(s)'].join('\n');

@@ -462,6 +462,36 @@ test('select: not JS, a const no coverage counts selects the tests whose code na
   }
 });
 
+test('select: not JS, a const a test names in its own code selects that test, not the others of its file (§91)', () => {
+  const root = tempDir('proctor-aff-rs-own-');
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'tests'));
+  const lib = 'pub const OTHER: u32 = 5;\n\npub fn take(s: u32) -> u32 {\n    s - 1\n}\n';
+  writeFileSync(join(root, 'src/lib.rs'), lib);
+  writeFileSync(join(root, 'tests/stock.rs'), 'use stock::*;\n\n#[test]\nfn other_is_five() {\n    assert_eq!(OTHER + take(1), 5);\n}\n\n#[test]\nfn takes() {\n    assert_eq!(take(1), 0);\n}\n');
+  const suite: SuiteSpec = { name: 'r', adapter: 'command', cwd: '.', coverage: { format: 'lcov', path: 'cov', inputs: ['src/**', 'tests/**'] } };
+  // both ran take, and only take: the coverage measures no line of OTHER
+  const cov = (name: string): Coverage => ({
+    suite: 'r',
+    unit: 'tests/stock.rs',
+    name: [name],
+    lines: new Map([['src/lib.rs', new Set([3, 4, 5])]]),
+    executable: new Map([['src/lib.rs', new Set([3, 4, 5])]]),
+    ok: true,
+    ms: 10,
+  });
+  const map = recordRun(emptyMap(), [cov('other_is_five'), cov('takes')], { root, suites: [suite], wholeUnits: new Set(['r:tests/stock.rs']), wholeSuites: new Set(['r']) });
+  const units = new Map([['r', ['tests/stock.rs']]]);
+  const names = () => selectAffected(map, { root, suites: [suite], units })[0].units.flatMap((u) => u.picks.map((p) => p.name.join(' > ')));
+  try {
+    // the test file as the test ran, its own block: other_is_five names OTHER, takes does not
+    writeFileSync(join(root, 'src/lib.rs'), lib.replace('OTHER: u32 = 5', 'OTHER: u32 = 6'));
+    assert.deepEqual(names(), ['other_is_five']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('select: a test file whose blocks are read, coverage per test: only the tests whose own blocks changed', () => {
   const root = tempDir('proctor-aff-unit-');
   mkdirSync(join(root, 'src'));
