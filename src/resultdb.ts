@@ -200,7 +200,7 @@ export function blobHash(content: Buffer): string {
 function listBlobs(root: string, dirs: string[]): { top: string; blob: Map<string, string> } | undefined {
   let top: string;
   try {
-    top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
+    top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return undefined;
   }

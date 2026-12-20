@@ -24,12 +24,17 @@
 //     (src/sources.ts: the digest of the file as the test reaches it), unless it declares a test
 //     none of the records has (new, or renamed): a change to one test's body, a comment, a helper
 //     nothing calls, runs nothing else
-//   - it runs again when it failed last time
+//   - it runs again when it failed last time, and when a file it ran or read was written while its run
+//     went on (stale: what it ran on is not known; a build's outputs, files git ignores, aside)
 //   - the suite runs whole when a file among its inputs changed that no test's coverage names (an
 //     HTML page, a JSON fixture, a config): nothing says which tests read it; but not when only its
 //     comments and blank lines changed, in a language whose comments are known (codeOnly); a file
 //     a test read (its coverage's reads: src/node-each-hook.mjs, src/pytest_proctor.py) is no such input:
 //     a change to it touches the tests that read it, whole
+//
+// A scope (--scope: the paths a writer took on) keeps, of what is selected, the tests whose records
+// ran code in it or read a file of it, or whose test file is in it, and the tests no record says
+// anything of (scopeChoice); the others are left out, by name.
 //
 // Comment-only edits run nothing, a comment after code on its line too (src/comments.ts: the
 // comments of JS/TS, Python, Go, Rust, MoonBit and OCaml, exactly; a hunk whose code is the same
@@ -38,6 +43,7 @@
 // decides): sound for the code-and-data a test reaches through covered lines, not for reflection,
 // timing, or files read without being executed (the inputs rule covers the latter).
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
@@ -65,6 +71,12 @@ export interface MapFile {
   bv?: number;
   /** a file the test read, not code it ran (lines empty): a change to it but in its comments touches the test */
   read?: boolean;
+  /**
+   * V8: 1 when the test ran code of the file that loading it does not run (a function of it; a file
+   * with no function: any of it), 0 when it only loaded it (src/coverage.ts, called). None: not known
+   * (other formats, older maps): its lines say. --scope's reach (reachesScope).
+   */
+  fn?: 0 | 1;
 }
 
 /**
@@ -164,6 +176,11 @@ export interface MapEntry {
   /** source files relative to the project root */
   files: Record<string, MapFile>;
   at: string;
+  /**
+   * the files it ran or read (its test file too) that were written while the run went on: the text
+   * recorded is the text at the end, not necessarily what it ran on, so it runs again (selectAffected)
+   */
+  stale?: string[];
 }
 
 export interface CoverageMap {
@@ -204,18 +221,54 @@ export function inputFiles(root: string, s: SuiteSpec): string[] {
 const read = (root: string, file: string) => (existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : undefined);
 
 /**
+ * How much later than a write the file system may stamp it, ms: the tick of the kernel's coarse
+ * clock (Linux stamps files from it: 1 to 10 ms behind the time a process reads). A stamp of a whole
+ * second is taken for a file system that keeps seconds only: it may be up to a second late.
+ */
+export const STAMP_SLACK_MS = 20;
+
+/** whether the file was written (or its inode changed: a rename, a chmod) after since (ms since the epoch) */
+export function writtenSince(root: string, file: string, since: number): boolean {
+  let t: number;
+  try {
+    const st = statSync(join(root, file));
+    t = Math.max(st.mtimeMs, st.ctimeMs);
+  } catch {
+    return false;
+  }
+  return t + (t % 1000 === 0 ? 1000 : STAMP_SLACK_MS) > since;
+}
+
+/** the files git ignores (a build's outputs), of these, relative to root; none outside a git repository */
+export function gitIgnored(root: string, files: string[]): Set<string> {
+  if (!files.length) return new Set();
+  const r = spawnSync('git', ['-C', root, 'check-ignore', '-z', '--stdin'], { input: files.join('\0'), encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+  return r.status === 0 ? new Set(r.stdout.split('\0').filter(Boolean)) : new Set();
+}
+
+/**
  * Record what a run's tests ran. covs: the run's coverage (unit and name set, ok from its cases).
  * whole: units that ran with all their tests (their stale entries go); suites that ran whole (their
- * inventory moves to now).
+ * inventory moves to now). since: when the run started (ms since the epoch): a file written after it
+ * is recorded as it is at the end, which its tests may not have run on, so their records are stale
+ * (MapEntry.stale) and an input of the inventory is unknown (''), but for the files ignored says
+ * are outputs (default gitIgnored: a build of the run writes them before its tests read them).
  */
-export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string; suites: SuiteSpec[]; wholeUnits: Set<string>; wholeSuites: Set<string>; at?: string }): CoverageMap {
+export function recordRun(
+  map: CoverageMap,
+  covs: Coverage[],
+  o: { root: string; suites: SuiteSpec[]; wholeUnits: Set<string>; wholeSuites: Set<string>; at?: string; since?: number; ignored?: (files: string[]) => Set<string> },
+): CoverageMap {
   const at = o.at ?? new Date().toISOString();
   const key = (e: { suite: string; unit?: string; name: string[] }) => `${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
   const fresh = new Map<string, MapEntry>();
   const before = new Map(map.entries.map((e) => [key(e), e]));
   const hashes = new Map<string, string | undefined>();
+  // the files snapshotted that were written while the run went on
+  const late = new Set<string>();
   const snap = (file: string) => {
     if (!hashes.has(file)) {
+      if (o.since !== undefined && writtenSince(o.root, file, o.since)) late.add(file);
       const text = read(o.root, file);
       const h = text === undefined ? undefined : hashOf(text);
       if (h && text !== undefined) map.snapshots[h] = text;
@@ -251,7 +304,7 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
           unrun = unrun.filter((id) => !known.has(id) || prevUnrun.has(id));
         }
       }
-      files[f] = { hash, lines, ...(sp ? { spans: sp } : {}), ...(unrun ? { unrun, bv: BLOCKS_VERSION } : {}) };
+      files[f] = { hash, lines, ...(sp ? { spans: sp, fn: c.called?.has(f) ? 1 : 0 } : {}), ...(unrun ? { unrun, bv: BLOCKS_VERSION } : {}) };
     }
     // the files it read that are not code it ran: whole, by their hash
     for (const f of c.reads ?? []) {
@@ -260,6 +313,19 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
       if (hash) files[f] = { hash, lines: [], read: true };
     }
     fresh.set(key(c), { suite: c.suite, unit: c.unit, name: c.name, ...(c.ms !== undefined ? { ms: c.ms } : {}), ok: c.ok ?? true, ...(unitHash ? { unitHash } : {}), files, at });
+  }
+  const inventory = o.suites.filter((s) => o.wholeSuites.has(s.name) && s.coverage).map((s) => [s.name, Object.fromEntries(inputFiles(o.root, s).flatMap((f) => (snap(f) ? [[f, snap(f)!]] : [])))] as const);
+  // written while the run went on, and not an output: what the tests ran on is not known
+  const outputs = late.size ? (o.ignored ?? ((fs) => gitIgnored(o.root, fs)))([...late]) : new Set<string>();
+  const written = new Set([...late].filter((f) => !outputs.has(f)));
+  if (written.size) {
+    for (const e of fresh.values()) {
+      const s = o.suites.find((x) => x.name === e.suite);
+      const unitFile = s ? relative(o.root, join(o.root, s.cwd, e.unit)) : undefined;
+      const stale = [...new Set([...Object.keys(e.files), ...(unitFile ? [unitFile] : [])])].filter((f) => written.has(f)).sort();
+      if (stale.length) e.stale = stale;
+    }
+    for (const [, inv] of inventory) for (const f of Object.keys(inv)) if (written.has(f)) inv[f] = '';
   }
   // the history of a changed line follows it to its text now (src/risk.ts)
   if (map.history) {
@@ -279,7 +345,7 @@ export function recordRun(map: CoverageMap, covs: Coverage[], o: { root: string;
     ...map.entries.filter((e) => !fresh.has(key(e)) && !o.wholeUnits.has(unitKey(e))),
     ...fresh.values(),
   ];
-  for (const s of o.suites) if (o.wholeSuites.has(s.name) && s.coverage) map.inventory[s.name] = Object.fromEntries(inputFiles(o.root, s).flatMap((f) => (snap(f) ? [[f, snap(f)!]] : [])));
+  for (const [name, inv] of inventory) map.inventory[name] = inv;
   // snapshots nothing refers to
   const used = new Set([...map.entries.flatMap((e) => [...Object.values(e.files).map((f) => f.hash), ...(e.unitHash ? [e.unitHash] : [])]), ...Object.values(map.inventory).flatMap((m) => Object.values(m))]);
   for (const h of Object.keys(map.snapshots)) if (!used.has(h)) delete map.snapshots[h];
@@ -847,6 +913,11 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
           picked.push({ e, p: { name: e.name, kind: 'again', why: 'failed last time', touched: [], risk: riskOf(h, key, 'again') } });
           continue;
         }
+        // what it ran on is not known: a file of it was written while it ran
+        if (e.stale?.length) {
+          picked.push({ e, p: { name: e.name, kind: 'input', why: `written while it ran: ${e.stale.slice(0, MAX_SHOWN).join(', ')}${e.stale.length > MAX_SHOWN ? `, … (${e.stale.length})` : ''}`, touched: [], risk: riskOf(h, key, 'input') } });
+          continue;
+        }
         const touched: Touch[] = [];
         const why: string[] = [];
         const own = byBlocks?.get(e);
@@ -967,4 +1038,97 @@ export function selectionText(cs: SuiteChoice[]): string {
     for (const u of c.units) out.push(`  ${u.unit}${u.tests ? ` [${u.tests.map((t) => t.join(' > ')).join('; ')}]` : ''} p=${u.risk.toFixed(2)}: ${u.reasons.join('; ')}`);
   }
   return out.join('\n');
+}
+
+// ---- scope -------------------------------------------------------------------------------------
+
+/**
+ * Whether a file (relative to the root) is in a scope: its paths relative to the root, as a writer
+ * declares what it works on (agentic-dev-example's outbox: a directory ends with /, and holds what is
+ * under it; '' is the whole project), or globs (with * ? [); any other path is a file.
+ */
+export function inScope(scope: string[], file: string): boolean {
+  return scope.some((p) => (p === '' || p.endsWith('/') ? file.startsWith(p) : /[*?[]/.test(p) ? matchesGlob(file, p) : file === p));
+}
+
+/**
+ * Whether a record's test reaches the scope: it ran code of a file in it, read one, or its test file
+ * is in it. Of a V8 file, code that loading it does not run (fn: a function of it): a test that only
+ * imports the module, as most of a project's tests import its core, does not reach it. Of other
+ * formats (and older maps), any line of it.
+ */
+export function reachesScope(e: MapEntry, unitFile: string, scope: string[]): boolean {
+  if (inScope(scope, unitFile)) return true;
+  return Object.entries(e.files).some(([f, mf]) => (mf.read || (mf.fn !== undefined ? mf.fn === 1 : mf.lines.length > 0 || (mf.spans?.length ?? 0) > 0)) && inScope(scope, f));
+}
+
+export interface ScopeResult {
+  sel: SuiteChoice[];
+  /** the selected tests the scope left out (each also in its suite's skipped) */
+  left: { suite: string; unit: string; name: string[]; ms?: number }[];
+}
+
+/**
+ * What of a selection a scope keeps: of each unit, the tests whose records reach the scope
+ * (reachesScope), and those a change in the scope selected (a pick that touched a file of it: a
+ * change to the top level of a module touches every test that loads it); a unit whole when its test file is in the scope, when no record says what it
+ * reaches (a new test file, a suite without coverage, nothing recorded yet), or when it runs whole
+ * for a change of its test file that the records do not cover (it may hold tests no record has).
+ * After a rebase, a test only the others' changes touch is left to them (and to the CI); one that
+ * reaches the scope and their changes stays: where the two meet.
+ */
+export function scopeChoice(map: CoverageMap, sel: SuiteChoice[], o: { root: string; suites: SuiteSpec[]; scope: string[] }): ScopeResult {
+  const left: ScopeResult['left'] = [];
+  const k = (n: string[]) => n.join('\0');
+  const out = sel.map((c): SuiteChoice => {
+    const s = o.suites.find((x) => x.name === c.suite);
+    if (!s) return c;
+    const units: UnitChoice[] = [];
+    const skipped = [...c.skipped];
+    let narrowed = false;
+    for (const u of c.units) {
+      const unitFile = relative(o.root, join(o.root, s.cwd, u.unit));
+      const es = map.entries.filter((e) => e.suite === c.suite && e.unit === u.unit);
+      if (inScope(o.scope, unitFile) || !es.length || u.kind === 'unit') {
+        units.push(u);
+        continue;
+      }
+      const names = u.tests ?? es.map((e) => e.name);
+      const reach = new Set([...es.filter((e) => reachesScope(e, unitFile, o.scope)).map((e) => k(e.name)), ...u.picks.filter((p) => p.touched.some((t) => inScope(o.scope, t.file))).map((p) => k(p.name))]);
+      const mine = names.filter((n) => reach.has(k(n)));
+      for (const n of names) {
+        if (reach.has(k(n))) continue;
+        const ms = es.find((e) => k(e.name) === k(n))?.ms;
+        const t = { unit: u.unit, name: n, ...(ms !== undefined ? { ms } : {}) };
+        skipped.push(t);
+        left.push({ suite: c.suite, ...t });
+      }
+      if (mine.length === names.length) {
+        units.push(u);
+        continue;
+      }
+      narrowed = true;
+      if (!mine.length) continue;
+      const picks = u.picks.filter((p) => reach.has(k(p.name)));
+      const ran = new Set(mine.map(k));
+      units.push({
+        ...u,
+        tests: mine,
+        picks,
+        reasons: picks.length ? picks.map((p) => (p.name.length ? `${p.name.join(' > ')}: ${p.why}` : p.why)) : u.reasons,
+        risk: picks.length ? 1 - picks.reduce((a, p) => a * (1 - p.risk), 1) : u.risk,
+        ms: es.filter((e) => ran.has(k(e.name))).reduce((a, e) => a + (e.ms ?? 0), 0),
+      });
+    }
+    return { ...c, ...(c.whole ? { whole: narrowed ? `${c.whole}; what reaches the scope` : c.whole } : {}), units, skipped };
+  });
+  return { sel: out, left };
+}
+
+/** the scope's line: what it is, how many units it kept, and the tests it left out (the first of them) */
+export function scopeText(r: ScopeResult, scope: string[]): string {
+  const ms = r.left.reduce((a, t) => a + (t.ms ?? 0), 0);
+  const units = r.sel.reduce((a, c) => a + c.units.length, 0);
+  const shown = r.left.slice(0, MAX_SHOWN).map((t) => `${t.unit}${t.name.length ? ` [${t.name.join(' > ')}]` : ''}`);
+  return `scope ${scope.map((p) => p || './').join(', ')}: ${units} units kept; ${r.left.length} selected tests left out that reach none of it (${(ms / 1000).toFixed(1)}s of their time when they last ran)${shown.length ? `: ${shown.join('; ')}${r.left.length > shown.length ? '; …' : ''}` : ''}`;
 }

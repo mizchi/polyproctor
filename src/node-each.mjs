@@ -9,7 +9,9 @@
 // its parent runs, and a test() parent whose name does not match does not (a describe's members run
 // on their own): a name of the grep (src/affected.ts, grepOf) none of whose tests ran, under a parent
 // the file names by a string literal, runs again in a second process of the file, its parent's name
-// as the pattern (^name$: the parent and all of its subtests).
+// as the pattern (^name$: the parent and all of its subtests). Under PROCTOR_GREPS (a JSON file of
+// each file's pattern, null for all of it: a batch of whole units and some tests of others,
+// src/executor.ts), a file's own pattern there instead of --grep.
 //
 // What it prints is TAP 14 (src/node-test-reporter.mjs): each process's stream as it ends, the
 // header and the plan once. With --coverage, each process preloads src/node-each-hook.mjs, which
@@ -41,6 +43,8 @@ import { parseArgs } from 'node:util';
 const dash = process.argv.indexOf('--');
 const { values: a, positionals } = parseArgs({ args: process.argv.slice(2, dash < 0 ? undefined : dash), allowPositionals: true, options: { concurrency: { type: 'string', default: '1' }, coverage: { type: 'string' }, grep: { type: 'string' }, 'no-children': { type: 'boolean' } } });
 const files = [...positionals, ...(dash < 0 ? [] : process.argv.slice(dash + 1))];
+const greps = process.env.PROCTOR_GREPS ? JSON.parse(readFileSync(process.env.PROCTOR_GREPS, 'utf8')) : undefined;
+const grepOf = (file) => (greps && Object.hasOwn(greps, file) ? (greps[file] ?? undefined) : a.grep);
 const K = Math.max(1, Number(a.concurrency) || 1);
 const cov = a.coverage ? resolve(a.coverage) : undefined;
 if (cov) mkdirSync(cov, { recursive: true });
@@ -55,7 +59,7 @@ const outer = cov ? process.env.NODE_V8_COVERAGE : undefined;
 const outerReads = cov ? process.env.PROCTOR_EACH_READS : undefined;
 // the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
 // as bin/ppr.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
-const parseAll = cov || a.grep ? await (async () => {
+const parseAll = cov || a.grep || greps ? await (async () => {
   const js = fileURLToPath(new URL('../dist/results.js', import.meta.url));
   const ts = fileURLToPath(new URL('./results.ts', import.meta.url));
   return (await import(existsSync(js) && statSync(js).mtimeMs >= statSync(ts).mtimeMs ? js : ts)).parseAll;
@@ -160,9 +164,10 @@ let n = 0;
 // the scripts whose generated text a file has (the first one each is in)
 const given = new Set();
 async function run(file, i) {
-  const first = await once(file, `${i}`, a.grep);
-  if (!a.grep) return;
-  const again = parentsToRun(file, namesOf(a.grep), new Set(first.map((c) => c.name.join(' '))));
+  const grep = grepOf(file);
+  const first = await once(file, `${i}`, grep);
+  if (!grep) return;
+  const again = parentsToRun(file, namesOf(grep), new Set(first.map((c) => c.name.join(' '))));
   if (again.length) await once(file, `${i}-parents`, again.map((p) => `^${escape(p)}$`).join('|'));
 }
 
@@ -170,7 +175,7 @@ async function run(file, i) {
 async function once(file, id, pattern) {
   const log = work ? join(work, `${id}.json`) : undefined;
   // not a child of a node --test this runs under (which would take its reporter over)
-  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const { NODE_TEST_CONTEXT: _, PROCTOR_GREPS: _g, ...env } = process.env;
   const args = [...(log ? ['--import', hook] : []), '--test', isolation, `--test-reporter=${reporter}`, ...(pattern ? [`--test-name-pattern=${pattern}`] : []), file];
   const p = spawn(process.execPath, args, { env: { ...env, ...(log ? { PROCTOR_EACH_OUT: log, ...(a['no-children'] ? { PROCTOR_EACH_CHILDREN: '0' } : {}) } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';

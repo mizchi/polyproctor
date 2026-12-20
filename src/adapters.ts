@@ -120,6 +120,12 @@ export interface Adapter {
    * invocation's): undefined, and invocation runs it.
    */
   fast?(cwd: string, units: string[], workers: number, outDir: string, grep?: string, tests?: SelectedTest[], env?: Record<string, string | undefined>): Promise<FastInvocation | undefined>;
+  /**
+   * Whether invocation takes, among a batch's tests, a unit whole as { file, name: [] }: a batch of
+   * whole units and some tests of others then runs each as it is to (src/executor.ts); without it,
+   * that batch runs them all whole.
+   */
+  wholeInTests?: boolean;
   /** cases: the batch's cases, when the executor already has them (read from the stream) */
   parse(cwd: string, outDir: string, stdout: string, cases?: TestCase[], units?: string[]): UnitResult[];
   /** The batch's test cases, from the same report. */
@@ -597,6 +603,8 @@ export function cargoAdapter(suite?: SuiteSpec): Adapter {
     llvm ? { RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C instrument-coverage`.trim(), CARGO_TARGET_DIR: join(cwd, LLVM_TARGET_DIR), LLVM_PROFILE_FILE: join(out, llvm.path, '%m-%p.profraw') } : {};
   return {
     perUnitOverheadPriorMs: 30, // a test binary's start
+    // --only=UNIT: is the unit whole (src/cargo-each.mjs)
+    wholeInTests: true,
     // cargo test alone, where src/cargo-each.mjs need not be between it and the binaries (its fast;
     // not with coverage per test, a process each)
     fast: llvm?.perTest
@@ -621,7 +629,7 @@ export function cargoAdapter(suite?: SuiteSpec): Adapter {
     },
     invocation(cwd, units, k, out, _grep, tests) {
       const env = { CARGO_TERM_COLOR: 'never', ...covEnv(cwd, out) };
-      // a test of its unit's binary
+      // a test of its unit's binary; a unit whole (no name): its file and a colon
       const only = (tests ?? []).map((t) => `--only=${t.file ? `${t.file}:` : ''}${t.name.join('::')}`);
       // a process per test: coverage per test
       const each = [...(llvm?.perTest ? ['--each'] : []), ...(llvm ? [`--coverage=${join(out, llvm.path)}`] : [])];

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // cargo test for the cargo adapter, run as cargo runs it:
 //
-//   node src/cargo-each.mjs [--threads K] [--each] [--coverage DIR] [--only [UNIT:]NAME]... [--] UNIT...
+//   node src/cargo-each.mjs [--threads K] [--each] [--coverage DIR] [--only [UNIT:]NAME | --only UNIT:]... [--] UNIT...
 //
 // Run in a package's root, a workspace's or a member's. A unit is a target's source from here
 // (src/lib.rs, src/bin/x.rs, tests/x.rs, crates/a/src/lib.rs); cargo metadata (src/cargo-meta.mjs,
@@ -410,17 +410,22 @@ export async function rewrite(cwd, out, stdout, code, units, threads, { times, e
   return text;
 }
 
-/** --only: a test of the unit before it (UNIT:NAME, the unit's .rs then a colon), or of every unit (NAME) */
+/**
+ * --only: a test of the unit before it (UNIT:NAME, the unit's .rs then a colon), of every unit
+ * (NAME), or the unit whole (UNIT:, a batch of whole units and some tests of others: src/executor.ts)
+ */
 function selection(only) {
   if (!only?.length) return () => undefined;
   const any = [];
   const by = new Map();
+  const whole = new Set();
   for (const o of only) {
-    const m = /^(.+?\.rs):(?!:)(.+)$/.exec(o);
-    if (m) by.set(m[1], [...(by.get(m[1]) ?? []), m[2]]);
+    const m = /^(.+?\.rs):(?!:)(.*)$/.exec(o);
+    if (m && !m[2]) whole.add(m[1]);
+    else if (m) by.set(m[1], [...(by.get(m[1]) ?? []), m[2]]);
     else any.push(o);
   }
-  return (u) => [...any, ...(by.get(u) ?? [])];
+  return (u) => (whole.has(u) ? undefined : [...any, ...(by.get(u) ?? [])]);
 }
 
 /** a target's crate name, as its binary and rustdoc's Doc-tests line have it */
@@ -1497,6 +1502,54 @@ function mainLine(r, tools, work) {
 }
 
 /**
+ * A test's raw profiles, once it ended and they pass 8 MB: those of each binary merged into
+ * one indexed profile in their place, <binary id>.raws.profdata (src/coverage.ts, readLlvm, takes it
+ * for that binary's). A profile llvm-profdata cannot read (a process killed while it wrote it: an
+ * empty file) is left out of the merge and stays, for readLlvm to pass over.
+ */
+async function compactProfiles(dir) {
+  // a test that starts the project's binary again and again leaves a profile of the whole binary
+  // each time (newvcs's tests start nv 14 times a test, 1.7 MB a profile: 25 GB for a run of its
+  // 1,083 tests)
+  const limit = 8 << 20;
+  const raws = readdirOr(dir).filter((f) => f.endsWith('.profraw'));
+  if (raws.length < 2 || raws.reduce((a, f) => a + (statSync(join(dir, f), { throwIfNoEntry: false })?.size ?? 0), 0) < limit) return;
+  const byId = new Map();
+  for (const f of raws) {
+    const id = rawBinaryId(join(dir, f));
+    if (id) byId.set(id, [...(byId.get(id) ?? []), f]);
+  }
+  compactProfiles.tool ??= llvmTool('llvm-profdata');
+  for (const [id, fs] of byId) {
+    if (fs.length < 2) continue;
+    const ok = await new Promise((done) => spawn(compactProfiles.tool, ['merge', '-sparse', '--failure-mode=all', '-o', join(dir, `${id}.raws.profdata`), ...fs.map((f) => join(dir, f))], { stdio: 'ignore' }).on('close', (c) => done(c === 0)).on('error', () => done(false)));
+    if (ok) for (const f of fs) rmSync(join(dir, f), { force: true });
+  }
+}
+
+/** a raw LLVM profile's first binary id (its header, versions 8 to 10: src/coverage.ts, profrawBinaryIds), hex */
+function rawBinaryId(file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const h = Buffer.alloc(24);
+    if (readSync(fd, h, 0, 24, 0) < 24 || h.readBigUInt64LE(0) !== 0xff6c70726f667281n) return undefined;
+    const fields = { 8: 11, 9: 14, 10: 16 }[Number(h.readBigUInt64LE(8) & 0xffffffffn)];
+    if (!fields) return undefined;
+    const size = Number(h.readBigUInt64LE(16));
+    if (size < 8 || size > 1 << 16) return undefined;
+    const b = Buffer.alloc(size);
+    if (readSync(fd, b, 0, size, fields * 8) < size) return undefined;
+    const n = Number(b.readBigUInt64LE(0));
+    return n > 0 && 8 + n <= size ? b.subarray(8, 8 + n).toString('hex') : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
  * llvm-profdata and llvm-cov: the llvm-tools of the toolchain that builds here (its LLVM wrote the
  * profiles), else rustup's of any toolchain, else those on PATH (src/coverage.ts's)
  */
@@ -1611,6 +1664,10 @@ function captured(f, base, ours) {
 /**
  * A binary's process (through the project's runner, if it has one): its exit status, its output
  * (stdout and stderr in the order they come, and to our stdout as they come with show) and its time.
+ * What stderr writes while a line of stdout is not ended waits for that line's end: one at a time,
+ * libtest writes "test NAME ... " when the test starts and its result when it ends, and a test that
+ * writes to stderr itself (not through print, which libtest captures, as a test that runs the code of
+ * a command does) would put that inside the line, which then says no result (newvcs: §87).
  */
 function run(b, args, opts, show = false) {
   const [exe, argv] = b.runner ? [b.runner[0], [...b.runner.slice(1), b.exe, ...args]] : [b.exe, args];
@@ -1624,10 +1681,30 @@ function run(b, args, opts, show = false) {
       chunks.push(c);
       if (show) process.stdout.write(c);
     };
-    p.stdout.on('data', take);
-    p.stderr?.on('data', take);
+    // stderr's, while stdout is inside a line
+    let held = [];
+    let inLine = false;
+    const release = () => {
+      for (const c of held) take(c);
+      held = [];
+    };
+    p.stdout.on('data', (c) => {
+      const nl = held.length ? c.indexOf(0x0a) : -1;
+      if (nl >= 0 && nl < c.length - 1) {
+        take(c.subarray(0, nl + 1));
+        release();
+        c = c.subarray(nl + 1);
+      }
+      take(c);
+      inLine = c[c.length - 1] !== 0x0a;
+      if (!inLine) release();
+    });
+    p.stderr?.on('data', (c) => (inLine ? held.push(c) : take(c)));
     p.on('error', (e) => take(Buffer.from(`${e.message}\n`)));
-    p.on('close', (code, signal) => done({ code: code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1), text: Buffer.concat(chunks).toString('utf8'), secs: ((performance.now() - t0) / 1000).toFixed(3), since }));
+    p.on('close', (code, signal) => {
+      release();
+      done({ code: code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1), text: Buffer.concat(chunks).toString('utf8'), secs: ((performance.now() - t0) / 1000).toFixed(3), since });
+    });
   });
 }
 
@@ -1848,6 +1925,7 @@ async function eachTest(bins, threads, coverage, work, reads) {
       if (reads) env = withExit(reads, env, undefined, resolve(b.cwd, b.exe), j.dir);
     }
     const r = await run(b, j.program ? b.args : ['--exact', name, '--test-threads=1', ...b.args], { cwd: b.cwd, env });
+    if (j.dir) await compactProfiles(j.dir);
     j.failed = r.code !== 0;
     if (!j.program && !ended(r.text)) j.cut = b.cut = true;
     j.text = j.program ? asTest(name, r) : timed(r);

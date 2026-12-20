@@ -37,6 +37,7 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 - 実行の最後に 1 行で出す: `kpi: startup 1.4s; first failure for good 0.9s (expected 6.2s when one fails); bailed 0.9s (estimated 57.1s); predicted 11 of 38 units; 1 failed, 0 outside the prediction, the first failing unit #1 in the plan`
 - `ppr kpi [--last N] [--json] [--markdown]` で、どこで（push、pull_request、local）、どう流したか（順序、`--bail`、`--affected`）ごとに、中央値と p90 を出す。
 - `--resume` の実行は、前の実行で通ったので流さなかったユニットの数を `carried` に書く。`units` は流したユニットだけだ。表では `+resumed` で分ける（流したものが少ないので、速さを全部の実行と混ぜない。§86）。
+- `--scope` の実行は `scoped` を書く。表では `+scoped` で分ける（受け持ちのテストだけなので、速さを全部の実行と混ぜない。§87）。
 - CI では、ppr の後の `scripts/ci-kpi.mjs` が、run ができた時刻とジョブの始まった時刻を API から読んでその実行の行に足し、表をジョブの summary に書く。kpi.jsonl は ppr の状態と一緒に actions/cache に載るので、表はそのブランチ（なければ main）の過去の実行も含む。
 - `node scripts/ci-kpi.mjs --runs N` で、外から最近の N 回の run の内訳（待ち、準備、ppr、後片付け）と、赤（最初の failure の status、なければジョブの終わり）、緑までの時間を出す。
 

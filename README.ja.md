@@ -240,7 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§86）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§87）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -306,6 +306,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - 記録する実行は、通ったユニットを、コードの鍵と一緒に checkpoint に書く。鍵は、CI では run、job、commit（再実行はこれを変えない。ほかの CI は `PPR_RESUME_KEY`）、手元では git の HEAD と変えたファイルの中身だ。
   - `ppr run --resume` は、同じ鍵と suite の構成で通ったユニットを流さない。全部通っていたら、全部を流し直す。`PPR_RESUME=off` なら、それでも全部を流す。ppr の CI では、「Enable debug logging」を付けた再実行がこれを付ける。
   - ppr 自身のテストで 1 つを壊して最後まで流し、直して再実行すると、再実行は 63.1s から 1.9s になった。`--bail` で早く止めた実行は、終えたものが少ない。draft PR の「Re-run failed jobs」は、1 回目の状態を戻し、そこで通った 3 unit を流さなかった。
+- **プロジェクトの一部を受け持つ書き手は、受け持ちに届くテストを流す**（§87）。
+  - `ppr run --affected --scope src/auth/` は、変更が触れたテストのうち、記録の上で受け持ちのコードを走らせた（V8 では、その関数。モジュールを読み込んだだけのテストは数えない）か、受け持ちの中の変更が触れたものを残す。外したテストは名前で出す。ほかの人の変更は、その人と CI に任せる。
+  - テストが走っている間に、そのファイルが書かれた記録は古いとし、次の `--affected` で流し直す。`ppr state import DIR` で、ほかの checkout や CI の状態を新しい checkout に取り込む。
+  - mizchi/newvcs の server の写し（node:test の 164 件）で、ほかの人の変更と自分の壊す変更は 54 件を選び、受け持ちを付けると 23 件だった（12.3s。付けないと 17.5s、素の全部は 84.2s）。どちらも落ちる 1 件を見つけた。Rust の側（cargo の 1,083 件。ほとんどが `nv` を起動する）では、受け持ちで外れたのは 516 件のうち 4 件だった。ほとんどのテストが、ほとんどのファイルのコードを走らせるからだ。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -330,7 +334,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §86 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（196 項目）。
+- §87 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（207 項目）。
 
 ## 文書の地図
 
@@ -342,8 +346,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§86）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §86 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§87）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §87 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

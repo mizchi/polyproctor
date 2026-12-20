@@ -7,10 +7,12 @@
 //   node src/llvm-export.mjs < jobs.json
 //   jobs: { profdata, cov, ignore, jobs: [{ files: [profraw...], merged, bin, out, json? }] }
 // Each job's LCOV goes to its out file, and with json its export as JSON too (llvm-cov's regions:
-// the segments of each file, no functions); exit 1 with the failing job's error on stderr.
+// the segments of each file, no functions); exit 1 with the failing job's error on stderr. A profile
+// llvm-profdata cannot read (a process killed while it wrote it) is left out of the merge; a job
+// none of whose profiles it reads exports nothing (an empty out).
 
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 
@@ -22,7 +24,12 @@ async function worker() {
   while (next < jobs.length && !failed) {
     const j = jobs[next++];
     try {
-      await run(profdata, ['merge', '-sparse', ...j.files, '-o', j.merged]);
+      try {
+        await run(profdata, ['merge', '-sparse', '--failure-mode=all', ...j.files, '-o', j.merged]);
+      } catch {
+        writeFileSync(j.out, '');
+        continue;
+      }
       await run('/bin/sh', ['-c', '"$0" export -format=lcov -instr-profile="$1" -ignore-filename-regex="$2" "$3" > "$4"', cov, j.merged, ignore, j.bin, j.out]);
       if (j.json) await run('/bin/sh', ['-c', '"$0" export -format=text -skip-functions -instr-profile="$1" -ignore-filename-regex="$2" "$3" > "$4"', cov, j.merged, ignore, j.bin, j.json]);
     } catch (e) {

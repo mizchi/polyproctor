@@ -15,6 +15,7 @@
 // proctor retries a failed test itself (src/executor.ts), in a new process that runs only the failed
 // tests, so one run can hold several attempts of a test; the runner's own retries are off.
 
+import type { BatchRun } from './executor.ts';
 import type { Status, TestCase } from './results.ts';
 
 export type Verdict = 'passed' | 'failed' | 'flaky' | 'skipped' | 'exonerated';
@@ -108,4 +109,18 @@ export function verdictCounts(vs: TestVerdict[]): Record<Verdict, number> {
   const n: Record<Verdict, number> = { passed: 0, failed: 0, flaky: 0, skipped: 0, exonerated: 0 };
   for (const v of vs) n[v.verdict]++;
   return n;
+}
+
+/**
+ * The tests a batch was to run by name that gave no result, where the batch ran to its end (no error
+ * and not stopped by --bail, nor any of its retries): "UNIT [NAME > ...]". Nothing else says them
+ * (§87: a cargo test whose stderr came inside libtest's line was gone from a run's verdicts, and its
+ * record said that it failed).
+ */
+export function lostTests(batches: BatchRun[], cases: TestCase[]): string[] {
+  const key = (suite: string, file: string | undefined, name: string[]) => [suite, file ?? '', ...name].join('\u0000');
+  const got = new Set(cases.map((c) => key(c.suite, c.file, c.name)));
+  return batches
+    .filter((b) => [b, ...(b.retries ?? [])].every((a) => !a.error && !a.stopped))
+    .flatMap((b) => b.batch.units.flatMap((u) => (u.tests ?? []).filter((n) => !got.has(key(u.suite, u.path, n))).map((n) => `${u.path} [${n.join(' > ')}]`)));
 }

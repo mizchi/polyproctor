@@ -301,7 +301,51 @@ test('cargo: doc tests apart: the selected ones alone (rustdoc takes a name in p
     assert.deepEqual(go(['src/lib.rs', 'crates/ab/src/lib.rs'], [], runner), [...ab, 'src/lib.rs - r (line 1)'], runner);
     assert.deepEqual(go(['crates/b/src/lib.rs'], ['--only', `crates/b/src/lib.rs:${b[1]}`], runner), [b[1]], runner);
     assert.deepEqual(go(['src/lib.rs', 'crates/b/src/lib.rs'], ['--only', 'src/lib.rs:src/lib.rs - r (line 1)', '--only', `crates/b/src/lib.rs:${b[0]}`], runner), [b[0], 'src/lib.rs - r (line 1)'], runner);
+    // UNIT: is the unit whole, beside some tests of another (a batch of both: src/executor.ts)
+    assert.deepEqual(go(['src/lib.rs', 'crates/b/src/lib.rs'], ['--only', 'src/lib.rs:src/lib.rs - r (line 1)', '--only', 'crates/b/src/lib.rs:'], runner), [...b, 'src/lib.rs - r (line 1)'], runner);
   }
+});
+
+test('cargo: a batch of a unit whole and some tests of another runs each as it is to, whole binaries and a process per test', { skip: !hasCargo && 'no cargo' }, () => {
+  const dir = workspace({
+    'Cargo.toml': pkg('mixed'),
+    'src/lib.rs': '#[cfg(test)]\nmod tests {\n  #[test]\n  fn a() {}\n  #[test]\n  fn b() {}\n}\n',
+    'tests/t.rs': '#[test]\nfn c() {}\n#[test]\nfn d() {}\n',
+  });
+  const a = cargoAdapter();
+  assert.ok(a.wholeInTests);
+  const tests = [
+    { file: 'src/lib.rs', name: ['tests', 'a'] },
+    { file: 'tests/t.rs', name: [] },
+  ];
+  for (const each of [[], ['--each']]) {
+    const inv = a.invocation(dir, ['src/lib.rs', 'tests/t.rs'], 2, join(dir, 'out'), undefined, tests);
+    assert.ok(inv.argv.includes('--only=tests/t.rs:'), inv.argv.join(' '));
+    const argv = [...inv.argv.slice(0, 3), ...each, ...inv.argv.slice(3)];
+    const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const ran = a.cases!(dir, '', r.stdout, 'r').filter((c) => c.status === 'passed').map((c) => `${c.file} ${c.name.join('::')}`).sort();
+    assert.deepEqual(ran, ['src/lib.rs tests::a', 'tests/t.rs c', 'tests/t.rs d'], `${each.join(' ')}\n${r.stdout}`);
+  }
+});
+
+test('cargo --each: a test that writes to stderr itself while it runs keeps its result, and what it wrote', { skip: !hasCargo && 'no cargo' }, () => {
+  // libtest writes "test NAME ... " when the test starts and its result when it ends; what the test
+  // writes to stderr itself (libtest captures print, not this) comes in between (newvcs: §87)
+  const loud = (name: string, end: string) => `  #[test]\n  fn ${name}() {\n    std::thread::sleep(std::time::Duration::from_millis(100));\n    std::io::stderr().write_all(b"${name} says so\\nand more\\n").unwrap();\n    std::thread::sleep(std::time::Duration::from_millis(100));\n    ${end}\n  }\n`;
+  const dir = workspace({
+    'Cargo.toml': pkg('loud'),
+    'src/lib.rs': `#[cfg(test)]\nmod tests {\n  use std::io::Write;\n${loud('quiet_one', '')}${loud('fails', 'panic!("no")')}  #[test]\n  fn plain() {}\n}\n`,
+  });
+  const a = cargoAdapter();
+  const inv = a.invocation(dir, ['src/lib.rs'], 2, join(dir, 'out'));
+  const argv = [...inv.argv.slice(0, 3), '--each', ...inv.argv.slice(3)];
+  const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', env: { ...process.env, ...inv.env } });
+  assert.equal(r.status, 101, r.stdout + r.stderr);
+  const got = a.cases!(dir, '', r.stdout, 'r').map((c) => `${c.name.join('::')} ${c.status}`).sort();
+  assert.deepEqual(got, ['tests::fails failed', 'tests::plain passed', 'tests::quiet_one passed'], r.stdout);
+  assert.match(r.stdout, /^quiet_one says so\nand more$/m);
+  assert.match(r.stdout, /^fails says so$/m);
 });
 
 test('cargo: some units of a workspace build only their packages\' targets, when those packages alone get the same features', { skip: !hasCargo && 'no cargo' }, () => {

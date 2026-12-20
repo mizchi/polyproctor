@@ -31,6 +31,8 @@ export interface KpiRecord {
   order: string;
   bail: boolean;
   affected: boolean;
+  /** --scope: the run kept the tests that reach the scope (src/affected.ts, scopeChoice) */
+  scoped?: boolean;
   /** the units planned, and the tests that got a verdict (not skipped) */
   units: number;
   tests: number;
@@ -111,6 +113,7 @@ export function kpiOfRun(o: {
   order: string;
   bail: boolean;
   affected: boolean;
+  scoped?: boolean;
   carried?: number;
   env?: NodeJS.ProcessEnv;
 }): KpiRecord {
@@ -137,6 +140,7 @@ export function kpiOfRun(o: {
     order: o.order,
     bail: o.bail,
     affected: o.affected,
+    ...(o.scoped ? { scoped: true } : {}),
     units: order.length,
     tests: o.verdicts.filter((v) => v.verdict !== 'skipped').length,
     startupMs: Math.max(0, Math.round(runAt - o.startedAt)),
@@ -246,7 +250,7 @@ const isNum = (x: number | undefined): x is number => typeof x === 'number' && N
 export function kpiGroups(rs: KpiRecord[]): KpiGroup[] {
   const groups = new Map<string, KpiRecord[]>();
   for (const r of rs) {
-    const key = `${r.event}${r.tag ? ` [${r.tag.replace(/:.*/, '')}]` : ''} ${r.order}${r.bail ? '+bail' : ''}${r.affected ? '+affected' : ''}${r.carried ? '+resumed' : ''}`;
+    const key = `${r.event}${r.tag ? ` [${r.tag.replace(/:.*/, '')}]` : ''} ${r.order}${r.bail ? '+bail' : ''}${r.affected ? '+affected' : ''}${r.scoped ? '+scoped' : ''}${r.carried ? '+resumed' : ''}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups].map(([key, g]) => {

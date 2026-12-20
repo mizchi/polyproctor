@@ -116,3 +116,73 @@ export function mergeMaps(base: CoverageMap, states: CoverageMap[]): CoverageMap
   const snapshots = Object.fromEntries(Object.entries(all).filter(([h]) => used.has(h)));
   return { version: 1, snapshots, entries, inventory, ...(history ? { history } : {}) };
 }
+
+// ---- import: a state made elsewhere ------------------------------------------------------------
+//
+// `ppr state import DIR` takes a state another checkout or the CI made (DIR: its .proctor/<config>/)
+// into this one, so that a checkout that has run nothing yet selects as the other would: a coverage
+// map's record holds the files as its test ran on them, so it is judged against this checkout's
+// files as well as against those it was made on. There is no base both started from: two-way,
+// record by record.
+//   - a test that one of them recorded is taken from it; that both did, the newer record (at), but a
+//     record of this checkout's of a test that failed here stays: it runs again until it passes here
+//   - a suite's inventory (its inputs as it last ran whole) is this one's, else the other's: one
+//     run's, not files from two
+//   - the history's records and the risk counters: the one of more observations (this one's on a tie)
+
+/** a table's records from either, both: pick(the other's, this one's) */
+function both<T>(mine: Table<T> | undefined, other: Table<T> | undefined, pick: (o: T, m: T) => T): Table<T> {
+  const out: Table<T> = { ...other };
+  for (const [k, v] of Object.entries(mine ?? {})) out[k] = k in out ? pick(out[k], v) : v;
+  return out;
+}
+const moreObserved = <T>(o: T, m: T): T => mostObserved([o, m]);
+
+/** another state's history.json into this one's (importHistory: two-way) */
+export function importHistory(mine: HistoryData, other: HistoryData): HistoryData {
+  const out = { ...other, ...mine } as Record<string, unknown>;
+  const m = mine as unknown as Record<string, unknown>;
+  const o = other as unknown as Record<string, unknown>;
+  for (const f of new Set([...Object.keys(m), ...Object.keys(o)])) {
+    if (m[f] === undefined || o[f] === undefined) continue;
+    // a record (the cores lost on the machine), not a table
+    out[f] = f === 'machine' ? moreObserved(o[f], m[f]) : both(m[f] as Table<unknown>, o[f] as Table<unknown>, moreObserved);
+  }
+  return out as unknown as HistoryData;
+}
+
+/** another state's coverage-map.json into this one's: what each took from where */
+export function importMap(mine: CoverageMap, other: CoverageMap): { map: CoverageMap; taken: number; kept: number } {
+  const theirs = new Map(other.entries.map((e) => [entryKey(e), e]));
+  let taken = 0;
+  let kept = 0;
+  const entries: MapEntry[] = [];
+  const seen = new Set<string>();
+  for (const e of mine.entries) {
+    const k = entryKey(e);
+    seen.add(k);
+    const o = theirs.get(k);
+    if (o && e.ok && o.at > e.at) {
+      entries.push(o);
+      taken++;
+    } else {
+      entries.push(e);
+      if (o) kept++;
+    }
+  }
+  for (const [k, o] of theirs)
+    if (!seen.has(k)) {
+      entries.push(o);
+      taken++;
+    }
+  const inventory = { ...other.inventory, ...mine.inventory };
+  const fields = ['kinds', 'tests', 'idle', 'files', 'lines'] as const;
+  const history =
+    mine.history && other.history
+      ? (Object.fromEntries(fields.map((f) => [f, both(mine.history![f] as Table<{ n: number }>, other.history![f] as Table<{ n: number }>, moreObserved)])) as unknown as RiskHistory)
+      : (mine.history ?? other.history);
+  const all = { ...other.snapshots, ...mine.snapshots };
+  const used = new Set([...entries.flatMap((e) => [...Object.values(e.files).map((f) => f.hash), ...(e.unitHash ? [e.unitHash] : [])]), ...Object.values(inventory).flatMap((m) => Object.values(m))]);
+  const snapshots = Object.fromEntries(Object.entries(all).filter(([h]) => used.has(h)));
+  return { map: { version: 1, snapshots, entries, inventory, ...(history ? { history } : {}) }, taken, kept };
+}

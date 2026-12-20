@@ -47,7 +47,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commentsOf, lexOf } from './comments.ts';
 import { type Mapper, type SourceMapEntry, lineLengthsOf, mapOfText, mapperOf } from './sourcemap.ts';
@@ -95,6 +95,12 @@ export interface Coverage {
    * one touches the test as a whole (src/affected.ts).
    */
   reads?: Set<string>;
+  /**
+   * V8 only: the files of which it ran code that loading them does not run: a function of theirs (a
+   * file with no function: any of it). A file of its lines that is not here it only loaded (its top
+   * level ran, as it does for every test that imports it): --scope (src/affected.ts) tells the two apart.
+   */
+  called?: Set<string>;
 }
 
 /** an absolute path read, relative to the root: undefined outside it */
@@ -337,13 +343,13 @@ function nonBlank(src: string): Int32Array {
 }
 
 /** Lines run in one script, by the innermost range that holds each line's code. */
-export function v8Lines(src: string, fns: V8Script['functions'], file = 'x.js', lines = codeLines(src, file)): { run: Set<number>; code: Set<number>; spans: Span[] } {
-  const { run, spans } = v8Run(src, fns, lines);
-  return { run, code: new Set(lines.keys()), spans };
+export function v8Lines(src: string, fns: V8Script['functions'], file = 'x.js', lines = codeLines(src, file)): { run: Set<number>; code: Set<number>; spans: Span[]; called: boolean } {
+  const { run, spans, called } = v8Run(src, fns, lines);
+  return { run, code: new Set(lines.keys()), spans, called };
 }
 
 /** v8Lines but the code lines (the lines' keys) */
-function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run: Set<number>; spans: Span[] } {
+function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run: Set<number>; spans: Span[]; called: boolean } {
   const rs = fns.flatMap((f) => f.ranges.map((r, i) => ({ ...r, fn: i === 0 })));
   // parents before children: by start, the wider first; V8's ranges nest
   const order = rs.map((_, i) => i).sort((a, b) => rs[a].startOffset - rs[b].startOffset || rs[b].endOffset - rs[a].endOffset);
@@ -414,7 +420,10 @@ function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run
     const r = declares ? inner : common(at[first], at[last]);
     if (r >= 0 && rs[r].count > 0) run.add(line);
   }
-  return { run, spans };
+  // a function within another range (the file's own range is the outermost): its code runs when called, not on load
+  const inner = rs.map((r, i) => r.fn && parent[i] >= 0);
+  const called = inner.some((x, i) => x && rs[i].count > 0) || (!inner.includes(true) && run.size > 0);
+  return { run, spans, called };
 }
 
 // ---- pieces of JS/TS lines ------------------------------------------------------------------------
@@ -761,9 +770,10 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
         const src = source(p);
         if (src === undefined) continue;
         const ls = linesOf(p, src);
-        const { run, spans } = v8Run(src, fns, ls);
+        const { run, spans, called } = v8Run(src, fns, ls);
         const file = relative(o.root, join(cwd, p));
         texts.set(file, src);
+        if (called) (cov.called ??= new Set()).add(file);
         addAll(cov.lines, file, run);
         addAll(cov.executable, file, ls.keys());
         cov.spans ??= new Map();
@@ -1111,8 +1121,17 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
   const ids = new Map<string, string>();
   const idOf = (f: string) => {
     if (!ids.has(f)) {
-      // the header's build id; llvm-profdata's when the header is of a version this does not read
-      const id = profrawBinaryIds(f)?.find((x) => objectOf(x)) ?? /Binary IDs:\s*\n\s*([0-9a-f]+)/i.exec(execFileSync(profdata, ['show', '--binary-ids', f], { encoding: 'utf8', maxBuffer: 64 << 20 }))?.[1];
+      // the header's build id; llvm-profdata's when the header is of a version this does not read; none
+      // for a profile it cannot read either (empty: a process killed while it wrote it records nothing)
+      // and for the profiles src/cargo-each.mjs merged, the name's
+      const merged = /^([0-9a-f]+)\.raws\.profdata$/.exec(basename(f))?.[1];
+      let id = merged ?? profrawBinaryIds(f)?.find((x) => objectOf(x));
+      if (id === undefined && statSync(f).size > 0)
+        try {
+          id = /Binary IDs:\s*\n\s*([0-9a-f]+)/i.exec(execFileSync(profdata, ['show', '--binary-ids', f], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }))?.[1];
+        } catch {
+          // not a profile llvm-profdata reads
+        }
       ids.set(f, id ?? '');
     }
     return ids.get(f) || undefined;
@@ -1131,7 +1150,7 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
       reads.set(id, [...(reads.get(id) ?? []), ...paths]);
     }
     const byId = new Map<string, string[]>();
-    for (const f of readdirSync(g).filter((x) => x.endsWith('.profraw')).sort()) {
+    for (const f of readdirSync(g).filter((x) => x.endsWith('.profraw') || x.endsWith('.raws.profdata')).sort()) {
       const id = idOf(join(g, f));
       if (id) byId.set(id, [...(byId.get(id) ?? []), join(g, f)]);
     }
@@ -1167,10 +1186,22 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
     if (ps.size) for (const c of cs) c.pieces = ps;
     return cs;
   };
+  // a test's binaries (its test binary, the project's binary it starts) are one test's coverage: each
+  // read alone, the last read stood for the test (the map's record of a newvcs test had its test file
+  // and none of nv's sources, §87)
+  const tests = new Map<string, Coverage>();
   for (const j of jobs) {
     const lcov = readFileSync(j.out, 'utf8');
     if (j.test) {
-      out.push(...withPieces(withReads(readLcov(lcov, { ...o, ...(j.test.file !== undefined ? { unit: j.test.file } : {}), name: j.test.name ?? [], units: undefined }), j.reads), j.json));
+      for (const c of withPieces(withReads(readLcov(lcov, { ...o, ...(j.test.file !== undefined ? { unit: j.test.file } : {}), name: j.test.name ?? [], units: undefined }), j.reads), j.json)) {
+        const k = `${c.unit}\0${c.name.join('\0')}`;
+        const was = tests.get(k);
+        if (was) unionInto(was, c);
+        else {
+          tests.set(k, c);
+          out.push(c);
+        }
+      }
       continue;
     }
     // its unit: the one among its sources, a library's last (a test binary of tests/x.rs runs src/lib.rs too)
@@ -1181,6 +1212,29 @@ export function readLlvm(dir: string, o: ReadOptions): Coverage[] {
     out.push(...withPieces(withReads(readLcov(lcov, { ...o, ...(unit !== undefined ? { unit } : {}), units: undefined }), j.reads), j.json));
   }
   return out;
+}
+
+/** b's lines, code, spans, pieces, reads and called files into a: what either ran */
+export function unionInto(a: Coverage, b: Coverage): Coverage {
+  const sets = (x: Map<string, Set<number>>, y: Map<string, Set<number>>) => {
+    for (const [f, ls] of y) {
+      const s = x.get(f);
+      if (s) for (const l of ls) s.add(l);
+      else x.set(f, new Set(ls));
+    }
+  };
+  sets(a.lines, b.lines);
+  sets(a.executable, b.executable);
+  if (b.spans) for (const [f, sp] of b.spans) (a.spans ??= new Map()).set(f, [...(a.spans.get(f) ?? []), ...sp].sort((x, y) => x[0] - y[0] || x[1] - y[1]));
+  if (b.pieces)
+    for (const [f, ps] of b.pieces) {
+      const at = new Map(a.pieces?.get(f) ?? []);
+      for (const [off, ran] of ps) at.set(off, ran || (at.get(off) ?? false));
+      (a.pieces ??= new Map()).set(f, [...at].sort((x, y) => x[0] - y[0]));
+    }
+  if (b.reads) for (const f of b.reads) (a.reads ??= new Set()).add(f);
+  if (b.called) for (const f of b.called) (a.called ??= new Set()).add(f);
+  return a;
 }
 
 /**

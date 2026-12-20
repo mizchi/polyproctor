@@ -757,7 +757,18 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     // and the test() parents of node:test's subtests (testParents): the parent runs them
     const parents = some ? b.units.flatMap((u) => (u.tests!.some((t) => t.length > 1) && JS_FILE.test(u.path) ? testParents(textOf(join(cwd, u.path)), u.tests!) : [])) : [];
     const grep = some ? [grepOf(b.units.flatMap((u) => u.tests!)), ...new Set(parents)].join('|') : undefined;
-    const tests = some ? b.units.flatMap((u) => u.tests!.map((name) => ({ file: u.path, name }))) : undefined;
+    // whole units and some tests of others in one batch: to an adapter that takes a unit whole among
+    // the tests (wholeInTests), each as it is to; the command adapter's runner, each file's own pattern
+    // (null: all of it) in PROCTOR_GREPS (src/node-each.mjs reads it); another runs them all whole
+    const mixed = !some && b.units.some((u) => u.tests?.length);
+    const tests = some
+      ? b.units.flatMap((u) => u.tests!.map((name) => ({ file: u.path, name })))
+      : mixed && adapter.wholeInTests
+        ? b.units.flatMap((u) => (u.tests?.length ? u.tests.map((name) => ({ file: u.path, name })) : [{ file: u.path, name: [] as string[] }]))
+        : undefined;
+    const greps = mixed && !adapter.wholeInTests ? Object.fromEntries(b.units.map((u) => [u.path, u.tests?.length ? [grepOf(u.tests), ...new Set(u.tests.some((t) => t.length > 1) && JS_FILE.test(u.path) ? testParents(textOf(join(cwd, u.path)), u.tests) : [])].join('|') : null])) : undefined;
+    const grepsFile = greps ? join(outDir, 'greps.json') : undefined;
+    if (grepsFile) writeFileSync(grepsFile, JSON.stringify(greps));
     // a batch waits for its suite's gate, a retry too (it is there by then: it uses the gate's build,
     // and stops when the gate found an error); without one, the runner alone where it can be
     const gate = gates.get(s.name);
@@ -775,6 +786,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       ...textsHook(env0),
       ...(gate ? { PROCTOR_GATE: gate.dir, PROCTOR_GATE_ID: safeId(b.id) } : {}),
       ...(hold ? { PROCTOR_HOLD: hold, PROCTOR_HOLD_PID: String(process.pid) } : {}),
+      // its own or none (not one of a run this one runs under)
+      PROCTOR_GREPS: grepsFile ?? '',
     };
     mkdirSync(join(o.runDir, 'batches'), { recursive: true });
     const statFile = join(o.runDir, 'batches', `${b.id}.cpu-stat`);

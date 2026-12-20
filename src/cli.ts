@@ -30,6 +30,8 @@
 //   node src/cli.ts state merge DIR ...            the states of a sharded run's machines (their .proctor/<config>/: history,
 //                                                  coverage map, results database) into this one, which they started from
 //                                                  (src/statemerge.ts)
+//   node src/cli.ts state import DIR               a state made elsewhere (the CI's, another checkout's .proctor/<config>/)
+//                                                  into this one: a new checkout selects with what the other recorded
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
@@ -80,6 +82,12 @@
 //          its number and what its copy did not have, auto or not
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
 // --only S,S: run only these suites
+// --scope PATH[,PATH] (repeatable): of what the run would run (with --affected, what a change touches;
+//          else every test), keep the tests that reach these paths: whose recorded coverage ran code in
+//          them or read a file of them, or whose test file is in them, and those nothing is recorded of;
+//          the others are left out, and named (src/affected.ts, scopeChoice). A path that ends with /, or
+//          is a directory, holds what is under it; one with * ? [ is a glob; relative to the current
+//          directory. An empty value is no scope (--scope "$AGENT_SCOPE" with nothing declared)
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
 //          every run of a suite with "coverage" records what its tests ran (.proctor/<config>/coverage-map.json)
 //          unless --no-record
@@ -135,7 +143,7 @@ mark('cli: modules loaded');
 const statusToken = process.env.PPR_STATUS_TOKEN;
 delete process.env.PPR_STATUS_TOKEN;
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,7 +155,7 @@ import type { ShardSplit } from './shard.ts';
 import { pruneRuns } from './runs.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import type { Triage } from './verdict.ts';
-import { caseKey, failedText, verdictCounts, verdictsOf } from './verdict.ts';
+import { caseKey, failedText, lostTests, verdictCounts, verdictsOf } from './verdict.ts';
 import type { RetryRule } from './retry.ts';
 import { DEFAULT_RED_COST_MS, flakeCounts, flakeRate, retriesWhenBroken, retryTriage } from './retry.ts';
 import { causesOf, causesText, lineKeysOf, lineNow, stackFrames, stackKeys, type LineKey } from './causes.ts';
@@ -193,10 +201,10 @@ import { FORMATS, parser } from './results.ts';
 import type { Coverage, CoverageFormat } from './coverage.ts';
 import { COVERAGE_FORMATS, coverageText, overlap, readCoverage, sourceCode, toLcov, unitVsE2e } from './coverage.ts';
 import { unitOfCase } from './adapters.ts';
-import type { SuiteChoice } from './affected.ts';
-import { emptyMap, loadMap, observationsOf, recordRun as recordMap, selectAffected, selectionText } from './affected.ts';
+import type { SuiteChoice, UnitChoice } from './affected.ts';
+import { emptyMap, loadMap, observationsOf, recordRun as recordMap, scopeChoice, scopeText, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
-import { mergeHistory, mergeMaps } from './statemerge.ts';
+import { importHistory, importMap, mergeHistory, mergeMaps } from './statemerge.ts';
 import { CHECKPOINT_FILE, carriedOf, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, resumeSwitch, writeCheckpoint } from './checkpoint.ts';
 import { appendKpi, KPI_FILE, kpiGroups, kpiLine, kpiOfRun, kpiText, readKpis } from './kpi.ts';
 import { githubStatusTarget, statusPoster } from './status.ts';
@@ -261,6 +269,8 @@ function parseFlags() {
     only: { type: 'string' },
     /** run: only the tests a change since they last ran touches (src/affected.ts) */
     affected: { type: 'boolean', default: false },
+    /** run, affected: only the tests that reach these paths (src/affected.ts, scopeChoice) */
+    scope: { type: 'string', multiple: true },
     /** run: leave the coverage map as it is */
     'no-record': { type: 'boolean', default: false },
     /** run: keep only the newest N runs' directories */
@@ -328,6 +338,8 @@ const stateDir = flags.state ? resolve(flags.state) : basename(flags.config!) ==
 
 /** this machine's units of each suite in a sharded run of every test (--shard without --affected) */
 let shardShare: Map<string, Unit[]> | undefined;
+/** run --scope: its paths (scopeOf), for the KPIs */
+let scope: string[] | undefined;
 
 /** --reporter R[=FILE]: reporters, and whether one writes to stdout (the run's own summary then goes to stderr) */
 function openReporters(specs: string[]): { onCase(c: TestCase): void; end(summary?: { wallMs?: number }): void; stdout: boolean } {
@@ -561,6 +573,8 @@ async function runOnce(
   // the cases apart: result.json keeps the shape the probes read
   const allCases = result.batches.flatMap(attemptsOf).flatMap((b) => (b.cases ?? []).map((c) => ({ batch: b.batch.id, ...c })));
   const verdicts = verdictsOf(allCases, q).map((v) => (v.verdict === 'failed' && !v.note && stopped.has(caseKey(v)) ? { ...v, stopped: stopped.get(caseKey(v))! } : v));
+  const lost = lostTests(result.batches, allCases);
+  if (lost.length) console.error(`${lost.length} tests the run was to run by name gave no result (their runner's output did not say it): ${lost.slice(0, 4).join('; ')}${lost.length > 4 ? '; …' : ''}`);
   // what failing tests take (every attempt), how many tests the units that ran whole have, and how
   // the risky units failed together (the plan's failing cases)
   const learnFails = opts.learn || !!opts.learnFails;
@@ -592,7 +606,7 @@ async function runOnce(
   mark('cases, result, trace, otlp written');
   // (what --bail stopped: the summary's last line says)
   for (const b of result.batches) if (b.error && !b.stopped) console.error(`!! ${b.batch.id} exit=${b.code}\n${b.error}`);
-  if (!flags['no-record']) recordCoverage(st, runDir, result);
+  if (!flags['no-record']) recordCoverage(st, runDir, result, epoch);
   mark('coverage recorded');
   if (!flags['no-record']) recordSpectra(st, runId, runDir);
   mark('spectra recorded');
@@ -863,7 +877,7 @@ function recordResults(
 ) {
   let commit: string | undefined;
   try {
-    commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     commit = undefined;
   }
@@ -996,8 +1010,8 @@ function recordSpectra(st: Setup, runId: string, runDir: string) {
   }
 }
 
-/** What the run's tests ran, into the coverage map (src/affected.ts). */
-function recordCoverage(st: Setup, runDir: string, result: RunResult) {
+/** What the run's tests ran, into the coverage map (src/affected.ts); since: when its tests began (a file written later makes a record stale) */
+function recordCoverage(st: Setup, runDir: string, result: RunResult, since: number) {
   if (!st.config.suites.some((s) => s.coverage)) return;
   const { covs } = readRunCoverage(st.config, runDir);
   mark('coverage: read');
@@ -1033,7 +1047,10 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult) {
   // this machine's share of a suite stands for the suite (its inventory: src/affected.ts, recordRun)
   const unitsOf = (s: SuiteSpec) => (shardShare?.get(s.name)?.length ? shardShare.get(s.name)! : (st.units.get(s.name) ?? []));
   const wholeSuites = new Set(st.config.suites.filter((s) => unitsOf(s).length > 0 && unitsOf(s).every((u) => wholeUnits.has(`${s.name}:${u.path}`))).map((s) => s.name));
-  recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites });
+  const at = new Date().toISOString();
+  recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites, at, since });
+  const stale = map.entries.filter((e) => e.stale && e.at === at);
+  if (stale.length) console.error(`coverage: ${stale.length} tests ran while files of theirs were written (${[...new Set(stale.flatMap((e) => e.stale!))].slice(0, 4).join(', ')}): --affected runs them again`);
   mark('coverage: into the map');
   writeFileSync(mapPath(), JSON.stringify(map));
   mark('coverage: map written');
@@ -1066,17 +1083,63 @@ function predictedUnits(st: Setup): string[] | undefined {
   return choiceTouched ?? touchedOf(selectAffected(loadMap(mapPath()), { root, suites: st.config.suites, units: unitPaths(st) }));
 }
 
-/** The tests a change touches, as units for the planner, with the share of each unit's time and its risk. */
-function affectedChoice(st: Setup): { sel: SuiteChoice[]; chosen: Chosen } {
-  const sel = selectAffected(loadMap(mapPath()), { root, suites: st.config.suites, units: unitPaths(st) });
+/**
+ * The tests a change touches, as units for the planner, with the share of each unit's time and its
+ * risk; with a scope, those of them that reach it; every: every test (--scope without --affected),
+ * which the scope narrows.
+ */
+function affectedChoice(st: Setup, scope?: string[], every = false): { sel: SuiteChoice[]; chosen: Chosen } {
+  const map = loadMap(mapPath());
+  let sel = selectAffected(map, { root, suites: st.config.suites, units: unitPaths(st) });
+  choiceTouched = touchedOf(sel);
+  if (every) sel = everyUnit(st, map, sel);
+  if (scope) {
+    const r = scopeChoice(map, sel, { root, suites: st.config.suites, scope });
+    console.error(scopeText(r, scope));
+    sel = r.sel;
+  }
   const units = new Map<string, Unit[]>();
   const share = new Map<string, number>();
-  choiceTouched = touchedOf(sel);
   for (const c of sel) {
     units.set(c.suite, c.units.map((u) => ({ suite: c.suite, path: u.unit, ...(u.tests ? { tests: u.tests } : {}), risk: u.risk, ...(u.kind !== 'idle' ? { touched: true } : {}) })));
     for (const u of c.units) if (u.tests && u.ms !== undefined && u.wholeMs) share.set(`${c.suite}:${u.unit}`, Math.min(1, Math.max(0.05, u.ms / u.wholeMs)));
   }
-  return { sel, chosen: { units, share, risk: testRisks(sel, loadMap(mapPath())) } };
+  return { sel, chosen: { units, share, risk: testRisks(sel, map) } };
+}
+
+/** a unit's own chance to fail when nothing touched it: of its recorded tests, else the unit's */
+function idleRisk(map: ReturnType<typeof loadMap>, u: { suite: string; path: string }): number {
+  const ps = map.entries.filter((e) => e.suite === u.suite && e.unit === u.path).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
+  return ps.length ? 1 - ps.reduce((a, p) => a * (1 - p), 1) : riskOf(map.history, testKey(u.suite, u.path, []), 'idle');
+}
+
+/** every unit whole, with what a change touches in it (its picks, kind and risk), else its own rate */
+function everyUnit(st: Setup, map: ReturnType<typeof loadMap>, sel: SuiteChoice[]): SuiteChoice[] {
+  return st.config.suites.map((s) => {
+    const c = sel.find((x) => x.suite === s.name);
+    return {
+      suite: s.name,
+      units: (st.units.get(s.name) ?? []).map((u): UnitChoice => {
+        const a = c?.units.find((x) => x.unit === u.path);
+        return { unit: u.path, reasons: a?.reasons ?? ['every test'], picks: a?.picks ?? [], ...(a?.kind ? { kind: a.kind } : {}), risk: a?.risk ?? idleRisk(map, u) };
+      }),
+      skipped: [],
+    };
+  });
+}
+
+/** --scope's paths, relative to the root (a directory's with its /); undefined when none is given */
+function scopeOf(): string[] | undefined {
+  const given = (flags.scope ?? []).flatMap((v) => v.split(',')).map((p) => p.trim()).filter(Boolean);
+  if (!given.length) return undefined;
+  return given.map((p) => {
+    const abs = resolve(p);
+    const rel = relative(root, abs).split(sep).join('/');
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new UsageError(`--scope: ${p} is outside the project (${root})`, 'give paths inside the project, relative to the current directory');
+    if (/[*?[]/.test(p)) return rel;
+    const dir = p.endsWith('/') || (existsSync(abs) && statSync(abs).isDirectory());
+    return dir ? (rel ? `${rel}/` : '') : rel;
+  });
 }
 
 /** each test's chance to fail: its pick's, else its unit's when the unit runs whole for a reason of its own, else its own rate */
@@ -1124,10 +1187,7 @@ function riskChoice(st: Setup): Chosen {
   const map = loadMap(mapPath());
   const sel = selectAffected(map, { root, suites: st.config.suites, units: unitPaths(st) });
   const chosen = new Map<string, number>(sel.flatMap((c) => c.units.map((u) => [`${c.suite}:${u.unit}`, u.risk] as [string, number])));
-  const idle = (u: Unit) => {
-    const ps = map.entries.filter((e) => e.suite === u.suite && e.unit === u.path).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
-    return ps.length ? 1 - ps.reduce((a, p) => a * (1 - p), 1) : riskOf(map.history, testKey(u.suite, u.path, []), 'idle');
-  };
+  const idle = (u: Unit) => idleRisk(map, u);
   choiceTouched = touchedOf(sel);
   const touched = new Set(choiceTouched);
   return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u), ...(touched.has(unitId(u)) ? { touched: true } : {}) }))])), share: new Map(), risk: testRisks(sel, map) };
@@ -1319,12 +1379,33 @@ async function main() {
   }
 
   if (cmd === 'state') {
-    // the machines of a sharded run, each with its own copy of the state: their learning into this one
-    if (positionals[1] !== 'merge' || positionals.length < 3) throw new UsageError('state: expected `state merge DIR ...` (each a .proctor/<config>/ of a machine that started from this state)');
-    const dirs = positionals.slice(2);
-    for (const d of dirs) if (!existsSync(d)) throw new UsageError(`state merge: no ${d}`);
     const json = <T>(f: string, empty: T): T => (existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as T) : empty);
     const noHistory: HistoryData = { units: {}, overhead: {}, services: {} };
+    if (positionals[1] === 'import') {
+      // a state made elsewhere (the CI's): a checkout that ran nothing yet selects as it would (src/statemerge.ts)
+      const d = positionals[2];
+      if (!d || positionals.length > 3) throw new UsageError('state import: expected `state import DIR` (a .proctor/<config>/ made elsewhere: the CI\'s, another checkout\'s)');
+      if (!existsSync(join(d, 'coverage-map.json')) && !existsSync(join(d, 'history.json'))) throw new UsageError(`state import: ${d} has no coverage-map.json or history.json`, 'give the .proctor/<config>/ directory of the other state (the CI uploads it as an artifact: docs/commands.md)');
+      mkdirSync(stateDir, { recursive: true });
+      const hPath = join(stateDir, 'history.json');
+      const h = importHistory(json(hPath, noHistory), json(join(d, 'history.json'), noHistory));
+      writeFileSync(hPath, JSON.stringify(h, null, 2) + '\n');
+      const m = importMap(loadMap(mapPath()), loadMap(join(d, 'coverage-map.json')));
+      writeFileSync(mapPath(), JSON.stringify(m.map));
+      let verdicts = 0;
+      if (existsSync(join(d, 'results.db'))) {
+        const db = new ResultDb(dbPath());
+        verdicts = db.merge([join(d, 'results.db')]).verdicts;
+        storeQuarantine(db, analyzeFlaky(db.verdicts(), attemptCounts(db)));
+        db.close();
+      }
+      console.error(`imported ${d} into ${stateDir}: ${m.map.entries.length} tests in the coverage map (${m.taken} records taken, ${m.kept} of this one's kept: newer, or failed here), ${Object.keys(h.units).length} units in the history, ${verdicts} verdicts into the results database`);
+      return;
+    }
+    // the machines of a sharded run, each with its own copy of the state: their learning into this one
+    if (positionals[1] !== 'merge' || positionals.length < 3) throw new UsageError('state: expected `state merge DIR ...` (each a .proctor/<config>/ of a machine that started from this state) or `state import DIR` (a state made elsewhere)');
+    const dirs = positionals.slice(2);
+    for (const d of dirs) if (!existsSync(d)) throw new UsageError(`state merge: no ${d}`);
     mkdirSync(stateDir, { recursive: true });
     const hPath = join(stateDir, 'history.json');
     const h = mergeHistory(json(hPath, noHistory), dirs.map((d) => json(join(d, 'history.json'), noHistory)));
@@ -1415,7 +1496,7 @@ async function main() {
   }
 
   if (cmd === 'affected') {
-    const { sel } = affectedChoice(st);
+    const { sel } = affectedChoice(st, scopeOf());
     console.log(selectionText(sel));
     console.log(selectionSummary(sel, st));
     return;
@@ -1432,6 +1513,7 @@ async function main() {
     if (flags['keep-runs'] !== undefined && !(Number.isInteger(keepRuns) && keepRuns >= 1)) throw new UsageError('--keep-runs must be a whole number of runs, 1 or more');
     const reporters = flags.reporter?.length ? openReporters(flags.reporter) : undefined;
     const only = flags.only?.split(',');
+    scope = scopeOf();
     if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new UsageError(`--only: no suite ${n}`);
     let config = only ? { ...st.config, suites: st.config.suites.filter((s) => only.includes(s.name)) } : undefined;
     // a suite that finds no tests is not a pass: its discovery (a glob, a cwd) is wrong, or its tests went
@@ -1443,12 +1525,14 @@ async function main() {
       );
     if (none.length) console.error(`no tests: ${none.map((s) => `suite ${s.name}`).join(', ')} found none (--pass-with-no-tests)`);
     let chosen: Chosen | undefined;
-    if (flags.affected) {
-      const a = affectedChoice(st);
+    if (flags.affected || scope) {
+      const a = affectedChoice(st, scope, !flags.affected);
       chosen = a.chosen;
       const sel = a.sel.filter((c) => !only || only.includes(c.suite));
-      console.error(selectionText(sel));
-      console.error(selectionSummary(sel, st));
+      if (flags.affected) {
+        console.error(selectionText(sel));
+        console.error(selectionSummary(sel, st));
+      }
       config = { ...st.config, suites: st.config.suites.filter((s) => sel.some((c) => c.suite === s.name && c.units.length)) };
       if (!config.suites.length) {
         console.error('nothing to run');
@@ -1462,7 +1546,7 @@ async function main() {
       const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : shardSplit(st, n, pool, shardBy());
       if (split.n !== n) throw new UsageError(`--shard-plan has ${split.n} shards, --shard says ${n}`);
       const mine = new Map(Object.entries(split.shards[i - 1]));
-      if (!flags.affected) shardShare = mine;
+      if (!flags.affected && !scope) shardShare = mine;
       console.error(`shard ${i}/${n} of split ${split.digest}: ${[...mine].map(([s, us]) => `${s} ${us.length}`).join(', ') || 'nothing'} (estimated work ${(split.workMs[i - 1] / 1000).toFixed(1)}s)`);
       config = { ...st.config, suites: st.config.suites.filter((s) => mine.get(s.name)?.length) };
       if (!config.suites.length) {
@@ -1513,7 +1597,7 @@ async function main() {
     const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen, onVerdict });
     const kpi = flags['no-kpi']
       ? undefined
-      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, carried });
+      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, ...(scope ? { scoped: true } : {}), carried });
     if (kpi) appendKpi(join(stateDir, KPI_FILE), kpi);
     // what passed, for a run again of this code (the units that started: what they did now is what counts)
     if (code && !flags['no-record']) {

@@ -89,11 +89,44 @@ node bin/ppr.mjs kpi --config proctor.self.json --last 50 --markdown  # 実行�
 PPR_KPI_TAG=mutation node bin/ppr.mjs run --no-kpi  # run は既定で KPI の 1 行を kpi.jsonl に足し、最後に kpi: の 1 行を出す。--no-kpi で足さない。PPR_KPI_TAG で何のための実行かを書く（: より前で表を分ける、85）
 node scripts/ci-kpi.mjs --runs 8                # GitHub Actions の最近の 8 回: 待ち、準備、ppr、後片付け、赤（最初の failure の status、なければジョブの終わり）と緑までの時間（--json、--repo、--workflow、--job。ワークフローの中では、引数なしでその run の時刻を KPI の行に足し、表をジョブの summary に書く、85）
 node bin/ppr.mjs run --config proctor.self.json --resume  # 同じコードのそれまでの実行で通らなかったものだけを流す: 落ちたユニット、--bail で止めた、始めなかったユニット、理由をテストが言わずに死んだ batch のユニット。同じコードとは、CI なら run と commit（GitHub の GITHUB_RUN_ID、GITHUB_JOB、GITHUB_SHA。「Re-run failed jobs」はそのまま。ほかの CI は PPR_RESUME_KEY）、手元なら git の HEAD と変えたファイルの中身（ppr の状態と、追跡しない出力 coverage/ や target/ などは除く）。suite の構成が変わればその suite は流し直す。全部通っていたら全部を流し直す。記録する実行はどれも（--resume でなくても）.proctor/<構成>/checkpoint.json を書く。PPR_RESUME=off（0、false、no）なら、--resume でも checkpoint を使わずに全部を流す（checkpoint は書く）。on、1、true、yes、空はそのまま。ほかの値は終了コード 2（86）
+node bin/ppr.mjs run --affected --scope src/auth/  # 変更が届くテストのうち、自分の受け持ちに届くものだけを流す（87）。受け持ちは、ディレクトリ（/ で終わるか、実在するもの。その下の全部）、glob（* ? [）、ファイル。, で区切るか、--scope を繰り返す。空（--scope "$AGENT_SCOPE" の未設定）なら受け持ちなし。プロジェクトの外は終了コード 2。届くとは、記録の上で、受け持ちのファイルの関数のコードを走らせた（V8。読み込んで先頭の文だけが走ったのは届かない。関数のないファイルは、どこかを走らせた）、行を走らせた（ほかの形式）、読んだ、テストのファイルが受け持ちの中にある、受け持ちの中の変更がそのテストを選んだ、のどれか。外したテストは、名前と、前に走ったときの時間を出す。記録のないユニット、記録にないテストがあるかもしれないユニット（テストのファイルが記録の外で変わった）は丸ごと残す
+node bin/ppr.mjs run --scope src/auth/,src/session.ts  # --affected なしなら、受け持ちに届くテストの全部（87）
+node bin/ppr.mjs affected --scope src/auth/         # 流さずに、何を選び、受け持ちで何を外すかを出す（87）
+node bin/ppr.mjs state import ../ci-state/proctor.self  # ほかの場所で作った状態（CI の .proctor/<構成> を artifact にしたもの、別の checkout のもの）を、この checkout の状態に取り込む（87）。coverage map は、両方にあるテストなら新しい記録を取る（ただし、ここで落ちた記録は残す）。履歴は、観測の多いほう（同じならここの）。結果の DB は合わせる。取り込んだ後の --affected は、取り込んだ記録から選ぶ
 node bin/ppr.mjs run --pass-with-no-tests       # テストを見つけない suite、テストを 1 つも報告しない suite でも落とさない（既定は落とす、84）
 node bin/ppr.mjs run --config proctor.self.json --keep-runs 3  # 実行の後、.proctor/<構成>/runs に新しい 3 回分だけを残す（履歴、coverage-map、結果の DB はそのまま。77）
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）
 node examples/multi-machine.ts
 node examples/objectives.ts
+```
+
+**エージェントが main や dev に速く push する流れで**（87。[results.md](results.md) の §87）
+
+自分の受け持ちを宣言し、rebase の後で、変更が届くテストのうち受け持ちに届くものだけを流す。ほかの人の変更だけが届くテストは、その人と CI に任せる（外したものは名前で出る）。
+
+```bash
+ppr state import ci-state/proctor.config         # 初めの checkout で 1 回: CI の状態から始める（ない記録は、最初の実行が全部を流して作る）
+git fetch origin && git rebase origin/dev
+ppr run --affected --scope "$AGENT_SCOPE" --bail  # 受け持ちと、受け持ちの変更が届くテスト。落ちたら直してから push
+```
+
+newvcs の `nv.toml` なら、書き込みのたびに後ろで流す検査にできる（`auto = true`）。nv は、流している間にファイルが変わった検査の結果を捨てる。ppr は、その間に書かれたファイルを走らせたテストの記録を古い（stale）として、次の `--affected` で流し直す。
+
+```toml
+auto = true                 # 書き込みのたびに、後ろで流す
+
+[checks.unit]
+run = "ppr run --affected --bail --config proctor.config.json"
+timeout = 600
+```
+
+CI は、main（や dev）の push で、状態を artifact に残す。
+
+```yaml
+- run: npx ppr run --config proctor.config.json
+- uses: actions/upload-artifact@v4
+  if: always()
+  with: { name: ppr-state, path: .proctor/proctor.config, retention-days: 7 }
 ```
 
 `--strategy` は `sequential`（`a && b && c`）、`parallel`（全部同時）、`optimized`。

@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§86). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§87). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -308,6 +308,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§86). The ma
   - Every run that records writes a checkpoint: the units that passed, with a key for the code. In CI the key is the run, job and commit (a re-run keeps them; `PPR_RESUME_KEY` for other CIs). Locally it is git's HEAD and the contents of the changed files.
   - `ppr run --resume` leaves out the units that passed under the same key and suite config. When everything passed, it runs everything again. `PPR_RESUME=off` runs everything again anyway; in ppr's CI, a re-run with "Enable debug logging" sets it.
   - ppr's own tests with one test broken, run to the end, then re-run after the fix: the re-run took 1.9s instead of 63.1s. A run that `--bail` stops early has finished little: on a draft pull request, "Re-run failed jobs" restored the first attempt's state and left out the 3 units it had passed.
+- **A writer that works on part of the project runs the tests that reach its part** (§87).
+  - `ppr run --affected --scope src/auth/` keeps, of the tests a change touches, those whose records ran code of the scope (for V8, a function of it: a test that only imports the module does not count) or that a change in the scope touched. The tests left out are named; the others' changes are left to them and to CI.
+  - A record of a test that ran while one of its files was being written is stale, and the next `--affected` runs it again. `ppr state import DIR` takes another checkout's or CI's state into a new one.
+  - On copies of mizchi/newvcs's server (164 node:test tests), someone else's change and a broken change of one's own selected 54 tests; with the scope, 23 (12.3s against 17.5s, and 84.2s for the full native run). Both caught the one failing test. On its Rust side (1,083 cargo tests, most of which start the `nv` binary), the scope left out only 4 of 516, as almost every test runs code in almost every file.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -332,7 +336,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§86). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §86, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (196 items).
+- Every limit that remains as of §87, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (207 items).
 
 ## Map of documents (in Japanese)
 
@@ -344,8 +348,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§86). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§86), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §86 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§87), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §87 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
