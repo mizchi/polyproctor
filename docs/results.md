@@ -7435,6 +7435,75 @@ Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に�
 - `test/blocks.test.ts`: 前のメソッドの後ろのジェネレーターのメソッドが、ファイルの先頭のクラスでも関数の中のクラスでも、それぞれのものになる。掛け算の続きは続きのままだ。`newFunctions` に、`.bind(ctx)` が続く包んだ関数（新しい関数）と、`.call(null, 1)` で呼ぶもの（関数でない）を足した。
 - `npm run check -- --full` は、ppr で流す 406 件と、`node --test` の 406 件の両方が通った。
 
+## 95. 自分のテストに受け持ちを当てる、2 回目: 関数を壊して確かめる（ドッグフード）（2026-12-20）
+
+§90 では、2 つの変更で `--affected` と `--scope` を確かめた。§95 では、ppr の src の 9 個のファイルの 11 個の関数を、1 つずつ 1 行だけ壊した。全部を流した結果（正解）を、`--affected`、`--affected --scope 関数`、`--affected --scope ファイル`、`--scope 関数`（`--affected` なし）と比べた。その途中で、記録のないテストが 1 件あるのを見つけた。その原因（TAP の名前の `\`）と、自分のカバレッジのないテストの記録を黙って捨てることを直した。
+
+**やり方**（4 コア）
+
+- §94 の commit（2dedea0）の clone を作り、node_modules はリンクにした。状態は、元の checkout の self の状態を `state import` で取り込んだ。記録は 405 件で、テストは 406 件だ（足りない 1 件は、下の 1 のテスト）。
+- 流す ppr は、下の 1 の修正だけを入れた src の写しだ。clone を作業ディレクトリにして、`--no-record --no-learn` で流した。壊した src で ppr 自身が動かないように、写しを使った。
+- 1 つの変異ごとに、壊して 5 通りに流し、元に戻した。どの流し方も、同じ状態から始まる。
+- 何も壊さない clone の `--affected` は、docs.test.ts の 2 件を選ぶ（`written while it ran: docs/limits.md, docs/results.md`。§94 の検査の間に、私が docs を書いたからだ）。この 2 件は、どの変異の `--affected` にも入る。
+
+**結果**（流したテスト / 落ちたテスト / 時間。時間は ppr の起動を含む壁時計の時間）
+
+| | 壊した関数 | 壊し方 | 全部（正解） | `--affected` | `--affected --scope 関数` | `--scope 関数` |
+|---|---|---|---|---|---|---|
+| m01 | `src/adapters.ts:goAdapter.parse` | 通ったものを落ちたとする | 406 / 1 / 56.9s | 10 / 1 / 3.4s | 8 / 1 / 3.4s | 8 / 1 / 3.5s |
+| m02 | `src/adapters.ts:commandAdapter.gate` | 与えた gate に units を渡さない | 406 / 0 / 50.8s | 10 / 0 / 3.2s | 8 / 0 / 3.3s | 15 / 0 / 25.6s |
+| m03 | `src/affected.ts:selectAffected.nowHash` | 今のファイルの末尾の空白を削って比べる | 406 / 3 / 50.3s | 33 / 3 / 5.9s | 31 / 3 / 5.9s | 31 / 3 / 6.5s |
+| m04 | `src/affected.ts:partsOf.textOf` | 今のファイルの 2 行目から下を 1 行ずらす | 406 / 0 / 47.6s | 12 / 0 / 3.5s | 10 / 0 / 3.4s | 10 / 0 / 3.3s |
+| m05 | `src/cli.ts:setup.variant` | `--own-browser` の履歴を分けない | 406 / 0 / 45.9s | 10 / 0 / 3.2s | 9 / 0 / 3.2s | 25 / 0 / 16.6s |
+| m06 | `src/causes.ts:stackFrames.mapped` | スタックの場所を source map で戻さない | 406 / 1 / 47.3s | 11 / 1 / 3.9s | 9 / 1 / 3.8s | 11 / 1 / 3.7s |
+| m07 | `src/coverage.ts:readLlvm.idOf` | まとめた profile の id を名前から取らない | 406 / 0 / 45.8s | 12 / 0 / 5.1s | 10 / 0 / 5.2s | 10 / 0 / 5.1s |
+| m08 | `src/cargo-each.mjs:captureAll.sink` | cargo の出力をためない | 406 / 0 / 48.8s | 18 / 0 / 19.8s | 16 / 0 / 20.3s | 16 / 0 / 18.9s |
+| m09 | `src/reporters.ts:dot.onCase` | 落ちたものを `.` と書く | 406 / 1 / 45.6s | 10 / 1 / 3.1s | 8 / 1 / 3.1s | 8 / 1 / 3.1s |
+| m10 | `src/graph.ts:simulateGraph.mutexOk` | 書き込みの鍵が読み手を待たない（§90 の A） | 406 / 1 / 47.6s | 10 / 1 / 3.3s | 8 / 1 / 3.3s | 58 / 1 / 17.1s |
+| m11 | `src/resultdb.ts:blobHash` | `blob <長さ>\0` の `\0` を空白にする | 406 / 1 / 50.6s | 18 / 1 / 6.0s | 16 / 1 / 6.2s | 16 / 1 / 6.7s |
+
+- どの流し方も、全部で落ちたテストの全部を落とした（見逃しは 0 件）。落ちたテストは、m03 が affected.test.ts の 2 件と scope.test.ts の 1 件、ほかは 1 件ずつだ（m01 は go.test.ts、m06 は causes.test.ts、m09 は results.test.ts、m10 は graph.test.ts、m11 は sources.test.ts）。
+- `--affected --scope ファイル` は、どの変異でも `--affected --scope 関数` と同じ数だった。1 か所だけを壊したので、`--affected` が選ぶのは、壊した関数に届くテストと docs.test.ts の 2 件だからだ。`--scope` が外したのは、docs の 2 件のうち、壊したファイルを読まないものだ。m05 では、src/cli.ts を読む 1 件（`docs: every flag ppr takes is in docs/commands.md`）が残った。ほかの人の変更があるときの差は、§90 で測った。
+- `--affected` のない `--scope 関数` は、受け持ちに届くテストの全部を流す。m10 の `mutexOk` は 58 件（17.1s）、m05 の `setup.variant` は 25 件、m02 の `commandAdapter.gate` は 15 件だった。
+- m08 の 16〜18 件の時間（18.8〜20.3s）は、cargo を組んで流すテストの時間だ。
+
+**直したこと**
+
+1. TAP の名前の `\` を、ケース、カバレッジ、`--grep` で同じにする（`src/results.ts` の `tapUnescape`）。
+   - 記録のなかったテストは、test/sources.test.ts の `a blob hash is git's: sha1 of "blob <length>\0<content>"` だ。
+   - node の TAP の reporter は、名前の `\` を `\\` に、`#` を `\#` にして書く（TAP 14）。ppr の TAP の読み込みは `\#` だけを戻していた。そのため、ケースの名前は `\\0` のまま、カバレッジの取り出しの名前は `\0` で、記録はそのケースの取り出しを見つけなかった。
+   - TAP の行と Subtest の行の、`\\` と `\#` を戻す。ppr が書く TAP（`src/node-test-reporter.mjs` と `src/reporters.ts` の Subtest の行、`src/moon-tap.mjs`、`src/go-tap.mjs`）も、名前の `\` と `#` を同じに逃がす。
+   - 直した後の clone で、記録しながら全部を流すと、408 件の全部に記録ができた（このとき足したテストは 2 件）。blob のテストの記録は 15 個のファイルに届く。
+2. 流れたのに自分のカバレッジのないテストを、そのことと一緒に記録する（`src/cli.ts` の `uncoveredOf`、`src/affected.ts` の `MapEntry.uncovered`）。
+   - これまでは、記録をカバレッジの取り出しからだけ作った。取り出しのないテスト（1 の名前の違いなど）は、記録が残らず、何も言わなかった。`--affected` がそのテストを流すのは、テストのファイルが変わったときか、同じユニットのほかのテストが選ばれてユニットを丸ごと流すときだけだ。
+   - m11 は、直す前にも `--affected` で落ちるテストを見つけた。sources.test.ts のほかの 3 件が `blobHash` に届き、ユニットを丸ごと流したので、記録のないテストも流れたからだ。保証ではなく、偶然だ。
+   - coverage のある suite の batch で、通ったか落ちたテストのうち、自分の取り出しも、ユニットの全体の取り出しもないものを、`uncovered` の記録にする（届くファイルはなし）。`--affected` は毎回選び（`no coverage of its own when it last ran`）、`--scope` は残す。履歴もそのテストを見る。stderr に `coverage: N tests ran with no coverage of their own (…): --affected and --scope keep them until a run records theirs` と書く。
+   - 改行のある名前は、node の TAP の reporter が空白にして書くので、1 の後も取り出しの名前と合わない。そのテストは、この網に入る（[limits.md](limits.md) の 7 の 56）。
+   - 1 の後の記録しながらの全部の実行（408 件）では、この行は出なかった（`uncovered` の記録は 0 件）。
+   - 1 と 2 の後の map で m11 をもう一度流すと、`--affected` は blob のテストを自分の記録で選んだ（`src/resultdb.ts:192`）。17 件（6.3s）を流し、391 件を外し、同じ 1 件を落とした。`--affected --scope src/resultdb.ts:blobHash` も同じ 17 件だった。
+3. どのテストも落ちなかった 5 個の変異（m02、m04、m05、m07、m08）のうち、3 個に、落ちるテストを足した。どれも、壊すと落ち、戻すと通ることを確かめた。受け持ちは届くテストを残すが、そのテストが変更に気づくとは限らない（[limits.md](limits.md) の 7 の 1）。
+   - m02: 与えた gate（推した gate でないもの）の argv を見るテストがなかった。`{units}` の場所か最後に units が入り、`{grep}` が外れることを足した（test/command.test.ts）。
+   - m04: 記録に写しがあれば、今のファイルの行を写しとの差分で写す（`linesBefore`）。差分は 1 行ずれたことも見るので、ずれた行を正しく写し戻し、結果は同じだった。scope のテストの記録には、どれも写しがあった。写しのない記録では、今の行をそのまま使うので、ずれが見える。写しのない記録と、写しのある記録の行を足した（test/scope.test.ts の `partsOf`）。
+   - m08: ためた出力は、ビルドできないパッケージの名前（`error: beta did not build, so no test runs (as cargo test)`）と、関所の写しから batch が書く出力に使う。テストは cargo 自身の `could not compile` だけを見ていた。ppr の行が名前を書くことを足した（test/cargo.test.ts）。
+   - m05 と m07 は、その枝を通るテストがない。`--own-browser` で流すテストはない。cargo-each が 8 MB を超えた profile をまとめる（§87）テストもない。後者は §87 で newvcs の写しでだけ確かめた（[limits.md](limits.md) の 7 の 57）。
+
+**限界**（[limits.md](limits.md) の 7 の 1、56、57）
+
+- 11 個の変異は、私が選んだ 1 行の変更で、どれも 1 つの関数の中だ。複数のファイルにまたがる変更と、関数の外（先頭の文、型）の変更は見ていない。正解は、全部を 1 回流した結果だ。
+- `uncovered` の記録のテストは、自分のカバレッジのある記録ができるまで、毎回流れる。TAP に書けない名前（改行）のテストは、ずっと毎回流れる。
+- `--own-browser` の履歴の分け方と、まとめた profile の id には、これまでどおりテストがない。
+
+**テスト**
+
+- `test/node-each.test.ts`: `\` と `#` のある名前（`blob <n>\0 # one`、`parent \ p` の中の `child # \x`）は、TAP のケース、カバレッジの取り出し、`--grep` で同じ名前になる。直す前は落ちた。
+- `test/results.test.ts`: ppr の TAP（`toTap`）から読み戻す名前に、`\` と `#` のあるものを足した。直す前は落ちた。
+- `test/scope.test.ts`（2 件を足した）:
+  - 改行のある名前のテストは `uncovered` の記録になり、stderr に書く。`affected` はそれを `no coverage of its own when it last ran` で選び、`--scope` は残す。直す前は落ちた。
+  - `partsOf`: 写しのない記録の行は今のファイルの行、写しのある記録の行は差分で写した行だ（m04 で落ちる）。
+- `test/command.test.ts`: 与えた gate の argv（m02 で落ちる）。
+- `test/cargo.test.ts`: ビルドできないパッケージの名前を ppr の行が書く（m08 で落ちる）。
+- `npm run check -- --full` は、ppr で流す 409 件と、`node --test` の 409 件の両方が通った。
+
 ## 節ごとの結論
 
 
@@ -7525,4 +7594,5 @@ Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に�
 - **次に簡単な限界を直す**（92）。dist を source map で戻した記録で、宣言する行を関数の回数で数えた（bin/ppr.mjs を起動するテストが届く関数のブロックは 321 個から 292 個、中の関数は 107 個から 79 個）。checkpoint を batch が終わるたびに書き、途中で殺された実行でも、終わった batch で通ったユニットを再実行に残した。引数の中に括弧のあるアロー関数を数え、その場で呼ぶ関数を関数とみなくなった。
 - **さらに次の簡単な限界を直す**（93）。失敗した実行の commit status を、終わったときに数と最初の失敗の説明に書き直した。外を書かない `--scope` の名前が 2 つ以上に当たると、当たったものを stderr に書く。引数の中の括弧を 3 段まで見て、括弧に包んだ関数の値を関数に数えた（§92 で外れた cast の関数が、ppr で 3 個、newvcs で 1 個戻った）。
 - **続けて簡単な限界を直す**（94）。suite の cwd の誤りと、run で command の suite のランナーが起動できないものを、実行の前に終了コード 2 にした（ppr と newvcs の 31 個の command の suite で、誤報は 0 個）。関数の中のオブジェクトとクラスのメソッドを、持ち主の名前の下の中の関数にした（ppr で 70 個、newvcs で 35 個増えた）。前のメンバーの後ろのジェネレーターのメソッドを、前のメソッドから分けた。`.bind(…)` が続く、括弧に包んだ関数の値を関数に数えた。
+- **自分のテストに受け持ちを当てる、2 回目**（95）。ppr の 11 個の関数を 1 行ずつ壊し、`--affected` と `--scope` で流した。どの流し方も、全部の 406 件（45.6〜56.9s）で落ちたテストを落とした（見逃しは 0 件）。`--affected` は 10〜33 件（3.1〜19.8s）だった。TAP の名前の `\` を戻さないために記録のなかったテストを見つけ、直した。流れたのに自分のカバレッジのないテストは記録に残し、`--affected` と `--scope` が毎回流す。どのテストも落ちなかった 5 個の変異のうち、3 個に落ちるテストを足した。
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、開始時刻のない unit（shop-e2e、cargo）の混雑の補正を直す（73、74）、基準の n の初めの実行の補正の誤差を基準の値に戻す（74、75）、unit ごとの密度の違い（待つ unit、複数のコアを使う unit）を学ぶ（73）、混んだシャードでの go の伸びをモデルに入れる（73 の 4 シャード）、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)
