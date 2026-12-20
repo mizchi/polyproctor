@@ -47,7 +47,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
-import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, langOf, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
+import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, innerFunctions, isBlockFile, langOf, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeByLine, lexes, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
@@ -1053,7 +1053,7 @@ export function inScope(scope: string[], file: string): boolean {
   return scope.some((p) => (p === '' || p.endsWith('/') ? file.startsWith(p) : /[*?[]/.test(p) ? matchesGlob(file, p) : file === p));
 }
 
-/** A part of a file in a scope: FILE:NAME (a function, a method, a class, a module; Foo::bar, Foo.bar, Foo > bar) or FILE:N, FILE:N-M (its lines as it is now). */
+/** A part of a file in a scope: FILE:NAME (a function, a method, a class, a module; Foo::bar, Foo.bar, Foo > bar; a function inside one: bar.inner) or FILE:N, FILE:N-M (its lines as it is now). */
 export interface ScopePart {
   file: string;
   sel: string;
@@ -1101,7 +1101,9 @@ export function partLines(src: string, file: string, sel: string): Set<number> |
   const parts = sel.split(/::|\.|\s*>\s*/).filter(Boolean);
   if (!parts.length || !isBlockFile(file)) return undefined;
   const bs = blocksOf(src, file).filter((b) => blockNamed(b.id, parts));
-  if (!bs.length) return undefined;
+  // a function inside one: from the first of its lines that runs when it is called (§89)
+  const fs = innerFunctions(src, file).filter((f) => blockNamed(f.id, parts));
+  if (!bs.length && !fs.length) return undefined;
   const py = langOf(file)?.indent;
   const out = new Set<number>();
   for (const b of bs) {
@@ -1110,6 +1112,7 @@ export function partLines(src: string, file: string, sel: string): Set<number> |
     if (py && h < b.to) h++;
     for (let l = h; l <= b.to; l++) out.add(l);
   }
+  for (const f of fs) for (let l = f.body; l <= f.to; l++) out.add(l);
   return out;
 }
 

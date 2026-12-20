@@ -240,7 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§88）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§89）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -314,6 +314,9 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - `--scope src/fsck.rs:url_ok` は、関数、メソッド、クラス、モジュールを名前で（`Foo::bar`、`Foo.bar`）、`--scope FILE:N-M` は行で受け持つ。記録の上でその行を走らせたテストを残す。記録の後にファイルが変わったら、記録したときの写しとの差で行を戻す。
   - newvcs の Rust では、ファイルの受け持ちは 512 件を 324.7s で流した。`url_ok` なら 2 件（作り直しの後のテストは 0.4s）で、落ちる 2 件はその中にあった。server では、`curlOk` で 54 件が 1 件（0.9s）になった。
   - V8 は、テストごとの 2 回目からの取り出しに、ファイル自身の範囲を入れない。そのため §87 は、呼んだ関数の多くを「読み込んだだけ」にしていた。直すと、server の `src/fsck.ts` に届くテストは 44 件から 116 件になった。JS/TS の `///` の説明コメントは、コードの行に数えなくした。
+- **書き手は、関数の中の関数を受け持てる**（§89）。
+  - `--scope src/index.ts:answering.failed` は、クロージャや入れ子の関数を、外と一緒に（`outer.inner`、`outer::inner`、`outer > inner`）、または名前だけで指す。関数を名前に結び付ける文（`const f = (x) => {`、`def f(`、`let f = |x| {`、`f := func(` など）を、関数の中身から字下げで見つける。その行は頭の次の行からだ。頭の行は外を呼んだときに走る。
+  - newvcs の server では、`answering` で 53 件、`answering.failed` で 1 件（1.2s。`--affected` だけでは 18.2s）になり、その 1 件が落ちるテストだった。Rust の側では、`SameToGit::of` に届くテストは 209 件、その中のクロージャ `entry` には 8 件だ。2 つの変更で流すと、8 件は 33.1s（起動 27.2s）で、落ちる 5 件を見つけた。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -338,7 +341,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §88 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（213 項目）。
+- §89 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（217 項目）。
 
 ## 文書の地図
 
@@ -350,8 +353,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§88）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §88 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§89）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §89 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

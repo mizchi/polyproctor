@@ -88,8 +88,9 @@
 //          the others are left out, and named (src/affected.ts, scopeChoice). A path that ends with /, or
 //          is a directory, holds what is under it; one with * ? [ is a glob; relative to the current
 //          directory. FILE:NAME is a function, method, class or module of the file (bar, Foo::bar,
-//          Foo.bar), FILE:N-M its lines: the tests whose records ran a line of it (§88). An empty value
-//          is no scope (--scope "$AGENT_SCOPE" with nothing declared)
+//          Foo.bar; a function inside one, a closure: bar.inner, §89), FILE:N-M its lines: the tests
+//          whose records ran a line of it (§88). An empty value is no scope (--scope "$AGENT_SCOPE"
+//          with nothing declared)
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
 //          every run of a suite with "coverage" records what its tests ran (.proctor/<config>/coverage-map.json)
 //          unless --no-record
@@ -1151,7 +1152,7 @@ function scopeOf(): string[] | undefined {
         const rel = inside(p, resolve(file));
         const part = `${rel}:${sel}`;
         if (!scopePart(part)) throw new UsageError(`--scope: ${p}: a part of a file needs a file with an extension`, 'give the file whole');
-        if (!partLines(readFileSync(resolve(file), 'utf8'), rel, sel)) throw new UsageError(`--scope: ${file} has nothing named ${sel}`, 'give a function, method, class or module of it by name (bar, Foo::bar, Foo.bar), or its lines (N or N-M)');
+        if (!partLines(readFileSync(resolve(file), 'utf8'), rel, sel)) throw new UsageError(`--scope: ${file} has nothing named ${sel}`, 'give a function, method, class or module of it by name (bar, Foo::bar, Foo.bar; a function inside one: bar.inner), or its lines (N or N-M)');
         return part;
       }
     }

@@ -7081,6 +7081,82 @@ Rust（nv、cargo の 1,083 件）。`src/fsck.rs` はファイルで 529 件が
   - CLI: `affected --scope FILE:NAME`、`FILE:1-3`、ない名前は終了コード 2。
 - `test/comments.test.ts`: `///` の説明コメントはコードでなく、`///<amd-module …/>` はコード。
 
+## 89. 関数の中の関数を名前で受け持つ（2026-12-20）
+
+§88 の名前は、src/blocks.ts のブロックだけを引いた。関数の中のクロージャや入れ子の関数は、行で書くしかなかった。newvcs の server の `src/index.ts` では、`answering` に届くテストは 104 件だが、その中の `failed` に届くのは 2 件だ。
+
+**読み方**（`src/blocks.ts` の `innerFunctions` と `Lang.inner`）
+
+- メンバーを持たないブロック（関数、メソッド、テストの本体）の中身を、ブロックと同じ字下げの規則で文に分ける。文は、それを持つ中身の最初の行の桁で始まる。それより深い行はその文の続きで、浅い行（閉じ括弧）はその文に入れない。
+- 文の頭が、関数を名前に結び付ける形（`Lang.inner`）なら、中の関数だ:
+  - JS/TS: `function f(`、`const f = (x) => {`、`let f = async function`、`this.cb = (e) => {`、`f = x => x + 1`、オブジェクトの中の `onClick: (e) => {`
+  - Python: `def f(`、`f = lambda`
+  - Rust: `fn f(`、`let f = |x| {`（`move`、`async` も）
+  - MoonBit: `fn f(`、`let f = fn`、`let f = (x) =>`
+  - OCaml: `let f x =`、`let f = fun`
+  - Go: `f := func(`、`var f = func(`
+- TS の型の中のメンバー（`onClick: (e: Event) => void;`）は、型を外すとコードがないので、関数にしない。
+- id は、外の id の後に ` > ` と頭の言葉を足したものだ（`export function outer > const add`、`fn run > let hex`）。同じ外の中に同じ名前がもう 1 つあれば `#2` を付ける。中の関数の中もたどる（`outer > helper > step`）。中の関数でない文（`if`、`for`、ブロック）の中もたどり、外は同じままだ。
+- ブロックではないので、digest にも、走らなかったブロック（unrun）にも入れない。`--scope` の名前のためだけに読む。
+
+**名前と行**（`src/affected.ts` の `partLines`）
+
+- 名前は §88 と同じ書き方で引く。`outer.inner`、`outer::inner`、`outer > inner` だ。`inner` だけなら、その名前の中の関数（とブロック）の全部だ。外が impl の中なら、`SameToGit::of::entry` も `of.entry` も同じものを指す。
+- 受け持ちの行は、中の関数の頭の次の行から、その文の終わりまでだ。頭の行は、外の関数を呼んだときに走る（Python の def、Rust の `let f = |x| {`、Go の `f := func(`）。頭の後ろが閉じ括弧だけの 1 行の関数（`const add = (a, b) => a + b;`）は、頭の行だけだ。
+
+**newvcs の写しで確かめた**（4 コア。§87、§88 と同じ写しで、読むだけ。変えたファイルは流した後に戻した）
+
+- 中の関数は、server の `src/*.ts` に 107 個（9 ファイル）、Rust の `src/*.rs` に 565 個（28 ファイル、`mod tests` の中も含む）あった。
+- 記録の上で、外の関数より届くテストが少ない中の関数は、server で 44 個、Rust で 221 個（`mod tests` の外）だった。残りは外と同じだった（`url_normalize` と、その中の `escapes`、その中の `hex` は、どれも 2 件）。
+
+server（node:test の 164 件）。記録の上で、受け持ちに届くテストの数:
+
+| 受け持ち | 届くテスト |
+|---|---|
+| `src/index.ts:answering` | 104 |
+| `src/index.ts:answering.failed` | 2 |
+| `src/index.ts:fetch` | 105 |
+| `src/index.ts:fetch.idList` | 10 |
+| `src/index.ts:fetch.hexIds` | 9 |
+| `src/index.ts:commitsAnswer` | 98 |
+| `src/index.ts:commitsAnswer.parts` | 6 |
+
+ほかの人の変更は §87、§88 と同じ（`refBeside` の `Math.min` の引数を入れ替える）にし、自分の変更は `answering` の中の `failed` の `throw new Unavailable(` を `throw new Error(` にした:
+
+| 流し方 | 流したテスト | 時間 | 落ちたテスト |
+|---|---|---|---|
+| `ppr run --affected` | 54 | 18.2s（起動 0.9s、テスト 17.3s） | 1（refusals.test.ts の、答えられないバケットの 1 件） |
+| `--affected --scope src/index.ts:answering` | 53（外したのは refBeside の 1 件） | 16.7s | 同じ 1 件 |
+| `--affected --scope src/index.ts:answering.failed` | 1（外した 53 件は、前の時間で 16.7s） | 1.2s（起動 0.8s、テスト 0.3s） | 同じ 1 件 |
+
+- `fetch` の中の `idList` を壊したときは、`--affected` で 62 件、`fetch` で 61 件、`fetch.idList` で 10 件を流し、どれも同じ 7 件が落ちた。どの流し方でも、最初の失敗が確定するまでに 40s 以上かかった（テストの時間は 45.5s、44.7s、40.3s）。絞っても、時間はほとんど縮まなかった。
+
+Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に届くテストは 209 件、その中のクロージャ `entry` に届くのは 8 件だ。自分の変更は `entry` の基数（`8` を `10` に）にし、ほかの人の変更は §88 と同じ `root_of`（`Vec::new()` を `Vec::with_capacity(0)` に）にした:
+
+| 流し方 | 流したテスト | 時間 | 落ちたテスト |
+|---|---|---|---|
+| 自分の変更だけで `--affected`（正解を知るため） | 9 | 53.2s（起動 40.7s、テスト 12.4s） | 6（colocated.rs の 5 件と、写しの環境の 1 件） |
+| 両方の変更で `--affected` | 513 | 流していない | — |
+| 両方で `--affected --scope src/colocated.rs` | 501（外したのは 12 件） | 流していない | — |
+| 両方で `--affected --scope src/colocated.rs:SameToGit::of` | 209（外したのは 304 件） | 流していない | — |
+| 両方で `--affected --scope src/colocated.rs:of.entry` | 8（外した 505 件は、前の時間で 601.6s） | 33.1s（起動 27.2s、テスト 5.9s） | colocated.rs の同じ 5 件 |
+
+- `SameToGit::of::entry` も、`of.entry` と同じ 8 件だった。
+- 写しの環境の 1 件（`a_test_s_git_finds_no_repository_above_the_tests`）は、§87 と同じく、写しが git のリポジトリの中にあるので落ちる。記録の上で `entry` に届かないので、受け持ちでは流さない。
+
+**限界**（[limits.md](limits.md) の 7 の 38 と 44〜47）
+
+- 中の関数は、字下げと文の頭の形で見つける。名前のない関数（引数に渡すコールバック）、引数の中の名前のある関数式、JS の関数の中のオブジェクトのメソッドの短い書き方（`get(x) {`）、関数の中のクラス、引数を頭の次の行から書く関数（`const f = (`）は見つけない。字下げがふつうでないコードでも見つけない。
+- 1 行の中の関数は、外の関数を走らせたテストの全部が届く。その行には外のコード（`const add =`、V8 では行の終わりの `;` も）があるからだ。
+- `inner` だけの名前は、どの外の中の同じ名前も受け持つ。
+
+**テスト**
+
+- `test/scope.test.ts`（23 件。§89 で 3 件を足した）:
+  - `innerFunctions`: JS/TS の `const`、`function`、`this.cb`、オブジェクトの中のアロー関数、クラスのメソッドとテストの本体の中、中の関数の中。TS の型のメンバーと名前のないコールバックは関数にしない。Python、Rust、Go、MoonBit、OCaml。ブロックを読まない `notes.txt`。
+  - `partLines`: `outer.fee`、`outer::fee`、`outer > fee`、1 行の関数、`fee` だけ（2 つの外の両方）、ほかの外の同じ名前、外の全体。Rust の `S::of::entry` と `of.entry`。
+  - 中の関数の受け持ち: rebase の後で、中の関数を呼んだテストだけを残す（外だけを走らせたテストは外す）。
+
 ## 節ごとの結論
 
 
@@ -7165,4 +7241,5 @@ Rust（nv、cargo の 1,083 件）。`src/fsck.rs` はファイルで 529 件が
 - **CI の再実行を、前の試行の続きから流す**（86）。記録する実行は、通ったユニットを、コードの鍵（CI の run と commit、手元では git の HEAD と変えたファイルの中身）と一緒に checkpoint に書く。`--resume` は、同じ鍵で通ったユニットを流さない。最後まで流して 1 つだけ落ちた自分の suite の再実行は、63.1s から 1.9s になった。`--bail` で 1.3s で止まった実行には終わったユニットがないので、その再実行は全部を流す。CI の draft PR では、赤まで 23.2s（§84 は 48s）だった。「Re-run failed jobs」の 2 回目は、1 回目の状態を戻し、1 回目に通った 3 unit を流さずに通った。
 - **受け持ちのテストだけを流す**（87）。`--scope` は、選んだテストのうち、記録の上で受け持ちのファイルの関数を走らせた（V8）か、受け持ちの中の変更が選んだものを残す。newvcs の server では、ほかの人の変更と自分の壊す変更で 54 件を選び、受け持ちで 23 件（12.3s、素の全部は 84.2s）にして、同じ 1 件を見つけた（23 件は §88 で直した取りこぼしのせいで、正しくは 53 件）。書きながら流した記録は古いとして次に流し直し、`state import` で CI の状態から始められる。nv を起動する Rust のテストでは、ほとんどのテストがほとんどのファイルに届くので、受け持ちはほとんど絞れない。同じ batch の丸ごとのユニットが選択を消していたのを、node-each と cargo で直した。
 - **関数の単位で受け持つ**（88）。`--scope src/fsck.rs:url_ok` のように、関数、メソッド、クラス、モジュールを名前で（`Foo::bar`、`Foo.bar`）、または行で受け持つと、記録の上でその行を走らせたテストだけを残す。記録の後に変わったファイルは、snapshot との差で行を戻す。newvcs の Rust では、ファイルで 512 件、324.7s だったのが、`url_ok` で 2 件（テスト 0.4s）になり、落ちる 2 件を見つけた。server では、`curlOk` で 54 件が 1 件（0.9s）になった。V8 の 2 回目からの取り出しにファイル自身の範囲がないので、§87 は呼んだ関数の多くを「読み込んだだけ」にしていた。直すと、`src/fsck.ts` に届くテストは 44 件から 116 件になり、§87 の受け持ちの 23 件は 53 件になった。JS/TS の `///` の説明コメントは、コードの行でなくした。
+- **関数の中の関数を名前で受け持つ**（89）。`--scope src/index.ts:answering.failed` のように、関数の中のクロージャや入れ子の関数を、外の名前と一緒に（`outer.inner`、`outer::inner`、`outer > inner`）、または名前だけで受け持つ。関数を名前に結び付ける文（`const f = (x) => {`、`def f(`、`let f = |x| {`、`f := func(` など）を、ブロックの中身から字下げで見つける。newvcs の server では、`answering` で 53 件だったのが、その中の `failed` で 1 件（1.2s）になり、落ちる 1 件を見つけた。Rust では、`SameToGit::of` で 209 件だったのが、その中の `entry` で 8 件（テスト 5.9s）になり、落ちる 5 件を見つけた。
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、開始時刻のない unit（shop-e2e、cargo）の混雑の補正を直す（73、74）、基準の n の初めの実行の補正の誤差を基準の値に戻す（74、75）、unit ごとの密度の違い（待つ unit、複数のコアを使う unit）を学ぶ（73）、混んだシャードでの go の伸びをモデルに入れる（73 の 4 シャード）、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)

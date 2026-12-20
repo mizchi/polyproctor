@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { CoverageMap, MapEntry, SuiteChoice } from '../src/affected.ts';
 import { emptyMap, gitIgnored, inScope, linesBefore, partLines, reachesScope, recordRun, scopeChoice, scopePart, scopeText, selectAffected, writtenSince } from '../src/affected.ts';
+import { innerFunctions } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import { unionInto, v8Lines } from '../src/coverage.ts';
 import type { HistoryData } from '../src/history.ts';
@@ -240,6 +241,94 @@ test('partLines: the lines of what a name names, a member by its container, line
   assert.deepEqual(ls('a\nb\n', 'notes.txt', '1-2'), [1, 2]);
 });
 
+test('innerFunctions: the functions inside a function, a method or a test, by the statement that binds each, in each language', () => {
+  const ids = (src: string, file: string) => innerFunctions(src, file).map((f) => `${f.from}-${f.to}@${f.body} ${f.id}`);
+  const js = [
+    'export function outer(xs) {', // 1
+    '  const add = (a, b) => a + b;', // 2
+    '  function helper(x) {', // 3
+    '    const step = async (y) => {', // 4
+    '      return y + 1;', // 5
+    '    };', // 6
+    '    return step(x);', // 7
+    '  }', // 8
+    '  if (xs.length) {', // 9
+    '    this.cb = (e) => {', // 10
+    '      return e;', // 11
+    '    };', // 12
+    '  }', // 13
+    '  type Props = {', // 14
+    '    onClick: (e: Event) => void;', // 15
+    '  };', // 16
+    '  const n = xs.map((x) => x + 1);', // 17
+    '  return {', // 18
+    '    onClick: (e) => {', // 19
+    '      return add(e, n);', // 20
+    '    },', // 21
+    '  };', // 22
+    '}', // 23
+    'class Cart {', // 24
+    '  total() {', // 25
+    '    const sum = function () {', // 26
+    '      return 1;', // 27
+    '    };', // 28
+    '  }', // 29
+    '}', // 30
+    "test('adds', () => {", // 31
+    '  const make = () => {', // 32
+    '    return 1;', // 33
+    '  };', // 34
+    '});', // 35
+    '',
+  ].join('\n');
+  // a one-line closure: its head is its body; a type's member, a call's callback with no name: none
+  assert.deepEqual(ids(js, 'a.ts'), [
+    '2-2@2 export function outer > const add',
+    '3-8@4 export function outer > function helper',
+    '4-6@5 export function outer > function helper > const step',
+    '10-12@11 export function outer > this.cb',
+    '19-21@20 export function outer > onClick',
+    '26-28@27 class Cart > total > const sum',
+    "32-34@33 test 'adds' > const make",
+  ]);
+  // Python: a def (its decorator with it), a lambda; Rust: a closure, a nested fn, move; Go, MoonBit, OCaml
+  const py = 'def outer(xs):\n    key = lambda x: x[1]\n\n    @wraps(f)\n    def inner(y):\n        return y\n    return inner\n';
+  assert.deepEqual(ids(py, 'm.py'), ['2-2@2 def outer > key', '4-6@6 def outer > def inner']);
+  const rs = 'fn run(xs: &[u8]) -> u8 {\n  let hex = |b: u8| b + 1;\n  let mut next = move || {\n    1\n  };\n  fn twice(x: u8) -> u8 {\n    x * 2\n  }\n  twice(hex(next()))\n}\n';
+  assert.deepEqual(ids(rs, 'src/lib.rs'), ['2-2@2 fn run > let hex', '3-5@4 fn run > let mut next', '6-8@7 fn run > fn twice']);
+  const go = 'package a\n\nfunc Run() int {\n\tinc := func(x int) int {\n\t\treturn x + 1\n\t}\n\tvar dec = func(x int) int { return x - 1 }\n\treturn inc(dec(1))\n}\n';
+  assert.deepEqual(ids(go, 'a.go'), ['4-6@5 func Run > inc', '7-7@7 func Run > var dec']);
+  const mbt = 'fn run() -> Int {\n  fn twice(x : Int) -> Int {\n    x * 2\n  }\n  let inc = fn(x) { x + 1 }\n  twice(inc(1))\n}\n';
+  assert.deepEqual(ids(mbt, 'a.mbt'), ['2-4@3 fn run > fn twice', '5-5@5 fn run > let inc']);
+  const ml = 'let run x =\n  let twice y =\n    y * 2\n  in\n  twice x\n';
+  assert.deepEqual(ids(ml, 'a.ml'), ['2-4@3 let run > let twice']);
+  // a file whose blocks are not read: none
+  assert.deepEqual(innerFunctions('a\n', 'notes.txt'), []);
+});
+
+test('partLines of a function inside another: by its name, under the names of what holds it, from its first line that runs when called', () => {
+  const ts = 'export function outer(xs) {\n  const add = (a, b) => a + b;\n  const fee = (x) => {\n    return x * 2;\n  };\n  return add(fee(1), 2);\n}\nexport function other() {\n  const fee = () => {\n    return 0;\n  };\n}\n';
+  const ls = (sel: string) => {
+    const r = partLines(ts, 'a.ts', sel);
+    return r && [...r].sort((a, b) => a - b);
+  };
+  // its body, not its head (a closure's head runs where it is written); a one-line one, its line
+  assert.deepEqual(ls('outer.fee'), [4, 5]);
+  assert.deepEqual(ls('outer::fee'), [4, 5]);
+  assert.deepEqual(ls('outer > fee'), [4, 5]);
+  assert.deepEqual(ls('outer.add'), [2]);
+  // a name alone: every function of that name, inside one or not
+  assert.deepEqual(ls('fee'), [4, 5, 10, 11]);
+  assert.deepEqual(ls('other.fee'), [10, 11]);
+  // what holds it: all of it, the function inside too
+  assert.deepEqual(ls('outer'), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(ls('other.add'), undefined);
+  // Rust: a closure of a method, by its type and the method's name
+  const rs = 'struct S;\nimpl S {\n  pub fn of(x: &[u8]) -> u8 {\n    let mut entry = || -> Option<u8> {\n      Some(1)\n    };\n    entry().unwrap_or(0)\n  }\n}\n';
+  assert.deepEqual([...partLines(rs, 'src/lib.rs', 'S::of::entry')!], [5, 6]);
+  assert.deepEqual([...partLines(rs, 'src/lib.rs', 'of.entry')!], [5, 6]);
+});
+
 test('linesBefore: lines of the file now as the lines of the file as it was; a changed line as the lines it replaced, an added one as none', () => {
   const was = 'a\nb\nc\nd\n';
   assert.deepEqual([...linesBefore(was, was, [2, 4])], [2, 4]);
@@ -286,6 +375,34 @@ test('scope of a function: the tests whose records ran its lines, where the othe
   assert.deepEqual(kept(['shop/cart.mjs:tax', 'shop/']).kept, ['whole']);
   // what is not there now names nothing
   assert.deepEqual(kept(['shop/cart.mjs:gone']).kept, []);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('scope of a function inside another: the tests that called it, not those that ran only what holds it', () => {
+  const root = tempDir('proctor-scope-inner-');
+  mkdirSync(join(root, 'shop'));
+  mkdirSync(join(root, 't'));
+  const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+  // V8: a line that declares a function takes its count; plain never calls off
+  write('shop/cart.mjs', 'export function total(xs, coupon) {\n  const off = (x) => {\n    return x - 1;\n  };\n  return coupon ? off(xs.length) : xs.length;\n}\n');
+  write('t/shop.test.mjs', 'shop tests\n');
+  const map = recordRun(
+    emptyMap(),
+    [cov('t/shop.test.mjs', ['plain'], { 'shop/cart.mjs': [1, 5] }), cov('t/shop.test.mjs', ['coupon'], { 'shop/cart.mjs': [1, 2, 3, 5] })],
+    { root, suites: [suite], wholeUnits: new Set(['s:t/shop.test.mjs']), wholeSuites: new Set(['s']) },
+  );
+  const units = new Map([['s', ['t/shop.test.mjs']]]);
+  const kept = (scope: string[]) => {
+    const r = scopeChoice(map, selectAffected(map, { root, suites: [suite], units }), { root, suites: [suite], scope });
+    return { kept: r.sel[0].units.map((u) => u.tests?.map((t) => t.join(' > ')).sort() ?? 'whole'), left: r.left.map((t) => t.name.join(' > ')).sort() };
+  };
+  // the others changed what total returns, a line above it; mine is in off
+  write('shop/cart.mjs', '// the cart\nexport function total(xs, coupon) {\n  const off = (x) => {\n    return x - 2;\n  };\n  return coupon ? off(xs.length) : xs.length + 0;\n}\n');
+  // total: both, and so the file runs whole
+  assert.deepEqual(kept(['shop/cart.mjs:total']), { kept: ['whole'], left: [] });
+  assert.deepEqual(kept(['shop/cart.mjs:total.off']), { kept: [['coupon']], left: ['plain'] });
+  assert.deepEqual(kept(['shop/cart.mjs:off']), { kept: [['coupon']], left: ['plain'] });
+  assert.deepEqual(kept(['shop/cart.mjs:total.gone']).kept, []);
   rmSync(root, { recursive: true, force: true });
 });
 
