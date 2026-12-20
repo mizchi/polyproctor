@@ -7,7 +7,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, globSync, openSync, readFileSync, readdirSync, readSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, globSync, openSync, readFileSync, readdirSync, readSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -182,6 +182,34 @@ export function binDirs(dir: string): string[] {
 
 /** PATH with the .bin directories of binDirs(dir) in front */
 export const pathFor = (dir: string, path = process.env.PATH ?? '') => [...binDirs(dir), ...(path ? [path] : [])].join(delimiter);
+
+/**
+ * Why a command suite's runner would not start, or undefined: its program (`run[0]`, with {root},
+ * {ppr} and {cwd} filled in) is no file it can run, by its path from cwd or on PATH with the
+ * node_modules/.bin of binDirs(cwd) in front, as the batch looks for it (§94). Undefined too when
+ * it cannot tell: another placeholder in it or in PATH, or Windows (PATHEXT, .cmd shims).
+ */
+export function missingProgram(spec: CommandSpec, cwd: string, root: string, path = process.env.PATH ?? ''): string | undefined {
+  if (process.platform === 'win32' || !spec.run[0]) return undefined;
+  const prog = expand(spec.run[0], { root, ppr: PKG, cwd });
+  if (/\{\w+\}/.test(prog) || /\{\w+\}/.test(path)) return undefined;
+  const runs = (f: string) => {
+    try {
+      accessSync(f, constants.X_OK);
+      return statSync(f).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (prog.includes('/')) {
+    const f = resolve(cwd, prog);
+    if (runs(f)) return undefined;
+    return existsSync(f) ? `${f} is not a file it can run` : `${f} is not there`;
+  }
+  // (an empty entry of PATH is the directory it runs in)
+  if (pathFor(cwd, path).split(delimiter).some((d) => runs(join(d || cwd, prog)))) return undefined;
+  return `${prog} is in no directory of PATH, nor in a node_modules/.bin from ${cwd} up`;
+}
 
 /** a runner's executable: the nearest node_modules/.bin that has it, from the project root up, then proctor's own */
 const bin = (root: string, name: string) => binDirs(root).map((d) => join(d, name)).find((f) => existsSync(f)) ?? join(root, 'node_modules', '.bin', name);

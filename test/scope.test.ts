@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -334,8 +334,12 @@ test('innerFunctions: the functions inside a function, a method or a test, by th
     '  const cast = ((x: number) => {', // 18: a function in parentheses, as a type (§93)
     '    return x;', // 19
     '  }) as (x: number) => number;', // 20
-    '  return first(later(), both(), called, once, deep, cast);', // 21
-    '}', // 22
+    '  const bound = (function () {', // 21: bound, a function too (§94)
+    '    return this;', // 22
+    '  }).bind(ctx);', // 23
+    '  const one = ((x) => x).call(null, 1);', // 24: called where it is written
+    '  return first(later(), both(), called, once, deep, cast, bound, one);', // 25
+    '}', // 26
     '',
   ].join('\n');
   assert.deepEqual(ids(calls, 'w.ts'), [
@@ -344,6 +348,7 @@ test('innerFunctions: the functions inside a function, a method or a test, by th
     '6-10@6 export function outer > const both',
     '17-17@17 export function outer > const deep',
     '18-20@18 export function outer > const cast',
+    '21-23@21 export function outer > const bound',
   ]);
   // Python: a def (its decorator with it), a lambda; Rust: a closure, a nested fn, move; Go, MoonBit, OCaml
   const py = 'def outer(xs):\n    key = lambda x: x[1]\n\n    @wraps(f)\n    def inner(y):\n        return y\n    return inner\n';
@@ -382,6 +387,75 @@ test('partLines of a function inside another: by its name, under the names of wh
   const rs = 'struct S;\nimpl S {\n  pub fn of(x: &[u8]) -> u8 {\n    let mut entry = || -> Option<u8> {\n      Some(1)\n    };\n    entry().unwrap_or(0)\n  }\n}\n';
   assert.deepEqual([...partLines(rs, 'src/lib.rs', 'S::of::entry')!], [5, 6]);
   assert.deepEqual([...partLines(rs, 'src/lib.rs', 'of.entry')!], [5, 6]);
+});
+
+test('a method inside a function, an object\'s or a class\'s, is a function inside it, under the name of what holds it; V8 runs its head when it is called (§94)', () => {
+  const src = [
+    'export function make(n) {', // 1
+    '  const api = {', // 2: holds what is in it
+    '    async get(x) {', // 3
+    '      return x + n;', // 4
+    '    },', // 5
+    '    put: (y) => y,', // 6
+    '  };', // 7
+    '  class Box {', // 8
+    '    constructor(v) {', // 9
+    '      this.v = v;', // 10
+    '    }', // 11
+    '    open() {', // 12
+    '      return this.v;', // 13
+    '    }', // 14
+    '  }', // 15
+    '  while (n > 9) {', // 16: a statement, no method
+    '    n--;', // 17
+    '  }', // 18
+    '  switch (n) {', // 19
+    '    case 0:', // 20
+    '      return api;', // 21
+    '  }', // 22
+    '  return {', // 23: an object of no name: its methods are the function's
+    '    size(x) {', // 24
+    '      return x;', // 25
+    '    },', // 26
+    '    box: new Box(n),', // 27
+    '  };', // 28
+    '}', // 29
+    '',
+  ].join('\n');
+  assert.deepEqual(
+    innerFunctions(src, 'm.mjs').map((f) => `${f.from}-${f.to}@${f.head} ${f.id}`),
+    [
+      '3-5@3 export function make > const api > async get',
+      '6-6@6 export function make > const api > put',
+      '9-11@9 export function make > class Box > constructor',
+      '12-14@12 export function make > class Box > open',
+      '24-26@24 export function make > size',
+    ],
+  );
+  const ls = (sel: string) => {
+    const r = partLines(src, 'm.mjs', sel);
+    return r && [...r].sort((a, b) => a - b);
+  };
+  assert.deepEqual(ls('make.api.get'), [3, 4, 5]);
+  assert.deepEqual(ls('make.get'), [3, 4, 5]);
+  assert.deepEqual(ls('make.Box.open'), [12, 13, 14]);
+  assert.deepEqual(ls('make.size'), [24, 25, 26]);
+  // V8: a method's range starts at its head, so the head line runs when the method does, not when
+  // what holds it is made
+  const dir = tempDir('proctor-scope-method-');
+  writeFileSync(join(dir, 'm.mjs'), src);
+  const ran = (call: string) => {
+    const out = join(dir, `cov-${call.length}`);
+    execFileSync(process.execPath, ['--input-type=module', '-e', `import { make } from './m.mjs';\n${call}`], { cwd: dir, env: { ...process.env, NODE_V8_COVERAGE: out } });
+    const script = readdirSync(out)
+      .flatMap((f) => (JSON.parse(readFileSync(join(out, f), 'utf8')) as { result: { url: string; functions: Parameters<typeof v8Lines>[1] }[] }).result)
+      .find((x) => x.url.endsWith('/m.mjs'))!;
+    const run = v8Lines(src, script.functions, 'm.mjs').run;
+    return [3, 4, 9, 10, 12, 24, 25].filter((l) => run.has(l));
+  };
+  assert.deepEqual(ran('make(1);'), [9, 10]);
+  assert.deepEqual(ran('make(1).size(2); await make(0).get(1);'), [3, 4, 9, 10, 24, 25]);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('linesBefore: lines of the file now as the lines of the file as it was; a changed line as the lines it replaced, an added one as none', () => {

@@ -74,6 +74,37 @@ test('exit 2 for a suite its adapter cannot run: no name, a name twice, an unkno
   assert.equal(config('f.json', good).status, 0);
 });
 
+test('exit 2 for a suite whose cwd or runner is not there, before it runs (§94)', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');
+  const good = { name: 's', adapter: 'command', cwd: '.', command: { run: ['node', 't.mjs', '{units}'], discover: { glob: 'tests/*.t' }, format: 'tap' } };
+  const config = (f: string, suite: unknown, cmd = 'run') => {
+    writeFileSync(join(dir, f), JSON.stringify({ cores: 1, services: [], suites: [suite] }));
+    return ppr(dir, cmd, '--config', f);
+  };
+  // (exit 3 by ppr's own TypeError before; a cwd not there ended ppr by spawn /bin/sh ENOENT, exit 1)
+  usage(config('a.json', { ...good, cwd: undefined }), /a\.json: suites\[0\] \(s\) has no "cwd"/);
+  const nope = config('b.json', { ...good, cwd: 'nope' });
+  usage(nope, /b\.json: suites\[0\] \(s\): "cwd" "nope" is not a directory \(.*\/nope\)/);
+  assert.match(nope.stderr, /^ {2}fix: give the directory its runner runs in, relative to the config's directory/m);
+  usage(config('b.json', { ...good, cwd: 'nope' }, 'discover'), /"cwd" "nope" is not a directory/);
+  writeFileSync(join(dir, 'a-file'), '');
+  usage(config('c.json', { ...good, cwd: 'a-file' }), /"cwd" "a-file" is not a directory/);
+  // a runner on no PATH, a path to none, a file it cannot run (all three ran as no test, exit 1)
+  const run = (...argv: string[]) => ({ ...good, command: { ...good.command, run: [...argv, '{units}'] } });
+  const noProgram = config('d.json', run('no-such-runner-x'));
+  usage(noProgram, /d\.json: suite s: "command\.run" cannot start: no-such-runner-x is in no directory of PATH, nor in a node_modules\/\.bin from .* up/);
+  assert.match(noProgram.stderr, /^ {2}fix: install the runner, or give its path/m);
+  usage(config('e.json', run('./bin/nope')), /"command\.run" cannot start: .*\/bin\/nope is not there/);
+  writeFileSync(join(dir, 'plain.sh'), '#!/bin/sh\nexec node t.mjs "$@"\n');
+  usage(config('f.json', run('./plain.sh')), /"command\.run" cannot start: .*\/plain\.sh is not a file it can run/);
+  // the plan needs no runner (a CI's planning job may have none); {root} is filled in, as the batch does
+  assert.equal(config('d.json', run('no-such-runner-x'), 'plan').status, 0);
+  writeFileSync(join(dir, 'run.sh'), '#!/bin/sh\nexec node t.mjs "$@"\n', { mode: 0o755 });
+  const r = config('g.json', run('{root}/run.sh'));
+  assert.equal(r.status, 0, r.stderr);
+});
+
 test('exit 3 for ppr\'s own error: its stack, and that it is not a test failure', () => {
   const dir = project();
   writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nok 1 - a\n1..1\n');

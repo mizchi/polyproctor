@@ -91,6 +91,8 @@ export interface Lang {
   innerOpens?: RegExp;
   /** a statement's text (its head and the lines after it) that binds a function in parentheses (JS/TS: `f = ((x) => …) as T`; §93) */
   innerWrapped?: (statement: string) => boolean;
+  /** a statement inside a function whose functions are named under it (JS/TS: a class, an object of members; §94) */
+  innerHolds?: RegExp;
 }
 
 const GO_LITERAL = /^(?:-?\d[\w.]*|"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'|true|false|nil)$/;
@@ -140,6 +142,13 @@ function toClose(t: string): string {
   return k > 0 ? ls.slice(0, k + 1).join(' ') : ls[0];
 }
 const JS_FN_VALUE = new RegExp(String.raw`^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*${JS_FN}`);
+/**
+ * a method's head, in a class or an object (`async get(x) {`, `static #f<T>(x: T): T {`, `*gen() {`), not a
+ * statement's (`if (x) {`, `catch (e) {`): V8 counts its line with the method's (§94)
+ */
+const JS_METHOD = String.raw`(?!(?:if|for|while|switch|catch|with|function|return|await|yield|typeof|new|do|else|super|void|delete|throw|case)\b)(?:(?:static|async|get|set|public|private|protected|readonly|override)\s+)*\*?\s*#?[\w$]+\s*(?:<[^>]*>\s*)?${JS_PARAMS}\s*(?::[^{=]*)?\{`;
+/** what holds functions inside a function: a class (`class Foo {`, `const Foo = class {`), an object of members (§94) */
+const JS_HOLDS = new RegExp(String.raw`^(?:(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+[\w$]+|(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*class\b)|${JS_OBJECT.source}`);
 /** a head whose parameters go on to the next lines: a `(` it does not close (`const f = (`, `const f = (a,`; §91, §92) */
 const JS_OPENS = new RegExp(String.raw`\(${nested(3)}$`);
 /** a head that binds a name (not one that assigns: `globalThis.fetch = ((…) => {…}) as T` at the top runs as the file loads) */
@@ -149,25 +158,33 @@ const JS_WRAP_HEAD = new RegExp(String.raw`^((?:export\s+)?(?:(?:const|let|var)\
 /**
  * A statement's text that binds a function in parentheses (`f = ((x) => …) as T`), not one called
  * where it is written (`(() => {…})()`: it runs as the statement does): the parenthesis after `=` closes
- * before the end, `;`, `,`, a closing bracket, `as` or `satisfies` (§93). Strings are skipped.
+ * before the end, `;`, `,`, a closing bracket, `as` or `satisfies` (§93), or before `.bind(…)`, which
+ * gives a function too (§94). Strings are skipped.
  */
 function wrappedFn(t: string): boolean {
   const m = JS_WRAP_HEAD.exec(t);
   if (!m) return false;
+  for (let i = closeOf(t, m[1].length); i >= 0; ) {
+    const rest = t.slice(i + 1).trimStart();
+    const bind = /^\.bind\s*(?=\()/.exec(rest);
+    if (!bind) return rest === '' || /^(?:[;,)\]}]|(?:as|satisfies)\b)/.test(rest);
+    i = closeOf(t, t.length - rest.length + bind[0].length);
+  }
+  return false;
+}
+/** the index of the ) that closes the ( at from, strings skipped; -1 when none does */
+function closeOf(t: string, from: number): number {
   let depth = 0;
-  for (let i = m[1].length; i < t.length; i++) {
+  for (let i = from; i < t.length; i++) {
     const c = t[i];
     if (c === '"' || c === "'" || c === '`') {
       for (i++; i < t.length && t[i] !== c; i++) if (t[i] === '\\') i++;
       continue;
     }
     if (c === '(') depth++;
-    else if (c === ')' && --depth === 0) {
-      const rest = t.slice(i + 1).trimStart();
-      return rest === '' || /^(?:[;,)\]}]|(?:as|satisfies)\b)/.test(rest);
-    }
+    else if (c === ')' && --depth === 0) return i;
   }
-  return false;
+  return -1;
 }
 
 export const LANGS: { ext: RegExp; lang: Lang }[] = [
@@ -178,7 +195,8 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       line: '//',
       block: ['/*', '*/'],
       attr: /^@/,
-      goesOn: /^(?:[}\])]|\.|\?\.|\?|:|,|\+|-|\*|\/(?![/*])|&&|\|\||\?\?|=>)/,
+      // (a `*` goes on a product, not a generator method's head: `*gen() {`, `*[Symbol.iterator]() {`; §94)
+      goesOn: /^(?:[}\])]|\.|\?\.|\?|:|,|\+|-|\*(?!\s*(?:#?[\w$]+|\[[^\]]*\])\s*(?:<[^>]*>\s*)?\(.*\)\s*(?::[^{]*)?\{\s*$)|\/(?![/*])|&&|\|\||\?\?|=>)/,
       // (§91: also one whose parameters start on the next line, `const f = (`, to the line that closes them)
       fn: (h, t) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h) || JS_FN_VALUE.test(h) || (JS_OPENS.test(h) && JS_FN_VALUE.test(toClose(t))) || (JS_BINDS.test(h) && wrappedFn(t)),
       title: (h) => {
@@ -191,10 +209,11 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
         (JS_CLASS.test(c) && !/^static\s*\{/.test(h) && /^(?:(?:static|async|get|set|public|private|protected|readonly|override|abstract|declare|accessor)\s+)*\*?\s*(?:#?[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*\??\s*(?:<[^>]*>)?\s*\(/.test(h)) ||
         (JS_OBJECT.test(c) && (/^(?:(?:async|get|set)\s+)*\*?\s*(?:[\w$]+|\[[^\]]*\]|'[^']*'|"[^"]*")\s*(?:<[^>]*>)?\s*\(/.test(h) || /^(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*(?:async\s+)?(?:function\b|(?:\([^)]*\)|[\w$]+)\s*=>)/.test(h))),
       // function f(, const f = (x) => / function, f = / this.f = (x) =>, f: (x) => (an object's, in a function)
-      inner: new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*[\\w$]+\\s*[(<]|(?:(?:const|let|var)\\s+[\\w$]+\\s*(?::[^=]*)?|(?:this\\.)?[\\w$]+(?:\\.[\\w$]+)*\\s*)=\\s*${JS_FN}|[\\w$]+\\s*:\\s*${JS_FN})`),
+      inner: new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*[\\w$]+\\s*[(<]|(?:(?:const|let|var)\\s+[\\w$]+\\s*(?::[^=]*)?|(?:this\\.)?[\\w$]+(?:\\.[\\w$]+)*\\s*)=\\s*${JS_FN}|[\\w$]+\\s*:\\s*${JS_FN}|${JS_METHOD})`),
       headRuns: true,
       innerOpens: JS_OPENS,
       innerWrapped: wrappedFn,
+      innerHolds: JS_HOLDS,
     },
   },
   {
@@ -658,6 +677,12 @@ export function innerFunctions(src: string, file: string): Inner[] {
         const after = st.slice(headAt + 1).some((l) => !/^[\])}>;,]*$/.test(lines[l - 1].text.trim()));
         out.push({ id, from: st[0], to: st[st.length - 1], head: st[headAt], body: after && !L.headRuns ? st[headAt] + 1 : st[headAt] });
         walk(st.slice(headAt + 1), id, new Map());
+      } else if (L.innerHolds?.test(head)) {
+        // its functions under its name (outer > class Foo > method), as a container's members are blocks
+        const base = baseOf(L, head);
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        walk(st.slice(headAt + 1), `${parent} > ${n > 1 ? `${base}#${n}` : base}`, new Map());
       } else walk(st.slice(headAt + 1), parent, seen);
     }
   };

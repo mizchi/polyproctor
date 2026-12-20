@@ -152,7 +152,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
-import { adapterFor, treeKey } from './adapters.ts';
+import { adapterFor, missingProgram, treeKey } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { pruneRuns } from './runs.ts';
@@ -434,6 +434,8 @@ function readConfig(): Config {
     if (seen.has(name)) throw new UsageError(`${where}: another suite is named ${name} too`, 'give each suite a name of its own: its state and records go by it');
     seen.add(name);
     if (!ADAPTERS.includes(suite.adapter as AdapterName)) throw new UsageError(`${where}: "adapter" must be one of ${ADAPTERS.join(', ')}, not ${JSON.stringify(suite.adapter)}`, 'README.md, Config lists them');
+    // (exit 3 by join(root, undefined) until §94)
+    if (typeof suite.cwd !== 'string') throw new UsageError(`${where} has no "cwd"`, `give the directory its runner runs in, relative to ${ROOT_IS} ("." for that one)`);
     if (suite.adapter !== 'command') continue;
     const c = suite.command;
     if (!c || typeof c !== 'object' || !Array.isArray(c.run) || !c.run.length || c.run.some((x) => typeof x !== 'string'))
@@ -443,9 +445,38 @@ function readConfig(): Config {
   return raw;
 }
 const ADAPTERS: AdapterName[] = ['vitest', 'playwright', 'e2e', 'pytest', 'go', 'cargo', 'command'];
+/** what a suite's cwd is relative to, for the fixes */
+const ROOT_IS = "the config's directory (or its \"root\")";
+
+/**
+ * A suite's cwd that is no directory, a usage error before anything reads it (§94): until then a
+ * command suite's batch ended ppr by an uncaught `spawn /bin/sh ENOENT` (exit 1), which named no cwd.
+ */
+function checkCwds(config: Config): void {
+  for (const [i, s] of config.suites.entries()) {
+    const dir = join(root, s.cwd);
+    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory())
+      throw new UsageError(`${flags.config}: suites[${i}] (${s.name}): "cwd" ${JSON.stringify(s.cwd)} is not a directory (${dir})`, `give the directory its runner runs in, relative to ${ROOT_IS}`);
+  }
+}
+
+/**
+ * run: a command suite whose runner would not start, a usage error before the plan runs (§94): until
+ * then its batches ended at once (the shell's 127) and the run said only that the suite reported no test.
+ */
+function checkPrograms(config: Config): void {
+  for (const s of config.suites) {
+    if (s.adapter !== 'command' || !s.command) continue;
+    // a service may put the runner on PATH: then the batch alone knows
+    if ((s.services ?? []).some((n) => config.services?.find((x) => x.name === n)?.exports?.PATH !== undefined)) continue;
+    const why = missingProgram(s.command, join(root, s.cwd), root, s.command.env?.PATH ?? s.env?.PATH);
+    if (why) throw new UsageError(`${flags.config}: suite ${s.name}: "command.run" cannot start: ${why}`, `install the runner, or give its path (relative to the suite's cwd, or from {root})`);
+  }
+}
 
 async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
   const raw = readConfig();
+  checkCwds(raw);
   const chromium = findChromium();
   // --own-browser: Playwright workers launch their own Chromium (Playwright's default),
   // so the suite no longer waits for the shared browser service.
@@ -1487,6 +1518,7 @@ async function main() {
 
   if (cmd === 'discover') {
     const raw = readConfig();
+    checkCwds(raw);
     const adapters = new Map(raw.suites.map((s) => [s.name, adapterFor(s, root)]));
     const units = await discover(raw, adapters, true);
     for (const [s, us] of units) console.log(`${s.padEnd(12)} ${us.length} units`);
@@ -1563,6 +1595,7 @@ async function main() {
     scope = scopeOf();
     if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new UsageError(`--only: no suite ${n}`);
     let config = only ? { ...st.config, suites: st.config.suites.filter((s) => only.includes(s.name)) } : undefined;
+    checkPrograms(config ?? st.config);
     // a suite that finds no tests is not a pass: its discovery (a glob, a cwd) is wrong, or its tests went
     const none = (config ?? st.config).suites.filter((s) => !st.units.get(s.name)?.length);
     if (none.length && !flags['pass-with-no-tests'])

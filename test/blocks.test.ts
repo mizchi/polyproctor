@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CoverageMap } from '../src/affected.ts';
 import { emptyMap, recordRun, unrunOf } from '../src/affected.ts';
-import { blocksOf, codeDigest, declaredNames, newFunctions, otherTests, ranBlocks, testOnlyBlocks } from '../src/blocks.ts';
+import { blocksOf, codeDigest, declaredNames, innerFunctions, newFunctions, otherTests, ranBlocks, testOnlyBlocks } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import type { SuiteSpec } from '../src/model.ts';
 import { fileBlobs, ResultDb, testIdOf } from '../src/resultdb.ts';
@@ -694,8 +694,8 @@ module.exports = {
   // a function in parentheses as a value is one, called where it is written is none; calls three deep;
   // one assigned at the top (not bound) runs as the file loads (§93)
   assert.deepEqual(
-    newFunctions(one, `${one}export const wrapped = ((x) => {\n  return x;\n}) as (x: number) => number;\nexport const ran = ((x) => {\n  return x;\n})(1);\nexport const deep = (t = f(g(h()))) => t;\nglobalThis.fetch = ((x) => {\n  return x;\n}) as typeof fetch;\n`, 'w.ts'),
-    ['export const wrapped', 'export const deep'],
+    newFunctions(one, `${one}export const wrapped = ((x) => {\n  return x;\n}) as (x: number) => number;\nexport const ran = ((x) => {\n  return x;\n})(1);\nexport const deep = (t = f(g(h()))) => t;\nglobalThis.fetch = ((x) => {\n  return x;\n}) as typeof fetch;\nexport const bound = (function () {\n  return this;\n}).bind(ctx);\nexport const one = ((x) => {\n  return x;\n}).call(null, 1);\n`, 'w.ts'),
+    ['export const wrapped', 'export const deep', 'export const bound'],
   );
 });
 
@@ -944,4 +944,48 @@ test("TS: a block's text is without the types type stripping erases; the ids and
   // a decorated class's member types may be emitted (emitDecoratorMetadata): they stay
   const svc = ['@Injectable()', 'export class Svc {', '  constructor(private repo: Repo) {}', '}'].join('\n');
   assert.notEqual(codeDigest(svc, 's.ts'), codeDigest(svc.replace(': Repo', ': OtherRepo'), 's.ts'));
+});
+
+test("a generator method is a member of its own, not the method before it going on; a product's `*` goes on (§94)", () => {
+  const js = [
+    'class Rows {', // 1
+    '  first() {', // 2
+    '    return 1;', // 3
+    '  }', // 4
+    '  *all() {', // 5: went on the `}` before, as a product (first was 2-10)
+    '    yield 1;', // 6
+    '  }', // 7
+    '  *[Symbol.iterator]() {', // 8
+    '    yield* this.all();', // 9
+    '  }', // 10
+    '}', // 11
+    'const area = 2', // 12
+    '* 3;', // 13: a product still
+    'export function make() {', // 14
+    '  class Box {', // 15
+    '    open() {', // 16
+    '      return 1;', // 17
+    '    }', // 18
+    '    *gen() {', // 19
+    '      yield 1;', // 20
+    '    }', // 21
+    '  }', // 22
+    '  return Box;', // 23
+    '}', // 24
+  ].join('\n');
+  assert.deepEqual(ids(js, 'rows.mjs'), [
+    ['class Rows', 1, 11],
+    ['class Rows > first', 2, 4],
+    ['class Rows > *all', 5, 7],
+    ['class Rows > *[Symbol.iterator]', 8, 10],
+    ['const area', 12, 13],
+    ['export function make', 14, 24],
+  ]);
+  assert.deepEqual(
+    innerFunctions(js, 'rows.mjs').map((f) => [f.id, f.from, f.to]),
+    [
+      ['export function make > class Box > open', 16, 18],
+      ['export function make > class Box > *gen', 19, 21],
+    ],
+  );
 });
