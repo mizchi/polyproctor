@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§90). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§91). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -322,6 +322,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§90). The ma
 - **ppr's own tests, by file, function and closure** (§90).
   - Two writers on a worktree of ppr with the state of the main checkout: one breaks `mutexOk`, a closure in `simulateGraph`, the other changes the comment lexer. The full run took 46.3s for 396 tests, `--affected` 9.6s for 106, and the scope of the file, the function or the closure 11 tests in about 5s; all caught the one failing test. A break in `textOf` inside `execute` ran 9 tests in 3.7s.
   - It fixed what it found: V8 lines that end in `;` or `,`, or in a TS type, belong to the code before them; a source map is used for the record that has it, not for every record of the URL; a JS/TS closure's lines start at its head, which V8 counts with the closure (`mutexOk` went from 8 tests to 55); what git ignores (a fixture's Cargo.lock, dist/) is an output, not a change, unless `inputs` names it as it is.
+- **The easy limits first** (§91).
+  - V8 counts a class field's function (`static f =`, `#f =`, `private readonly f: T =`) and a const whose type has `=` in its type parameters with the function, not with the class or module that loads it. An arrow function whose parameters start on the next line (`const f = (`) is an inner function and a function block.
+  - A suite with no name, a name twice, an unknown adapter, or a command with no `run` or `format` is a usage error (exit 2); before, four of these ended in ppr's own error (exit 3) and an unknown format in a test failure (exit 1).
+  - `--scope` of a helper in a test file the records do not measure keeps what was selected of that file, instead of none of it.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -346,7 +350,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§90). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §90, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (226 items).
+- Every limit that remains as of §91, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (226 items).
 
 ## Map of documents (in Japanese)
 
@@ -358,8 +362,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§90). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§90), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §90 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§91), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §91 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
