@@ -205,7 +205,7 @@ import type { Coverage, CoverageFormat } from './coverage.ts';
 import { COVERAGE_FORMATS, coverageText, overlap, readCoverage, sourceCode, toLcov, unitVsE2e } from './coverage.ts';
 import { unitOfCase } from './adapters.ts';
 import type { SuiteChoice, UnitChoice } from './affected.ts';
-import { emptyMap, loadMap, observationsOf, partLines, recordRun as recordMap, scopeChoice, scopePart, scopeText, selectAffected, selectionText } from './affected.ts';
+import { emptyMap, loadMap, observationsOf, partLines, partNames, recordRun as recordMap, scopeChoice, scopePart, scopeText, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 import { importHistory, importMap, mergeHistory, mergeMaps } from './statemerge.ts';
 import { CHECKPOINT_FILE, carriedOf, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, resumeSwitch, writeCheckpoint } from './checkpoint.ts';
@@ -1151,6 +1151,9 @@ function everyUnit(st: Setup, map: ReturnType<typeof loadMap>, sel: SuiteChoice[
   });
 }
 
+/** the things a --scope name names that its note lists (§93) */
+const MAX_NAMES = 6;
+
 /** --scope's paths, relative to the root (a directory's with its /); undefined when none is given */
 function scopeOf(): string[] | undefined {
   const given = (flags.scope ?? []).flatMap((v) => v.split(',')).map((p) => p.trim()).filter(Boolean);
@@ -1172,7 +1175,11 @@ function scopeOf(): string[] | undefined {
         const rel = inside(p, resolve(file));
         const part = `${rel}:${sel}`;
         if (!scopePart(part)) throw new UsageError(`--scope: ${p}: a part of a file needs a file with an extension`, 'give the file whole');
-        if (!partLines(readFileSync(resolve(file), 'utf8'), rel, sel)) throw new UsageError(`--scope: ${file} has nothing named ${sel}`, 'give a function, method, class or module of it by name (bar, Foo::bar, Foo.bar; a function inside one: bar.inner), or its lines (N or N-M)');
+        const text = readFileSync(resolve(file), 'utf8');
+        if (!partLines(text, rel, sel)) throw new UsageError(`--scope: ${file} has nothing named ${sel}`, 'give a function, method, class or module of it by name (bar, Foo::bar, Foo.bar; a function inside one: bar.inner), or its lines (N or N-M)');
+        // a name more than one thing has: each is in the scope; which, so that one can be named (§93)
+        const names = partNames(text, rel, sel);
+        if (names.length > 1) console.error(`--scope ${part} names ${names.length}, each in the scope: ${names.slice(0, MAX_NAMES).join('; ')}${names.length > MAX_NAMES ? '; …' : ''} (to take one, name what holds it: outer.inner)`);
         return part;
       }
     }
@@ -1631,8 +1638,15 @@ async function main() {
     mark('kpi: prediction');
     const status = flags.status === undefined ? undefined : statusOf(flags.status);
     status?.post('pending', `running the tests${carried ? ` (${carriedText}, not run again)` : ''}`);
+    // the first test that failed for good, as it was posted (the end's failure names it again)
+    let firstFailed: string | undefined;
     const onVerdict: ExecOptions['onVerdict'] = status
-      ? (v) => status.post('failure', `${v.tests[0] ? `${v.tests[0].file ? `${v.tests[0].file} ` : ''}${v.tests[0].name.join(' > ')}` : v.batch} failed for good at ${(v.atMs / 1000).toFixed(1)}s${flags.bail ? ' (stopping: --bail)' : ''}`)
+      ? (v) => {
+          const what = v.tests[0] ? `${v.tests[0].file ? `${v.tests[0].file} ` : ''}${v.tests[0].name.join(' > ')}` : v.batch;
+          const at = `${(v.atMs / 1000).toFixed(1)}s`;
+          firstFailed = `${what} at ${at}`;
+          status.post('failure', `${what} failed for good at ${at}${flags.bail ? ' (stopping: --bail)' : ''}`);
+        }
       : undefined;
     // what passed so far, written as each batch ends: a run cut short (a job's time out, a cancel)
     // leaves what its batches that ended got through (§92); the run's end writes it again, whole
@@ -1692,10 +1706,12 @@ async function main() {
     if (result.bail) say(bailText(result, plan));
     if (flags['keep-runs'] !== undefined) pruneRuns(join(stateDir, 'runs'), keepRuns);
     process.exitCode = result.ok && !quiet.length ? 0 : 1;
-    // the end's verdict, unless a failure was posted already (what failed for good fails the run)
+    // the end's verdict, with the counts; after a failure posted as it came, a failure still (what
+    // failed for good fails the run), now with every failure counted and the first named (§93)
     if (status) {
-      if (status.last() !== 'failure')
-        status.post(process.exitCode === 0 ? 'success' : 'failure', `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s${carried ? `; ${carriedText}` : ''}`);
+      const counts = `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s`;
+      if (status.last() === 'failure') status.post('failure', `${counts}; first: ${firstFailed ?? 'a test'}${result.bail ? ' (stopped: --bail)' : ''}${carried ? `; ${carriedText}` : ''}`);
+      else status.post(process.exitCode === 0 ? 'success' : 'failure', `${counts}${carried ? `; ${carriedText}` : ''}`);
       await status.done();
       mark('status posted');
     }

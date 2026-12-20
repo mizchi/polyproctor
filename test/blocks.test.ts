@@ -691,6 +691,12 @@ module.exports = {
     newFunctions(one, `${one}export const pair = (a,\n  b,\n) => [a, b];\nexport const at = (t = Date.now()) => t;\nexport const list = make(1,\n  2,\n);\nexport const once = (() => {\n  return 1;\n})();\n`, 'w.js'),
     ['export const pair', 'export const at'],
   );
+  // a function in parentheses as a value is one, called where it is written is none; calls three deep;
+  // one assigned at the top (not bound) runs as the file loads (§93)
+  assert.deepEqual(
+    newFunctions(one, `${one}export const wrapped = ((x) => {\n  return x;\n}) as (x: number) => number;\nexport const ran = ((x) => {\n  return x;\n})(1);\nexport const deep = (t = f(g(h()))) => t;\nglobalThis.fetch = ((x) => {\n  return x;\n}) as typeof fetch;\n`, 'w.ts'),
+    ['export const wrapped', 'export const deep'],
+  );
 });
 
 test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {

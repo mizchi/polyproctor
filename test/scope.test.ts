@@ -330,11 +330,21 @@ test('innerFunctions: the functions inside a function, a method or a test, by th
     '  const once = (async () => {', // 14: called where it is written, no function
     '    return 1;', // 15
     '  })();', // 16
-    '  return first(later(), both(), called, once);', // 17
-    '}', // 18
+    '  const deep = (b = f(g(h()))) => b;', // 17: calls three deep (§93)
+    '  const cast = ((x: number) => {', // 18: a function in parentheses, as a type (§93)
+    '    return x;', // 19
+    '  }) as (x: number) => number;', // 20
+    '  return first(later(), both(), called, once, deep, cast);', // 21
+    '}', // 22
     '',
   ].join('\n');
-  assert.deepEqual(ids(calls, 'w.ts'), ['2-4@2 export function outer > const first', '5-5@5 export function outer > const later', '6-10@6 export function outer > const both']);
+  assert.deepEqual(ids(calls, 'w.ts'), [
+    '2-4@2 export function outer > const first',
+    '5-5@5 export function outer > const later',
+    '6-10@6 export function outer > const both',
+    '17-17@17 export function outer > const deep',
+    '18-20@18 export function outer > const cast',
+  ]);
   // Python: a def (its decorator with it), a lambda; Rust: a closure, a nested fn, move; Go, MoonBit, OCaml
   const py = 'def outer(xs):\n    key = lambda x: x[1]\n\n    @wraps(f)\n    def inner(y):\n        return y\n    return inner\n';
   assert.deepEqual(ids(py, 'm.py'), ['2-2@2 def outer > key', '4-6@6 def outer > def inner']);
@@ -696,6 +706,13 @@ test('run --scope: every test that reaches the scope; with --affected, what of t
   r = ppr(dir, ['run', '--scope', 'auth/login.mjs:logout']);
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /^error: --scope: auth\/login\.mjs has nothing named logout$/m);
+  // a name two functions have: both are the scope, and it says which; with its outer, one (§93)
+  writeFileSync(join(dir, 'auth/twice.mjs'), 'export function a() {\n  const check = (x) => {\n    return x;\n  };\n  return check(1);\n}\nexport function b() {\n  const check = (x) => {\n    return !x;\n  };\n  return check(0);\n}\n');
+  r = ppr(dir, ['affected', '--scope', 'auth/twice.mjs:check']);
+  assert.match(r.stderr, /^--scope auth\/twice\.mjs:check names 2, each in the scope: export function a > const check; export function b > const check \(to take one, name what holds it: outer\.inner\)$/m);
+  r = ppr(dir, ['affected', '--scope', 'auth/twice.mjs:b.check']);
+  assert.doesNotMatch(r.stderr, /names \d/);
+  rmSync(join(dir, 'auth/twice.mjs'));
   // a new checkout (a copy without .proctor) takes the state in, and selects as the first one does
   const copy = tempDir('proctor-scope-copy-');
   for (const f of ['auth/login.mjs', 'shop/cart.mjs', 'test/auth.test.mjs', 'test/shop.test.mjs', 'cfg.json']) {

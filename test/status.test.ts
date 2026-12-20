@@ -138,19 +138,21 @@ test('run --status github: pending, then failure as soon as a test fails for goo
     const dir = project({ 'a.t': { ms: 300, fail: true }, 'b.t': { ms: 1500 } });
     let r = await run(dir, ['--shapes', 's=1x1', '--status', 'github'], ciEnv(gh.url));
     assert.equal(r.code, 1, r.stderr);
+    // the end: a failure still, with the counts and the first failure (§93)
     assert.deepEqual(
       gh.posted.map((x) => x.body.state),
-      ['pending', 'failure'],
-      'the end posts nothing more: the failure stands',
+      ['pending', 'failure', 'failure'],
     );
     assert.match(gh.posted[1].body.description, /^a\.t failed for good at 0\.\ds$/);
+    assert.match(gh.posted[2].body.description, /^1 passed, 1 failed in [\d.]+s; first: a\.t at 0\.\ds$/);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'seen-env.json'), 'utf8')), { token: null, github: 'not-this' }, 'the tests do not see the status token');
     assert.ok(r.endedAt - gh.posted[1].at >= 1000, `posted ${r.endedAt - gh.posted[1].at}ms before the run ended`);
     // --bail says it stops
     gh.posted.length = 0;
     r = await run(dir, ['--shapes', 's=1x1', '--status', 'github', '--bail'], ciEnv(gh.url));
     assert.equal(r.code, 1, r.stderr);
-    assert.match(gh.posted.at(-1)!.body.description, /failed for good at [\d.]+s \(stopping: --bail\)$/);
+    assert.match(gh.posted.at(-2)!.body.description, /failed for good at [\d.]+s \(stopping: --bail\)$/);
+    assert.match(gh.posted.at(-1)!.body.description, /^0 passed, 1 failed in [\d.]+s; first: a\.t at [\d.]+s \(stopped: --bail\)$/);
     // all pass: success at the end, with the counts
     writeFileSync(join(dir, 'a.t'), JSON.stringify({ ms: 300 }));
     gh.posted.length = 0;

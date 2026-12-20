@@ -1098,6 +1098,27 @@ function blockNamed(id: string, parts: string[]): boolean {
   });
 }
 
+/** the blocks and the functions inside them (§89) a name (sel: bar, Foo::bar, Foo.bar, bar.inner) names in a source; undefined for none */
+function namedIn(src: string, file: string, sel: string) {
+  const parts = sel.split(/::|\.|\s*>\s*/).filter(Boolean);
+  if (!parts.length || !isBlockFile(file)) return undefined;
+  const bs = blocksOf(src, file).filter((b) => blockNamed(b.id, parts));
+  // a function inside one: from the first of its lines that runs when it is called
+  const fs = innerFunctions(src, file).filter((f) => blockNamed(f.id, parts));
+  return bs.length || fs.length ? { bs, fs } : undefined;
+}
+
+/**
+ * What a part (sel: what follows FILE:) names, by id (`outer > inner`): the blocks and the functions
+ * inside them it takes; none for lines (N, N-M) and for a name of nothing. A name without its outer
+ * takes each it names (§93: the scope says which, when they are more than one).
+ */
+export function partNames(src: string, file: string, sel: string): string[] {
+  if (/^\d+(?:-\d+)?$/.test(sel)) return [];
+  const named = namedIn(src, file, sel);
+  return named ? [...named.bs.map((b) => b.id), ...named.fs.map((f) => f.id)] : [];
+}
+
 /**
  * The lines (from 1) of a source that a part names (sel: what follows FILE:): N or N-M, those
  * lines; else a name, the lines of each block it names (src/blocks.ts) but what runs when the file
@@ -1112,12 +1133,9 @@ export function partLines(src: string, file: string, sel: string): Set<number> |
     if (a < 1 || a > b) return undefined;
     return new Set(Array.from({ length: b - a + 1 }, (_, i) => a + i));
   }
-  const parts = sel.split(/::|\.|\s*>\s*/).filter(Boolean);
-  if (!parts.length || !isBlockFile(file)) return undefined;
-  const bs = blocksOf(src, file).filter((b) => blockNamed(b.id, parts));
-  // a function inside one: from the first of its lines that runs when it is called (§89)
-  const fs = innerFunctions(src, file).filter((f) => blockNamed(f.id, parts));
-  if (!bs.length && !fs.length) return undefined;
+  const named = namedIn(src, file, sel);
+  if (!named) return undefined;
+  const { bs, fs } = named;
   const py = langOf(file)?.indent;
   const out = new Set<number>();
   for (const b of bs) {

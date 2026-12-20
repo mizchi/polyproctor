@@ -89,6 +89,8 @@ export interface Lang {
    * the statement's lines to the first back at the head's column, joined, are what `inner` sees (§91)
    */
   innerOpens?: RegExp;
+  /** a statement's text (its head and the lines after it) that binds a function in parentheses (JS/TS: `f = ((x) => …) as T`; §93) */
+  innerWrapped?: (statement: string) => boolean;
 }
 
 const GO_LITERAL = /^(?:-?\d[\w.]*|"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'|true|false|nil)$/;
@@ -125,8 +127,10 @@ const JS_AMD = /^(?:define|require)\s*\(.*(?:function\b\s*[\w$]*\s*\([^)]*\)|(?:
 /** an object of members: X.prototype = {, Object.assign(X.prototype, {, module.exports = {, export default {, const api = { */
 const JS_OBJECT = /^(?:(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*|(?:module\.)?exports\s*=\s*|[\w$.]+\.prototype\s*=\s*|export\s+default\s+|Object\.assign\(\s*[\w$.]+\s*,\s*)\{$/;
 /** a function bound to a name: const f = (x) => ..., const f = async function ... */
-/** a parameter list, with calls in it to one level (`(a, b = f())`, §92) */
-const JS_PARAMS = String.raw`\((?:[^()]|\([^()]*\))*\)`;
+/** what may be inside parentheses, with parentheses in it to depth d */
+const nested = (d: number): string => (d === 0 ? '[^()]*' : String.raw`(?:[^()]|\(${nested(d - 1)}\))*`);
+/** a parameter list, with calls in it to three levels (`(a, b = f())`, §92; `f(g(h()))`, §93) */
+const JS_PARAMS = String.raw`\(${nested(3)}\)`;
 /** a function's value: function (, (x) =>, x =>, async too (with TS's type parameters and return type) */
 const JS_FN = String.raw`(?:async\s+)?(?:function\b|(?:<[^>]*>\s*)?(?:${JS_PARAMS}|[\w$]+)\s*(?::[^=]*)?=>)`;
 /** a text's lines to the first after its head that closes what the head opened (`) => {`), joined */
@@ -137,7 +141,34 @@ function toClose(t: string): string {
 }
 const JS_FN_VALUE = new RegExp(String.raw`^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?=\s*${JS_FN}`);
 /** a head whose parameters go on to the next lines: a `(` it does not close (`const f = (`, `const f = (a,`; §91, §92) */
-const JS_OPENS = /\((?:[^()]|\([^()]*\))*$/;
+const JS_OPENS = new RegExp(String.raw`\(${nested(3)}$`);
+/** a head that binds a name (not one that assigns: `globalThis.fetch = ((…) => {…}) as T` at the top runs as the file loads) */
+const JS_BINDS = /^(?:export\s+)?(?:const|let|var)\s/;
+/** a function in parentheses as a value: `f = ((x) => …) as T`, `const f = (async () => {`, its head to the ( (§93) */
+const JS_WRAP_HEAD = new RegExp(String.raw`^((?:export\s+)?(?:(?:const|let|var)\s+[\w$]+\s*(?::[^=]*)?|(?:this\.)?[\w$]+(?:\.[\w$]+)*\s*)=\s*)\(\s*${JS_FN}`);
+/**
+ * A statement's text that binds a function in parentheses (`f = ((x) => …) as T`), not one called
+ * where it is written (`(() => {…})()`: it runs as the statement does): the parenthesis after `=` closes
+ * before the end, `;`, `,`, a closing bracket, `as` or `satisfies` (§93). Strings are skipped.
+ */
+function wrappedFn(t: string): boolean {
+  const m = JS_WRAP_HEAD.exec(t);
+  if (!m) return false;
+  let depth = 0;
+  for (let i = m[1].length; i < t.length; i++) {
+    const c = t[i];
+    if (c === '"' || c === "'" || c === '`') {
+      for (i++; i < t.length && t[i] !== c; i++) if (t[i] === '\\') i++;
+      continue;
+    }
+    if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) {
+      const rest = t.slice(i + 1).trimStart();
+      return rest === '' || /^(?:[;,)\]}]|(?:as|satisfies)\b)/.test(rest);
+    }
+  }
+  return false;
+}
 
 export const LANGS: { ext: RegExp; lang: Lang }[] = [
   {
@@ -149,7 +180,7 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       attr: /^@/,
       goesOn: /^(?:[}\])]|\.|\?\.|\?|:|,|\+|-|\*|\/(?![/*])|&&|\|\||\?\?|=>)/,
       // (§91: also one whose parameters start on the next line, `const f = (`, to the line that closes them)
-      fn: (h, t) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h) || JS_FN_VALUE.test(h) || (JS_OPENS.test(h) && JS_FN_VALUE.test(toClose(t))),
+      fn: (h, t) => /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\b/.test(h) || JS_FN_VALUE.test(h) || (JS_OPENS.test(h) && JS_FN_VALUE.test(toClose(t))) || (JS_BINDS.test(h) && wrappedFn(t)),
       title: (h) => {
         const m = /^(?:test|it|describe|suite|context)(?:\.\w+)*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/.exec(h);
         return m && !(m[1] === '`' && m[2].includes('${')) ? m[2].replace(/\\(.)/g, '$1') : undefined;
@@ -163,6 +194,7 @@ export const LANGS: { ext: RegExp; lang: Lang }[] = [
       inner: new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*[\\w$]+\\s*[(<]|(?:(?:const|let|var)\\s+[\\w$]+\\s*(?::[^=]*)?|(?:this\\.)?[\\w$]+(?:\\.[\\w$]+)*\\s*)=\\s*${JS_FN}|[\\w$]+\\s*:\\s*${JS_FN})`),
       headRuns: true,
       innerOpens: JS_OPENS,
+      innerWrapped: wrappedFn,
     },
   },
   {
@@ -618,7 +650,7 @@ export function innerFunctions(src: string, file: string): Inner[] {
         if (close > 0) joined = trimmedOf(lines, st.slice(headAt, close + 1)).join(' ');
       }
       // TS: a type's member (onClick: (e) => void) is no code
-      if (L.inner!.test(joined) && (code === undefined || code.trim())) {
+      if ((L.inner!.test(joined) || !!L.innerWrapped?.(trimmedOf(lines, st.slice(headAt)).join('\n'))) && (code === undefined || code.trim())) {
         const base = baseOf(L, head);
         const n = (seen.get(base) ?? 0) + 1;
         seen.set(base, n);
