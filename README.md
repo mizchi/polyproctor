@@ -212,7 +212,7 @@ A config is JSON (`Config` in `src/model.ts`). For example, `proctor.realworld.j
 | `resources` | Shared resources with a capacity (an API rate limit, devices, ...), counted `per-worker` or `per-batch` |
 | `suites[].adapter` | `command` (any runner), or a dedicated adapter (`vitest`, `playwright`, `e2e`, `pytest`, `go`, `cargo`) |
 | `suites[].command` | The launch command, with `{units}`, `{workers}`, `{out}`, `{grep}`, `{cwd}`, `{root}` (the config's directory) and `{ppr}` (ppr's package) filled in; also how to find units, the result format, how to select tests, and `gate`: a command that builds or collects once before the batches, so that its error stops them all (§60); inferred for pytest and Playwright commands, `false` turns it off (§61) |
-| `suites[].coverage` | The coverage format and location. `perTest`: per test. `role`: unit or e2e. `inputs`: globs of inputs that coverage does not show (data, config) |
+| `suites[].coverage` | The coverage format and location. `perTest`: per test. `role`: unit or e2e. `inputs`: globs of inputs that coverage does not show (data, config); of the files git ignores, only those it names as they are, not by a glob |
 | `suites[].services` | Services to wait for |
 | `suites[].resources` | Resources it uses |
 | `suites[].maxWorkers`, `defaultWorkers` | The upper limit of workers, and the runner's default |
@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§89). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§90). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -319,6 +319,9 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§89). The ma
 - **A writer can take a function inside a function as its part** (§89).
   - `--scope src/index.ts:answering.failed` names a closure or nested function with its outer (`outer.inner`, `outer::inner`, `outer > inner`), or by its name alone. The statements that bind a function (`const f = (x) => {`, `def f(`, `let f = |x| {`, `f := func(` and so on) are found in a function's body by indentation. Its lines are those after its head, which runs when the outer does.
   - On newvcs's server, `answering` kept 53 tests and `answering.failed` 1 (1.2s against 18.2s for `--affected` alone), which was the failing test. On its Rust side, `SameToGit::of` reaches 209 tests and its closure `entry` 8; run with both changes, the 8 took 33.1s (27.2s of it startup) and caught the 5 failing tests.
+- **ppr's own tests, by file, function and closure** (§90).
+  - Two writers on a worktree of ppr with the state of the main checkout: one breaks `mutexOk`, a closure in `simulateGraph`, the other changes the comment lexer. The full run took 46.3s for 396 tests, `--affected` 9.6s for 106, and the scope of the file, the function or the closure 11 tests in about 5s; all caught the one failing test. A break in `textOf` inside `execute` ran 9 tests in 3.7s.
+  - It fixed what it found: V8 lines that end in `;` or `,`, or in a TS type, belong to the code before them; a source map is used for the record that has it, not for every record of the URL; a JS/TS closure's lines start at its head, which V8 counts with the closure (`mutexOk` went from 8 tests to 55); what git ignores (a fixture's Cargo.lock, dist/) is an output, not a change, unless `inputs` names it as it is.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -343,7 +346,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§89). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §89, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (217 items).
+- Every limit that remains as of §90, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (226 items).
 
 ## Map of documents (in Japanese)
 
@@ -355,8 +358,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§89). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§89), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §89 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§90), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §90 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

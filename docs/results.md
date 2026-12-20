@@ -7157,6 +7157,84 @@ Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に�
   - `partLines`: `outer.fee`、`outer::fee`、`outer > fee`、1 行の関数、`fee` だけ（2 つの外の両方）、ほかの外の同じ名前、外の全体。Rust の `S::of::entry` と `of.entry`。
   - 中の関数の受け持ち: rebase の後で、中の関数を呼んだテストだけを残す（外だけを走らせたテストは外す）。
 
+## 90. 自分のテストに受け持ちを当てる（ドッグフード）（2026-12-20）
+
+§87〜§89 の `--scope`（ファイル、関数、関数の中の関数）を、ppr 自身のテスト（`proctor.self.json`、node-each で 1 ファイル 1 プロセス、テストごとの V8 のカバレッジ）に当てた。記録の上でどこまで届くかを測り、2 人の書き手の変更を別の checkout で実際に流した。その途中で見つかった 6 つの問題を直した。
+
+**記録の上で届く範囲**（§89 の全部の検査の記録、391 件）
+
+- 中の関数は、src の .ts に 361 個（29 ファイル）、.mjs に 85 個（8 ファイル）ある。
+- 関数のブロック 12 個と中の関数 1 個が、そのファイルより多くのテストに届いていた。ファイルの「届く」は、V8 でファイルの関数を走らせたかで見る（§87）。ブロックの「届く」は行で見る（§88）。行が読み込みで走ったことになると、ブロックがファイルより広くなる。たとえば `src/services.ts` の `fill` はファイルの 7 件に対して 86 件、`src/causes.ts` の `keyId` は 18 件に対して 112 件に届いていた。
+
+**直したこと**
+
+1. 行の終わりの `;` と `,`、行のコードの後ろの TS の型は、その行の持ち主に数えない（`src/coverage.ts` の `v8Run`、`CodeLines` の `end`）。V8 では、複数行のアロー関数の const の最後の行（`  .slice(0, 16);`）の `;` はモジュールの範囲にある。行を「最初と最後の文字の共通の範囲」で数えると、その行は読み込んだだけで走ったことになっていた。オブジェクトの中の 1 行の関数（`fn: (h) => h + 1,`）の `,` も同じだ。実際の V8 で確かめた。直すと、`fill` は 86 件から 8 件、`keyId` は 112 件から 17 件になった。ファイルより多く届くブロックは 14 個になった。隠れていた次の問題が見えたからだ。
+2. readV8 の source map を、URL ごとでなく記録ごとに当てる（`mapperFor` と `fitted` の鍵に、記録の持つ map とテキストの長さを入れる）。Playwright の関所のテストは `src/playwright-tap-reporter.mjs` を変換して走らせ、その map（変換したテキストは 20,047 文字）を記録に残す。それまでは、同じ URL のその map を、変換せずに走らせた risk.test.ts の記録（4,827 文字）にも当てていた。risk.test.ts の 17 件が TapReporter のメソッドの頭の行に届いていた（呼ぶのは 1 件だ）。直すと、risk.test.ts の記録の TapReporter の行は 14 行から 1 行になり、ファイルより多く届くブロックは 4 個になった。
+3. 宣言の形（`DECLARES`）に、TS の const の型（`export const simulatedScore: Scorer = `）と、名前に結び付ける形（`this.f =`、`o.f =`、`f =`、オブジェクトの `f:`）を足した。宣言する行は、関数の回数で数える。コードの後ろの TS の型（`index * span.ms!;` の `!`。型を外すと空白になり、V8 ではモジュールの範囲にある）も 1 の `end` に入れない。ファイルより多く届くブロックは 2 個になった。
+   - 残りは 6 個の関数の頭の行で、どれも同じ 1 件のテストだけが余分に届く（`run --scope: every test that reaches the scope; …`）。このテストは bin/ppr.mjs を起動し、dist を source map で src に戻した記録になる。dist ではアロー関数の始まりの位置が合わないので、頭の行が読み込みで走ったことになる。
+4. git が無視するファイルは、変わった inputs でない（`src/affected.ts` の `selectAffected`）。ほかの checkout の状態を `state import` した新しい worktree では、何も変えなくても、40 ユニットの全部を選んだ。cargo が fixture の中に書く `fixtures/cargo/Cargo.lock` と `fixtures/flaky/rust/Cargo.lock` は、inputs の `fixtures/**` に入り、在庫にもあるのに、新しい checkout にはない。これらは .gitignore が無視している。
+   - 次に、4 ユニットを選んだ。記録の読んだファイルに `dist/*.js` があったからだ。bin/ppr.mjs は、dist が古いかを見るために dist を読む。新しい checkout は、まだ dist を作っていない。
+   - git が無視する inputs と読んだファイルを変更とみないようにした。inputs に名前をそのまま書いたもの（glob でないもの）は、無視されていても inputs のままだ。すると、変えていない checkout で選ぶのは 0 ユニットになった。
+5. `test/sourcemap.test.ts` は、記録から自分の checkout のフックだけを外していた。ほかの checkout の ppr が流すと、その node-each がテストの子プロセスに自分のフック（`/home/user/polyproctor/src/node-reads-hook.cjs`）を渡す。そのため、3 件が落ちた。フックは、どの checkout のものでもファイルの名前で外すようにした。
+6. JS/TS の中の関数は、頭の行から受け持つ（`src/blocks.ts` の `Lang.headRuns`）。§89 では、中の関数を頭の次の行から受け持った。Python の def の行や Rust の `let f = |x| {` は、外を走らせたときに走るからだ。
+   - V8 は、宣言する頭の行を関数の回数で数える（§88、3）。アロー関数のコードは頭の行から始まることがある。`src/graph.ts` の `simulateGraph` の中の `mutexOk` は `const mutexOk = (n: GraphNode) => (n.mutex ?? []).every(({ resource, mode }) => {` で始まる。これまでは、次の 247〜249 行（`every` に渡すコールバック）を走らせた 8 件だけが届いた。mutex を持つノードを流したテストだ。ほかのテストも、mutex のないノードで `mutexOk` を呼んでいる。
+   - 頭から数えると 55 件になった（`simulateGraph` は 56 件）。246 行を変えれば、55 件の全部に効く。
+   - V8 は、関数が走っていない取り出しには、その中のコールバックの範囲を出さない（関数が走った取り出しにだけ出す）。そのため頭の行は、関数を呼んだときだけ走ったことになる。node-each の取り出しで確かめた。
+   - src の 446 個の中の関数のうち 31 個で届くテストが変わり、どれも増えた。大きく変わったのは 5 個だ: `mutexOk` が 8 件から 55 件、`edgesOk` が 12 件から 55 件、`openSqlite` の中の `process.emitWarning` が 22 件から 42 件、node-each-hook.mjs の `withCov` が 3 件から 13 件、`History` の `observeCases` の中の `push` が 13 件から 22 件だ。残りの 26 個で増えたのは、どれも 3 の dist の 1 件だ。
+
+**2 人の書き手**（4 コア。直した後の commit で worktree を作り、node_modules はリンクにした。状態は、元の checkout が `npm run check -- --full` で記録したもの（396 件が通った）を `state import` で取り込んだ。ppr は元の checkout のものを、worktree を作業ディレクトリにして `--no-record --no-learn` で流した。どの流し方も同じ状態から始まる）
+
+- ほかの人の変更: `src/comments.ts` の `lexOf` の `m.size >= 256` を `m.size > 255` にした（同じ意味）。記録の上で 107 件が届く。
+- 正解は、両方の変更で全部を流して決めた。
+
+自分の変更 A: `mutexOk` の `!h.writer && h.readers === 0` を `!h.writer` にした（書き込みの鍵が、読み手を待たない）。記録の上で届くテストは、`src/graph.ts` が 59 件、`simulateGraph` が 56 件、`mutexOk` が 55 件（6 の前は 8 件）だ。
+
+| 流し方 | 流したテスト | 時間 | 落ちたテスト |
+|---|---|---|---|
+| `ppr run`（全部、正解） | 396 | 46.3s | 1（graph.test.ts の `a write lock excludes everything, read locks share`） |
+| `--affected` | 106 | 9.6s | 同じ 1 件 |
+| `--affected --scope src/graph.ts` | 11 | 5.0s | 同じ 1 件 |
+| `--affected --scope src/graph.ts:simulateGraph` | 11 | 5.2s | 同じ 1 件 |
+| `--affected --scope src/graph.ts:simulateGraph.mutexOk`（6 の前） | 8 | 3.1s | 同じ 1 件 |
+| 同じ（6 の後） | 11 | 5.1s | 同じ 1 件 |
+
+- 6 の前の 8 件のうち 7 件は reaper.test.ts のテストだ。これらのテストは ppr を kill するので、子のカバレッジが残らず、記録には読んだファイル（`src/graph.ts` の全体）だけが残る。読んだファイルはどの関数の受け持ちにも届く。
+- 6 の後で増えた 3 件（kpi.test.ts、bail.test.ts、scope.test.ts の 1 件ずつ）は、ほかの人の変更で選ばれたテストで、mutex のないノードで `mutexOk` を呼ぶ。
+
+自分の変更 B: `execute` の中の `textOf` が読んだテキストの `test(` を `xtest(` に変える（サブテストの親が見つからなくなる）。記録の上で届くテストは、`src/executor.ts` が 50 件、`execute` が 31 件、`textOf` が 9 件だ。
+
+| 流し方 | 流したテスト | 時間 | 落ちたテスト |
+|---|---|---|---|
+| `ppr run`（全部、正解） | 396 | 47.0s | 1（command.test.ts の `command: a plain node --test command runs a subtest of a test() by naming its parent too …`） |
+| `--affected` | 106 | 9.3s | 同じ 1 件 |
+| `--affected --scope src/executor.ts` | 14 | 7.1s | 同じ 1 件 |
+| `--affected --scope src/executor.ts:execute` | 11 | 5.1s | 同じ 1 件 |
+| `--affected --scope src/executor.ts:execute.textOf` | 9 | 3.7s | 同じ 1 件 |
+
+- 時間は、ppr の起動（0.8〜1.2s）を含む壁時計の時間だ。
+- その前に、`selectAffected` の中の `reachAsRan` を 3 通りに壊した（テストのファイルの名前を渡さない、写しの末尾の空白を削る、テストのファイルの写しを返さない）。どれも、全部の 396 件が通った。`reachAsRan` を呼ぶのは、JS/TS でないファイルの、カバレッジが測らないブロックを見る `unmeasured` だけだ。届く 10 件は呼ぶが、その結果を確かめていない。受け持ちで残るのは届くテストで、変更に気づくテストではない（[limits.md](limits.md) の 7 の 1）。
+- 4 と 5 は、最初にこのシナリオを流したときに見つけた。そのときは、何も変えていない worktree で 40 ユニットを選び、全部の実行では sourcemap.test.ts の 3 件が余分に落ちた。
+
+**限界**（[limits.md](limits.md) の 7 の 1、46、48〜55 と、8 の 17）
+
+- 6 の頭の行は、V8 の記録のときだけ関数の行だ。JS/TS でも LCOV や istanbul の記録では、頭の行は外を走らせたときに走る。そのため、中の関数の受け持ちに、外を走らせたテストの全部が届く（保守的）。
+- 1 の後、V8 で 1 行の関数を値に持つ行（`fn: (h) => h + 1,`、`holder.cb = (e) => e;`）は、関数を呼んだときだけ走る。その行を消す変更（表の要素を消す）は、その関数を呼んだテストだけに触れる。表を数えるテストには触れない。
+- §90 より前に記録した map は、そのテストを次に流すまで、読み込みで走ったことにした行と、ほかの記録の map で写した行を持つ。
+- 4 の規則では、git が無視するファイルで、テストに効くもの（`.env.local`、手で置いた設定）の変更は見えない。inputs に名前をそのまま書けば見える。
+- オブジェクトのリテラルの値の関数（`const LANGS = [{ ext: …, fn: (h) => … }, …]`）は、`LANGS > fn`、`LANGS > fn#2` と順の番号で引く。どの要素の関数かを名前で書けない（行で書く）。
+
+**テスト**
+
+- `test/coverage.test.ts`（4 件を足した）:
+  - V8 で、行の終わりの `;` と `,` は持ち主のもの。関数を名前に結び付ける行は、呼んだときに走る。
+  - TS の型を外したコードで、型のある const は関数を宣言する。行のコードの後ろの型は持ち主でない。
+  - ほかの記録が変換して map と一緒に走らせたスクリプトの map は、そのまま走らせた記録には当てない。
+  - コールバックへ続く宣言の行は、関数を呼んだときだけ走る。node-each の取り出しでも同じだ。
+- `test/scope.test.ts`（1 件を足し、2 件を直した）:
+  - git が無視するファイルは出力だ。fixture の Cargo.lock と dist/ のない checkout は何も選ばない。名前をそのまま書いた inputs と、無視されない inputs は変更だ。
+  - `innerFunctions` と `partLines` の JS/TS の中の関数は、頭の行から始まる。
+- `test/sourcemap.test.ts`: フックは、どの checkout のものでもファイルの名前で外す。
+
 ## 節ごとの結論
 
 
@@ -7242,4 +7320,5 @@ Rust（nv、cargo の 1,083 件）。`src/colocated.rs` の `SameToGit::of` に�
 - **受け持ちのテストだけを流す**（87）。`--scope` は、選んだテストのうち、記録の上で受け持ちのファイルの関数を走らせた（V8）か、受け持ちの中の変更が選んだものを残す。newvcs の server では、ほかの人の変更と自分の壊す変更で 54 件を選び、受け持ちで 23 件（12.3s、素の全部は 84.2s）にして、同じ 1 件を見つけた（23 件は §88 で直した取りこぼしのせいで、正しくは 53 件）。書きながら流した記録は古いとして次に流し直し、`state import` で CI の状態から始められる。nv を起動する Rust のテストでは、ほとんどのテストがほとんどのファイルに届くので、受け持ちはほとんど絞れない。同じ batch の丸ごとのユニットが選択を消していたのを、node-each と cargo で直した。
 - **関数の単位で受け持つ**（88）。`--scope src/fsck.rs:url_ok` のように、関数、メソッド、クラス、モジュールを名前で（`Foo::bar`、`Foo.bar`）、または行で受け持つと、記録の上でその行を走らせたテストだけを残す。記録の後に変わったファイルは、snapshot との差で行を戻す。newvcs の Rust では、ファイルで 512 件、324.7s だったのが、`url_ok` で 2 件（テスト 0.4s）になり、落ちる 2 件を見つけた。server では、`curlOk` で 54 件が 1 件（0.9s）になった。V8 の 2 回目からの取り出しにファイル自身の範囲がないので、§87 は呼んだ関数の多くを「読み込んだだけ」にしていた。直すと、`src/fsck.ts` に届くテストは 44 件から 116 件になり、§87 の受け持ちの 23 件は 53 件になった。JS/TS の `///` の説明コメントは、コードの行でなくした。
 - **関数の中の関数を名前で受け持つ**（89）。`--scope src/index.ts:answering.failed` のように、関数の中のクロージャや入れ子の関数を、外の名前と一緒に（`outer.inner`、`outer::inner`、`outer > inner`）、または名前だけで受け持つ。関数を名前に結び付ける文（`const f = (x) => {`、`def f(`、`let f = |x| {`、`f := func(` など）を、ブロックの中身から字下げで見つける。newvcs の server では、`answering` で 53 件だったのが、その中の `failed` で 1 件（1.2s）になり、落ちる 1 件を見つけた。Rust では、`SameToGit::of` で 209 件だったのが、その中の `entry` で 8 件（テスト 5.9s）になり、落ちる 5 件を見つけた。
+- **自分のテストに受け持ちを当てる**（90）。ppr 自身のテストで、記録の上の届く範囲と、2 人の書き手の変更を測った。V8 の行の数え方（行の終わりの `;` と `,`、コードの後ろの TS の型、TS の型のある宣言）、記録ごとの source map、JS/TS の中の関数の頭の行、git が無視するファイル（出力）を inputs と読んだファイルから外すことを直した。ファイルより多く届く関数のブロックは 12 個から 2 個になった。`state import` した新しい checkout は、何も変えなければ 0 ユニットを選ぶ（直す前は 40）。`mutexOk` を壊すと、全部の 396 件（46.3s）に対して、`--affected` は 106 件（9.6s）、クロージャの受け持ちは 11 件（5.1s）を流し、同じ 1 件を見つけた。`textOf` を壊すと、クロージャの受け持ちは 9 件（3.7s）だった。
 - 次にやるなら: 落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、開始時刻のない unit（shop-e2e、cargo）の混雑の補正を直す（73、74）、基準の n の初めの実行の補正の誤差を基準の値に戻す（74、75）、unit ごとの密度の違い（待つ unit、複数のコアを使う unit）を学ぶ（73）、混んだシャードでの go の伸びをモデルに入れる（73 の 4 シャード）、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)
