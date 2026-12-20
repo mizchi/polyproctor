@@ -420,8 +420,15 @@ function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run
     const r = declares ? inner : common(at[first], at[last]);
     if (r >= 0 && rs[r].count > 0) run.add(line);
   }
-  // a function within another range (the file's own range is the outermost): its code runs when called, not on load
-  const inner = rs.map((r, i) => r.fn && parent[i] >= 0);
+  // a function but the file's own range (the outermost, around all its code): its code runs when called,
+  // not on load. A take after the first leaves out what did not run since the last (V8 reports a function
+  // when it, its parent or a block of it ran): the file's range, once the module has loaded, and with it
+  // the parent of the functions called (§88)
+  let lo = Infinity;
+  let hi = -1;
+  for (const { first, last } of lines.values()) [lo, hi] = [Math.min(lo, first), Math.max(hi, last)];
+  const own = (i: number) => parent[i] < 0 && rs[i].startOffset <= lo && rs[i].endOffset > hi;
+  const inner = rs.map((r, i) => r.fn && !own(i));
   const called = inner.some((x, i) => x && rs[i].count > 0) || (!inner.includes(true) && run.size > 0);
   return { run, spans, called };
 }

@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§87). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§88). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -311,7 +311,11 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§87). The ma
 - **A writer that works on part of the project runs the tests that reach its part** (§87).
   - `ppr run --affected --scope src/auth/` keeps, of the tests a change touches, those whose records ran code of the scope (for V8, a function of it: a test that only imports the module does not count) or that a change in the scope touched. The tests left out are named; the others' changes are left to them and to CI.
   - A record of a test that ran while one of its files was being written is stale, and the next `--affected` runs it again. `ppr state import DIR` takes another checkout's or CI's state into a new one.
-  - On copies of mizchi/newvcs's server (164 node:test tests), someone else's change and a broken change of one's own selected 54 tests; with the scope, 23 (12.3s against 17.5s, and 84.2s for the full native run). Both caught the one failing test. On its Rust side (1,083 cargo tests, most of which start the `nv` binary), the scope left out only 4 of 516, as almost every test runs code in almost every file.
+  - On copies of mizchi/newvcs's server (164 node:test tests), someone else's change and a broken change of one's own selected 54 tests; with the scope, 23 (12.3s against 17.5s, and 84.2s for the full native run). Both caught the one failing test. The 23 was too few: §88 found that §87 took most functions called after a process's first test for loaded only, and with that fixed the scope keeps 53. On its Rust side (1,083 cargo tests, most of which start the `nv` binary), the scope left out only 4 of 516, as almost every test runs code in almost every file.
+- **A writer can take a function as its part** (§88).
+  - `--scope src/fsck.rs:url_ok` names a function, method, class or module (`Foo::bar`, `Foo.bar`); `--scope FILE:N-M` names lines. It keeps the tests whose records ran those lines, mapped back through the file's recorded snapshot when the file has changed since.
+  - On newvcs's Rust side the file scope ran 512 tests in 324.7s; `url_ok` ran 2 (0.4s of tests once built), and both failing tests were among them. On the server, `curlOk` cut 54 tests to 1 (0.9s).
+  - V8 leaves a file's own range out of every per-test take after the first, so §87 had counted most called functions as loaded only. Fixed, the tests that reach the server's `src/fsck.ts` went from 44 to 116. A `///` doc comment in JS/TS is no longer counted as a code line.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -336,7 +340,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§87). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §87, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (207 items).
+- Every limit that remains as of §88, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (213 items).
 
 ## Map of documents (in Japanese)
 
@@ -348,8 +352,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§87). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§87), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §87 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§88), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §88 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |

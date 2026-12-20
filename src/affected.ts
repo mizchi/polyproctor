@@ -47,7 +47,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, relative } from 'node:path';
-import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
+import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, isBlockFile, langOf, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeByLine, lexes, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
@@ -74,9 +74,11 @@ export interface MapFile {
   /**
    * V8: 1 when the test ran code of the file that loading it does not run (a function of it; a file
    * with no function: any of it), 0 when it only loaded it (src/coverage.ts, called). None: not known
-   * (other formats, older maps): its lines say. --scope's reach (reachesScope).
+   * (other formats, older maps): its lines say. --scope's reach (reachesScope). §87's maps named it
+   * fn, and gave 0 to most tests that called one after the first test of their process (V8 leaves the
+   * file's own range out of a take once the module has loaded): fn is not read, its lines say (§88).
    */
-  fn?: 0 | 1;
+  calls?: 0 | 1;
 }
 
 /**
@@ -304,7 +306,7 @@ export function recordRun(
           unrun = unrun.filter((id) => !known.has(id) || prevUnrun.has(id));
         }
       }
-      files[f] = { hash, lines, ...(sp ? { spans: sp, fn: c.called?.has(f) ? 1 : 0 } : {}), ...(unrun ? { unrun, bv: BLOCKS_VERSION } : {}) };
+      files[f] = { hash, lines, ...(sp ? { spans: sp, calls: c.called?.has(f) ? 1 : 0 } : {}), ...(unrun ? { unrun, bv: BLOCKS_VERSION } : {}) };
     }
     // the files it read that are not code it ran: whole, by their hash
     for (const f of c.reads ?? []) {
@@ -1051,15 +1053,137 @@ export function inScope(scope: string[], file: string): boolean {
   return scope.some((p) => (p === '' || p.endsWith('/') ? file.startsWith(p) : /[*?[]/.test(p) ? matchesGlob(file, p) : file === p));
 }
 
+/** A part of a file in a scope: FILE:NAME (a function, a method, a class, a module; Foo::bar, Foo.bar, Foo > bar) or FILE:N, FILE:N-M (its lines as it is now). */
+export interface ScopePart {
+  file: string;
+  sel: string;
+}
+
+/** a scope's path as a part of a file (a file with an extension, then : and what of it), else undefined (a file, a directory, a glob) */
+export function scopePart(p: string): ScopePart | undefined {
+  if (p.endsWith('/') || /[*?[]/.test(p)) return undefined;
+  const m = /^(.+?\.[^/:]+):(.+)$/.exec(p);
+  return m ? { file: m[1], sel: m[2] } : undefined;
+}
+
+/**
+ * Whether a block's id names what parts say: the last part is a name of its own (a word of its
+ * first line, as its id has it: "fn url_ok", "export function curlOk", "func T.Name"), and the
+ * others, in order, are names before it, of its containers or of its own line ("impl Foo > fn bar"
+ * for Foo::bar, "func T.Name" for T.Name).
+ */
+function blockNamed(id: string, parts: string[]): boolean {
+  const segs = id.split(' > ').map((x) => x.replace(/#\d+$/, '').match(/[A-Za-z_$][\w$']*/g) ?? []);
+  const own = segs[segs.length - 1];
+  const above = segs.slice(0, -1).flat();
+  return own.some((w, i) => {
+    if (w !== parts[parts.length - 1]) return false;
+    let j = 0;
+    for (const x of [...above, ...own.slice(0, i)]) if (j < parts.length - 1 && x === parts[j]) j++;
+    return j === parts.length - 1;
+  });
+}
+
+/**
+ * The lines (from 1) of a source that a part names (sel: what follows FILE:): N or N-M, those
+ * lines; else a name, the lines of each block it names (src/blocks.ts) but what runs when the file
+ * loads, not when it is called: its decorators, and in Python its def (a container's members are
+ * its lines too). Undefined when it names nothing of the source.
+ */
+export function partLines(src: string, file: string, sel: string): Set<number> | undefined {
+  const text = src.split('\n');
+  const span = /^(\d+)(?:-(\d+))?$/.exec(sel);
+  if (span) {
+    const [a, b] = [Number(span[1]), Math.min(Number(span[2] ?? span[1]), text.length)];
+    if (a < 1 || a > b) return undefined;
+    return new Set(Array.from({ length: b - a + 1 }, (_, i) => a + i));
+  }
+  const parts = sel.split(/::|\.|\s*>\s*/).filter(Boolean);
+  if (!parts.length || !isBlockFile(file)) return undefined;
+  const bs = blocksOf(src, file).filter((b) => blockNamed(b.id, parts));
+  if (!bs.length) return undefined;
+  const py = langOf(file)?.indent;
+  const out = new Set<number>();
+  for (const b of bs) {
+    let h = b.from;
+    while (h < b.to && /^(@|#!?\[)/.test(text[h - 1].trim())) h++;
+    if (py && h < b.to) h++;
+    for (let l = h; l <= b.to; l++) out.add(l);
+  }
+  return out;
+}
+
+/** lines (from 1) of now, as the lines of was they come from: of a line a change replaced, the lines it replaced (none, for a line it added) */
+export function linesBefore(was: string, now: string, ls: Iterable<number>): Set<number> {
+  if (was === now) return new Set(ls);
+  const hs = diffLines(was, now);
+  const out = new Set<number>();
+  let k = 0;
+  let off = 0;
+  for (const l of [...ls].sort((x, y) => x - y)) {
+    const j = l - 1;
+    while (k < hs.length && hs[k].d <= j) {
+      off += hs[k].d - hs[k].c - (hs[k].b - hs[k].a);
+      k++;
+    }
+    if (k < hs.length && hs[k].c <= j) for (let i = hs[k].a; i < hs[k].b; i++) out.add(i + 1);
+    else out.add(j - off + 1);
+  }
+  return out;
+}
+
 /**
  * Whether a record's test reaches the scope: it ran code of a file in it, read one, or its test file
- * is in it. Of a V8 file, code that loading it does not run (fn: a function of it): a test that only
+ * is in it. Of a V8 file, code that loading it does not run (calls: a function of it): a test that only
  * imports the module, as most of a project's tests import its core, does not reach it. Of other
  * formats (and older maps), any line of it.
  */
-export function reachesScope(e: MapEntry, unitFile: string, scope: string[]): boolean {
+export function reachesScope(e: MapEntry, unitFile: string, scope: string[], partsAt?: PartsAt): boolean {
   if (inScope(scope, unitFile)) return true;
-  return Object.entries(e.files).some(([f, mf]) => (mf.read || (mf.fn !== undefined ? mf.fn === 1 : mf.lines.length > 0 || (mf.spans?.length ?? 0) > 0)) && inScope(scope, f));
+  return Object.entries(e.files).some(([f, mf]) => {
+    if ((mf.read || (mf.calls !== undefined ? mf.calls === 1 : mf.lines.length > 0 || (mf.spans?.length ?? 0) > 0)) && inScope(scope, f)) return true;
+    const ls = partsAt?.(f, mf.hash);
+    return !!ls && (mf.read || mf.lines.some((l) => ls.has(l)));
+  });
+}
+
+/** of a file, the lines the scope's parts name in it as a record ran it (its snapshot's hash): undefined when no part names the file */
+export type PartsAt = (file: string, hash: string | undefined) => Set<number> | undefined;
+
+/**
+ * The scope's parts of files (FILE:NAME, FILE:N-M), resolved: each names lines of the file as it is
+ * now (partLines), which a record's snapshot of the file has where the diff from it to now puts them
+ * (linesBefore; without a snapshot, the same lines). What a part names nothing of now names nothing.
+ */
+export function partsOf(map: CoverageMap, root: string, scope: string[]): PartsAt | undefined {
+  const parts = scope.flatMap((p) => scopePart(p) ?? []);
+  if (!parts.length) return undefined;
+  const now = new Map<string, Set<number> | undefined>();
+  const memo = new Map<string, Set<number> | undefined>();
+  const textOf = (f: string) => {
+    try {
+      return readFileSync(join(root, f), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  return (f, hash) => {
+    const ps = parts.filter((p) => p.file === f);
+    if (!ps.length) return undefined;
+    const key = `${f}\0${hash ?? ''}`;
+    if (memo.has(key)) return memo.get(key);
+    const text = textOf(f);
+    if (!now.has(f)) {
+      const ls = new Set<number>();
+      for (const p of ps) for (const l of (text === undefined ? undefined : partLines(text, f, p.sel)) ?? []) ls.add(l);
+      now.set(f, ls.size ? ls : undefined);
+    }
+    const ls = now.get(f);
+    const was = hash === undefined ? undefined : map.snapshots[hash];
+    const out = !ls || text === undefined ? undefined : was === undefined ? ls : linesBefore(was, text, ls);
+    memo.set(key, out);
+    return out;
+  };
 }
 
 export interface ScopeResult {
@@ -1071,7 +1195,9 @@ export interface ScopeResult {
 /**
  * What of a selection a scope keeps: of each unit, the tests whose records reach the scope
  * (reachesScope), and those a change in the scope selected (a pick that touched a file of it: a
- * change to the top level of a module touches every test that loads it); a unit whole when its test file is in the scope, when no record says what it
+ * change to the top level of a module touches every test that loads it); of a part of a file
+ * (FILE:NAME, FILE:N-M: partsOf), the tests whose records ran a line of it, as the file was when they
+ * ran (§88); a unit whole when its test file is in the scope, when no record says what it
  * reaches (a new test file, a suite without coverage, nothing recorded yet), or when it runs whole
  * for a change of its test file that the records do not cover (it may hold tests no record has).
  * After a rebase, a test only the others' changes touch is left to them (and to the CI); one that
@@ -1080,6 +1206,9 @@ export interface ScopeResult {
 export function scopeChoice(map: CoverageMap, sel: SuiteChoice[], o: { root: string; suites: SuiteSpec[]; scope: string[] }): ScopeResult {
   const left: ScopeResult['left'] = [];
   const k = (n: string[]) => n.join('\0');
+  // files, directories, globs; parts of files (FILE:NAME, FILE:N-M), by their lines
+  const scope = o.scope.filter((p) => !scopePart(p));
+  const partsAt = partsOf(map, o.root, o.scope);
   const out = sel.map((c): SuiteChoice => {
     const s = o.suites.find((x) => x.name === c.suite);
     if (!s) return c;
@@ -1089,12 +1218,14 @@ export function scopeChoice(map: CoverageMap, sel: SuiteChoice[], o: { root: str
     for (const u of c.units) {
       const unitFile = relative(o.root, join(o.root, s.cwd, u.unit));
       const es = map.entries.filter((e) => e.suite === c.suite && e.unit === u.unit);
-      if (inScope(o.scope, unitFile) || !es.length || u.kind === 'unit') {
+      if (inScope(scope, unitFile) || !es.length || u.kind === 'unit') {
         units.push(u);
         continue;
       }
       const names = u.tests ?? es.map((e) => e.name);
-      const reach = new Set([...es.filter((e) => reachesScope(e, unitFile, o.scope)).map((e) => k(e.name)), ...u.picks.filter((p) => p.touched.some((t) => inScope(o.scope, t.file))).map((p) => k(p.name))]);
+      // (of a part, its records alone: a change in it touches only tests that ran its lines, and one
+      // around it, at the top of the module, is not in it)
+      const reach = new Set([...es.filter((e) => reachesScope(e, unitFile, scope, partsAt)).map((e) => k(e.name)), ...u.picks.filter((p) => p.touched.some((t) => inScope(scope, t.file))).map((p) => k(p.name))]);
       const mine = names.filter((n) => reach.has(k(n)));
       for (const n of names) {
         if (reach.has(k(n))) continue;

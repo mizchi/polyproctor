@@ -87,7 +87,9 @@
 //          them or read a file of them, or whose test file is in them, and those nothing is recorded of;
 //          the others are left out, and named (src/affected.ts, scopeChoice). A path that ends with /, or
 //          is a directory, holds what is under it; one with * ? [ is a glob; relative to the current
-//          directory. An empty value is no scope (--scope "$AGENT_SCOPE" with nothing declared)
+//          directory. FILE:NAME is a function, method, class or module of the file (bar, Foo::bar,
+//          Foo.bar), FILE:N-M its lines: the tests whose records ran a line of it (§88). An empty value
+//          is no scope (--scope "$AGENT_SCOPE" with nothing declared)
 // --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
 //          every run of a suite with "coverage" records what its tests ran (.proctor/<config>/coverage-map.json)
 //          unless --no-record
@@ -202,7 +204,7 @@ import type { Coverage, CoverageFormat } from './coverage.ts';
 import { COVERAGE_FORMATS, coverageText, overlap, readCoverage, sourceCode, toLcov, unitVsE2e } from './coverage.ts';
 import { unitOfCase } from './adapters.ts';
 import type { SuiteChoice, UnitChoice } from './affected.ts';
-import { emptyMap, loadMap, observationsOf, recordRun as recordMap, scopeChoice, scopeText, selectAffected, selectionText } from './affected.ts';
+import { emptyMap, loadMap, observationsOf, partLines, recordRun as recordMap, scopeChoice, scopePart, scopeText, selectAffected, selectionText } from './affected.ts';
 import { emptyHistory, observe, riskOf, testKey } from './risk.ts';
 import { importHistory, importMap, mergeHistory, mergeMaps } from './statemerge.ts';
 import { CHECKPOINT_FILE, carriedOf, codeKeyOf, nextCheckpoint, passedUnits, readCheckpoint, resumeSwitch, writeCheckpoint } from './checkpoint.ts';
@@ -1132,11 +1134,28 @@ function everyUnit(st: Setup, map: ReturnType<typeof loadMap>, sel: SuiteChoice[
 function scopeOf(): string[] | undefined {
   const given = (flags.scope ?? []).flatMap((v) => v.split(',')).map((p) => p.trim()).filter(Boolean);
   if (!given.length) return undefined;
-  return given.map((p) => {
-    const abs = resolve(p);
+  const inside = (p: string, abs: string) => {
     const rel = relative(root, abs).split(sep).join('/');
     if (rel.startsWith('..') || isAbsolute(rel)) throw new UsageError(`--scope: ${p} is outside the project (${root})`, 'give paths inside the project, relative to the current directory');
-    if (/[*?[]/.test(p)) return rel;
+    return rel;
+  };
+  const isFile = (abs: string) => existsSync(abs) && statSync(abs).isFile();
+  return given.map((p) => {
+    const abs = resolve(p);
+    if (/[*?[]/.test(p)) return inside(p, abs);
+    // FILE:NAME, FILE:N-M: a part of a file there is (the first : after which the file is one)
+    if (!existsSync(abs)) {
+      for (let i = p.indexOf(':'); i > 0; i = p.indexOf(':', i + 1)) {
+        const [file, sel] = [p.slice(0, i), p.slice(i + 1)];
+        if (!sel || !isFile(resolve(file))) continue;
+        const rel = inside(p, resolve(file));
+        const part = `${rel}:${sel}`;
+        if (!scopePart(part)) throw new UsageError(`--scope: ${p}: a part of a file needs a file with an extension`, 'give the file whole');
+        if (!partLines(readFileSync(resolve(file), 'utf8'), rel, sel)) throw new UsageError(`--scope: ${file} has nothing named ${sel}`, 'give a function, method, class or module of it by name (bar, Foo::bar, Foo.bar), or its lines (N or N-M)');
+        return part;
+      }
+    }
+    const rel = inside(p, abs);
     const dir = p.endsWith('/') || (existsSync(abs) && statSync(abs).isDirectory());
     return dir ? (rel ? `${rel}/` : '') : rel;
   });

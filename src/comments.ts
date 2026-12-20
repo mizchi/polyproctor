@@ -1029,8 +1029,11 @@ function makeLine(s: string, at: number): string {
 }
 
 const JS = /\.[cm]?[jt]sx?$/;
-/** JS/TS comments a tool reads: /// <reference>, //# sourceMappingURL, a test environment, a bundler's annotations */
-const jsKept = (t: string) => /^(?:\/\/[/#]|#!)/.test(t) || /@(?:jest|vitest)-environment\b|^\/\*\s*[#@]__[A-Z_]+__\s*\*\/$|webpack[A-Z]\w*\s*:|@vite-ignore/.test(t);
+/**
+ * JS/TS comments a tool reads: /// <reference> (TS's directives: /// then a tag; a /// of words is a
+ * doc comment, §88), //# sourceMappingURL, a test environment, a bundler's annotations
+ */
+const jsKept = (t: string) => /^(?:\/\/\/\s*<|\/\/#|#!)/.test(t) || /@(?:jest|vitest)-environment\b|^\/\*\s*[#@]__[A-Z_]+__\s*\*\/$|webpack[A-Z]\w*\s*:|@vite-ignore/.test(t);
 
 type Parse = (file: string, src: string) => { program: unknown; comments: { start: number; end: number }[]; errors: unknown[] };
 let parseJs: Parse | undefined;

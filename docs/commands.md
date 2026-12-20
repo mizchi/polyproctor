@@ -91,6 +91,7 @@ node scripts/ci-kpi.mjs --runs 8                # GitHub Actions の最近の 8 
 node bin/ppr.mjs run --config proctor.self.json --resume  # 同じコードのそれまでの実行で通らなかったものだけを流す: 落ちたユニット、--bail で止めた、始めなかったユニット、理由をテストが言わずに死んだ batch のユニット。同じコードとは、CI なら run と commit（GitHub の GITHUB_RUN_ID、GITHUB_JOB、GITHUB_SHA。「Re-run failed jobs」はそのまま。ほかの CI は PPR_RESUME_KEY）、手元なら git の HEAD と変えたファイルの中身（ppr の状態と、追跡しない出力 coverage/ や target/ などは除く）。suite の構成が変わればその suite は流し直す。全部通っていたら全部を流し直す。記録する実行はどれも（--resume でなくても）.proctor/<構成>/checkpoint.json を書く。PPR_RESUME=off（0、false、no）なら、--resume でも checkpoint を使わずに全部を流す（checkpoint は書く）。on、1、true、yes、空はそのまま。ほかの値は終了コード 2（86）
 node bin/ppr.mjs run --affected --scope src/auth/  # 変更が届くテストのうち、自分の受け持ちに届くものだけを流す（87）。受け持ちは、ディレクトリ（/ で終わるか、実在するもの。その下の全部）、glob（* ? [）、ファイル。, で区切るか、--scope を繰り返す。空（--scope "$AGENT_SCOPE" の未設定）なら受け持ちなし。プロジェクトの外は終了コード 2。届くとは、記録の上で、受け持ちのファイルの関数のコードを走らせた（V8。読み込んで先頭の文だけが走ったのは届かない。関数のないファイルは、どこかを走らせた）、行を走らせた（ほかの形式）、読んだ、テストのファイルが受け持ちの中にある、受け持ちの中の変更がそのテストを選んだ、のどれか。外したテストは、名前と、前に走ったときの時間を出す。記録のないユニット、記録にないテストがあるかもしれないユニット（テストのファイルが記録の外で変わった）は丸ごと残す
 node bin/ppr.mjs run --scope src/auth/,src/session.ts  # --affected なしなら、受け持ちに届くテストの全部（87）
+node bin/ppr.mjs run --affected --scope src/fsck.rs:url_ok  # 関数の単位の受け持ち（88）。FILE:NAME は、ファイルの関数、メソッド、クラス、モジュール（bar、Foo::bar、Foo.bar、Foo > bar）。FILE:N、FILE:N-M は、今のファイルの行。届くとは、記録の上でその行のどれかを走らせたこと。行は、記録したときのファイル（記録が持つ写し）との差分で、そのときの行に写して比べる。デコレーター、Python の def の行（読み込んだときに走る）は入れない。今のファイルにその名前がなければ終了コード 2
 node bin/ppr.mjs affected --scope src/auth/         # 流さずに、何を選び、受け持ちで何を外すかを出す（87）
 node bin/ppr.mjs state import ../ci-state/proctor.self  # ほかの場所で作った状態（CI の .proctor/<構成> を artifact にしたもの、別の checkout のもの）を、この checkout の状態に取り込む（87）。coverage map は、両方にあるテストなら新しい記録を取る（ただし、ここで落ちた記録は残す）。履歴は、観測の多いほう（同じならここの）。結果の DB は合わせる。取り込んだ後の --affected は、取り込んだ記録から選ぶ
 node bin/ppr.mjs run --pass-with-no-tests       # テストを見つけない suite、テストを 1 つも報告しない suite でも落とさない（既定は落とす、84）
@@ -109,6 +110,8 @@ ppr state import ci-state/proctor.config         # 初めの checkout で 1 回:
 git fetch origin && git rebase origin/dev
 ppr run --affected --scope "$AGENT_SCOPE" --bail  # 受け持ちと、受け持ちの変更が届くテスト。落ちたら直してから push
 ```
+
+受け持ちが関数なら、`AGENT_SCOPE=src/fsck.rs:url_ok,src/fsck.rs:credential_ok` のように関数で書く（88）。テストが 1 つのバイナリを起動し、そのバイナリが多くのファイルを走らせるプロジェクト（newvcs の nv）では、ファイルの受け持ちはほとんど絞れず、関数の受け持ちが絞る。
 
 newvcs の `nv.toml` なら、書き込みのたびに後ろで流す検査にできる（`auto = true`）。nv は、流している間にファイルが変わった検査の結果を捨てる。ppr は、その間に書かれたファイルを走らせたテストの記録を古い（stale）として、次の `--affected` で流し直す。
 

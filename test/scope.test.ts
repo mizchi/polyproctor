@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { CoverageMap, MapEntry, SuiteChoice } from '../src/affected.ts';
-import { emptyMap, gitIgnored, inScope, reachesScope, recordRun, scopeChoice, scopeText, selectAffected, writtenSince } from '../src/affected.ts';
+import { emptyMap, gitIgnored, inScope, linesBefore, partLines, reachesScope, recordRun, scopeChoice, scopePart, scopeText, selectAffected, writtenSince } from '../src/affected.ts';
 import type { Coverage } from '../src/coverage.ts';
 import { unionInto, v8Lines } from '../src/coverage.ts';
 import type { HistoryData } from '../src/history.ts';
@@ -74,9 +74,12 @@ test('reachesScope: code it ran or a file it read in the scope, or its test file
   assert.ok(reachesScope(e({}), 't/x.test.mjs', ['t/']));
   assert.ok(!reachesScope(e({ 'shop/cart.mjs': { hash: 'h', lines: [1] } }), 't/x.test.mjs', ['auth/']));
   // V8: whether it ran a function of the file, not only its top level (the import, a const)
-  assert.ok(!reachesScope(e({ 'auth/login.mjs': { hash: 'h', lines: [1, 2], spans: [[0, 9]], fn: 0 } }), 't/x.test.mjs', ['auth/']));
-  assert.ok(reachesScope(e({ 'auth/login.mjs': { hash: 'h', lines: [1, 2, 5], spans: [[0, 9]], fn: 1 } }), 't/x.test.mjs', ['auth/']));
-  assert.ok(reachesScope(e({ 'auth/data.json': { hash: 'h', lines: [], read: true, fn: 0 } }), 't/x.test.mjs', ['auth/']));
+  assert.ok(!reachesScope(e({ 'auth/login.mjs': { hash: 'h', lines: [1, 2], spans: [[0, 9]], calls: 0 } }), 't/x.test.mjs', ['auth/']));
+  assert.ok(reachesScope(e({ 'auth/login.mjs': { hash: 'h', lines: [1, 2, 5], spans: [[0, 9]], calls: 1 } }), 't/x.test.mjs', ['auth/']));
+  assert.ok(reachesScope(e({ 'auth/data.json': { hash: 'h', lines: [], read: true, calls: 0 } }), 't/x.test.mjs', ['auth/']));
+  // §87's fn, wrong for most tests after the first of a process: not read, the lines say
+  const old = { hash: 'h', lines: [1, 2], spans: [[0, 9]], fn: 0 } as MapEntry['files'][string];
+  assert.ok(reachesScope(e({ 'auth/login.mjs': old }), 't/x.test.mjs', ['auth/']));
 });
 
 test('v8Lines called: a function of the file ran, not only its top level; a file with no function, any of it', () => {
@@ -96,7 +99,45 @@ test('v8Lines called: a function of the file ran, not only its top level; a file
   assert.equal(v8Lines(flat, [{ functionName: '', ranges: [{ startOffset: 0, endOffset: flat.length, count: 0 }] }], 'b.mjs').called, false);
 });
 
-test('recordRun keeps fn of a V8 file: 1 for one it called, 0 for one it loaded; none for other formats', () => {
+test("v8Lines called from V8's takes after the first: no range of the file's own, a function called with one in it not", () => {
+  // what V8 gives (node-each-hook.mjs takes between tests, each take resets the counts): a take after
+  // the module loaded leaves out its own range, and a function that did not run unless its parent did
+  const dir = tempDir('ppr-called-');
+  try {
+    const src = "const N = 3;\nexport function dotfile(p) {\n  if (!p) return false;\n  const ps = p.split('/');\n  return ps.some((x) => x.startsWith('.'));\n}\nexport function other(x) {\n  return [x].map((y) => y + N);\n}\n";
+    writeFileSync(join(dir, 'lib.mjs'), src);
+    const probe = [
+      "import { Session } from 'node:inspector/promises';",
+      'const s = new Session(); s.connect();',
+      "await s.post('Profiler.enable');",
+      "await s.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });",
+      "const lib = await import('./lib.mjs');",
+      "const take = async () => (await s.post('Profiler.takePreciseCoverage')).result.find((r) => r.url.endsWith('lib.mjs'))?.functions ?? [];",
+      'const out = [await take()];',
+      "lib.dotfile('');", // dotfile called, its arrow not
+      'out.push(await take());',
+      "lib.dotfile('a/.b'); lib.other(1);",
+      'out.push(await take());',
+      'out.push(await take());',
+      'console.log(JSON.stringify(out));',
+    ].join('\n');
+    writeFileSync(join(dir, 'probe.mjs'), probe);
+    const takes = JSON.parse(execFileSync(process.execPath, [join(dir, 'probe.mjs')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_V8_COVERAGE: '' } })) as Parameters<typeof v8Lines>[1][];
+    const [load, first, both, none] = takes.map((fns) => v8Lines(src, fns, 'lib.mjs'));
+    // loading it: its top level, no function
+    assert.deepEqual([[...load.run], load.called], [[1], false]);
+    assert.ok(!takes[1].some((f) => f.functionName === '' && f.ranges[0].startOffset === 0), "the take has no range of the file's own");
+    // dotfile called, its arrow not (V8 gives the arrow: its parent ran): before §88 dotfile, with no
+    // range of the file's own around it, was no function of it, the arrow with no count made it loaded only
+    assert.deepEqual([[...first.run].sort(), first.called], [[2, 3], true]);
+    assert.deepEqual([[...both.run].sort((a, b) => a - b), both.called], [[2, 3, 4, 5, 7, 8], true]);
+    assert.deepEqual([[...none.run], none.called], [[], false]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('recordRun keeps calls of a V8 file: 1 for one it called, 0 for one it loaded; none for other formats', () => {
   const root = tempDir('proctor-fn-');
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'src/a.mjs'), 'export function a() {\n  return 1;\n}\n');
@@ -104,7 +145,7 @@ test('recordRun keeps fn of a V8 file: 1 for one it called, 0 for one it loaded;
   writeFileSync(join(root, 'src/c.py'), 'def c():\n    return 3\n');
   const c = cov('t/x.test.mjs', ['x'], { 'src/a.mjs': [1, 2], 'src/b.mjs': [], 'src/c.py': [1] }, { spans: new Map([['src/a.mjs', [[0, 30]]], ['src/b.mjs', [[0, 6]]]]), called: new Set(['src/a.mjs']) });
   const m = recordRun(emptyMap(), [c], { root, suites: [suite], wholeUnits: new Set(), wholeSuites: new Set() });
-  assert.deepEqual([m.entries[0].files['src/a.mjs'].fn, m.entries[0].files['src/b.mjs'].fn, m.entries[0].files['src/c.py'].fn], [1, 0, undefined]);
+  assert.deepEqual([m.entries[0].files['src/a.mjs'].calls, m.entries[0].files['src/b.mjs'].calls, m.entries[0].files['src/c.py'].calls], [1, 0, undefined]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -161,6 +202,91 @@ test('scope narrows a suite that runs whole for an input no coverage names to th
   ]);
   assert.match(r.sel[0].whole ?? '', /; what reaches the scope$/);
   rmSync(p.root, { recursive: true, force: true });
+});
+
+test('scopePart: a file with an extension, then : and what of it; a directory, a glob, a file whole are none', () => {
+  assert.deepEqual(scopePart('src/a.ts:total'), { file: 'src/a.ts', sel: 'total' });
+  assert.deepEqual(scopePart('src/fsck.rs:Foo::bar'), { file: 'src/fsck.rs', sel: 'Foo::bar' });
+  assert.deepEqual(scopePart('src/a.b/c.rs:3-9'), { file: 'src/a.b/c.rs', sel: '3-9' });
+  for (const p of ['src/', 'src/a.ts', 'src/*.ts', 'Makefile:all', '']) assert.equal(scopePart(p), undefined, p);
+});
+
+test('partLines: the lines of what a name names, a member by its container, lines by number; not what runs when the file loads', () => {
+  const ts = 'export function total(xs) {\n  return xs.length;\n}\n\nclass Cart {\n  add(x) {\n    return x;\n  }\n}\nconst tax = (x) => {\n  return x * 2;\n};\n';
+  const ls = (src: string, file: string, sel: string) => {
+    const r = partLines(src, file, sel);
+    return r && [...r];
+  };
+  assert.deepEqual(ls(ts, 'a.ts', 'total'), [1, 2, 3]);
+  assert.deepEqual(ls(ts, 'a.ts', 'Cart.add'), [6, 7, 8]);
+  assert.deepEqual(ls(ts, 'a.ts', 'add'), [6, 7, 8]);
+  assert.deepEqual(ls(ts, 'a.ts', 'Cart'), [5, 6, 7, 8, 9]);
+  assert.deepEqual(ls(ts, 'a.ts', 'tax'), [10, 11, 12]);
+  assert.equal(ls(ts, 'a.ts', 'nothing'), undefined);
+  assert.equal(ls(ts, 'a.ts', 'Other.add'), undefined);
+  assert.deepEqual(ls(ts, 'a.ts', '2-3'), [2, 3]);
+  assert.deepEqual(ls(ts, 'a.ts', '11'), [11]);
+  for (const bad of ['0', '5-3', '99']) assert.equal(ls(ts, 'a.ts', bad), undefined, bad);
+  // Rust: impl Foo > fn bar as Foo::bar; an attribute is not what a call runs
+  const rs = 'pub struct Foo;\nimpl Foo {\n  #[inline]\n  pub fn bar(&self) -> u8 {\n    1\n  }\n}\n#[cfg(test)]\nmod tests {\n  #[test]\n  fn t() {}\n}\n';
+  assert.deepEqual(ls(rs, 'src/lib.rs', 'Foo::bar'), [4, 5, 6]);
+  assert.deepEqual(ls(rs, 'src/lib.rs', 'tests::t'), [11]);
+  // Python: a decorator and the def run when the module loads; the body when it is called
+  const py = '@cache\ndef rate(x):\n    return x * 2\n\ndef one(): return 1\n';
+  assert.deepEqual(ls(py, 'm.py', 'rate'), [3]);
+  assert.deepEqual(ls(py, 'm.py', 'one'), [5]);
+  // a file whose blocks are not read: lines only
+  assert.equal(ls('a\nb\n', 'notes.txt', 'a'), undefined);
+  assert.deepEqual(ls('a\nb\n', 'notes.txt', '1-2'), [1, 2]);
+});
+
+test('linesBefore: lines of the file now as the lines of the file as it was; a changed line as the lines it replaced, an added one as none', () => {
+  const was = 'a\nb\nc\nd\n';
+  assert.deepEqual([...linesBefore(was, was, [2, 4])], [2, 4]);
+  // two lines added above: what follows is two lines down now
+  const now = 'x\ny\na\nb\nC\nd\n';
+  assert.deepEqual([...linesBefore(was, now, [3, 4, 6])].sort(), [1, 2, 4]);
+  // the added lines come from nothing; the changed one from the one it replaced
+  assert.deepEqual([...linesBefore(was, now, [1, 2])], []);
+  assert.deepEqual([...linesBefore(was, now, [5])], [3]);
+  // lines taken out above
+  assert.deepEqual([...linesBefore('p\nq\na\nb\n', 'a\nb\n', [1, 2])], [3, 4]);
+});
+
+test('scope of a function: the tests whose records ran its lines, where the others\' changes moved them; a change of theirs outside it keeps nothing', () => {
+  const root = tempDir('proctor-scope-fn-');
+  mkdirSync(join(root, 'shop'));
+  mkdirSync(join(root, 't'));
+  const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+  const cart = 'export function total(xs) {\n  return xs.length;\n}\n\nexport function tax(x) {\n  return x * 2;\n}\n';
+  write('shop/cart.mjs', cart);
+  write('t/shop.test.mjs', 'shop tests\n');
+  const all = [
+    cov('t/shop.test.mjs', ['total'], { 'shop/cart.mjs': [1, 2] }),
+    cov('t/shop.test.mjs', ['tax'], { 'shop/cart.mjs': [5, 6] }),
+    cov('t/shop.test.mjs', ['both'], { 'shop/cart.mjs': [1, 2, 5, 6] }),
+  ];
+  const map = recordRun(emptyMap(), all, { root, suites: [suite], wholeUnits: new Set(['s:t/shop.test.mjs']), wholeSuites: new Set(['s']) });
+  const units = new Map([['s', ['t/shop.test.mjs']]]);
+  const kept = (scope: string[]) => {
+    const r = scopeChoice(map, selectAffected(map, { root, suites: [suite], units }), { root, suites: [suite], scope });
+    return { kept: r.sel[0].units.map((u) => u.tests?.map((t) => t.join(' > ')).sort() ?? 'whole'), left: r.left.map((t) => t.name.join(' > ')).sort() };
+  };
+  // the others changed total and put a line above it (a rebase); my change is in tax
+  write('shop/cart.mjs', 'export const RATE = 2;\nexport function total(xs) {\n  return xs.length + 0;\n}\n\nexport function tax(x) {\n  return x * 3;\n}\n');
+  // without a scope: all three
+  assert.deepEqual(selectAffected(map, { root, suites: [suite], units })[0].units.map((u) => u.picks.length), [3]);
+  // tax (now lines 6-8, lines 5-7 when they ran): tax and both, not total, which only their change touched
+  assert.deepEqual(kept(['shop/cart.mjs:tax']), { kept: [['both', 'tax']], left: ['total'] });
+  assert.deepEqual(kept(['shop/cart.mjs:6-8']), { kept: [['both', 'tax']], left: ['total'] });
+  // total: total and both; tax, which my change touched and which runs nothing of total, is left out
+  assert.deepEqual(kept(['shop/cart.mjs:total']), { kept: [['both', 'total']], left: ['tax'] });
+  // the file whole: all of them; a part and a file together: what either keeps
+  assert.deepEqual(kept(['shop/cart.mjs']).kept, ['whole']);
+  assert.deepEqual(kept(['shop/cart.mjs:tax', 'shop/']).kept, ['whole']);
+  // what is not there now names nothing
+  assert.deepEqual(kept(['shop/cart.mjs:gone']).kept, []);
+  rmSync(root, { recursive: true, force: true });
 });
 
 test('stale: a file written after the run began makes the records of the tests that ran it stale, and they run again; an output git ignores does not', async () => {
@@ -328,6 +454,14 @@ test('run --scope: every test that reaches the scope; with --affected, what of t
   r = ppr(dir, ['run', '--scope', '../elsewhere/']);
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /^error: --scope: \.\.\/elsewhere\/ is outside the project/m);
+  // a function of a file: the tests that ran it (login: login and checkout; nothing of shop)
+  r = ppr(dir, ['affected', '--scope', 'auth/login.mjs:login']);
+  assert.match(r.stderr, /^scope auth\/login\.mjs:login: 1 units kept; 1 selected tests left out that reach none of it .*: test\/shop\.test\.mjs \[total\]$/m);
+  r = ppr(dir, ['affected', '--scope', 'shop/cart.mjs:1-3']);
+  assert.match(r.stderr, /^scope shop\/cart\.mjs:1-3: 1 units kept; 0 selected tests left out/m);
+  r = ppr(dir, ['run', '--scope', 'auth/login.mjs:logout']);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /^error: --scope: auth\/login\.mjs has nothing named logout$/m);
   // a new checkout (a copy without .proctor) takes the state in, and selects as the first one does
   const copy = tempDir('proctor-scope-copy-');
   for (const f of ['auth/login.mjs', 'shop/cart.mjs', 'test/auth.test.mjs', 'test/shop.test.mjs', 'cfg.json']) {

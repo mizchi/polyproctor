@@ -10,6 +10,8 @@ test('comments: JS/TS by the parser, a // in a string or a regex is none', () =>
   // ones a tool reads: code
   const kept = ['#!/usr/bin/env node', '/** @vitest-environment jsdom */', '/// <reference types="node" />', 'export const a = /*#__PURE__*/ g(); //# sourceMappingURL=a.js.map'].join('\n');
   assert.deepEqual(code('a.ts', kept), kept.split('\n'));
+  // a /// of words is a doc comment, as in Rust (§88): no tool reads it
+  assert.deepEqual(code('a.ts', '/// The bulk threshold.\n///<amd-module name="a"/>\nexport const BULK = 5;'), ['', '///<amd-module name="a"/>', 'export const BULK = 5;']);
   // a comment and the blanks around it are one blank; its line breaks stay
   assert.deepEqual(code('a.js', 'f(a /* x */ ,b); x = a/**/+b;'), ['f(a ,b); x = a +b;']);
   assert.deepEqual(code('a.ts', 'const a = 1; /* x\ny */ const b = 2;'), ['const a = 1;', 'const b = 2;']);
