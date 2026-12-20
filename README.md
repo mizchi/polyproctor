@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§91). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§92). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -326,6 +326,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§91). The ma
   - V8 counts a class field's function (`static f =`, `#f =`, `private readonly f: T =`) and a const whose type has `=` in its type parameters with the function, not with the class or module that loads it. An arrow function whose parameters start on the next line (`const f = (`) is an inner function and a function block.
   - A suite with no name, a name twice, an unknown adapter, or a command with no `run` or `format` is a usage error (exit 2); before, four of these ended in ppr's own error (exit 3) and an unknown format in a test failure (exit 1).
   - `--scope` of a helper in a test file the records do not measure keeps what was selected of that file, instead of none of it.
+- **The next easy limits** (§92).
+  - A record mapped back from dist counts the line that declares a function with the function, though the map puts the function's start inside its parameters (`(k: LineKey) =>` at `k`). The test that starts bin/ppr.mjs reached 321 function blocks and 107 inner functions of src; now 292 and 79.
+  - The checkpoint is written each time a batch ends, so a run killed part way (a job's time out, a cancel) leaves the units its ended batches passed for `--resume`.
+  - An arrow function whose head starts its parameters (`const f = (a,`) or whose parameters call (`b = f()`) is a function; a function called where it is written (`(() => {…})()`) is not.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -350,7 +354,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§91). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §91, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (226 items).
+- Every limit that remains as of §92, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (227 items).
 
 ## Map of documents (in Japanese)
 
@@ -362,8 +366,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§91). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§91), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §91 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§92), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §92 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
