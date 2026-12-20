@@ -41,6 +41,9 @@ test('command: the inferred gate of any playwright test command, with proctor ne
   assert.equal(inferredGate({ run: [...run, '--list'], format: 'junit' }), undefined);
   assert.equal(inferredGate({ run: ['vitest', 'run', '--reporter=junit'], format: 'junit' }), undefined);
   assert.equal(commandAdapter({ run, format: 'junit', gate: ['x'] }, '/R').invocation('/c', ['a'], 1, '/o').env?.PW_TEST_REPORTER, undefined);
+  // a gate given: the units where it says {units}, else after it, and no {grep} (it looks at all of them: until §95 no test said so)
+  assert.deepEqual(commandAdapter({ run, format: 'junit', gate: ['x', '--list', '--grep={grep}'] }, '/R').gate!('/c', ['a', 'b'], '/d')!.argv, ['x', '--list', 'a', 'b']);
+  assert.deepEqual(commandAdapter({ run, format: 'junit', gate: ['x', '{units}', '--list'] }, '/R').gate!('/c', ['a'], '/d')!.argv, ['x', 'a', '--list']);
 });
 
 test('command: discovery by glob or command, cases to units', async () => {

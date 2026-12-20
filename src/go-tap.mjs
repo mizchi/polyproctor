@@ -288,7 +288,7 @@ function point(t, status, ms, text, said, startedAt) {
     yaml.push(`error: ${JSON.stringify(message)}`, 'stack: |-', ...text.split('\n').map((l) => `  ${l}`));
   }
   const why = status === 'skipped' ? (said ?? text.split('\n').find((l) => /^\s+\S+\.go:\d+: /.test(l))?.trim() ?? '') : '';
-  say([`${status === 'failed' ? 'not ok' : 'ok'} ${n} - ${t.name}${status === 'skipped' ? ` # SKIP${why ? ` ${why}` : ''}` : ''}`, '  ---', ...yaml.map((y) => `  ${y}`), '  ...']);
+  say([`${status === 'failed' ? 'not ok' : 'ok'} ${n} - ${t.name.replace(/\\/g, '\\\\').replace(/#/g, '\\#')}${status === 'skipped' ? ` # SKIP${why ? ` ${why}` : ''}` : ''}`, '  ---', ...yaml.map((y) => `  ${y}`), '  ...']);
 }
 
 /**

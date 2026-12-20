@@ -246,7 +246,7 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
       if (sub) {
         const out = flush();
         open.length = depth;
-        open[depth] = sub[1];
+        open[depth] = tapUnescape(sub[1]);
         if (depth > 0) starts[depth - 1] ??= held.length;
         return out;
       }
@@ -261,7 +261,7 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
         directive = { kind: dm[1].toLowerCase() as 'skip' | 'todo', reason: dm[2] };
         desc = desc.slice(0, dm.index);
       }
-      desc = desc.replace(/\\#/g, '#').trim() || `test ${m[2] ?? ''}`.trim();
+      desc = tapUnescape(desc).trim() || `test ${m[2] ?? ''}`.trim();
       pending = { ok: m[1] === 'ok', desc, directive, depth, yaml: [], inYaml: false };
       return out;
     },
@@ -277,6 +277,13 @@ function tapParser(suite: string, rel: (p: string) => string): StreamParser {
     },
   );
 }
+
+/**
+ * A TAP name as written, unescaped: `\#` is `#` and `\\` is a backslash (TAP 14; node's reporter and
+ * ppr's write both). Until §95 a backslash stayed doubled, so a test named `a \ b` was not the test
+ * its coverage and its --grep named.
+ */
+const tapUnescape = (s: string) => s.replace(/\\([\\#])/g, '$1');
 
 /** The top-level keys of a small YAML block, as strings (enough for TAP diagnostics). */
 function yamlMap(ls: string[]): Record<string, string> {

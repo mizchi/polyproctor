@@ -113,7 +113,7 @@ export function toTap(cs0: TestCase[]): string {
       const g = groups.get(key)!;
       n++;
       if (key.startsWith('g:')) {
-        out.push(`${ind}# Subtest: ${g[0].name[p]}`);
+        out.push(`${ind}# Subtest: ${tapEscape(g[0].name[p])}`);
         const ok = emit(g, p + 1, depth + 1);
         allOk &&= ok;
         point(ind, ok, n, g[0].name[p]);

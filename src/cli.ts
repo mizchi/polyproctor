@@ -1083,13 +1083,17 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult, since: num
     }
     return [...ok].map(([unit, k]) => ({ suite: b.batch.suite, unit, name: [], ok: k }));
   });
-  if (!covs.length && !cut.length) return;
+  // (before the map: a run whose tests all came without coverage of their own records them too)
+  const uncovered = uncoveredOf(st, result, covs);
+  if (!covs.length && !cut.length && !uncovered.length) return;
   const map = loadMap(mapPath());
   // what the tests that ran did, against why they ran: the selection the map before the run makes
   // (the files are as they were when the run started)
   const before = selectAffected(map, { root, suites: st.config.suites, units: unitPaths(st) });
   const ran = [
     ...covs.flatMap((c) => (c.unit === undefined ? [] : [{ suite: c.suite, unit: c.unit, name: c.name, ok: c.ok ?? true }])),
+    // and those with none of their own: what they did, all the same (§95)
+    ...uncovered.map((u) => ({ suite: u.suite, unit: u.unit, name: u.name, ok: u.ok })),
     // suites without coverage: their units, as a whole
     ...result.batches.filter((b) => !b.stopped && !st.config.suites.find((s) => s.name === b.batch.suite)?.coverage).flatMap((b) => b.units.map((u) => ({ suite: b.batch.suite, unit: u.path, name: [], ok: u.ok }))),
     ...cut,
@@ -1102,7 +1106,14 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult, since: num
   const unitsOf = (s: SuiteSpec) => (shardShare?.get(s.name)?.length ? shardShare.get(s.name)! : (st.units.get(s.name) ?? []));
   const wholeSuites = new Set(st.config.suites.filter((s) => unitsOf(s).length > 0 && unitsOf(s).every((u) => wholeUnits.has(`${s.name}:${u.path}`))).map((s) => s.name));
   const at = new Date().toISOString();
-  recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites, at, since });
+  if (uncovered.length)
+    console.error(
+      `coverage: ${uncovered.length} tests ran with no coverage of their own (${uncovered
+        .slice(0, 3)
+        .map((u) => `${u.unit} ${u.name.join(' > ')}`)
+        .join('; ')}${uncovered.length > 3 ? '; …' : ''}): --affected and --scope keep them until a run records theirs`,
+    );
+  recordMap(map, covs, { root, suites: st.config.suites, wholeUnits, wholeSuites, at, since, uncovered });
   const stale = map.entries.filter((e) => e.stale && e.at === at);
   if (stale.length) console.error(`coverage: ${stale.length} tests ran while files of theirs were written (${[...new Set(stale.flatMap((e) => e.stale!))].slice(0, 4).join(', ')}): --affected runs them again`);
   mark('coverage: into the map');
@@ -1111,6 +1122,31 @@ function recordCoverage(st: Setup, runDir: string, result: RunResult, since: num
 }
 
 const unitPaths = (st: Setup) => new Map([...st.units].map(([s, us]) => [s, us.map((u) => u.path)]));
+
+/**
+ * The tests of suites with coverage that ran (passed or failed, in a batch --bail did not stop) and
+ * that no coverage is of: neither their own nor their unit's as a whole. Until §95 they left no
+ * record, and nothing said so: --affected ran them only when their test file changed (a name with a
+ * backslash, which TAP doubled, was one).
+ */
+function uncoveredOf(st: Setup, result: RunResult, covs: Coverage[]): { suite: string; unit: string; name: string[]; ok: boolean; ms?: number }[] {
+  const has = new Set(covs.map((c) => `${c.suite}\0${c.unit}\0${c.name.join('\0')}`));
+  const out = new Map<string, { suite: string; unit: string; name: string[]; ok: boolean; ms?: number }>();
+  for (const b of result.batches) {
+    if (b.stopped || !st.config.suites.find((s) => s.name === b.batch.suite)?.coverage) continue;
+    const units = b.batch.units.map((u) => u.path);
+    for (const c of b.cases ?? []) {
+      if (c.status !== 'passed' && c.status !== 'failed') continue;
+      const unit = unitOfCase(c.file, units);
+      if (unit === undefined) continue;
+      const k = `${b.batch.suite}\0${unit}\0${c.name.join('\0')}`;
+      if (has.has(k) || has.has(`${b.batch.suite}\0${unit}\0`)) continue;
+      // its last attempt says
+      out.set(k, { suite: b.batch.suite, unit, name: c.name, ok: c.status === 'passed', ...(c.ms !== undefined ? { ms: c.ms } : {}) });
+    }
+  }
+  return [...out.values()];
+}
 
 /** --status: where to post the run's commit statuses (undefined, said on stderr, when the CI does not say) */
 function statusOf(kind: string) {

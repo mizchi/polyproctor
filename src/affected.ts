@@ -183,6 +183,12 @@ export interface MapEntry {
    * recorded is the text at the end, not necessarily what it ran on, so it runs again (selectAffected)
    */
   stale?: string[];
+  /**
+   * it ran, but no coverage of its own came for it (a name its coverage did not have, a process killed
+   * before it wrote): what it reaches is not known, so --affected and --scope keep it until a run
+   * records its own (§95)
+   */
+  uncovered?: true;
 }
 
 export interface CoverageMap {
@@ -259,7 +265,17 @@ export function gitIgnored(root: string, files: string[]): Set<string> {
 export function recordRun(
   map: CoverageMap,
   covs: Coverage[],
-  o: { root: string; suites: SuiteSpec[]; wholeUnits: Set<string>; wholeSuites: Set<string>; at?: string; since?: number; ignored?: (files: string[]) => Set<string> },
+  o: {
+    root: string;
+    suites: SuiteSpec[];
+    wholeUnits: Set<string>;
+    wholeSuites: Set<string>;
+    at?: string;
+    since?: number;
+    ignored?: (files: string[]) => Set<string>;
+    /** the tests that ran with no coverage of their own (MapEntry.uncovered) */
+    uncovered?: { suite: string; unit: string; name: string[]; ok: boolean; ms?: number }[];
+  },
 ): CoverageMap {
   const at = o.at ?? new Date().toISOString();
   const key = (e: { suite: string; unit?: string; name: string[] }) => `${e.suite}\0${e.unit}\0${e.name.join('\0')}`;
@@ -315,6 +331,12 @@ export function recordRun(
       if (hash) files[f] = { hash, lines: [], read: true };
     }
     fresh.set(key(c), { suite: c.suite, unit: c.unit, name: c.name, ...(c.ms !== undefined ? { ms: c.ms } : {}), ok: c.ok ?? true, ...(unitHash ? { unitHash } : {}), files, at });
+  }
+  for (const u of o.uncovered ?? []) {
+    const s = o.suites.find((x) => x.name === u.suite);
+    if (!s || fresh.has(key(u))) continue;
+    const unitHash = snap(relative(o.root, join(o.root, s.cwd, u.unit)));
+    fresh.set(key(u), { suite: u.suite, unit: u.unit, name: u.name, ...(u.ms !== undefined ? { ms: u.ms } : {}), ok: u.ok, ...(unitHash ? { unitHash } : {}), files: {}, at, uncovered: true });
   }
   const inventory = o.suites.filter((s) => o.wholeSuites.has(s.name) && s.coverage).map((s) => [s.name, Object.fromEntries(inputFiles(o.root, s).flatMap((f) => (snap(f) ? [[f, snap(f)!]] : [])))] as const);
   // written while the run went on, and not an output: what the tests ran on is not known
@@ -929,6 +951,11 @@ export function selectAffected(
           picked.push({ e, p: { name: e.name, kind: 'again', why: 'failed last time', touched: [], risk: riskOf(h, key, 'again') } });
           continue;
         }
+        // what it reaches is not known: no coverage of its own came when it ran (§95)
+        if (e.uncovered) {
+          picked.push({ e, p: { name: e.name, kind: 'input', why: 'no coverage of its own when it last ran', touched: [], risk: riskOf(h, key, 'input') } });
+          continue;
+        }
         // what it ran on is not known: a file of it was written while it ran
         if (e.stale?.length) {
           picked.push({ e, p: { name: e.name, kind: 'input', why: `written while it ran: ${e.stale.slice(0, MAX_SHOWN).join(', ')}${e.stale.length > MAX_SHOWN ? `, … (${e.stale.length})` : ''}`, touched: [], risk: riskOf(h, key, 'input') } });
@@ -1174,7 +1201,8 @@ export function linesBefore(was: string, now: string, ls: Iterable<number>): Set
  * formats (and older maps), any line of it.
  */
 export function reachesScope(e: MapEntry, unitFile: string, scope: string[], partsAt?: PartsAt): boolean {
-  if (inScope(scope, unitFile)) return true;
+  // what it reaches no record says (§95)
+  if (e.uncovered || inScope(scope, unitFile)) return true;
   return Object.entries(e.files).some(([f, mf]) => {
     if ((mf.read || (mf.calls !== undefined ? mf.calls === 1 : mf.lines.length > 0 || (mf.spans?.length ?? 0) > 0)) && inScope(scope, f)) return true;
     const ls = partsAt?.(f, mf.hash);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readV8 } from '../src/coverage.ts';
+import { grepOf } from '../src/affected.ts';
 import { parseAll } from '../src/results.ts';
 import { tempDir } from './tmp.ts';
 
@@ -87,6 +88,28 @@ test("node-each: --grep of a subtest under a test() runs its parent again (node 
   // a name none of whose words name a parent in the file (gone): no second process
   const gone = run(dir, ['--grep', 'gone away now']);
   assert.deepEqual(parseAll('tap', gone.stdout, 'unit'), []);
+});
+
+test('node-each: a name with a backslash or a # is the same in its TAP case, its coverage and its --grep (§95)', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'c.test.mjs'), [
+    "import { test } from 'node:test';",
+    "import { one, two } from './src/lib.mjs';",
+    String.raw`test('blob <n>\\0 # one', () => { one(); });`,
+    String.raw`test('parent \\ p', async (t) => { await t.test('child # \\x', () => { two(); }); });`,
+    "test('plain', () => {});",
+    '',
+  ].join('\n'));
+  const r = run(dir, [], ['c.test.mjs']);
+  assert.equal(r.status, 0, r.stderr);
+  const cases = parseAll('tap', r.stdout, 'unit');
+  // (a backslash stayed doubled until §95: no record of the test had its case's name)
+  assert.deepEqual(names(cases), ['blob <n>\\0 # one', 'parent \\ p > child # \\x', 'plain']);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['c.test.mjs'] });
+  assert.deepEqual(names(cov), names(cases));
+  // its --grep, as a retry or a selection writes it from the case, runs it
+  const again = run(dir, ['--grep', grepOf([cases.find((c) => c.name[0].startsWith('blob'))!.name])], ['c.test.mjs']);
+  assert.deepEqual(names(parseAll('tap', again.stdout, 'unit')), ['blob <n>\\0 # one']);
 });
 
 test("node-each: a file whose tests ran at once gets the file's coverage; the others theirs", () => {

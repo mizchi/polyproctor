@@ -43,7 +43,7 @@ export default async function* tap(source) {
     if (type === 'test:dequeue' && inProcess) {
       const k = keyOf(data);
       dequeued.set(k, [...(dequeued.get(k) ?? []), Date.now()]);
-    } else if (type === 'test:start') yield `${indent}# Subtest: ${data.name}\n`;
+    } else if (type === 'test:start') yield `${indent}# Subtest: ${escape(data.name)}\n`;
     else if (type === 'test:pass' || type === 'test:fail') {
       const d = data.details ?? {};
       const ok = type === 'test:pass';

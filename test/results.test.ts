@@ -132,6 +132,9 @@ test('reporters round-trip through the parsers: JUnit, TAP, CTRF', () => {
   assert.deepEqual(strip(t.map((c) => ({ ...c, name: c.name.slice(2) }))), strip(SAMPLE));
   assert.deepEqual(t.map((c) => c.name.slice(0, 2)), SAMPLE.map((c) => [c.suite, c.file]));
   assert.equal(t[1].message, 'expected 1 # got 2');
+  // a name with a backslash or a # comes back as it was, a group's too (§95: the backslash came back doubled)
+  const odd: TestCase[] = [{ suite: 'unit', file: 'test/a.test.mjs', name: ['back \\ # group', 'c:\\tmp # x'], status: 'passed', ms: 1 }];
+  assert.deepEqual(parseAll('tap', toTap(odd), '?').map((c) => c.name.slice(2)), [odd[0].name]);
   const r = parseAll('ctrf', toCtrf(SAMPLE), '?');
   assert.deepEqual(strip(r.map((c) => ({ ...c, name: c.name.slice(1) }))), strip(SAMPLE));
 });

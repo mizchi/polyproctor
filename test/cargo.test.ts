@@ -184,6 +184,8 @@ test('cargo: a package that does not build, and no test runs (as cargo test)', {
     assert.equal(r.status, 101);
     assert.deepEqual(a.cases!(dir, '', r.stdout, 'r'), []);
     assert.match(r.stdout, /could not compile `beta`/);
+    // and by its name, from what cargo said (§95: until then no test looked at the name)
+    assert.match(r.stdout, /^error: beta did not build, so no test runs \(as cargo test\)$/m);
   }
   // cargo test alone: the same
   const f = await viaFast(a, dir, ['crates/a/src/lib.rs', 'crates/b/src/lib.rs'], 1);

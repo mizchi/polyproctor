@@ -71,7 +71,7 @@ for (const t of chosen) {
   const message = failure?.message ?? (`${r.stdout}\n${r.stderr}`.trim() || `moon test exited with ${r.status}`);
   const yaml = [`duration_ms: ${ms.toFixed(3)}`, `location: ${JSON.stringify(`${t.file}:${t.line}:1`)}`];
   if (!ok) yaml.push(`error: ${JSON.stringify(message.split('\n')[0])}`, 'stack: |-', ...message.split('\n').map((l) => `  ${l}`));
-  say([`${ok ? 'ok' : 'not ok'} ${n} - ${t.name.replace(/#/g, '\\#')}`, '  ---', ...yaml.map((y) => `  ${y}`), '  ...']);
+  say([`${ok ? 'ok' : 'not ok'} ${n} - ${t.name.replace(/\\/g, '\\\\').replace(/#/g, '\\#')}`, '  ---', ...yaml.map((y) => `  ${y}`), '  ...']);
 }
 say([`1..${n}`]);
 process.exit(failed ? 1 : 0);

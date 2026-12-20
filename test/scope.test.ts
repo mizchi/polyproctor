@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { CoverageMap, MapEntry, SuiteChoice } from '../src/affected.ts';
-import { emptyMap, gitIgnored, inScope, linesBefore, partLines, reachesScope, recordRun, scopeChoice, scopePart, scopeText, selectAffected, writtenSince } from '../src/affected.ts';
+import { emptyMap, gitIgnored, inScope, linesBefore, partLines, partsOf, reachesScope, recordRun, scopeChoice, scopePart, scopeText, selectAffected, writtenSince } from '../src/affected.ts';
 import { innerFunctions } from '../src/blocks.ts';
 import type { Coverage } from '../src/coverage.ts';
 import { unionInto, v8Lines } from '../src/coverage.ts';
@@ -471,6 +471,26 @@ test('linesBefore: lines of the file now as the lines of the file as it was; a c
   assert.deepEqual([...linesBefore('p\nq\na\nb\n', 'a\nb\n', [1, 2])], [3, 4]);
 });
 
+test('partsOf: a part names its lines as a record ran the file, through its snapshot; with none, the file as it is now (§95)', () => {
+  const root = tempDir('proctor-parts-');
+  const was = 'export function f() {\n  return a;\n}\n';
+  const now = `const a = 1;\n${was}`;
+  writeFileSync(join(root, 'm.mjs'), now);
+  const map = emptyMap();
+  map.snapshots.h = was;
+  const at = partsOf(map, root, ['m.mjs:f'])!;
+  const lines = [...partLines(now, 'm.mjs', 'f')!];
+  assert.ok(lines.length);
+  // no snapshot of the file: its lines now (until §95 no test said so: a shift of them went unseen)
+  assert.deepEqual([...at('m.mjs', undefined)!], lines);
+  assert.deepEqual([...at('m.mjs', 'gone')!], lines);
+  // a snapshot from before the line above it: the same lines, one up
+  assert.deepEqual([...at('m.mjs', 'h')!], lines.map((l) => l - 1));
+  // a file no part names
+  assert.equal(at('n.mjs', undefined), undefined);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test('scope of a function: the tests whose records ran its lines, where the others\' changes moved them; a change of theirs outside it keeps nothing', () => {
   const root = tempDir('proctor-scope-fn-');
   mkdirSync(join(root, 'shop'));
@@ -748,6 +768,29 @@ function nodeProject(): string {
   );
   return dir;
 }
+
+test('a test that ran with no coverage of its own is recorded so, and --affected and --scope keep it until one is (§95)', () => {
+  const dir = nodeProject();
+  // a title with a line break: TAP writes it with a space, its coverage has it as it is, so no coverage
+  // is the case's (until §95 it left no record, and nothing said so)
+  writeFileSync(join(dir, 'test/odd.test.mjs'), "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { total } from '../shop/cart.mjs';\ntest('two\\nlines', () => assert.equal(total([1]), 1));\n");
+  let r = ppr(dir, ['run']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^coverage: 1 tests ran with no coverage of their own \(test\/odd\.test\.mjs two lines\): --affected and --scope keep them until a run records theirs$/m);
+  const map = JSON.parse(readFileSync(join(dir, '.proctor', 'cfg', 'coverage-map.json'), 'utf8')) as CoverageMap;
+  assert.deepEqual(map.entries.filter((e) => e.uncovered).map((e) => [e.unit, e.name, Object.keys(e.files)]), [['test/odd.test.mjs', ['two lines'], []]]);
+  // nothing changed: it alone, for what it reaches no record says
+  r = ppr(dir, ['affected']);
+  assert.match(r.stdout, /^affected: 1 of 3 units; 3 recorded tests left out/m);
+  assert.match(r.stdout, /^ {2}test\/odd\.test\.mjs p=[\d.]+: two lines: no coverage of its own when it last ran$/m);
+  // a scope it may or may not reach keeps it
+  r = ppr(dir, ['affected', '--scope', 'auth/login.mjs:login']);
+  assert.match(r.stdout, /^ {2}test\/odd\.test\.mjs p=/m);
+  // and it runs: the run that has its coverage replaces the record (here none comes again)
+  r = ppr(dir, ['run', '--affected']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^coverage: 1 tests ran with no coverage of their own/m);
+});
 
 test('run --scope: every test that reaches the scope; with --affected, what of the change reaches it; state import gives a new checkout the record', () => {
   const dir = nodeProject();
