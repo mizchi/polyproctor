@@ -33,9 +33,10 @@
 //
 // A line counts as run when the innermost V8 range that holds all of its code ran: `if (x) {` runs
 // with the if, though the block it opens does not; a line inside a block runs with the block. A
-// line that declares a function (nothing before the function but export, async or `const f =`)
-// runs when the function is called. Lines that hold no code (blank, comment, brackets, imports)
-// are not counted.
+// line that declares a function (nothing before the function but export, async, `const f =`,
+// `this.f =` or an object's `f:`) runs when the function is called; a ; or a , that ends a line is
+// of what holds it, not of the line (§90). Lines that hold no code (blank, comment, brackets,
+// imports) are not counted.
 //
 // On top: the overlap of suites and tests, the lines only one test reaches, a minimal set of tests
 // that keeps every line (greedy weighted set cover, weight = the test's time), and what that says
@@ -211,7 +212,8 @@ function lineStarts(src: string): number[] {
   return out;
 }
 
-type CodeLines = Map<number, { first: number; last: number }>;
+/** a line's code: its first and last characters, and end, its last one that is not a ; or a , (what holds the line has them) */
+type CodeLines = Map<number, { first: number; last: number; end: number }>;
 // per extension, by the text itself (the coverage of each test reads the same files again)
 const codeMemo = new Map<string, Map<string, CodeLines>>();
 
@@ -259,6 +261,7 @@ function codeLinesOf(src: string, file: string): CodeLines {
     let code = '';
     let first = -1;
     let last = -1;
+    let end = -1;
     let at = s;
     for (let k = ci; at < e; k++) {
       const [cA, cB] = k < cs.length && cs[k][0] < e ? cs[k] : [e, e];
@@ -266,6 +269,7 @@ function codeLinesOf(src: string, file: string): CodeLines {
         if (!/\s/.test(src[j])) {
           if (first < 0) first = j;
           last = j;
+          if (src[j] !== ';' && src[j] !== ',') end = j;
         }
       code += `${src.slice(at, Math.min(cA, e))} `;
       at = Math.max(at, cB);
@@ -274,7 +278,7 @@ function codeLinesOf(src: string, file: string): CodeLines {
     // a line that goes on in a string (a template literal's, with its ${}): code, whatever it holds
     const inString = si < ss.length && ss[si][0] < s && first < ss[si][1];
     if (!inString && /^[})\]\s;,]*$/.test(code)) continue;
-    out.set(i + 1, { first, last });
+    out.set(i + 1, { first, last, end: end < 0 ? last : end });
   }
   return out;
 }
@@ -282,7 +286,7 @@ function codeLinesOf(src: string, file: string): CodeLines {
 /** codeLines by the lines: a // after code ends it when no quote follows it */
 function codeLinesByLines(src: string): CodeLines {
   const starts = lineStarts(src);
-  const out = new Map<number, { first: number; last: number }>();
+  const out: CodeLines = new Map();
   let inBlock = false;
   for (let i = 0; i < starts.length; i++) {
     const end = i + 1 < starts.length ? starts[i + 1] - 1 : src.length;
@@ -308,7 +312,8 @@ function codeLinesByLines(src: string): CodeLines {
     // code ends before a trailing // comment
     const code = text.replace(/\s*\/\/[^'"`]*$/, '').replace(/\s+$/, '');
     const first = from + text.slice(from).search(/\S/);
-    out.set(i + 1, { first: starts[i] + first, last: starts[i] + code.length - 1 });
+    const stop = Math.max(first, code.replace(/[\s;,]+$/, '').length - 1);
+    out.set(i + 1, { first: starts[i] + first, last: starts[i] + code.length - 1, end: starts[i] + stop });
   }
   return out;
 }
@@ -325,7 +330,9 @@ interface V8Script {
   functions: { functionName?: string; ranges: V8Range[]; isBlockCoverage?: boolean }[];
 }
 
-const DECLARES = /^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*=\s*)?(?:async\s+)?(?:static\s+)?$/;
+// (§90: also a TS const's type, `const f: Scorer =`, and what binds it to a name, `this.f =`, `o.f =`,
+// `f =`, an object's `f:`)
+const DECLARES = /^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*(?::(?:[^=]|=>)*)?=\s*|(?:this\.)?[\w$]+(?:\.[\w$]+)*\s*=\s*|(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*)?(?:async\s+)?(?:static\s+)?$/;
 
 // each text's count of its characters that are not blank (/\s/) before each offset, across reads
 // (v8Lines reads it for each test that ran the file)
@@ -413,11 +420,14 @@ function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run
       if (top && (top[1] >= f || nb[f] === nb[top[1]])) top[1] = l + 1;
       else spans.push([f, l + 1]);
     }
-  for (const [line, { first, last }] of lines) {
-    const inner = at[last];
+  for (const [line, { first, end }] of lines) {
+    // a statement's ; and a list's , at the end of the line are of what holds them, as are TS's types
+    // after the code (span.ms!): the line is its code before them (§90: `.slice(0, 16);`, the last line
+    // of `const f = (k) =>`, runs when f is called)
+    const inner = at[end];
     // a line that declares a function: the function's count
     const declares = inner >= 0 && rs[inner].fn && rs[inner].startOffset >= first && DECLARES.test(src.slice(first, rs[inner].startOffset));
-    const r = declares ? inner : common(at[first], at[last]);
+    const r = declares ? inner : common(at[first], at[end]);
     if (r >= 0 && rs[r].count > 0) run.add(line);
   }
   // a function but the file's own range (the outermost, around all its code): its code runs when called,
@@ -675,11 +685,16 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   // each script's map, once per URL (src/sourcemap.ts): node's source-map-cache in the file, else the
   // generated text's own (its source in the file, or on disk), a map beside it or inline. Its sources
   // by URL, relative to the map's (or the script's) URL, as paths from cwd.
+  // By URL and what this record has of it: the same file another process ran transformed (Playwright's
+  // loader) and maps, a test's process ran as it is (§90)
   const mappers = new Map<string, Mapper | undefined>();
   // the run's texts of the TS files node transformed: read where a record needs one
   let ran: Map<string, Set<string>> | undefined;
   const mapperFor = (s: V8Script, p: string | undefined, cache: Record<string, SourceMapEntry> | undefined): Mapper | undefined => {
-    if (mappers.has(s.url)) return mappers.get(s.url);
+    const entry = cache?.[s.url];
+    const mp = entry?.data?.mappings ?? '';
+    const key = `${s.url}\0${entry?.data ? `m${entry.lineLengths?.length}:${(entry.data.sources ?? []).join(',')}:${mp.length}:${mp.slice(0, 64)}:${mp.slice(-64)}` : s.source !== undefined ? `s${s.source.length}` : '-'}`;
+    if (mappers.has(key)) return mappers.get(key);
     let m: Mapper | undefined;
     const sourcePath = (base: string) => (src: string) => {
       if (isAbsolute(src) && existsSync(src)) return relative(cwd, src);
@@ -691,7 +706,6 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     };
     // with the generated text where it is known, the segments go down to its tokens
     const opts = (generated: string | undefined) => ({ generated, comments: commentsOf, routines: (f: string, t: string) => lexOf(f, t)?.routines, statements: (f: string, t: string) => lexOf(f, t)?.statements });
-    const entry = cache?.[s.url];
     if (entry?.data) {
       // the generated text: the entry's own; of a TS file node transformed (mapped onto itself), the run's
       // (src/node-texts-hook.cjs, beside the records), else the file transformed again
@@ -710,13 +724,13 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
         m = mapperOnce([cwd, o.webRoot ?? '', s.url, JSON.stringify(got), text!], source, (read) => mapperOf({ lineLengths: lineLengthsOf(text!), data: got.data }, sourcePath(got.at ? pathToFileURL(got.at).href : s.url), read, opts(text)));
       }
     }
-    mappers.set(s.url, m);
+    mappers.set(key, m);
     return m;
   };
   // a script with no map whose text is not the file's (a dev server's TS without its map, a file
   // changed since it ran): its offsets fit nothing here, so the file counts whole, as its module ran.
   // A text of the same length fits only where its named functions start at their names.
-  const fits = new Map<string, number | undefined>(); // url -> the offset V8's text starts at in the file's
+  const fits = new Map<string, number | undefined>(); // url and V8's text's length -> the offset it starts at in the file's
   const named = (s: V8Script, text: string, shift: number) => {
     const fns = s.functions.filter((f) => f.functionName && !f.functionName.startsWith('<') && f.ranges[0]);
     const near = fns.filter((f) => {
@@ -732,7 +746,8 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     const src = source(p);
     if (src === undefined) return s.functions;
     const r = s.functions[0]?.ranges[0];
-    if (!fits.has(s.url) && (s.source !== undefined || r?.startOffset === 0)) {
+    const key = `${s.url}\0${s.source !== undefined ? `s${s.source.length}` : `r${r?.endOffset}`}`;
+    if (!fits.has(key) && (s.source !== undefined || r?.startOffset === 0)) {
       // a BOM: CommonJS runs it, ESM and node's type stripping drop it
       const bom = src.startsWith('\uFEFF') ? 1 : 0;
       const bare = src.slice(bom);
@@ -742,10 +757,10 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
         : r!.endOffset === src.length ? 0
         : r!.endOffset === bare.length || r!.endOffset === bare.length + 16 + s.url.length ? bom
         : undefined;
-      fits.set(s.url, shift !== undefined && (s.source !== undefined || named(s, src, shift)) ? shift : undefined);
+      fits.set(key, shift !== undefined && (s.source !== undefined || named(s, src, shift)) ? shift : undefined);
     }
-    if (!fits.has(s.url)) return s.functions;
-    const shift = fits.get(s.url);
+    if (!fits.has(key)) return s.functions;
+    const shift = fits.get(key);
     if (shift === undefined) return [{ ranges: [{ startOffset: 0, endOffset: src.length, count: 1 }] }];
     return shift === 0 ? s.functions : s.functions.map((f) => ({ ...f, ranges: f.ranges.map((x) => ({ ...x, startOffset: x.startOffset + shift, endOffset: x.endOffset + shift })) }));
   };

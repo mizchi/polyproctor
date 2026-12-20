@@ -109,6 +109,86 @@ test('v8: a line of a template literal is code, though it starts like a comment,
   assert.deepEqual([...c.executable.get('tl.mjs')!].sort((a, b) => a - b), [1, 2, 3, 4, 6, 7, 8, 9, 11]);
 });
 
+test('v8: a ; or , that ends a line is of what holds it; a line that binds a function to a name runs when it is called', () => {
+  const dir = tempDir('proctor-v8-semi-');
+  const src = [
+    'export const keyId = (k) =>', // 1 declares keyId, never called
+    '  String(k)', // 2
+    '    .slice(0, 16);', // 3 keyId's, though its ; is the module's
+    'export const add = (a, b) => a + b;', // 4 add's
+    'export const o = {', // 5 runs on load
+    '  fn: (h) => h + 1,', // 6 fn's, though its , is the object's
+    '  g: 2,', // 7 runs on load
+    '};',
+    'const holder = {};', // 9 runs
+    'holder.cb = (e) => e;', // 10 cb's
+    'export function f() {', // 11 runs
+    '  const inner = (x) => x * 2;', // 12 inner's, never called
+    '  const twice = (x) =>', // 13
+    '    x * 2;', // 14 twice's
+    '  const obj = { cb: (e) => e };', // 15 runs: obj is bound with f
+    '  return obj && twice(1);', // 16 runs
+    '}',
+    'f();', // 18
+  ].join('\n');
+  writeFileSync(join(dir, 'semi.mjs'), src);
+  const r = spawnSync(process.execPath, [join(dir, 'semi.mjs')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0);
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['semi.mjs'] });
+  assert.deepEqual(lineSet(c), { 'semi.mjs': [5, 7, 9, 11, 13, 14, 15, 16, 18] });
+  assert.deepEqual([...c.executable.get('semi.mjs')!].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18]);
+});
+
+test('v8: TS by type stripping, a const with a type declares its function; the types after a line\'s code are not what holds it', () => {
+  const dir = tempDir('proctor-v8-tstail-');
+  const src = [
+    'type Scorer = (x: number) => number;',
+    'type Span = { ms?: number };',
+    'export const scored: Scorer = (x) => {', // 3 scored's
+    '  return x;',
+    '};',
+    'export const periodStart = (span: Span, index: number) =>',
+    '  index * span.ms!;', // 7 periodStart's, though V8 has the ! as a blank of the module's
+    'export const typedFn: (x: number) => number = (x) =>', // 8 typedFn's
+    '  x + 1;',
+    'export const cast = (x: unknown) =>',
+    '  String(x) as string;', // 11 cast's
+    'export function used() {',
+    '  return 1;',
+    '}',
+    'used();',
+  ].join('\n');
+  writeFileSync(join(dir, 'tail.ts'), src);
+  const r = spawnSync(process.execPath, [join(dir, 'tail.ts')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0, r.stderr.toString());
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['tail.ts'] });
+  assert.deepEqual(lineSet(c), { 'tail.ts': [12, 13, 15] });
+});
+
+test('v8: a script another record ran transformed, with its map, maps nothing of a record that ran the file as it is', () => {
+  const dir = tempDir('proctor-v8-twice-');
+  const src = ['export class R {', '  constructor() {', '    this.n = 0;', '  }', '  version() {', "    return 'v2';", '  }', '}', 'export const plain = (s) => String(s)'].join('\n');
+  writeFileSync(join(dir, 'r.mjs'), src);
+  writeFileSync(join(dir, 'main.mjs'), "import { R } from './r.mjs';\nvoid R;\n");
+  const r = spawnSync(process.execPath, [join(dir, 'main.mjs')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
+  assert.equal(r.status, 0);
+  const url = pathToFileURL(join(dir, 'r.mjs')).href;
+  const [raw] = readdirSync(join(dir, 'cov'));
+  const script = JSON.parse(readFileSync(join(dir, 'cov', raw), 'utf8')).result.find((x: { url: string }) => x.url === url);
+  mkdirSync(join(dir, 'recs'));
+  // the first: another process's loader ran r.mjs transformed (a longer text, all on its first line) with a map
+  const transformed = { url, functions: [{ functionName: '', isBlockCoverage: true, ranges: [{ startOffset: 0, endOffset: 900, count: 1 }] }] };
+  const cache = { [url]: { lineLengths: [900], data: { version: 3, sources: [url], names: [], mappings: 'AAAA,IAAI,KAAK' } } };
+  writeFileSync(join(dir, 'recs', '000001.json'), JSON.stringify({ result: [transformed], 'source-map-cache': cache, test: { file: 't.test.mjs', name: ['transformed'] } }));
+  // the second: a test that only loaded it, as it is
+  writeFileSync(join(dir, 'recs', '000002.json'), JSON.stringify({ result: [script], test: { file: 't.test.mjs', name: ['loaded'] } }));
+  const o = { suite: 's', root: dir, include: ['r.mjs'] };
+  const loaded = (cs: Coverage[]) => [...(cs.find((c) => c.name[0] === 'loaded')!.lines.get('r.mjs') ?? [])].sort((a, b) => a - b);
+  const alone = loaded(readV8([join(dir, 'recs', '000002.json')], o));
+  assert.deepEqual(alone, [1]);
+  assert.deepEqual(loaded(readV8(join(dir, 'recs'), o)), alone);
+});
+
 test('code lines: TS, what type stripping erases is no code; an enum, a field, a namespace of values are', () => {
   const src = [
     'export interface Cart {', // 1
