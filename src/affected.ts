@@ -771,7 +771,10 @@ const lineList = (file: string, ls: number[]) => `${file}:${ls.slice(0, MAX_SHOW
  * they are now (discovery). read: a file's text now (default: from disk). unmeasured: false leaves
  * out the rule for blocks no coverage measures (as before it, for comparison).
  */
-export function selectAffected(map: CoverageMap, o: { root: string; suites: SuiteSpec[]; units: Map<string, string[]>; read?: (file: string) => string | undefined; unmeasured?: boolean; unitBlocks?: boolean }): SuiteChoice[] {
+export function selectAffected(
+  map: CoverageMap,
+  o: { root: string; suites: SuiteSpec[]; units: Map<string, string[]>; read?: (file: string) => string | undefined; unmeasured?: boolean; unitBlocks?: boolean; ignored?: (files: string[]) => Set<string> },
+): SuiteChoice[] {
   const current = new Map<string, string | undefined>();
   const now = (file: string) => {
     if (!current.has(file)) current.set(file, o.read ? o.read(file) : read(o.root, file));
@@ -887,10 +890,21 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
     // the records' test files (one path each, not one per file and record: 0.25s of ppr's start on its own state, §85)
     const recordedUnits = new Set(entries.map((e) => e.unit));
     const recordedFiles = new Set([...recordedUnits].map((u) => relative(o.root, join(o.root, s.cwd, u))));
-    const other = [...files].filter(
+    const changed = [...files].filter(
       (f) => !unitFiles.has(f) && !covered.has(f) && !recordedFiles.has(f) && inv[f] !== nowHash(f) && !sameCode(f, inv[f] ? map.snapshots[inv[f]] : undefined, now(f)),
     );
+    // what git ignores is an output (of a build, of a test: the Cargo.lock cargo writes in a fixture), not
+    // an input that changed: a checkout that imported another's state has none of them, or its own (§90).
+    // One that inputs names as it is, not by a glob, is still an input
+    const named = new Set((s.coverage.inputs ?? []).filter((g) => !g.startsWith('!') && !/[*?[\]{}]/.test(g)).map((g) => relative(o.root, join(o.root, s.cwd, g))));
+    const asked = changed.filter((f) => !named.has(f));
+    const outputs = asked.length ? (o.ignored ?? ((fs) => gitIgnored(o.root, fs)))(asked) : new Set<string>();
+    const other = changed.filter((f) => !outputs.has(f));
     if (other.length) return all(`changed: ${other.join(', ')} (no test's coverage names it)`, 'input');
+    // so are the files the tests read that git ignores (dist/, which bin/ppr.mjs reads to see it is
+    // stale, of a checkout that has not built it yet): the code they come from is what the test ran (§90)
+    const readsNow = [...new Set(entries.flatMap((e) => Object.entries(e.files).flatMap(([f, mf]) => (mf.read && !named.has(f) && nowHash(f) !== mf.hash ? [f] : []))))];
+    const readOutputs = readsNow.length ? (o.ignored ?? ((fs) => gitIgnored(o.root, fs)))(readsNow) : new Set<string>();
 
     const choices: UnitChoice[] = [];
     const skipped: SuiteChoice['skipped'] = [];
@@ -932,7 +946,7 @@ export function selectAffected(map: CoverageMap, o: { root: string; suites: Suit
         for (const [f, mf] of Object.entries(e.files)) {
           // the test file itself, when it changed: by its blocks, above
           if (byBlocks && f === unitFile) continue;
-          if (nowHash(f) === mf.hash) continue;
+          if (nowHash(f) === mf.hash || (mf.read && readOutputs.has(f))) continue;
           const text = now(f);
           if (text === undefined) {
             why.push(`${f} removed`);

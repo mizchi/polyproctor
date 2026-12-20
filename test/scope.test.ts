@@ -467,6 +467,49 @@ test('gitIgnored: the files git ignores, of those given; none outside a reposito
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('what git ignores is an output, not a change: a checkout without a fixture\'s Cargo.lock or dist/ selects nothing; an input named as it is stays one', () => {
+  const root = tempDir('proctor-outputs-');
+  for (const d of ['src', 't', 'fx', 'dist']) mkdirSync(join(root, d));
+  const write = (f: string, text: string) => writeFileSync(join(root, f), text);
+  write('.gitignore', 'fx/Cargo.lock\ndist/\nlocal.json\n');
+  write('src/a.mjs', 'export const a = () => 1;\n');
+  write('t/a.test.mjs', 'a tests\n');
+  write('fx/Cargo.toml', '[package]\n');
+  // what cargo writes in the fixture, what a build writes and the test reads (bin/ppr.mjs reads dist/ to see it is stale)
+  write('fx/Cargo.lock', 'v1\n');
+  write('dist/a.js', 'built\n');
+  write('local.json', '{"a":1}\n');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const s: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['src/**', 't/**', 'fx/**', 'local.json'] } };
+  const map = recordRun(emptyMap(), [cov('t/a.test.mjs', ['a'], { 'src/a.mjs': [1] }, { reads: new Set(['dist/a.js']) })], { root, suites: [s], wholeUnits: new Set(['s:t/a.test.mjs']), wholeSuites: new Set(['s']) });
+  assert.deepEqual(Object.keys(map.inventory.s).sort(), ['fx/Cargo.lock', 'fx/Cargo.toml', 'local.json', 'src/a.mjs', 't/a.test.mjs']);
+  assert.ok(map.entries[0].files['dist/a.js']?.read);
+  const units = new Map([['s', ['t/a.test.mjs']]]);
+  const picked = (o: { ignored?: (fs: string[]) => Set<string> } = {}) => {
+    const c = selectAffected(map, { root, suites: [s], units, ...o })[0];
+    return c.whole ?? c.units.map((u) => u.reasons.join('; '));
+  };
+  // a new checkout (another's state imported): neither is there yet
+  rmSync(join(root, 'fx/Cargo.lock'));
+  rmSync(join(root, 'dist'), { recursive: true });
+  assert.deepEqual(picked(), []);
+  // they were the change if git did not ignore them
+  assert.equal(picked({ ignored: () => new Set() }), "changed: fx/Cargo.lock (no test's coverage names it)");
+  assert.deepEqual(picked({ ignored: (fs) => new Set(fs.filter((f) => f.startsWith('fx/'))) }), ['a: dist/a.js removed']);
+  // built again with other content, written again: still outputs
+  mkdirSync(join(root, 'dist'));
+  write('dist/a.js', 'built again\n');
+  write('fx/Cargo.lock', 'v2\n');
+  assert.deepEqual(picked(), []);
+  // what inputs names as it is, ignored or not, is an input; so is what git does not ignore
+  write('local.json', '{"a":2}\n');
+  assert.equal(picked(), "changed: local.json (no test's coverage names it)");
+  write('local.json', '{"a":1}\n');
+  write('fx/Cargo.toml', '[package]\nname = "fx"\n');
+  assert.equal(picked(), "changed: fx/Cargo.toml (no test's coverage names it)");
+  rmSync(root, { recursive: true, force: true });
+});
+
 test('importMap: a new checkout takes the other state\'s records; a newer record wins, but one of this checkout that failed stays; inventory is one side\'s', () => {
   const e = (name: string, at: string, ok = true, hash = 'h1'): MapEntry => ({ suite: 's', unit: 't/a.test.mjs', name: [name], ok, files: { 'src/a.mjs': { hash, lines: [1] } }, at });
   const map = (entries: MapEntry[], inventory: CoverageMap['inventory'] = {}): CoverageMap => ({ version: 1, snapshots: { h1: 'one', h2: 'two', h3: 'three' }, entries, inventory });
