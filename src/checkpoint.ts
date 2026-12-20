@@ -153,7 +153,7 @@ const attemptsOf = (r: BatchRun): BatchRun[] => [r, ...(r.retries ?? [])];
  * so (it died, it could not be read) passes none of its units; nor one with a failure no unit of it
  * can be named for. Units that ran some of their tests (an --affected pick) did not pass whole.
  */
-export function passedUnits(result: RunResult, verdicts: TestVerdict[]): Map<string, Set<string>> {
+export function passedUnits(result: Pick<RunResult, 'batches'>, verdicts: TestVerdict[]): Map<string, Set<string>> {
   const verdictOf = new Map(verdicts.map((v) => [caseKey(v), v.verdict]));
   const out = new Map<string, Set<string>>();
   for (const b of result.batches) {

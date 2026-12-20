@@ -312,6 +312,29 @@ test('innerFunctions: the functions inside a function, a method or a test, by th
     '',
   ].join('\n');
   assert.deepEqual(ids(open, 'w.ts'), ['2-7@2 export function outer > const wrapped', '11-13@11 export function outer > this.on']);
+  // and those whose head starts the parameters (`(a,`), or whose parameters call (`b = f()`), on one line or more (§92)
+  const calls = [
+    'export function outer() {', // 1
+    '  const first = (a,', // 2
+    '    b,', // 3
+    '  ) => a + b;', // 4
+    '  const later = (a = now(), b = [].concat(a)) => a;', // 5
+    '  const both = async (', // 6
+    '    a = now(),', // 7
+    '  ) => {', // 8
+    '    return a;', // 9
+    '  };', // 10
+    '  const called = make(a,', // 11
+    '    b,', // 12
+    '  );', // 13
+    '  const once = (async () => {', // 14: called where it is written, no function
+    '    return 1;', // 15
+    '  })();', // 16
+    '  return first(later(), both(), called, once);', // 17
+    '}', // 18
+    '',
+  ].join('\n');
+  assert.deepEqual(ids(calls, 'w.ts'), ['2-4@2 export function outer > const first', '5-5@5 export function outer > const later', '6-10@6 export function outer > const both']);
   // Python: a def (its decorator with it), a lambda; Rust: a closure, a nested fn, move; Go, MoonBit, OCaml
   const py = 'def outer(xs):\n    key = lambda x: x[1]\n\n    @wraps(f)\n    def inner(y):\n        return y\n    return inner\n';
   assert.deepEqual(ids(py, 'm.py'), ['2-2@2 def outer > key', '4-6@6 def outer > def inner']);

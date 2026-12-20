@@ -2,8 +2,8 @@
 // again of it (--resume; the CI's "Re-run failed jobs") runs only the rest
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -170,6 +170,48 @@ function nodeProject() {
     writeFileSync(join(dir, 'test', `${n}.test.js`), `import { test } from 'node:test';\nimport assert from 'node:assert';\ntest('${n}', () => { ${n === 'c' ? "assert.ok(!process.env.RESUME_BREAK, 'broken');" : ''} });\n`);
   return dir;
 }
+
+test('run --resume: a run cut short (a cancel, a time out) leaves what its batches that ended passed; the run again runs the rest (§92)', async () => {
+  const dir = tempDir('proctor-resume-cut-');
+  mkdirSync(join(dir, 'test'));
+  mkdirSync(join(dir, 'slow'));
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+  const suiteOf = (name: string, glob: string) => ({ name, adapter: 'command', cwd: '.', defaultWorkers: 1, command: { run: ['node', '{ppr}/src/node-each.mjs', '--concurrency={workers}', '--', '{units}'], discover: { glob }, format: 'tap' } });
+  writeFileSync(join(dir, 'cfg.json'), JSON.stringify({ cores: 2, services: [], suites: [suiteOf('unit', 'test/*.test.js'), suiteOf('slow', 'slow/*.test.js')] }));
+  for (const n of ['a', 'b', 'c']) writeFileSync(join(dir, 'test', `${n}.test.js`), `import { test } from 'node:test';\ntest('${n}', () => {});\n`);
+  // slow's test, under RESUME_HANG: says it runs, then runs on (until the run is killed)
+  writeFileSync(
+    join(dir, 'slow', 'd.test.js'),
+    "import { test } from 'node:test';\nimport { writeFileSync } from 'node:fs';\ntest('d', async () => {\n  if (!process.env.RESUME_HANG) return;\n  writeFileSync('hang.pid', String(process.pid));\n  await new Promise((r) => setTimeout(r, 60000));\n});\n",
+  );
+  const cp = () => readCheckpoint(join(dir, '.proctor', 'cfg', CHECKPOINT_FILE));
+  const passed = () => Object.fromEntries(Object.entries(cp()?.suites ?? {}).map(([s, e]) => [s, e.passed]));
+  const until = async (f: () => boolean, ms: number) => {
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (f()) return true;
+    return f();
+  };
+  const run = spawn(process.execPath, [cli, 'run', '--resume', '--config', join(dir, 'cfg.json')], { cwd: dir, stdio: 'ignore', env: { ...process.env, ...NO_CI, PPR_RESUME_KEY: 'run-cut', RESUME_HANG: '1' } });
+  const exited = new Promise((r) => run.on('close', r));
+  try {
+    // unit's batch ended while slow's runs: its units are in the checkpoint already
+    assert.ok(await until(() => existsSync(join(dir, 'hang.pid')) && !!cp()?.suites.unit, 30000), 'unit ended, slow runs');
+    run.kill('SIGKILL');
+    await exited;
+    assert.deepEqual(passed(), { unit: ['test/a.test.js', 'test/b.test.js', 'test/c.test.js'] });
+  } finally {
+    run.kill('SIGKILL');
+    try {
+      process.kill(Number(readFileSync(join(dir, 'hang.pid'), 'utf8')), 'SIGKILL');
+    } catch {
+      // gone (the reaper killed it with the run)
+    }
+  }
+  // the run again: slow's alone
+  const r = ppr(dir, ['run', '--resume'], { PPR_RESUME_KEY: 'run-cut' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^resume: 3 units passed in PPR_RESUME_KEY run-cut, not run again; 1 to run$/m);
+  assert.deepEqual(passed(), { slow: ['slow/d.test.js'], unit: ['test/a.test.js', 'test/b.test.js', 'test/c.test.js'] });
+});
 
 test('run --resume: a run again of the same code runs what did not pass; all again when all passed; of other code, all', () => {
   const dir = nodeProject();

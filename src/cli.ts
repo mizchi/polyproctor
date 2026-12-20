@@ -157,7 +157,7 @@ import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { pruneRuns } from './runs.ts';
 import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
-import type { Triage } from './verdict.ts';
+import type { TestVerdict, Triage } from './verdict.ts';
 import { caseKey, failedText, lostTests, verdictCounts, verdictsOf } from './verdict.ts';
 import type { RetryRule } from './retry.ts';
 import { DEFAULT_RED_COST_MS, flakeCounts, flakeRate, retriesWhenBroken, retryTriage } from './retry.ts';
@@ -184,7 +184,7 @@ import {
   triageOf,
   watchProfiles,
 } from './flaky.ts';
-import type { ExecOptions, RunResult } from './executor.ts';
+import type { BatchRun, ExecOptions, RunResult } from './executor.ts';
 import type { HistoryData } from './history.ts';
 import { History } from './history.ts';
 import type { AdapterName, Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
@@ -534,6 +534,8 @@ async function runOnce(
     reporters?: ReturnType<typeof openReporters>;
     chosen?: Chosen;
     onVerdict?: ExecOptions['onVerdict'];
+    /** each batch as it ends (its retries with it), with its tests' verdicts */
+    onBatch?: (r: BatchRun, verdicts: TestVerdict[]) => void;
   },
 ) {
   // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units.
@@ -587,6 +589,7 @@ async function runOnce(
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
     ...(opts.onVerdict ? { onVerdict: opts.onVerdict } : {}),
+    ...(opts.onBatch ? { onBatch: (r: BatchRun) => opts.onBatch!(r, verdictsOf(attemptsOf(r).flatMap((a) => a.cases ?? []), q)) } : {}),
   });
   mark('execute');
   opts.reporters?.end({ wallMs: result.wallMs });
@@ -1631,7 +1634,24 @@ async function main() {
     const onVerdict: ExecOptions['onVerdict'] = status
       ? (v) => status.post('failure', `${v.tests[0] ? `${v.tests[0].file ? `${v.tests[0].file} ` : ''}${v.tests[0].name.join(' > ')}` : v.batch} failed for good at ${(v.atMs / 1000).toFixed(1)}s${flags.bail ? ' (stopping: --bail)' : ''}`)
       : undefined;
-    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen, onVerdict });
+    // what passed so far, written as each batch ends: a run cut short (a job's time out, a cancel)
+    // leaves what its batches that ended got through (§92); the run's end writes it again, whole
+    const ranSoFar = new Map<string, Set<string>>();
+    const passedSoFar = new Map<string, Set<string>>();
+    const add = (m: Map<string, Set<string>>, suite: string, paths: Iterable<string>) => {
+      const set = m.get(suite) ?? new Set<string>();
+      for (const p of paths) set.add(p);
+      m.set(suite, set);
+    };
+    const onBatch =
+      code && !flags['no-record']
+        ? (r: BatchRun, v: TestVerdict[]) => {
+            add(ranSoFar, r.batch.suite, r.batch.units.map((u) => u.path));
+            for (const [suite, paths] of passedUnits({ batches: [r] }, v)) add(passedSoFar, suite, paths);
+            writeCheckpoint(cpFile, nextCheckpoint(old, code, st.config.suites, ranSoFar, passedSoFar));
+          }
+        : undefined;
+    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen, onVerdict, ...(onBatch ? { onBatch } : {}) });
     const kpi = flags['no-kpi']
       ? undefined
       : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, ...(scope ? { scoped: true } : {}), carried });

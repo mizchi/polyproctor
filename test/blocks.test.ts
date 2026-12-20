@@ -685,6 +685,12 @@ module.exports = {
   // a const whose function's parameters start on the next line is a function too; a value in parentheses is not (§91)
   const one = 'export const a = 1;\n';
   assert.deepEqual(newFunctions(one, `${one}export const wrap = (\n  x,\n) => x;\nexport const total = (\n  1 + 2\n);\n`, 'w.js'), ['export const wrap']);
+  // and one whose head starts its parameters, one whose parameters call (§92); a call that goes on is not,
+  // nor a function called where it is written (it runs as the file loads)
+  assert.deepEqual(
+    newFunctions(one, `${one}export const pair = (a,\n  b,\n) => [a, b];\nexport const at = (t = Date.now()) => t;\nexport const list = make(1,\n  2,\n);\nexport const once = (() => {\n  return 1;\n})();\n`, 'w.js'),
+    ['export const pair', 'export const at'],
+  );
 });
 
 test('a map from before members were blocks: what is in a block it did not run is unrun, in one it ran is not; nothing carries', () => {

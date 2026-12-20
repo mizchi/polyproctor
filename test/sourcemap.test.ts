@@ -295,6 +295,32 @@ test("readV8: a build's output, by the map in it or beside it, onto its sources;
   assert.deepEqual(lineSet(u), {});
 });
 
+test("readV8: a build that joins a function's lines (oxc-transform, as ppr's dist): the line that declares it runs when it is called, not on load (§92)", async () => {
+  const dir = tempDir('proctor-sm-oxc-');
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'dist'));
+  const lib = [
+    'export const keyId = (k: { a: string }) =>', // 1 keyId's: never called
+    '  String(k.a)',
+    '    .slice(0, 16);',
+    'export const used = (n: number) =>', // 4 used's
+    '  n + 1;',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'src', 'lib.ts'), lib);
+  const { transform } = await import('oxc-transform');
+  const r = await transform(join(dir, 'src', 'lib.ts'), lib, { sourcemap: true });
+  // the build joins each function onto one line: its start maps into the source's head
+  assert.match(r.code, /export const keyId = \(k\) => String\(k\.a\)\.slice\(0, 16\);/);
+  writeFileSync(join(dir, 'dist', 'lib.js.map'), JSON.stringify({ ...r.map, sources: ['../src/lib.ts'] }));
+  writeFileSync(join(dir, 'dist', 'lib.js'), `${r.code}\n//# sourceMappingURL=lib.js.map\n`);
+  writeFileSync(join(dir, 'package.json'), '{ "type": "module" }\n');
+  writeFileSync(join(dir, 'main.mjs'), "import { used } from './dist/lib.js';\nused(1);\n");
+  node(dir, ['main.mjs'], 'cov');
+  const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['src/**'] });
+  assert.deepEqual(lineSet(c), { 'src/lib.ts': [4, 5] });
+});
+
 test("readV8: a script's source kept in the file (a dev server's transformed TS, as the browser ran it), its unit by the map's sources", { skip: !transforms }, () => {
   const dir = tempDir('proctor-sm-');
   mkdirSync(join(dir, 'web'));

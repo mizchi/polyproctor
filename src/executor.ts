@@ -335,6 +335,8 @@ export interface ExecOptions {
    * (an early commit status, src/status.ts; §85)
    */
   onVerdict?: (v: { batch: string; atMs: number; tests: TestCase[] }) => void;
+  /** each batch as it ends, its retries with it (the checkpoint written as the run goes: src/checkpoint.ts; §92) */
+  onBatch?: (r: BatchRun) => void;
 }
 
 const BATCH_TIMEOUT_MS = 10 * 60_000;
@@ -734,6 +736,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       failedForGood(b, (last.cases ?? []).filter((c) => c.status === 'failed'));
       if (o.bail) bail(b);
     }
+    try {
+      o.onBatch?.(first);
+    } catch {}
     return first;
   };
 

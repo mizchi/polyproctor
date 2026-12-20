@@ -335,9 +335,14 @@ interface V8Script {
 // a type with = in its type parameters, `const f: <T = string>(x: T) => T =`)
 const TS_TYPE = String.raw`(?::(?:[^=<]|=>|<(?:[^<>]|<[^<>]*>)*>)*)?`;
 const FIELD_MODS = String.raw`(?:(?:static|readonly|private|public|protected|override|declare|accessor)\s+)*`;
-const DECLARES = new RegExp(
-  String.raw`^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*${TS_TYPE}=\s*|${FIELD_MODS}(?:this\.)?#?[\w$]+(?:\.#?[\w$]+)*\s*[?!]?\s*${TS_TYPE}=\s*|(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*)?(?:async\s+)?(?:static\s+)?$`,
-);
+const DECLARING = String.raw`^(?:export\s+(?:default\s+)?)?(?:(?:const|let|var)\s+[\w$]+\s*${TS_TYPE}=\s*|${FIELD_MODS}(?:this\.)?#?[\w$]+(?:\.#?[\w$]+)*\s*[?!]?\s*${TS_TYPE}=\s*|(?:[\w$]+|'[^']*'|"[^"]*")\s*:\s*)?(?:async\s+)?(?:static\s+)?`;
+const DECLARES = new RegExp(`${DECLARING}$`);
+/**
+ * the same, with the head of the function's value after it (`async`, `function f`, `<T>`, `(`): a source
+ * map puts a function's start where the output's lands in the source, which may be in that head (dist's
+ * `(k) =>` back onto `(k: LineKey) =>` starts at the k: §92)
+ */
+const DECLARES_HEAD = new RegExp(String.raw`${DECLARING}(?:function\b\s*\*?\s*[\w$]*\s*)?(?:<[^<>]*>\s*)?\(?`);
 
 // each text's count of its characters that are not blank (/\s/) before each offset, across reads
 // (v8Lines reads it for each test that ran the file)
@@ -431,7 +436,8 @@ function v8Run(src: string, fns: V8Script['functions'], lines: CodeLines): { run
     // of `const f = (k) =>`, runs when f is called)
     const inner = at[end];
     // a line that declares a function: the function's count
-    const declares = inner >= 0 && rs[inner].fn && rs[inner].startOffset >= first && DECLARES.test(src.slice(first, rs[inner].startOffset));
+    const start = inner >= 0 && rs[inner].fn ? rs[inner].startOffset : -1;
+    const declares = start >= first && (DECLARES.test(src.slice(first, start)) || start <= first + DECLARES_HEAD.exec(src.slice(first, end + 1))![0].length);
     const r = declares ? inner : common(at[first], at[end]);
     if (r >= 0 && rs[r].count > 0) run.add(line);
   }
