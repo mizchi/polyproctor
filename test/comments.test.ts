@@ -124,6 +124,8 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and wh
   assert.deepEqual(code('a.scala', 'val a = s"${x + "}"} $$ // no" // c\nval b = \'sym // d\nval r = """a\\""" // e\n//> using scala 3'), ['val a = s"${x + "}"} $$ // no"', "val b = 'sym", 'val r = """a\\"""', '//> using scala 3']);
   // Swift: raw strings by their # count, \(...) with its own strings, a multi-line string
   assert.deepEqual(code('a.swift', 'let a = #"a "b" // no"# // c\nlet t = ##"x "# // no"## // d\nlet b = "\\(f("x // no")) // no" // e\nlet m = """\n// no\n"""'), ['let a = #"a "b" // no"#', 'let t = ##"x "# // no"##', 'let b = "\\(f("x // no")) // no"', 'let m = """', '// no', '"""']);
+  // \(...) with brackets and braces of its own inside it (§96: only its parens were tested)
+  assert.deepEqual(code('b.swift', 'let c = "\\(a[i]) // no" // f\nlet d = "\\(g { [1][0] }) // no" // g\nlet e = "\\(h(["(": 1])) // no" // h'), ['let c = "\\(a[i]) // no"', 'let d = "\\(g { [1][0] }) // no"', 'let e = "\\(h(["(": 1])) // no"']);
   // C#: verbatim ("" a quote), interpolated ({{ a brace), both, raw
   assert.deepEqual(code('a.cs', 'var a = @"a "" // no"; // c\nvar b = $"{x} // no {{"; // d\nvar i = $@"{y}"" // no"; // e\nvar r = """raw "" // no"""; // f'), ['var a = @"a "" // no";', 'var b = $"{x} // no {{";', 'var i = $@"{y}"" // no";', 'var r = """raw "" // no""";']);
   // a raw interpolated string's holes are code: a string in one may hold the quotes that close it; $$ holes open with {{ ({ is text)

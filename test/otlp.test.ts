@@ -91,6 +91,11 @@ test('exportOtlp: binary protobuf by default (http/protobuf), its answer read as
   const span = protobufFields(protobufFields(protobufFields(protobufFields(pb)[0][2] as Uint8Array)[1][2] as Uint8Array)[1][2] as Uint8Array);
   assert.equal(Buffer.from(span.find(([n]) => n === 1)![2] as Uint8Array).toString('hex'), '0af7651916cd43dd8448eb211c80319c');
   assert.equal((span.find(([n]) => n === 7)![2] as Buffer).readBigUInt64LE(), 1797498929541000000n);
+  // the schema URLs of a resource's spans and of a scope's, field 3 of each (§96: no test gave one)
+  const field = ([n, , v]: [number, number, bigint | Uint8Array]) => (n === 3 ? Buffer.from(v as Uint8Array).toString() : n);
+  const rs = protobufFields(protobufFields(tracesToProtobuf({ resourceSpans: [{ scopeSpans: [{ spans: [], schemaUrl: 'https://s/1' }], schemaUrl: 'https://r/1' }] }))[0][2] as Uint8Array);
+  assert.deepEqual(rs.map(field), [2, 'https://r/1']);
+  assert.deepEqual(protobufFields(rs[0][2] as Uint8Array).map(field), ['https://s/1']);
   // an answer of partial success, in protobuf
   const answer = Buffer.from([0x0a, 0x07, 0x08, 0x02, 0x12, 0x03, ...Buffer.from('old')]);
   const r = await receiver([[200, { 'content-type': 'application/x-protobuf' }, answer.toString('latin1')]]);

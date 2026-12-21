@@ -187,6 +187,41 @@ test('node-each: what the processes a test starts ran is the test\'s, with the e
   assert.deepEqual([...(own.find((c) => c.name.join(' > ') === 'in process')?.lines.get('src/lib.mjs') ?? [])].sort((x, y) => x - y), [1, 2]);
 });
 
+test('node-each: what a process a test starts with a coverage directory of its own ran is the test\'s too, and stays in that directory (§96)', () => {
+  const dir = project();
+  writeFileSync(join(dir, 'src', 'two.mjs'), "import { two } from './lib.mjs';\ntwo();\n");
+  writeFileSync(join(dir, 'src', 'three.mjs'), "import { three } from './lib.mjs';\nthree();\n");
+  writeFileSync(join(dir, 'src', 'fails.mjs'), "import { one } from './lib.mjs';\none();\nprocess.exit(3);\n");
+  // a process it starts (in the test's directory) that starts one with a directory of its own: that one's
+  // stays there alone (only the test's own child_process is wrapped; src/node-reads-hook.cjs does not, §79)
+  writeFileSync(join(dir, 'src', 'mid.mjs'), "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, ['src/three.mjs'], { env: { ...process.env, NODE_V8_COVERAGE: 'own-mid' } });\n");
+  writeFileSync(join(dir, 'c.test.mjs'), [
+    "import assert from 'node:assert/strict';",
+    "import { execFileSync, spawn, spawnSync } from 'node:child_process';",
+    "import { readdirSync, rmSync } from 'node:fs';",
+    "import { test } from 'node:test';",
+    // the test reads its own and removes it: what was linked stays the test's
+    "const own = (d) => { const n = readdirSync(d).filter((f) => f.startsWith('coverage-')).length; rmSync(d, { recursive: true }); return n; };",
+    "test('its own, waited for', () => { spawnSync(process.execPath, ['src/two.mjs'], { env: { ...process.env, NODE_V8_COVERAGE: 'own-a' } }); assert.equal(own('own-a'), 1); });",
+    "test('its own, as it ends', async () => { await new Promise((r) => spawn(process.execPath, ['src/three.mjs'], { env: { ...process.env, NODE_V8_COVERAGE: 'own-b' }, stdio: 'ignore' }).on('close', r)); assert.equal(own('own-b'), 1); });",
+    "test('its own, one that fails', () => { assert.throws(() => execFileSync(process.execPath, ['src/fails.mjs'], { env: { ...process.env, NODE_V8_COVERAGE: 'own-c' } })); assert.equal(own('own-c'), 1); });",
+    "test('one of a process it starts', () => { spawnSync(process.execPath, ['src/mid.mjs']); assert.equal(own('own-mid'), 1); });",
+    "test('none', () => {});",
+    '',
+  ].join('\n'));
+  const r = run(dir, [], ['c.test.mjs']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const cov = readV8(join(dir, 'cov'), { suite: 'unit', root: dir, include: ['src/**'], units: ['c.test.mjs'] });
+  const lines = (n: string, f = 'src/lib.mjs') => [...(cov.find((c) => c.name.join(' > ') === n)?.lines.get(f) ?? [])].sort((x, y) => x - y);
+  // until §96, none of these: node wrote them where node-each did not look
+  assert.deepEqual(lines('its own, waited for'), [4, 5]);
+  assert.deepEqual(lines('its own, as it ends'), [7, 8]);
+  assert.deepEqual(lines('its own, one that fails'), [1, 2]);
+  assert.deepEqual(lines('one of a process it starts'), []);
+  assert.deepEqual(lines('one of a process it starts', 'src/mid.mjs'), [2]);
+  assert.deepEqual(lines('none'), []);
+});
+
 test('node-each: the files the processes a test starts read are its reads: by the env they inherit or one of their own, theirs, their workers\', one killed', () => {
   const dir = project();
   mkdirSync(join(dir, 'data'));

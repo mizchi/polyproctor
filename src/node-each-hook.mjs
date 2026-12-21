@@ -26,6 +26,10 @@
 // process has then, and a child started with an env of its own (child_process, its env without
 // NODE_V8_COVERAGE) gets it too. A child writes its coverage when it exits: one still running when
 // the file ends counts for nothing (src/node-each.mjs reads the directories then), as does one killed.
+// One started with a NODE_V8_COVERAGE of its own (a test that reads it, a runner's batch) writes there:
+// the files that appear there while it runs are linked into the chunk's when it ends (src/node-own-coverage.cjs,
+// §96). Not those of one that a process it starts starts so: src/node-reads-hook.cjs does not wrap their
+// child_process (loading it would cost each process some 2ms, §79).
 // A process that itself started with NODE_V8_COVERAGE (an outer node-each's child, a suite's command
 // that sets it): taking resets V8's counts, so what node writes at the exit holds only what ran since
 // the last take; the hook writes there as well, at the exit, all it took (itself too), as one file.
@@ -37,7 +41,7 @@
 import cp from 'node:child_process';
 import fs, { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
-import { syncBuiltinESMExports } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +49,9 @@ import { promisify } from 'node:util';
 
 /** An option as one argument of NODE_OPTIONS: in double quotes, \\ and " escaped, where it has blanks, quotes or backslashes (src/executor.ts). */
 const nodeOption = (arg) => (/[\s"\\]/.test(arg) ? `"${arg.replace(/[\\"]/g, '\\$&')}"` : arg);
+/** a process a test starts with a coverage directory of its own: what it wrote there is the test's too (§96) */
+const { linkingOwn } = createRequire(import.meta.url)('./node-own-coverage.cjs');
+const ownHelper = new URL('./node-own-coverage.cjs', import.meta.url).href;
 const readsHook = nodeOption(`--require=${fileURLToPath(new URL('./node-reads-hook.cjs', import.meta.url))}`);
 /** NODE_OPTIONS with the reads hook, first: as they are where they have it */
 const withReads = (o) => (typeof o === 'string' && o.includes('node-reads-hook.') ? o : [readsHook, o].filter(Boolean).join(' '));
@@ -127,7 +134,8 @@ if (out) {
   for (const [n, argsAt] of children ? [['spawn', true], ['spawnSync', true], ['execFile', true], ['execFileSync', true], ['fork', true], ['exec', false], ['execSync', false]] : []) {
     const f = cp[n];
     if (typeof f !== 'function') continue;
-    const w = withCov(f, argsAt);
+    // (one with a coverage directory of its own links what it wrote there into the chunk's when it ends)
+    const w = linkingOwn(n, withCov(f, argsAt), () => process.env.NODE_V8_COVERAGE);
     // promisify(exec) and promisify(execFile): { stdout, stderr }, as node's own custom form, through the wrapper
     if (f[promisify.custom])
       Object.defineProperty(w, promisify.custom, {
@@ -150,7 +158,7 @@ if (out) {
   const take = () => {
     const got = post('Profiler.takePreciseCoverage').result;
     if (outer) all.push(...got.filter((x) => x.url.startsWith('file:') && !x.url.includes('/node_modules/') && ran(x)));
-    const result = got.filter((x) => x.url.startsWith('file:') && x.url !== self && !x.url.includes('/node_modules/') && ran(x));
+    const result = got.filter((x) => x.url.startsWith('file:') && x.url !== self && x.url !== ownHelper && !x.url.includes('/node_modules/') && ran(x));
     const r = [...reads];
     reads = new Set();
     if (!children) return { result, reads: r };

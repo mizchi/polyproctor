@@ -778,7 +778,8 @@ test('a test that ran with no coverage of its own is recorded so, and --affected
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /^coverage: 1 tests ran with no coverage of their own \(test\/odd\.test\.mjs two lines\): --affected and --scope keep them until a run records theirs$/m);
   const map = JSON.parse(readFileSync(join(dir, '.proctor', 'cfg', 'coverage-map.json'), 'utf8')) as CoverageMap;
-  assert.deepEqual(map.entries.filter((e) => e.uncovered).map((e) => [e.unit, e.name, Object.keys(e.files)]), [['test/odd.test.mjs', ['two lines'], []]]);
+  // with its outcome and its time, as a test with coverage has (§96: no test looked at its ms)
+  assert.deepEqual(map.entries.filter((e) => e.uncovered).map((e) => [e.unit, e.name, Object.keys(e.files), e.ok, typeof e.ms]), [['test/odd.test.mjs', ['two lines'], [], true, 'number']]);
   // nothing changed: it alone, for what it reaches no record says
   r = ppr(dir, ['affected']);
   assert.match(r.stdout, /^affected: 1 of 3 units; 3 recorded tests left out/m);
