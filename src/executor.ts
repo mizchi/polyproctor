@@ -34,7 +34,7 @@ import type { Batch, Config, Plan, SuiteSpec } from './model.ts';
 import type { TestCase } from './results.ts';
 import { coresOf } from './model.ts';
 import { TEXTS_HOOK } from './coverage.ts';
-import { lptMakespan } from './planner.ts';
+import { listMakespan } from './planner.ts';
 import type { RunningService } from './services.ts';
 import { startService } from './services.ts';
 
@@ -965,7 +965,10 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     if (cut) error = `stopped by --bail: a test of ${bailed!.batch} failed for good`;
     if (code !== 0 && !error) error = stderr.slice(-2000);
     if ((code !== 0 || error) && !cut) firstFailureMs ??= endMs;
-    const residualMs = busyMs - lptMakespan(units.map((u) => u.ms), b.workers);
+    // the runner took the units in the batch's order (a fail-first order is not LPT's: §97)
+    const msOf = new Map(units.map((u) => [u.path, u.ms]));
+    const listed = new Set(b.units.map((u) => u.path));
+    const residualMs = busyMs - listMakespan([...b.units.map((u) => msOf.get(u.path) ?? 0), ...units.filter((u) => !listed.has(u.path)).map((u) => u.ms)], b.workers);
     mark(`parsed ${b.id}`);
     if (adapter.outDirInCwd) {
       // the runner insisted on writing inside the project: keep a copy, leave the project clean
@@ -1408,9 +1411,10 @@ export function learnFromRun(o: LearnOptions, results: BatchRun[], samples: CpuS
 
 /**
  * The retry after an attempt of batch b: its failed tests that pick takes (default all; not one that
- * is excused: a quarantined test is not retried unless watched), grouped by unit, in a new batch; the
- * whole batch when it failed without a failed test (if crashes are retried), or with one that belongs
- * to no unit of it; none when nothing is left to run.
+ * is excused: a quarantined test is not retried unless watched), grouped by unit, in a new batch; a
+ * unit whole whose own failure is one of them (a file that does not load: node names it by the
+ * file's path, §97); the whole batch when it failed without a failed test (if crashes are retried),
+ * or with one that belongs to no unit of it; none when nothing is left to run.
  */
 export function retryOf(b: Batch, last: BatchRun, attempt: number, pick: (c: TestCase) => boolean = () => true, crashes = true): Batch | undefined {
   const failed = (last.cases ?? []).filter((c) => c.status === 'failed' && pick(c));
@@ -1420,14 +1424,17 @@ export function retryOf(b: Batch, last: BatchRun, attempt: number, pick: (c: Tes
   if (!failed.length) return undefined;
   const paths = b.units.map((u) => u.path);
   const tests = new Map<string, Map<string, string[]>>();
+  const whole = new Set<string>();
   for (const c of failed) {
-    const u = unitOfCase(c.file, paths);
+    const named = c.name.length === 1 ? unitOfCase(c.name[0], paths) : undefined;
+    const u = unitOfCase(c.file, paths) ?? (c.file === undefined ? named : undefined);
     if (u === undefined) return { ...b, id, units: last.batch.units };
+    if (named === u) whole.add(u);
     const m = tests.get(u) ?? new Map<string, string[]>();
     m.set(c.name.join('\u0000'), c.name);
     tests.set(u, m);
   }
-  const units = [...tests].map(([path, m]) => ({ suite: b.suite, path, tests: [...m.values()] }));
+  const units = [...tests].map(([path, m]) => (whole.has(path) ? { suite: b.suite, path } : { suite: b.suite, path, tests: [...m.values()] }));
   const est = b.estMs * (units.length / Math.max(1, b.units.length));
   return { ...b, id, units, workers: Math.max(1, Math.min(b.workers, failed.length)), estMs: est, cores: undefined };
 }

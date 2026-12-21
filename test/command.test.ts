@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { commandAdapter, inferredGate, playwrightGateEnv, treeKey, unitOfCase } from '../src/adapters.ts';
 import { execute } from '../src/executor.ts';
 import { History } from '../src/history.ts';
-import type { Config, Unit } from '../src/model.ts';
+import type { Config, Plan, Unit } from '../src/model.ts';
 import { plan as makePlan } from '../src/planner.ts';
 import type { TestCase } from '../src/results.ts';
 import { tempDir } from './tmp.ts';
@@ -106,6 +106,34 @@ test('discovery keys: a glob by its files, a tree by its paths, manifests and Go
   assert.notEqual(treeKey(dir), tree3);
   // a discovery command has no key of its own (the tree's)
   assert.equal(commandAdapter({ run: ['r'], discover: ['ls'], format: 'tap' }, root).discoveryKey, undefined);
+});
+
+test("command: a batch's overhead is its time less its units' as its runner takes them, in the batch's order (§97)", async () => {
+  const dir = tempDir('proctor-order-');
+  // a runner that says each unit took the milliseconds after its name's dash, at once
+  writeFileSync(join(dir, 'says.mjs'), [
+    "console.log('TAP version 14');",
+    'const us = process.argv.slice(2);',
+    "for (const [i, u] of us.entries()) console.log(`ok ${i + 1} - ${u}\\n  ---\\n  duration_ms: ${u.split('-')[1]}\\n  location: '${u}:1:1'\\n  ...`);",
+    'console.log(`1..${us.length}`);',
+  ].join('\n'));
+  const config: Config = { cores: 2, services: [], suites: [{ name: 'say', adapter: 'command', cwd: '.', command: { run: ['node', join(dir, 'says.mjs'), '{units}'], discover: { glob: '*' }, format: 'tap' } }] };
+  const run = async (paths: string[]) => {
+    const plan = { strategy: 'parallel', cores: 2, admitCores: 2, batches: [{ id: 'b', suite: 'say', units: paths.map((path) => ({ suite: 'say', path })), workers: 2, estMs: 1 }], schedule: [], estMakespanMs: 0, lowerBound: {} } as unknown as Plan;
+    const r = await execute({
+      root: dir, runId: 'r', runDir: join(dir, `run-${paths[0]}`), config, plan, history: new History(join(dir, 'history.json')), adapters: new Map([['say', commandAdapter(config.suites[0].command!, root)]]),
+      variant: (s) => s, learn: false, env: {}, log: () => {}, measureCpu: false,
+    });
+    const b = r.batches[0];
+    assert.deepEqual(b.units.map((u) => [u.path, u.ms]).sort(), [['a-1000', 1000], ['b-1000', 1000], ['c-20000', 20000]]);
+    return { wall: b.endMs - b.startMs, residual: b.residualMs };
+  };
+  // the long one last: two workers take a and b, then c: 21s of the units' time, not LPT's 20s
+  const last = await run(['a-1000', 'b-1000', 'c-20000']);
+  assert.ok(last.residual <= last.wall - 21000 + 1, `${last.residual} ${last.wall}`);
+  // the long one first: LPT's
+  const first = await run(['c-20000', 'a-1000', 'b-1000']);
+  assert.ok(first.residual <= first.wall - 20000 + 1 && first.residual > first.wall - 20900, `${first.residual} ${first.wall}`);
 });
 
 test('command: the executor reads a stream as it comes and reports each case before the batch ends', async () => {

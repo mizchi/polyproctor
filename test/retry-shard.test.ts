@@ -47,6 +47,16 @@ test('a crash without a failed test retries the whole batch; a passing batch is 
   assert.equal(retryOf(b, run(b, 1, [tc('a.test', 'x', 'failed')]), 1, () => false), undefined);
 });
 
+test("a unit's own failure (a file that does not load, named by its path) retries that unit whole, not the batch (§97)", () => {
+  const b = batch(['a.test', 'b.test', 'c.test']);
+  const load: TestCase = { suite: 's', name: ['b.test'], status: 'failed' };
+  for (const c of [load, { ...load, file: 'b.test' }]) {
+    assert.deepEqual(retryOf(b, run(b, 1, [c, tc('a.test', 'x', 'failed')]), 1)!.units, [{ suite: 's', path: 'b.test' }, { suite: 's', path: 'a.test', tests: [['x']] }]);
+  }
+  // a test of another file named as a unit is that file's test
+  assert.deepEqual(retryOf(b, run(b, 1, [tc('a.test', 'b.test', 'failed')]), 1)!.units, [{ suite: 's', path: 'a.test', tests: [['b.test']] }]);
+});
+
 test('a run passes when every failure passed on a retry, and fails on a crash or a failure for good', () => {
   const b = batch(['a.test']);
   const flaky = run(b, 1, [tc('a.test', 'x', 'failed')], { retries: [run(b, 0, [tc('a.test', 'x', 'passed', 1)], { attempt: 1 })] });

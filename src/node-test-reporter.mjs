@@ -11,7 +11,13 @@
 // src/node-test-started.mjs to the processes' flags (process.execArgv, which node's runner starts
 // them with), and each test's process says when the test started, in a diagnostic this reporter
 // takes and does not print. Where they run in this process (test isolation none), the events come as
-// they happen: a test's start is when it is dequeued.
+// they happen: a test's start is when it is dequeued. A file that does not load (an import that is
+// not there) fails as a test node names by the file's path; in this process it has no location
+// (in a process of its own it has the file's): its location is the file's (§97), so that the
+// failure is the file's unit.
+
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const yamlString = (s) => (/^[\w .,:/@()-]*$/.test(s) && !/^\s|\s$|: /.test(s) ? s : JSON.stringify(s));
 const escape = (s) => String(s).replace(/\\/g, '\\\\').replace(/#/g, '\\#').replace(/\n/g, ' ');
@@ -49,7 +55,8 @@ export default async function* tap(source) {
       const ok = type === 'test:pass';
       const directive = data.skip !== undefined ? ` # SKIP${typeof data.skip === 'string' ? ` ${escape(data.skip)}` : ''}` : data.todo !== undefined ? ` # TODO${typeof data.todo === 'string' ? ` ${escape(data.todo)}` : ''}` : '';
       const y = [`duration_ms: ${d.duration_ms ?? 0}`, `type: '${d.type ?? 'test'}'`];
-      if (data.file) y.push(`location: ${yamlString(`${data.file}:${data.line ?? 1}:${data.column ?? 1}`)}`);
+      const file = data.file ?? (!data.nesting && typeof data.name === 'string' && data.name && existsSync(data.name) ? resolve(data.name) : undefined);
+      if (file) y.push(`location: ${yamlString(`${file}:${data.line ?? 1}:${data.column ?? 1}`)}`);
       if (!ok && d.error) {
         const err = d.error.cause ?? d.error;
         if (d.error.failureType) y.push(`failureType: '${d.error.failureType}'`);

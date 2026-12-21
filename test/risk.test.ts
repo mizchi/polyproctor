@@ -7,7 +7,7 @@ import type { Coverage } from '../src/coverage.ts';
 import type { Batch, Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
-import { batchMsWhen, batchOf, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
+import { batchMsWhen, batchOf, batchOrder, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, inTime, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
 import { DECAY, emptyHistory, observe, PRIOR, riskOf, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
@@ -196,6 +196,43 @@ test('fail-first order: a unit the change touches goes ahead of those it does no
   // untouched, it would go last (the rest longest first)
   delete us[2].touched;
   assert.deepEqual(failFirstOrder(ctx, us, 1).map((u) => u.path), ['f3', 'f0', 'f1', 'f2']);
+});
+
+test("fail-first batch order: a long unit of a little risk starts in time, not last, and a batch's estimate is its runner's order (§97)", () => {
+  // f0: 40s, as likely to fail as each of twelve 4s files; four workers that take them in order
+  const ds = [{ ms: 40000, risk: 0.3 }, ...Array.from({ length: 12 }, () => ({ ms: 4000, risk: 0.3 }))];
+  const ctx = ctxOf(4, ds, { live: true, maxWorkers: 4 });
+  const suite = ctx.config.suites[0];
+  const us = ctx.units.get('s')!;
+  const paths = (xs: Unit[]) => xs.map((u) => u.path);
+  const byRisk = failFirstOrder(ctx, us, 4);
+  assert.equal(byRisk.at(-1)!.path, 'f0');
+  // by p/t the twelve take three rounds, then f0: 52s, not LPT's 40s
+  assert.equal(batchOf(ctx, suite, byRisk, 4, 'b').estMs, 52000);
+  // in time: three of the twelve, f0 on the fourth worker at once (its latest start is 0), the rest on three
+  const late = inTime(byRisk, (u) => ctx.est.unitMs(u, 4), 4);
+  assert.deepEqual(paths(late), ['f1', 'f2', 'f3', 'f0', ...Array.from({ length: 9 }, (_, i) => `f${i + 4}`)]);
+  assert.equal(batchOf(ctx, suite, late, 4, 'b').estMs, 40000);
+  assert.deepEqual(paths(batchOrder(ctx, suite, us, 4)), paths(late));
+  const [b] = makeBatches(ctx, suite, { m: 1, k: 4 });
+  assert.deepEqual([paths(b.units), b.estMs], [paths(late), 40000]);
+  // reported at the end, the order does not change the verdict: the end decides, as soon
+  assert.equal(batchOf(ctx, suite, batchOrder({ ...ctx, live: () => false }, suite, us, 4), 4, 'b').estMs, 40000);
+  // one worker ends at the same time in any order: p/t
+  assert.deepEqual(paths(batchOrder(ctx, suite, us, 1)), paths(failFirstOrder(ctx, us, 1)));
+  // p/t that ends as soon as LPT stays
+  const short = ctxOf(2, [{ ms: 2000 }, { ms: 2000 }, { ms: 100, risk: 0.6 }], { live: true, maxWorkers: 2 });
+  assert.deepEqual(paths(batchOrder(short, short.config.suites[0], short.units.get('s')!, 2)), ['f2', 'f0', 'f1']);
+  // a suite that retries knows a failure for good when the batch's retries start, whatever the
+  // order (knownTimes): the end decides. Here p/t is sooner to know, 200ms later to end
+  const four = [{ ms: 600, risk: 0.05 }, { ms: 200, risk: 0.6 }, { ms: 1000, risk: 0.3 }, { ms: 1200, risk: 0.6 }];
+  for (const [retries, order, ms] of [[0, ['f1', 'f3', 'f2', 'f0'], 1800], [1, ['f3', 'f2', 'f0', 'f1'], 1600]] as const) {
+    const c = ctxOf(2, four, { live: true, maxWorkers: 2, retries });
+    const o = batchOrder(c, c.config.suites[0], c.units.get('s')!, 2);
+    assert.deepEqual([paths(o), batchOf(c, c.config.suites[0], o, 2, 'b').estMs], [order, ms], `retries ${retries}`);
+  }
+  const retried = ctxOf(4, ds, { live: true, maxWorkers: 4, retries: 1 });
+  assert.equal(batchOf(retried, suite, batchOrder(retried, retried.config.suites[0], retried.units.get('s')!, 4), 4, 'b').estMs, 40000);
 });
 
 test('expected verdict: one worker, in order of p/t, is the hand-computed E[V], and beats the reverse', () => {

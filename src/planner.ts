@@ -8,11 +8,12 @@
 //   k = how many workers each invocation gets.
 // A batch over units U with k workers is modelled as a rigid job that holds
 // k cores for
-//   T = O_suite + LPT_k(U)
+//   T = O_suite + L_k(U)
 // where O is the fixed invocation overhead (process start, config load,
-// transform, worker spawn) and LPT_k is the makespan of the runner's own
-// file-level scheduling over k workers (runners pull files greedily, which
-// LPT approximates when files start longest first).
+// transform, worker spawn) and L_k is the makespan of the runner's own
+// file-level scheduling over k workers: runners pull files greedily in the
+// order given, each to the first free worker (the list schedule), which is
+// LPT's when the files come longest first, as makespan plans give them (§97).
 //
 // Splitting pays O again, raising k makes the batch shorter but holds more
 // cores. The planner searches (m, k) per suite with coordinate descent and
@@ -36,7 +37,9 @@
 // results reports it, else its batch's end). One worker running in order of p/t minimizes it
 // (Simon & Kadane's search rule; notes/patterns.md O1). Here the risky units (risk >= PROBE_MIN, or
 // touched by the change however small their risk, §84) go first in each batch by p/t and the rest
-// longest first, a suite's riskiest units may go in a
+// longest first, unless starting the long ones in time, or longest first, gives the batch a
+// smaller E[V] plus end (batchOrder, §97: by p/t alone a 40s file of a little risk is the last to
+// start, and the batch ends 30% later), a suite's riskiest units may go in a
 // small batch of their own ahead of the rest (a probe: Playwright orders files itself, so only a
 // batch of their own runs them first), and the queue may put batches by P(fails) / time.
 //
@@ -59,13 +62,26 @@ export function lptMakespan(durations: number[], k: number): number {
 
 /** Each worker's load when LPT puts these durations on k workers (at most one worker per duration). */
 export function lptLoads(durations: number[], k: number): number[] {
+  return listLoads([...durations].sort((a, b) => b - a), k);
+}
+
+/**
+ * Each worker's load when k workers take these durations in the order given, each to the first
+ * free worker: what a runner that keeps its files' order does (src/node-each.mjs, node --test).
+ */
+export function listLoads(durations: number[], k: number): number[] {
   const loads = Array.from({ length: Math.max(1, Math.min(k, durations.length)) }, () => 0);
-  for (const d of [...durations].sort((a, b) => b - a)) {
+  for (const d of durations) {
     let i = 0;
     for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
     loads[i] += d;
   }
   return loads;
+}
+
+/** The makespan of listLoads: k workers taking the durations in the order given. */
+export function listMakespan(durations: number[], k: number): number {
+  return durations.length === 0 ? 0 : Math.max(...listLoads(durations, k));
 }
 
 /** Split units into m groups with LPT so the groups have similar total work. */
@@ -124,6 +140,82 @@ export function failFirstOrder(ctx: PlanContext, units: Unit[], k: number): Unit
   const risky = isRisky;
   return [...units].sort((a, b) => Number(risky(b)) - Number(risky(a)) || (risky(a) ? riskOfUnit(b) / t(b) - riskOfUnit(a) / t(a) : t(b) - t(a)));
 }
+/**
+ * fail-first: the order a batch gives its units to a runner that takes them in order on k workers:
+ * by p/t (failFirstOrder); the same with the long units started in time (inTime); or longest first.
+ * The one with the least E[V] plus end for the batch alone (as knownTimes: results as they come when
+ * its runner streams them, else at its end, and a unit its suite retries when it breaks at its
+ * end, when the retries start), the score planOptimized gives plans. By p/t alone a long unit of
+ * a little risk starts last, when the others are done, and the batch ends that much later: the
+ * self suite's cargo.test.ts (40s, p 0.30) started at 33s of a run that took 65s instead of 53s
+ * (§97); and where the suite retries, the order brings no failure in sooner. One worker ends at
+ * the same time in any order: p/t.
+ */
+export function batchOrder(ctx: PlanContext, suite: SuiteSpec, units: Unit[], kWanted: number): Unit[] {
+  const k = Math.min(kWanted, Math.max(1, units.length));
+  const byRisk = failFirstOrder(ctx, units, k);
+  if (k <= 1) return byRisk;
+  const t = (u: Unit) => ctx.est.unitMs(u, k);
+  const score = aloneScore(ctx, suite, k);
+  let best = byRisk;
+  let bestScore = score(byRisk);
+  for (const c of [inTime(byRisk, t, k), [...units].sort((a, b) => t(b) - t(a))]) {
+    const sc = score(c);
+    if (sc < bestScore - 0.5) [best, bestScore] = [c, sc];
+  }
+  return best;
+}
+
+/**
+ * This order, but a unit starts as soon as waiting for the next free worker would end it after
+ * LPT's makespan of these units: whenever a worker frees, the unit next in the order goes, unless
+ * one further on must start now to end in time (the longest such one goes instead).
+ */
+export function inTime(order: Unit[], t: (u: Unit) => number, k: number): Unit[] {
+  const target = lptMakespan(order.map(t), k);
+  const free = Array.from({ length: Math.max(1, Math.min(k, order.length)) }, () => 0);
+  const left = [...order];
+  const out: Unit[] = [];
+  while (left.length) {
+    let i = 0;
+    for (let j = 1; j < free.length; j++) if (free[j] < free[i]) i = j;
+    const others = Math.min(...free.filter((_, j) => j !== i));
+    // the next chance for any other unit to start, if the one next in the order goes now
+    const next = Math.min(others, free[i] + t(left[0]));
+    let pick = 0;
+    for (let j = 1; j < left.length; j++) if (target - t(left[j]) < next - 1e-9 && (pick === 0 || t(left[j]) > t(left[pick]))) pick = j;
+    const [u] = left.splice(pick, 1);
+    out.push(u);
+    free[i] += t(u);
+  }
+  return out;
+}
+
+/** E[V] plus end of one batch by itself, its units in this order on k workers (batchOrder's score) */
+function aloneScore(ctx: PlanContext, suite: SuiteSpec, k: number): (order: Unit[]) => number {
+  const o = ctx.est.overheadMs(suite.name);
+  const live = ctx.live?.(suite.name) ?? false;
+  const fc = ctx.est.failCase;
+  const retried = (u: Unit) => (fc ? (ctx.retriesWhenBroken?.(u, fc(u, k).testMs) ?? suite.retries ?? 0) : (suite.retries ?? 0)) > 0;
+  return (order) => {
+    const loads = Array.from({ length: Math.max(1, Math.min(k, order.length)) }, () => 0);
+    const known: { p: number; ms: number; atEnd: boolean }[] = [];
+    for (const u of order) {
+      let i = 0;
+      for (let j = 1; j < loads.length; j++) if (loads[j] < loads[i]) i = j;
+      loads[i] += ctx.est.unitMs(u, k);
+      known.push({ p: riskOfUnit(u), ms: o + loads[i], atEnd: !live || retried(u) });
+    }
+    const end = o + Math.max(...loads);
+    let pass = 1;
+    let ev = 0;
+    for (const x of known.map((x) => (x.atEnd ? { ...x, ms: end } : x)).sort((a, b) => a.ms - b.ms)) {
+      ev += pass * x.p * x.ms;
+      pass *= 1 - x.p;
+    }
+    return ev + pass * end + end;
+  };
+}
 const anyFails = (us: Unit[]) => 1 - us.reduce((a, u) => a * (1 - riskOfUnit(u)), 1);
 
 const suiteOf = (ctx: PlanContext, name: string) => ctx.config.suites.find((s) => s.name === name)!;
@@ -176,17 +268,21 @@ export function makeBatches(ctx: PlanContext, suite: SuiteSpec, shape: Shape): B
   }
   const groups = lptPartition(units, (u) => ctx.est.unitMs(u, shape.k), shape.m);
   const one = groups.length === 1 && !out.length;
-  out.push(...groups.map((g, i) => batchOf(ctx, suite, failFirst ? failFirstOrder(ctx, g, shape.k) : g, shape.k, one ? suite.name : `${suite.name}#${i + 1}`)));
+  out.push(...groups.map((g, i) => batchOf(ctx, suite, failFirst ? batchOrder(ctx, suite, g, shape.k) : g, shape.k, one ? suite.name : `${suite.name}#${i + 1}`)));
   return out;
 }
 
-/** One invocation of the suite over these units with (at most) k workers, estimated with the model. */
+/**
+ * One invocation of the suite over these units with (at most) k workers, estimated with the model:
+ * its runner takes them in this order (listMakespan; LPT's for the longest-first groups of
+ * lptPartition, §97).
+ */
 export function batchOf(ctx: PlanContext, suite: SuiteSpec, g: Unit[], kWanted: number, id: string): Batch {
   const overhead = ctx.est.overheadMs(suite.name);
   const weight = weightOf(ctx, suite);
   const k = Math.min(kWanted, Math.max(1, g.length));
   const ds = g.map((u) => ctx.est.unitMs(u, k));
-  const estMs = overhead + lptMakespan(ds, k);
+  const estMs = overhead + listMakespan(ds, k);
   return {
     id,
     suite: suite.name,
@@ -369,7 +465,7 @@ export function planGraph(
 
 /**
  * The cores a batch keeps busy as its work goes on, with demand 'busy': one process on its runner's
- * start-up, then each of its k workers still busy when LPT puts its units on them, scaled so that
+ * start-up, then each of its k workers still busy as its runner takes its units in order, scaled so that
  * its length is its estimate and its mean coresOf(b). The mean alone hides that a batch asks for
  * most while all its workers run and for less in its tail: beside other batches, its longest
  * worker is slowed by the burst, not by the mean (§72). Undefined when the demand is flat (one
@@ -378,7 +474,7 @@ export function planGraph(
 export function profileOf(ctx: PlanContext, b: Batch): { atMs: number; cpu: number }[] | undefined {
   if (ctx.demand !== 'busy' || b.workers <= 1 || b.units.length <= 1 || !(b.estMs > 0)) return undefined;
   const o = ctx.est.overheadMs(b.suite);
-  const loads = lptLoads(b.units.map((u) => ctx.est.unitMs(u, b.workers)), b.workers).sort((x, y) => y - x);
+  const loads = listLoads(b.units.map((u) => ctx.est.unitMs(u, b.workers)), b.workers).sort((x, y) => y - x);
   const span = o + loads[0];
   const area = o + sum(loads);
   if (!(span > 0) || !(area > 0) || loads.length <= 1) return undefined;
@@ -553,8 +649,9 @@ function verdictParts(ctx: PlanContext, s: ScheduledBatch[]): { failing: number;
  * (ctx.retriesWhenBroken, else the suite's retries), each retry a new invocation over them on as
  * many workers as there are tests (at most k), right after the attempt before: a batch holds its
  * cores through its retries (src/executor.ts, retryOf). A runner that spreads a file's tests over
- * its workers (parallelTests) has the failing tests as items of their own in the LPT, any other
- * the unit's tests one after another. Without failing times, the estimate.
+ * its workers (parallelTests) has the failing tests as items of their own in the batch's order
+ * (the attempt's list schedule, as batchOf's; the retries' by LPT), any other the unit's tests one
+ * after another. Without failing times, the estimate.
  */
 export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => boolean, unitMs = (u: Unit) => ctx.est.unitMs(u, b.workers)): number {
   const fc = ctx.est.failCase;
@@ -573,7 +670,7 @@ export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => bo
     first.push(...items(c, (unitMs(u) * (c.tests - c.failing)) / c.tests));
     broken.push({ u, failing: c.failing, retries: ctx.retriesWhenBroken?.(u, c.testMs) ?? suite.retries ?? 0 });
   }
-  let ms = overhead + lptMakespan(first, b.workers);
+  let ms = overhead + listMakespan(first, b.workers);
   for (let i = 1; ; i++) {
     const again = broken.filter((x) => x.retries >= i);
     if (!again.length) break;
@@ -584,7 +681,7 @@ export function batchMsWhen(ctx: PlanContext, b: Batch, failing: (u: Unit) => bo
 }
 
 type FailItems = { failing: number; testMs: number; fixedMs: number };
-/** a failing unit's items in a batch's LPT: its failing tests (apart where the runner spreads a file's tests), and its passing ones' time */
+/** a failing unit's items in a batch's schedule: its failing tests (apart where the runner spreads a file's tests), and its passing ones' time */
 const failItems = (suite: SuiteSpec, c: FailItems, passingMs = 0) =>
   suite.parallelTests ? [c.fixedMs + c.testMs, ...Array.from({ length: c.failing - 1 }, () => c.testMs), ...(passingMs > 0 ? [passingMs] : [])] : [c.fixedMs + c.failing * c.testMs + passingMs];
 

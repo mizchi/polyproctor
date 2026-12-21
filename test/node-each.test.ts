@@ -347,6 +347,17 @@ test('node-each: a TS file node transformed (--experimental-transform-types), by
   assert.deepEqual(lines('small'), [1, 2, 3, 5, 11, 12, 15]);
 });
 
+test('node-each: a file that does not load fails as its file (node gives its failure no location in one process), §97', () => {
+  const dir = tempDir('proctor-node-load-');
+  writeFileSync(join(dir, 'm.mjs'), 'export const x = 1;\n');
+  writeFileSync(join(dir, 'a.test.mjs'), "import { nope } from './m.mjs';\nimport { test } from 'node:test';\ntest('t', () => { nope(); });\n");
+  writeFileSync(join(dir, 'b.test.mjs'), "import { test } from 'node:test';\ntest('ok', () => {});\n");
+  const r = spawnSync(process.execPath, [each, '--', 'a.test.mjs', 'b.test.mjs'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const cs = parseAll('tap', r.stdout, 'unit', { relative: (p) => p.replace(`${dir}/`, '') });
+  assert.deepEqual(cs.map((c) => [c.file, c.name, c.status]), [['a.test.mjs', ['a.test.mjs'], 'failed'], ['b.test.mjs', ['ok'], 'passed']]);
+});
+
 test('node-test-reporter: when each test started (started_at), from its own process when the files run in processes, else as it is dequeued', () => {
   const reporter = fileURLToPath(new URL('../src/node-test-reporter.mjs', import.meta.url));
   const dir = tempDir('proctor-node-started-');
