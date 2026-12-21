@@ -203,6 +203,22 @@ test('kpiText and kpiLine: lines, a Markdown table, one line for a run', () => {
   );
 });
 
+test('--budget in the KPIs: its time, the units it left out, a run its time cut; cut runs are not runs to the end (§98)', () => {
+  const base = { startedAt: 0, endedAt: 10, plan: plan(), verdicts: [], predicted: undefined, order: 'fail-first', bail: false, affected: false, env: {} };
+  assert.deepEqual(kpiOfRun({ ...base, result: result({}), budget: { ms: 60_000, left: 3 } }).budget, { ms: 60_000, left: 3, cut: false });
+  const cut = kpiOfRun({ ...base, result: result({ budget: { atMs: 500, stopped: ['s#1'], notStarted: ['s#2'] } }), budget: { ms: 60_000, left: 0 } });
+  assert.deepEqual(cut.budget, { ms: 60_000, left: 0, cut: true });
+  assert.equal(cut.bailed, false);
+  assert.equal(kpiOfRun({ ...base, result: result({}) }).budget, undefined);
+  assert.equal(kpiLine(rec({ budget: { ms: 60_000, left: 3, cut: true } })), 'kpi: startup 1.0s; cut at the budget 10.0s (estimated 10.0s), budget 60.0s: 3 units left out');
+  assert.equal(kpiLine(rec({ budget: { ms: 60_000, left: 0, cut: false } })), 'kpi: startup 1.0s; ran 10.0s (estimated 10.0s), budget 60.0s: 0 units left out');
+  const gs = kpiGroups([rec({}), rec({ budget: { ms: 60_000, left: 3, cut: true }, wallMs: 20_000, estWallMs: 10_000 }), rec({ budget: { ms: 60_000, left: 3, cut: false } })]);
+  assert.deepEqual(gs.map((g) => [g.key, g.runs]), [['pull_request fail-first+bail', 1], ['pull_request fail-first+bail+budget', 2]]);
+  // the time and the estimate's error from the run that ended only
+  assert.deepEqual(gs[1].wall, [10_000, 10_000]);
+  assert.deepEqual(gs[1].wallErr, [0, 0]);
+});
+
 test('appendKpi keeps the newest KPI_KEEP lines; readKpis skips a torn line', () => {
   const dir = tempDir('proctor-kpi-');
   const f = join(dir, 'kpi.jsonl');

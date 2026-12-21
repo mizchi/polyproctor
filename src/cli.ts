@@ -102,6 +102,12 @@
 // --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
 //          the batches running are killed, no other starts, and the run learns no times; the last line
 //          says what did not run (src/executor.ts, ExecOptions.bail)
+// --budget D: the run has D (60, 60s, 1m, 1m30s, 500ms; a bare number is seconds) from ppr's start
+//          to its tests' end (src/budget.ts): the units most likely to fail for their time, as many
+//          as the estimates fit, in fail-first order (the default with it); at D the running batches
+//          are killed and no other starts, as --bail stops. What ran decides the exit code (a cut is
+//          no failure); the last line says what was left out and what was cut. With --affected or
+//          --scope it chooses among what they select, else among all
 // --resume: run only what the runs of the same code did not pass (src/checkpoint.ts): the units
 //          that failed, that --bail stopped or never started, that ran in a batch that died. The same
 //          code: the CI's run and commit (a re-run keeps them: GitHub's "Re-run failed jobs";
@@ -189,7 +195,9 @@ import type { HistoryData } from './history.ts';
 import { History } from './history.ts';
 import type { AdapterName, Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
 import { coresOf, unitId } from './model.ts';
-import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, simulate } from './planner.ts';
+import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, releaseMs, simulate } from './planner.ts';
+import { budgetPick, estimateBias, parseDuration, quickEndMs } from './budget.ts';
+import type { BudgetCandidate, BudgetPick, BudgetSuite } from './budget.ts';
 import type { PlanContext, Priority, Shape } from './planner.ts';
 import { criticalChain, decisionsOf, slackOf } from './diagnose.ts';
 import { exportOtlp, toOtlp } from './otlp.ts';
@@ -305,6 +313,8 @@ function parseFlags() {
     bail: { type: 'boolean', default: false },
     /** run: only what the runs of the same code did not pass (src/checkpoint.ts) */
     resume: { type: 'boolean', default: false },
+    /** run: the time the run has, from ppr's start to its tests' end: the riskiest units that fit, stopped at it (src/budget.ts) */
+    budget: { type: 'string' },
     /** run: a suite that finds no tests, or whose tests report none, does not fail the run */
     'pass-with-no-tests': { type: 'boolean', default: false },
     /** run: add no KPI line; kpi: the newest N runs, as a Markdown table */
@@ -331,7 +341,7 @@ const root = (() => {
 
 const ORDERS = ['makespan', 'fail-first'] as const;
 function planOrder(): (typeof ORDERS)[number] {
-  const o = flags.order ?? (flags.affected ? 'fail-first' : 'makespan');
+  const o = flags.order ?? (flags.affected || flags.budget !== undefined ? 'fail-first' : 'makespan');
   if (!(ORDERS as readonly string[]).includes(o)) throw new UsageError(`--order must be one of ${ORDERS.join(', ')}`);
   return o as (typeof ORDERS)[number];
 }
@@ -567,19 +577,32 @@ async function runOnce(
     onVerdict?: ExecOptions['onVerdict'];
     /** each batch as it ends (its retries with it), with its tests' verdicts */
     onBatch?: (r: BatchRun, verdicts: TestVerdict[]) => void;
+    /** --budget: fewer units when the plan does not end in the time left (undefined: it does), planned again; at most twice */
+    refit?: (plan: Plan) => { chosen: Chosen; config: Config } | undefined;
+    /** --budget: when the run must end (epoch ms) */
+    deadline?: number;
   },
 ) {
   // config: plan for these suites (and their defaultWorkers) instead of the whole config; chosen: these units.
   // The retry rule twice: the plan counts the retries a broken test gets, the run takes them
   const rule = retryRuleOf(st, opts.chosen);
-  const ctx = { ...st.ctx(opts.config, opts.model, false, opts.chosen), retriesWhenBroken: retriesOfBroken(st, rule) };
-  const plan = planWith(ctx, strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
+  const planOf = (config: Config | undefined, chosen: Chosen | undefined) =>
+    planWith({ ...st.ctx(config, opts.model, false, chosen), retriesWhenBroken: retriesOfBroken(st, rule) }, strategy, opts.admit ?? parseAdmit(flags.admit!), opts.search ?? (flags.search as Search));
+  let config = opts.config;
+  let plan = planOf(config, opts.chosen);
+  for (let i = 0; opts.refit && i < 2; i++) {
+    const next = opts.refit(plan);
+    if (!next) break;
+    mark(`plan (${plan.batches.reduce((a, b) => a + b.units.length, 0)} units, estimated ${(plan.estMakespanMs / 1000).toFixed(1)}s: past --budget)`);
+    config = next.config;
+    plan = planOf(config, next.chosen);
+  }
   mark('plan');
   const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${strategy}${opts.label ? '-' + opts.label : ''}`;
   const runDir = join(stateDir, 'runs', runId);
   mkdirSync(runDir, { recursive: true });
   // estFlatMs: the same plan with unit durations that do not depend on k (for comparison)
-  writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', opts.config) }, null, 2));
+  writeFileSync(join(runDir, 'plan.json'), JSON.stringify({ ...plan, estFlatMs: flatEstimate(st, plan, opts.model ?? 'learned', config) }, null, 2));
   mark('plan.json');
   const epoch = Date.now();
   const sources: RunSources = flags['no-record'] && (flags['no-quarantine'] || !existsSync(dbPath())) ? () => undefined : sourcesOfRun(st);
@@ -616,6 +639,7 @@ async function runOnce(
     ...(flags.retries !== undefined ? { retries: () => Number(flags.retries) } : {}),
     ...(triage ? { triage } : {}),
     ...(flags.bail ? { bail: true } : {}),
+    ...(opts.deadline !== undefined ? { deadline: opts.deadline } : {}),
     env: st.chromium ? { PROCTOR_CHROMIUM: st.chromium } : {},
     log: (l) => opts.quiet || console.error(`  [${((Date.now() - epoch) / 1000).toFixed(1).padStart(5)}s] ${l}`),
     ...(opts.reporters ? { onCase: (c: TestCase) => opts.reporters!.onCase(c) } : {}),
@@ -640,7 +664,7 @@ async function runOnce(
     );
     const failed = new Set(verdicts.filter((v) => v.verdict === 'failed').map((v) => unitId({ suite: v.suite, path: v.file ?? '' })));
     // a run that bailed did not see whether the units it did not finish fail with the one that failed
-    if (!result.bail) st.history.observeCoFailure(plan.batches.flatMap((b) => b.units).map((u) => ({ risk: u.risk ?? 0, failed: failed.has(unitId(u)) })));
+    if (!result.bail && !result.budget) st.history.observeCoFailure(plan.batches.flatMap((b) => b.units).map((u) => ({ risk: u.risk ?? 0, failed: failed.has(unitId(u)) })));
   }
   if (opts.learn || opts.learnAlone || learnFails) st.history.save();
   mark('history saved');
@@ -1307,6 +1331,78 @@ function riskChoice(st: Setup): Chosen {
   return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u), ...(touched.has(unitId(u)) ? { touched: true } : {}) }))])), share: new Map(), risk: testRisks(sel, map) };
 }
 
+/** what ppr takes from --budget's choice to its tests' start: the plan, the run's directory, the quarantine, the first batch's spawn (1.2s of ppr's own, §98) */
+const BUDGET_START_MS = 1200;
+/** of it, what is left after the plan */
+const BUDGET_AFTER_PLAN_MS = 600;
+
+/**
+ * --budget: of chosen, the units most likely to fail for their time that fit in what is left of
+ * budgetMs (src/budget.ts); refit takes fewer when the plan of them does not end in time; text says
+ * what it chose, summary what ran, what was left out and what the end cut.
+ */
+function budgetChoice(st: Setup, config: Config, chosen: Chosen, budgetMs: number) {
+  const ctx = st.ctx(config, undefined, false, chosen);
+  const info = new Map(config.suites.map((s): [string, BudgetSuite] => [s.name, { releaseMs: releaseMs(ctx, s), overheadMs: ctx.est.overheadMs(s.name), workers: maxWorkers(ctx, s) }]));
+  const suites = (name: string) => info.get(name)!;
+  const cands = config.suites.flatMap((s): BudgetCandidate[] => {
+    const us = chosen.units.get(s.name) ?? [];
+    const k = Math.max(1, Math.min(suites(s.name).workers, us.length));
+    return us.map((u) => ({ unit: u, ms: ctx.est.unitMs(u, k), p: u.risk ?? 0 }));
+  });
+  const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  // the estimates as this machine bears them out
+  const bias = estimateBias(readKpis(join(stateDir, KPI_FILE)));
+  const avail = budgetMs - performance.now() - BUDGET_START_MS;
+  let pick = budgetPick(cands, avail / bias.ratio, suites, config.cores);
+  if (!pick.keep.length) {
+    const least = Math.min(...cands.map((c) => quickEndMs([c], suites, config.cores))) * bias.ratio;
+    throw new UsageError(
+      `--budget ${flags.budget}: no unit fits in the ${secs(Math.max(0, avail))} left (ppr took ${secs(performance.now())} to get here; the quickest unit is estimated at ${secs(least)})`,
+      'give the run more time, or fewer units to choose from with --affected or --scope',
+    );
+  }
+  const choiceOf = (p: BudgetPick) => {
+    const keep = new Set(p.keep.map((c) => c.unit));
+    const units = new Map([...chosen.units].map(([s, us]) => [s, us.filter((u) => keep.has(u))] as [string, Unit[]]).filter(([, us]) => us.length));
+    return { chosen: { ...chosen, units }, config: { ...config, suites: config.suites.filter((s) => units.has(s.name)) } };
+  };
+  return {
+    choice: choiceOf(pick),
+    /** the plan's end past what is left: fewer units, by the quick estimate in the same proportion */
+    refit: (plan: Plan) => {
+      const left = (budgetMs - performance.now() - BUDGET_AFTER_PLAN_MS) / bias.ratio;
+      if (plan.estMakespanMs <= left || pick.keep.length <= 1) return undefined;
+      const next = budgetPick(cands, pick.estMs * (Math.max(0, left) / plan.estMakespanMs), suites, config.cores);
+      if (!next.keep.length || next.keep.length >= pick.keep.length) return undefined;
+      pick = next;
+      return choiceOf(pick);
+    },
+    left: () => pick.left.length,
+    text: () => {
+      const left = [...pick.left].sort((a, b) => b.p - a.p || b.ms - a.ms);
+      const leftMs = left.reduce((a, c) => a + c.ms, 0);
+      return `budget: ${secs(budgetMs)} from ppr's start (${secs(performance.now())} gone): ${pick.keep.length} of ${cands.length} units, estimated to take ${secs(pick.estMs * bias.ratio)}${bias.ratio > 1 ? ` (the estimates ×${bias.ratio.toFixed(2)}, as the last ${bias.runs} runs to the end took)` : ''}; the chance one fails: ${pct(pick.catchKept)} of these, ${pct(pick.catchAll)} of all${
+        left.length ? `; left out ${left.length} (${secs(leftMs)} of their time): ${left.slice(0, MAX_NAMES).map((c) => `${c.unit.suite}:${c.unit.path} p=${c.p.toFixed(2)} ${secs(c.ms)}`).join(', ')}${left.length > MAX_NAMES ? ', …' : ''}` : ''
+      }`;
+    },
+    summary: (result: RunResult, plan: Plan) => {
+      const ran = plan.batches.reduce((a, b) => a + b.units.length, 0);
+      const units = (ids: string[]) => ids.reduce((a, id) => a + (plan.batches.find((x) => x.id === id)?.units.length ?? 0), 0);
+      const told = result.batches.filter((r) => r.stopped).reduce((a, r) => a + (r.cases ?? []).filter((c) => c.status !== 'skipped').length, 0);
+      const from = (result.epochMs ?? performance.timeOrigin) - performance.timeOrigin;
+      const cut = result.budget;
+      const what = pick.left.length || cut ? '; the run is no verdict on what was left out or cut' : '';
+      return `budget: ${secs(budgetMs)}: ${ran} of ${cands.length} units planned, ${pick.left.length} left out; ${
+        cut
+          ? `its time was up at ${secs(from + cut.atMs)} from ppr's start: ${cut.stopped.length} batches killed (${units(cut.stopped)} units, ${told} tests reported before), ${cut.notStarted.length} never started (${units(cut.notStarted)} units)`
+          : `the tests ended at ${secs(from + result.wallMs)} from ppr's start`
+      }${what}`;
+    },
+  };
+}
+
 /** the suites whose units all ran whole and whose runs reported no test at all (not even a skipped one), with their unit counts */
 function silentSuites(plan: Plan, result: RunResult): [string, number][] {
   const out: [string, number][] = [];
@@ -1618,6 +1714,9 @@ async function main() {
   }
 
   if (cmd === 'run') {
+    // --budget: the time the run has, from ppr's start (src/budget.ts)
+    const budgetMs = flags.budget === undefined ? undefined : parseDuration(flags.budget);
+    if (flags.budget !== undefined && !(budgetMs! > 0)) throw new UsageError(`--budget must be a time, not ${flags.budget}`, 'give 60, 60s, 1m, 1m30s or 500ms (a bare number is seconds)');
     // PPR_RESUME=off: every test again under --resume (the CI's switch: a re-run with debug logging)
     const resumeOn = flags.resume ? resumeSwitch(process.env.PPR_RESUME) : 'off';
     if (resumeOn === undefined)
@@ -1655,7 +1754,7 @@ async function main() {
         reporters?.end({ wallMs: 0 });
         return;
       }
-    } else if (planOrder() === 'fail-first') chosen = riskChoice(st);
+    } else if (planOrder() === 'fail-first' || budgetMs !== undefined) chosen = riskChoice(st);
     if (flags.shard) {
       const { i, n } = parseShard(flags.shard);
       const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => (config ?? st.config).suites.some((x) => x.name === s)));
@@ -1674,6 +1773,8 @@ async function main() {
     }
     // --resume: what passed in the runs of this code does not run again
     const cpFile = join(stateDir, CHECKPOINT_FILE);
+    // (of a batch the run stopped, a unit passed that told as many tests as it has: src/checkpoint.ts)
+    const testsOfUnit = (suite: string, path: string) => st.history.data.units[unitId({ suite, path })]?.tests;
     const key = keyOf && (await keyOf);
     const code = key && !('none' in key) ? key : undefined;
     const old = code ? readCheckpoint(cpFile) : undefined;
@@ -1700,6 +1801,13 @@ async function main() {
       }
     }
     const carriedText = carried ? `${carried} unit${carried === 1 ? '' : 's'} passed in ${carriedFrom}` : '';
+    // --budget: of these, the units most likely to fail for their time that fit in what is left of it
+    const budget = budgetMs === undefined ? undefined : budgetChoice(st, config ?? st.config, chosen!, budgetMs);
+    if (budget) {
+      mark('budget: choice');
+      ({ chosen, config } = budget.choice);
+      console.error(budget.text());
+    }
     // a unit that runs some of its tests would teach a unit time that is not its own
     const partial = [...(chosen?.units.values() ?? [])].some((us) => us.some((u) => u.tests));
     const learns = !flags['no-learn'] && strategy !== 'parallel';
@@ -1730,20 +1838,30 @@ async function main() {
       code && !flags['no-record']
         ? (r: BatchRun, v: TestVerdict[]) => {
             add(ranSoFar, r.batch.suite, r.batch.units.map((u) => u.path));
-            for (const [suite, paths] of passedUnits({ batches: [r] }, v)) add(passedSoFar, suite, paths);
+            for (const [suite, paths] of passedUnits({ batches: [r] }, v, testsOfUnit)) add(passedSoFar, suite, paths);
             writeCheckpoint(cpFile, nextCheckpoint(old, code, st.config.suites, ranSoFar, passedSoFar));
           }
         : undefined;
-    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, { learn: learns && !partial, learnFails: learns, quiet: flags.quiet!, reporters, config, chosen, onVerdict, ...(onBatch ? { onBatch } : {}) });
+    const { plan, result, runDir, verdicts: vs } = await runOnce(st, strategy, {
+      learn: learns && !partial,
+      learnFails: learns,
+      quiet: flags.quiet!,
+      reporters,
+      config,
+      chosen,
+      onVerdict,
+      ...(onBatch ? { onBatch } : {}),
+      ...(budget ? { refit: budget.refit, deadline: performance.timeOrigin + budgetMs! } : {}),
+    });
     const kpi = flags['no-kpi']
       ? undefined
-      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, ...(scope ? { scoped: true } : {}), carried });
+      : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, ...(scope ? { scoped: true } : {}), carried, ...(budget ? { budget: { ms: budgetMs!, left: budget.left() } } : {}) });
     if (kpi) appendKpi(join(stateDir, KPI_FILE), kpi);
     // what passed, for a run again of this code (the units that started: what they did now is what counts)
     if (code && !flags['no-record']) {
       const ran = new Map<string, Set<string>>();
       for (const b of result.batches) ran.set(b.batch.suite, new Set([...(ran.get(b.batch.suite) ?? []), ...b.batch.units.map((u) => u.path)]));
-      writeCheckpoint(cpFile, nextCheckpoint(old, code, st.config.suites, ran, passedUnits(result, vs)));
+      writeCheckpoint(cpFile, nextCheckpoint(old, code, st.config.suites, ran, passedUnits(result, vs, testsOfUnit)));
       mark('checkpoint written');
     }
     // a reporter on stdout keeps it: the run's own summary goes to stderr
@@ -1769,16 +1887,18 @@ async function main() {
     if (!reporters && failedText(vs)) say(failedText(vs));
     // a suite whose units ran whole and told of no test passed nothing (a runner that found no test
     // in its files, a report it did not write): not a pass either
-    const quiet = result.bail || flags['pass-with-no-tests'] ? [] : silentSuites(plan, result);
+    const quiet = result.bail || result.budget || flags['pass-with-no-tests'] ? [] : silentSuites(plan, result);
     if (quiet.length) say(`no tests: ${quiet.map(([n, k]) => `suite ${n} ran ${k} units and they reported no test`).join('; ')} (--pass-with-no-tests allows it)`);
     // what --bail left out, last (the run is not a verdict on those tests)
     if (result.bail) say(bailText(result, plan));
+    // what --budget left out, and what it cut (the run is not a verdict on those either)
+    if (budget) say(budget.summary(result, plan));
     if (flags['keep-runs'] !== undefined) pruneRuns(join(stateDir, 'runs'), keepRuns);
     process.exitCode = result.ok && !quiet.length ? 0 : 1;
     // the end's verdict, with the counts; after a failure posted as it came, a failure still (what
     // failed for good fails the run), now with every failure counted and the first named (§93)
     if (status) {
-      const counts = `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s`;
+      const counts = `${vc.passed} passed, ${vc.failed} failed${vc.flaky ? `, ${vc.flaky} flaky` : ''}${quiet.length ? ', a suite reported no tests' : ''} in ${(result.wallMs / 1000).toFixed(1)}s${budget ? ` (--budget: ${budget.left()} units left out${result.budget ? ', cut at its end' : ''})` : ''}`;
       if (status.last() === 'failure') status.post('failure', `${counts}; first: ${firstFailed ?? 'a test'}${result.bail ? ' (stopped: --bail)' : ''}${carried ? `; ${carriedText}` : ''}`);
       else status.post(process.exitCode === 0 ? 'success' : 'failure', `${counts}${carried ? `; ${carriedText}` : ''}`);
       await status.done();

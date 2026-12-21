@@ -63,6 +63,8 @@ export interface KpiRecord {
   bailed: boolean;
   /** --resume: the units that passed in an earlier run of the same code, not run (src/checkpoint.ts) */
   carried?: number;
+  /** --budget: the time the run had (ms, from ppr's start), the units it left out, whether its time ran out with batches running (§98) */
+  budget?: { ms: number; left: number; cut: boolean };
   /** what the CI's side took (scripts/ci-kpi.mjs): the run created, the job started (epoch ms) */
   ci?: { createdAt?: number; jobStartedAt?: number };
 }
@@ -115,6 +117,8 @@ export function kpiOfRun(o: {
   affected: boolean;
   scoped?: boolean;
   carried?: number;
+  /** --budget: its time (ms) and the units it left out */
+  budget?: { ms: number; left: number };
   env?: NodeJS.ProcessEnv;
 }): KpiRecord {
   const starts = plannedStarts(o.plan);
@@ -158,6 +162,7 @@ export function kpiOfRun(o: {
     ...(rank !== undefined ? { firstFailRank: rank } : {}),
     bailed: !!o.result.bail,
     ...(o.carried ? { carried: o.carried } : {}),
+    ...(o.budget ? { budget: { ...o.budget, cut: !!o.result.budget } } : {}),
   };
 }
 
@@ -167,7 +172,7 @@ const sec = (ms: number | undefined) => (ms === undefined ? '-' : `${(ms / 1000)
 export function kpiLine(r: KpiRecord): string {
   const parts = [`startup ${sec(r.startupMs)}`];
   if (r.failed.length) parts.push(`first failure for good ${sec(r.verdictMs)} (expected ${sec(r.estFailingVerdictMs)} when one fails)`);
-  parts.push(`${r.bailed ? 'bailed' : 'ran'} ${sec(r.wallMs)} (estimated ${sec(r.estWallMs)})${r.carried ? `, resumed: ${r.carried} units passed before` : ''}`);
+  parts.push(`${r.bailed ? 'bailed' : r.budget?.cut ? 'cut at the budget' : 'ran'} ${sec(r.wallMs)} (estimated ${sec(r.estWallMs)})${r.carried ? `, resumed: ${r.carried} units passed before` : ''}${r.budget ? `, budget ${sec(r.budget.ms)}: ${r.budget.left} units left out` : ''}`);
   if (r.predicted) parts.push(`predicted ${r.predicted.units.length} of ${r.units} units`);
   if (r.failed.length) parts.push(`${r.failed.length} failed${r.predicted ? `, ${r.escaped.length} outside the prediction` : ''}, the first failing unit ${r.firstFailRank === undefined ? '-' : `#${r.firstFailRank}`} in the plan`);
   return `kpi: ${parts.join('; ')}`;
@@ -250,7 +255,7 @@ const isNum = (x: number | undefined): x is number => typeof x === 'number' && N
 export function kpiGroups(rs: KpiRecord[]): KpiGroup[] {
   const groups = new Map<string, KpiRecord[]>();
   for (const r of rs) {
-    const key = `${r.event}${r.tag ? ` [${r.tag.replace(/:.*/, '')}]` : ''} ${r.order}${r.bail ? '+bail' : ''}${r.affected ? '+affected' : ''}${r.scoped ? '+scoped' : ''}${r.carried ? '+resumed' : ''}`;
+    const key = `${r.event}${r.tag ? ` [${r.tag.replace(/:.*/, '')}]` : ''} ${r.order}${r.bail ? '+bail' : ''}${r.affected ? '+affected' : ''}${r.scoped ? '+scoped' : ''}${r.carried ? '+resumed' : ''}${r.budget ? '+budget' : ''}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups].map(([key, g]) => {
@@ -262,7 +267,7 @@ export function kpiGroups(rs: KpiRecord[]): KpiGroup[] {
     const hit = predictedFailing.reduce((a, r) => a + r.predicted!.units.filter((u) => r.failedUnits.includes(u)).length, 0);
     const predictedUnits = predictedFailing.reduce((a, r) => a + r.predicted!.units.length, 0);
     const shares = g.filter((r) => r.predicted && r.units > 0).map((r) => r.predicted!.units.length / r.units);
-    const ended = g.filter((r) => !r.bailed);
+    const ended = g.filter((r) => !r.bailed && !r.budget?.cut);
     const ci = (r: KpiRecord, at: number) => (r.ci?.createdAt !== undefined ? at - r.ci.createdAt : undefined);
     const runAt = (r: KpiRecord) => r.startedAt + r.startupMs;
     return {

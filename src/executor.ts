@@ -79,7 +79,7 @@ export interface BatchRun {
   attempt?: number;
   /** the retries that followed this batch, in order (src/verdict.ts adds their cases up) */
   retries?: BatchRun[];
-  /** --bail: its process was killed when another batch's test failed for good (its times are cut short; its tests did not all run) */
+  /** --bail: its process was killed when another batch's test failed for good, or --budget: at the run's deadline (its times are cut short; its tests did not all run) */
   stopped?: boolean;
   /** ms it waited (at the gate, for its turn when held) between its start and its end, which its overhead and CPU leave out */
   waitedMs?: number;
@@ -139,6 +139,8 @@ export interface RunResult {
    * exonerated one does not stop it), at bailMs; the batches killed then, and those never started
    */
   bail?: { batch: string; atMs: number; stopped: string[]; notStarted: string[] };
+  /** --budget: the run stopped at its deadline (ExecOptions.deadline), at atMs; the batches killed then, and those never started (§98) */
+  budget?: { atMs: number; stopped: string[]; notStarted: string[] };
 }
 
 /** W3C trace context ids: 16 bytes for a trace, 8 for a span, as lowercase hex. */
@@ -329,6 +331,12 @@ export interface ExecOptions {
    * the batches' times, and the batches beside them were crowded by batches that ended early)
    */
   bail?: boolean;
+  /**
+   * --budget: when the run must end (epoch ms, Date.now's): then it stops as --bail stops it (no
+   * batch or retry starts after it, the running ones are killed, no times are learned), and what
+   * ran by then is the run; what ran is not a failure for being cut (§98)
+   */
+  deadline?: number;
   /**
    * once, when the first test fails for good (the run's verdict: a failure no retry is left for and
    * nothing excuses): as it streams in where nothing retries it, else when its batch's retries end
@@ -608,7 +616,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
   // --bail: the processes of the attempts running now, those it killed, and the batch that failed
   const active = new Set<Proc>();
   const stopping = new Set<Proc>();
-  let bailed: RunResult['bail'] | undefined;
+  // (--budget's deadline stops the run the same way: bailed.budget)
+  let bailed: (NonNullable<RunResult['bail']> & { budget?: true }) | undefined;
   // the first test that failed for good, when (ExecOptions.onVerdict)
   let verdictMs: number | undefined;
   const failedForGood = (b: Batch, tests: TestCase[]) => {
@@ -622,15 +631,25 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     const t = o.triage?.(c, [c]);
     return t === undefined ? (o.retries?.(b.suite) ?? suiteOf(b).retries ?? 0) === 0 : t !== 'retry' && 'fail' in t;
   };
-  const bail = (b: Batch) => {
-    if (bailed) return;
-    bailed = { batch: b.id, atMs: now(), stopped: [], notStarted: [] };
-    o.log(`bail  ${b.id}: a test failed for good; stopping ${active.size} running`);
+  const stopAll = () => {
     for (const p of active) {
       stopping.add(p);
       p.kill();
     }
   };
+  const bail = (b: Batch) => {
+    if (bailed) return;
+    bailed = { batch: b.id, atMs: now(), stopped: [], notStarted: [] };
+    o.log(`bail  ${b.id}: a test failed for good; stopping ${active.size} running`);
+    stopAll();
+  };
+  const timeIsUp = () => {
+    if (bailed) return;
+    bailed = { batch: '', atMs: now(), stopped: [], notStarted: [], budget: true };
+    o.log(`budget: the run's time is up; stopping ${active.size} running`);
+    stopAll();
+  };
+  const deadline = o.deadline === undefined ? undefined : setTimeout(timeIsUp, Math.max(0, o.deadline - Date.now()));
   const growthMb = () => {
     let mb = 0;
     for (const [id, r] of runningNow) {
@@ -962,7 +981,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     } catch (e) {
       error = stopped ? `${stopped.why}\n${stderr.slice(-2000)}` : `could not read the report: ${(e as Error).message}\n${stderr.slice(-2000)}`;
     }
-    if (cut) error = `stopped by --bail: a test of ${bailed!.batch} failed for good`;
+    if (cut) error = bailed!.budget ? `stopped at the run's deadline (--budget)` : `stopped by --bail: a test of ${bailed!.batch} failed for good`;
     if (code !== 0 && !error) error = stderr.slice(-2000);
     if ((code !== 0 || error) && !cut) firstFailureMs ??= endMs;
     // the runner took the units in the batch's order (a fail-first order is not LPT's: §97)
@@ -1018,6 +1037,7 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       results.push(...(await listExecute(o, runBatch, suiteOf, running, decide, () => !!bailed)));
     }
   } finally {
+    clearTimeout(deadline);
     await dropHeld();
   }
 
@@ -1059,7 +1079,8 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
     traceId,
     rootSpanId,
     decisions,
-    ...(bailed ? { bail: bailed } : {}),
+    ...(bailed && !bailed.budget ? { bail: bailed } : {}),
+    ...(bailed?.budget ? { budget: { atMs: bailed.atMs, stopped: bailed.stopped, notStarted: bailed.notStarted } } : {}),
     ...(verdictMs !== undefined ? { verdictMs } : {}),
     ...(results.some((r) => r.firstFailureMs !== undefined) ? { firstFailureMs: Math.min(...results.flatMap((r) => (r.firstFailureMs !== undefined ? [r.firstFailureMs] : []))) } : {}),
   };
@@ -1444,15 +1465,17 @@ export const attemptsOf = (r: BatchRun): BatchRun[] => [r, ...(r.retries ?? [])]
 
 /**
  * A run passes when no test failed for good (a flaky one passed on a retry; an exonerated one is
- * excused) and every batch's last attempt ran its tests to the end (a crash with no failed test fails it).
+ * excused) and every batch's last attempt ran its tests to the end (a crash with no failed test fails
+ * it), but a batch the run itself stopped (--bail, --budget): its tests that ended are what it says.
  */
 export function runOk(results: BatchRun[], triage?: Triage): boolean {
   for (const r of results) {
     const all = attemptsOf(r);
     const last = all[all.length - 1];
     const failedCases = (last.cases ?? []).filter((c) => c.status === 'failed');
-    if (last.error && !failedCases.length) return false;
-    if (last.code !== 0 && !failedCases.length) return false;
+    // (a batch the run stopped: its tests that ended are what it says, --bail's failure or --budget's end the rest)
+    if (!last.stopped && last.error && !failedCases.length) return false;
+    if (!last.stopped && last.code !== 0 && !failedCases.length) return false;
     const vs = verdictsOf(all.flatMap((a) => a.cases ?? []), triage);
     if (vs.some((v) => v.verdict === 'failed')) return false;
   }

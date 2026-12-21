@@ -47,6 +47,22 @@ test('passedUnits: a unit passes when it ran whole, its tests told and none fail
   assert.equal(passedUnits(died, verdictsOfRun(died)).size, 0);
 });
 
+test('passedUnits: of a batch the run stopped (--bail, --budget), the units that told as many tests as they have, all passed (§98)', () => {
+  const r = result([
+    // a told its 2 tests, b 1 of its 2 (cut in its second), c none; d failed; e has no count (it never ran whole)
+    run('s#1', ['a', 'b', 'c', 'd', 'e'], [tc('a', 'a1', 'passed'), tc('a', 'a2', 'skipped'), tc('b', 'b1', 'passed'), tc('d', 'd1', 'failed'), tc('e', 'e1', 'passed')], { stopped: true, code: 143, error: 'stopped' }),
+  ]);
+  const tests: Record<string, number> = { a: 2, b: 2, c: 1, d: 1 };
+  assert.deepEqual([...(passedUnits(r, verdictsOfRun(r), (s, p) => (s === 's' ? tests[p] : undefined)).get('s') ?? [])], ['a']);
+  // with no counts: none, as before
+  assert.equal(passedUnits(r, verdictsOfRun(r)).size, 0);
+  // a count of 0 is none known
+  assert.equal(passedUnits(r, verdictsOfRun(r), () => 0).size, 0);
+  // a failure no unit can be named for: none of the batch passes, stopped or not
+  const unnamed = result([run('s#1', ['a'], [tc('a', 'a1', 'passed'), tc(undefined, 'whole', 'failed')], { stopped: true })]);
+  assert.equal(passedUnits(unnamed, verdictsOfRun(unnamed), () => 1).size, 0);
+});
+
 test('resumeSwitch: PPR_RESUME off, 0, false, no turn --resume off; on, 1, true, yes or unset leave it on; anything else is not a value', () => {
   for (const v of [undefined, '', 'on', '1', 'TRUE', ' yes ']) assert.equal(resumeSwitch(v), 'on', String(v));
   for (const v of ['off', '0', 'False', 'no']) assert.equal(resumeSwitch(v), 'off', v);

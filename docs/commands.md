@@ -88,13 +88,14 @@ node bin/ppr.mjs run --config proctor.self.json --status github  # ppr の判定
 node bin/ppr.mjs kpi --config proctor.self.json --last 50 --markdown  # 実行ごとの KPI（.proctor/<構成>/kpi.jsonl）を、どこで、どう流したか（イベント、順序、--bail、--affected）ごとに中央値と p90 の表にする。--json で数のまま。定義は docs/kpi.md（85）
 PPR_KPI_TAG=mutation node bin/ppr.mjs run --no-kpi  # run は既定で KPI の 1 行を kpi.jsonl に足し、最後に kpi: の 1 行を出す。--no-kpi で足さない。PPR_KPI_TAG で何のための実行かを書く（: より前で表を分ける、85）
 node scripts/ci-kpi.mjs --runs 8                # GitHub Actions の最近の 8 回: 待ち、準備、ppr、後片付け、赤（最初の failure の status、なければジョブの終わり）と緑までの時間（--json、--repo、--workflow、--job。ワークフローの中では、引数なしでその run の時刻を KPI の行に足し、表をジョブの summary に書く、85）
-node bin/ppr.mjs run --config proctor.self.json --resume  # 同じコードのそれまでの実行で通らなかったものだけを流す: 落ちたユニット、--bail で止めた、始めなかったユニット、理由をテストが言わずに死んだ batch のユニット。同じコードとは、CI なら run と commit（GitHub の GITHUB_RUN_ID、GITHUB_JOB、GITHUB_SHA。「Re-run failed jobs」はそのまま。ほかの CI は PPR_RESUME_KEY）、手元なら git の HEAD と変えたファイルの中身（ppr の状態と、追跡しない出力 coverage/ や target/ などは除く）。suite の構成が変わればその suite は流し直す。全部通っていたら全部を流し直す。記録する実行はどれも（--resume でなくても）.proctor/<構成>/checkpoint.json を書く。PPR_RESUME=off（0、false、no）なら、--resume でも checkpoint を使わずに全部を流す（checkpoint は書く）。on、1、true、yes、空はそのまま。ほかの値は終了コード 2（86）
+node bin/ppr.mjs run --config proctor.self.json --resume  # 同じコードのそれまでの実行で通らなかったものだけを流す: 落ちたユニット、--bail か --budget で止めた（止めた batch でも、持っているテストの数だけ報告して通ったユニットは通った、98）、始めなかったユニット、理由をテストが言わずに死んだ batch のユニット。同じコードとは、CI なら run と commit（GitHub の GITHUB_RUN_ID、GITHUB_JOB、GITHUB_SHA。「Re-run failed jobs」はそのまま。ほかの CI は PPR_RESUME_KEY）、手元なら git の HEAD と変えたファイルの中身（ppr の状態と、追跡しない出力 coverage/ や target/ などは除く）。suite の構成が変わればその suite は流し直す。全部通っていたら全部を流し直す。記録する実行はどれも（--resume でなくても）.proctor/<構成>/checkpoint.json を書く。PPR_RESUME=off（0、false、no）なら、--resume でも checkpoint を使わずに全部を流す（checkpoint は書く）。on、1、true、yes、空はそのまま。ほかの値は終了コード 2（86）
 node bin/ppr.mjs run --affected --scope src/auth/  # 変更が届くテストのうち、自分の受け持ちに届くものだけを流す（87）。受け持ちは、ディレクトリ（/ で終わるか、実在するもの。その下の全部）、glob（* ? [）、ファイル。, で区切るか、--scope を繰り返す。空（--scope "$AGENT_SCOPE" の未設定）なら受け持ちなし。プロジェクトの外は終了コード 2。届くとは、記録の上で、受け持ちのファイルの関数のコードを走らせた（V8。読み込んで先頭の文だけが走ったのは届かない。関数のないファイルは、どこかを走らせた）、行を走らせた（ほかの形式）、読んだ、テストのファイルが受け持ちの中にある、受け持ちの中の変更がそのテストを選んだ、のどれか。外したテストは、名前と、前に走ったときの時間を出す。記録のないユニット、記録にないテストがあるかもしれないユニット（テストのファイルが記録の外で変わった）は丸ごと残す
 node bin/ppr.mjs run --scope src/auth/,src/session.ts  # --affected なしなら、受け持ちに届くテストの全部（87）
 node bin/ppr.mjs run --affected --scope src/fsck.rs:url_ok  # 関数の単位の受け持ち（88）。FILE:NAME は、ファイルの関数、メソッド、クラス、モジュール（bar、Foo::bar、Foo.bar、Foo > bar）。FILE:N、FILE:N-M は、今のファイルの行。届くとは、記録の上でその行のどれかを走らせたこと。行は、記録したときのファイル（記録が持つ写し）との差分で、そのときの行に写して比べる。デコレーター、Python の def の行（読み込んだときに走る）は入れない。今のファイルにその名前がなければ終了コード 2
 node bin/ppr.mjs run --affected --scope src/index.ts:answering.failed  # 関数の中の関数（クロージャ、入れ子の関数）の受け持ち（89）。outer.inner、outer::inner、outer > inner、または名前だけ（どの関数の中の同じ名前も）。関数を名前に結び付ける文（const f = (x) => {、function f(、def f(、f = lambda、let f = |x| {、fn f(、f := func(、OCaml の let f x =）を、関数の中身から字下げで見つける。行は頭の次の行から（頭の行は外を呼んだときに走る）。1 行の関数は、その行
 node bin/ppr.mjs affected --scope src/auth/         # 流さずに、何を選び、受け持ちで何を外すかを出す（87）
 node bin/ppr.mjs state import ../ci-state/proctor.self  # ほかの場所で作った状態（CI の .proctor/<構成> を artifact にしたもの、別の checkout のもの）を、この checkout の状態に取り込む（87）。coverage map は、両方にあるテストなら新しい記録を取る（ただし、ここで落ちた記録は残す）。履歴は、観測の多いほう（同じならここの）。結果の DB は合わせる。取り込んだ後の --affected は、取り込んだ記録から選ぶ
+node bin/ppr.mjs run --budget 1m              # ppr の起動からテストの終わりまでを 1 分に収め、その中で落ちそうなものから流す（98）。時間は 60、60s、1m、1m30s、500ms（数だけなら秒）。ユニットごとの落ちる見込み p の −ln(1 − p) を見積もりの時間で割った値の高い順に、見積もった終わりが残りの時間に収まるものを取る（収まらないものは飛ばし、後の短いものを取る）。見積もりは、この構成の最近の 20 回の、最後まで流れて通った実行が見積もりの何倍かかったか（中央値。1〜2 倍、3 回より少なければ 1 倍）で直す（kpi.jsonl）。--affected か --scope があればその中から、なければ全部から選ぶ。順序の既定は fail-first。選んだものの計画が残りの時間を超えれば、減らして計画し直す（2 回まで）。始めに選んだ数、見積もり、選んだものと全部のどれかが落ちる見込み、外したもの（見込みの高い順に 6 つ）を stderr に書く。時間が来たら、走っている batch を殺し、残りは始めない（--bail と同じ。止めた実行は時間を学ばない）。時間切れは失敗ではない: 終わったテストが通れば終了コード 0。最後の行に、外したもの、止めたものを書く（その実行は、それらの判定ではない）。どのユニットも収まらなければ終了コード 2。止めた batch のユニットのうち、持っているテストの数（前に丸ごと流したときの数）だけ報告して全部通ったものは、通ったと数える。だから同じコードの --resume は、外したもの、終わる前に止めたもの、落ちたものから選ぶ
 node bin/ppr.mjs run --pass-with-no-tests       # テストを見つけない suite、テストを 1 つも報告しない suite でも落とさない（既定は落とす、84）
 node bin/ppr.mjs run --config proctor.self.json --keep-runs 3  # 実行の後、.proctor/<構成>/runs に新しい 3 回分だけを残す（履歴、coverage-map、結果の DB はそのまま。77）
 node examples/single-machine.ts                 # 実践例（notes/patterns.md の表）
@@ -133,8 +134,18 @@ CI は、main（や dev）の push で、状態を artifact に残す。
   with: { name: ppr-state, path: .proctor/proctor.config, retention-days: 7 }
 ```
 
+**CI に出す前に、手元で 1 分だけ**（98。[results.md](results.md) の §98）
+
+落ちそうなテストから、1 分に収まるだけを流す。落ちたら直してから push し、通ったら残りを CI に任せる。
+
+```bash
+ppr run --budget 1m              # 全部のユニットから
+ppr run --affected --budget 1m   # 変更が届くユニットから
+ppr run --budget 1m --resume     # 同じコードで、まだ通っていないもの（外したもの、止めたもの）から、もう 1 分
+```
+
 `--strategy` は `sequential`（`a && b && c`）、`parallel`（全部同時）、`optimized`。
-`--order makespan|fail-first` で、終わりを早くするか、最初の失敗を早く知るかを選ぶ（`--affected` のときの既定は fail-first）。
+`--order makespan|fail-first` で、終わりを早くするか、最初の失敗を早く知るかを選ぶ（`--affected` か `--budget` のときの既定は fail-first）。
 `--admit 1` で投入上限をコア数に固定する（過剰投入しない）。`--shapes vitest=1x3,e2e=2x1` で、optimized の suite の形（batch の数 × ワーカー数）を固定する（残りの suite は探索する）。
 `--own-browser` で、Playwright のワーカーが自分で Chromium を起動する（共有のブラウザのサービスを待たない）。`--quiet` で batch ごとのログを出さない。`--measure-cpu` で、学ばない実行でも batch の CPU を測る。
 `--red-cost S|off` で、fail-first のときのリトライの基準（リトライで緑になったはずの赤い実行の費用、秒。既定 600）を変える。`off` なら suite のリトライの回数どおりに流し直す。
@@ -142,4 +153,4 @@ CI は、main（や dev）の push で、状態を artifact に残す。
 `--cpu-model workers|util|learned` で需要のモデルを選ぶ（既定は `learned`）。CPU の測定は Linux の `/proc` を使い、ほかの OS では測らずに w = 1 のまま動く。
 fixtures を作り直すときは `node fixtures/gen.mjs` を実行する。各言語のループの速さを測り、1ms あたりの反復回数を焼き込む。
 
-終了コード: 0 は通った。1 はテストが落ちた（テストを 1 つも報告しなかった、`--bail` で止めた、も含む）。2 は使い方か構成の誤りで、`error: …` の 1 行と、次の行に直し方を書く（スタックは出さない）。3 は ppr 自身の誤りで、スタックを出す（84）。
+終了コード: 0 は通った（`--budget` の時間が来て止めた実行で、終わったテストが通った、も含む）。1 はテストが落ちた（テストを 1 つも報告しなかった、`--bail` で止めた、も含む）。2 は使い方か構成の誤りで、`error: …` の 1 行と、次の行に直し方を書く（スタックは出さない）。3 は ppr 自身の誤りで、スタックを出す（84）。

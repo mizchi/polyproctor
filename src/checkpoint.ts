@@ -151,18 +151,22 @@ const attemptsOf = (r: BatchRun): BatchRun[] => [r, ...(r.retries ?? [])];
 /**
  * The units of a run that passed, by suite. A batch whose last attempt failed with no test saying
  * so (it died, it could not be read) passes none of its units; nor one with a failure no unit of it
- * can be named for. Units that ran some of their tests (an --affected pick) did not pass whole.
+ * can be named for. Units that ran some of their tests (an --affected pick) did not pass whole. Of a
+ * batch the run stopped (--bail, --budget), a unit passed when it told as many tests as testsOf says
+ * it has (the history's count, of when it last ran whole), all passed; without testsOf, none (§98).
  */
-export function passedUnits(result: Pick<RunResult, 'batches'>, verdicts: TestVerdict[]): Map<string, Set<string>> {
+export function passedUnits(result: Pick<RunResult, 'batches'>, verdicts: TestVerdict[], testsOf?: (suite: string, path: string) => number | undefined): Map<string, Set<string>> {
   const verdictOf = new Map(verdicts.map((v) => [caseKey(v), v.verdict]));
   const out = new Map<string, Set<string>>();
   for (const b of result.batches) {
     const all = attemptsOf(b);
-    if (all.some((a) => a.stopped)) continue;
+    const stopped = all.some((a) => a.stopped);
+    if (stopped && !testsOf) continue;
     const last = all[all.length - 1];
-    if ((last.error || last.code !== 0) && !(last.cases ?? []).some((c) => c.status === 'failed')) continue;
+    if (!stopped && (last.error || last.code !== 0) && !(last.cases ?? []).some((c) => c.status === 'failed')) continue;
     const paths = b.batch.units.map((u) => u.path);
     const told = new Set<string>();
+    const names = new Map<string, Set<string>>();
     const bad = new Set<string>();
     let unnamed = false;
     for (const c of all.flatMap((a) => a.cases ?? [])) {
@@ -173,11 +177,15 @@ export function passedUnits(result: Pick<RunResult, 'batches'>, verdicts: TestVe
         continue;
       }
       told.add(u);
+      if (!names.has(u)) names.set(u, new Set());
+      names.get(u)!.add(c.name.join('\u0000'));
       if (v === undefined || v === 'failed') bad.add(u);
     }
     if (unnamed) continue;
+    // (a unit the stop cut short told fewer: one not yet started told none)
+    const whole = (path: string) => !stopped || names.get(path)!.size >= (testsOf!(b.batch.suite, path) || Infinity);
     for (const u of b.batch.units)
-      if (!u.tests && told.has(u.path) && !bad.has(u.path)) {
+      if (!u.tests && told.has(u.path) && !bad.has(u.path) && whole(u.path)) {
         if (!out.has(b.batch.suite)) out.set(b.batch.suite, new Set());
         out.get(b.batch.suite)!.add(u.path);
       }
