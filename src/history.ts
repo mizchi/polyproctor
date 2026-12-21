@@ -813,6 +813,7 @@ export class History {
       selfRate: (suite, k) => this.selfRateAt(variant(suite), k),
       interference: (suite, beside) => this.interferenceAt(suite, Object.fromEntries(beside.map((t) => [t, 1]))),
       overheadMs: (suite) => ov(suite)?.a ?? OVERHEAD_PRIOR[suiteAdapter.get(suite)!] ?? 1000,
+      unitOverheadMs: (suite) => ov(suite)?.b ?? bPrior(suite),
       serviceStartMs: (name) => this.data.services[name]?.ms ?? SERVICE_PRIOR[serviceKind.get(name) ?? 'command'] ?? 1000,
       // unknown: one core per worker, the assumption the planner made before weights were learned
       cpuWeight: (suite) => this.data.weights?.[variant(suite)]?.w ?? 1,

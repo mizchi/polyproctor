@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BIAS_RUNS, type BudgetCandidate, type BudgetSuite, budgetPick, estimateBias, parseDuration, quickEndMs } from '../src/budget.ts';
+import { BIAS_RUNS, type BudgetCandidate, type BudgetSuite, bestPart, budgetPick, estimateBias, parseDuration, partMs, quickEndMs } from '../src/budget.ts';
 import type { KpiRecord } from '../src/kpi.ts';
 import { tempDir } from './tmp.ts';
 
@@ -64,6 +64,56 @@ test('budgetPick: equal worth per ms, the shorter first; a unit of p 0 is still 
   assert.equal(p.catchKept, 1);
   // two workers: the longest first on them
   assert.equal(budgetPick(cs, 20_000, () => ({ ...one, workers: 2 }), 4).estMs, 100 + 5000);
+});
+
+test('bestPart: of a unit a change touches, the tests likeliest to fail, when they are likelier for their time than the unit whole; tests as likely go together (§99)', () => {
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+  // all 7 tests touched: one ran a line no other test ran (0.3), six a line many did (0.02)
+  const common = Array.from({ length: 6 }, (_, i) => ({ name: [`common ${i}`], ms: 1500, p: 0.02 }));
+  const tests = [...common, { name: ['rare'], ms: 300, p: 0.3 }];
+  const best = bestPart(tests, 7, 9600, 300, 9300, 0)!;
+  assert.deepEqual(best.tests, [['rare']]);
+  // the overhead whole, then its share of the rest (at least 5%)
+  near(best.share, 0.05);
+  near(best.ms, partMs(9600, 300, 0.05));
+  near(best.ms, 300 + 9300 * 0.05);
+  near(best.p, 0.3);
+  near(best.restP, 1 - 0.98 ** 6);
+  // the untouched tests' own rates go to the rest
+  near(bestPart(tests, 9, 9600, 300, 9300, 0.1)!.restP, 1 - 0.98 ** 6 * 0.9);
+  // tests of one reason, sharing its chance evenly: not told apart, however long each takes
+  const even = [100, 200, 3000, 5000].map((ms, i) => ({ name: [`t${i}`], ms, p: 1 - 0.7 ** (1 / 4) }));
+  assert.equal(bestPart(even, 4, 8600, 300, 8300, 0), undefined);
+  // but as the touched ones of a unit with others: those apart
+  assert.deepEqual(bestPart(even, 40, 30_300, 300, 30_000, 0.03)!.tests.length, 4);
+  // two levels: the likelier two together, the long one among them too
+  const two = [{ name: ['a'], ms: 200, p: 0.3 }, { name: ['b'], ms: 2000, p: 0.3 }, ...common];
+  assert.deepEqual(bestPart(two, 8, 11_800, 300, 11_500, 0)!.tests, [['a'], ['b']]);
+  // a unit of one test, or with no times, is not taken apart
+  assert.equal(bestPart([{ name: ['only'], ms: 100, p: 0.3 }], 1, 400, 300, 100, 0), undefined);
+  assert.equal(bestPart(tests, 7, 9600, 300, 0, 0), undefined);
+});
+
+test('budgetPick: a unit\'s part (the tests likeliest to fail) apart from its rest; the rest only with its part, as one unit (§99)', () => {
+  // long: 5s whole; its part, the tests the change reaches, 0.5s of likely failure; its rest 4.5s of little
+  const part: BudgetCandidate = { unit: { suite: 's', path: 'long', tests: [['t']] }, ms: 500, p: 0.3 };
+  const rest: BudgetCandidate = { unit: { suite: 's', path: 'long' }, ms: 4500, p: 0.01, restOf: part };
+  const cs = [part, rest, cand('a', 1000, 0.1), cand('b', 1000, 0.1)];
+  let p = budgetPick(cs, 3000, () => ({ ...one, workers: 2 }), 4);
+  assert.deepEqual(p.keep, [part, cs[2], cs[3]]);
+  assert.deepEqual(p.left, [rest]);
+  // the rest with its part: one unit of 5s on a worker
+  p = budgetPick(cs, 10_000, () => ({ ...one, workers: 2 }), 4);
+  assert.ok(p.keep.includes(rest));
+  assert.equal(p.estMs, 100 + 5000);
+  assert.equal(quickEndMs([part, rest], () => ({ ...one, workers: 2 }), 4), 100 + 5000);
+  // a rest worth more per ms than its part waits for it; a part left out leaves its rest out
+  const big: BudgetCandidate = { unit: { suite: 's', path: 'big', tests: [['t']] }, ms: 4000, p: 0.2 };
+  const tail: BudgetCandidate = { unit: { suite: 's', path: 'big' }, ms: 100, p: 0.2, restOf: big };
+  assert.deepEqual(budgetPick([tail, big], 10_000, () => one, 4).keep, [big, tail]);
+  p = budgetPick([tail, big, cand('c', 500, 0.1)], 1000, () => one, 4);
+  assert.deepEqual(p.keep.map((c) => c.unit.path), ['c']);
+  assert.deepEqual(new Set(p.left), new Set([big, tail]));
 });
 
 test('estimateBias: the median of actual over estimated, of the last runs that ended and passed; at least 1, at most 2', () => {
@@ -159,6 +209,60 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   assert.match(c.stdout.trim().split('\n').at(-1)!, /^budget: 4\.5s: \d of 4 units planned, \d left out; its time was up at 4\.\ds from ppr's start: [1-9]\d* batches killed \(\d+ units, \d+ tests reported before\), \d+ never started \(\d+ units\); the run is no verdict on what was left out or cut$/);
   assert.doesNotMatch(c.stderr, /^!! /m);
   for (const b of lastRun(dir).batches) assert.ok(b.stopped || b.code === 0, JSON.stringify(b.batch.id));
+});
+
+test('--budget: of a long unit, the test the change reaches and that alone runs its changed line, not the unit whole (§99)', () => {
+  const dir = tempDir('proctor-budget-part-');
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'test'));
+  const each = fileURLToPath(new URL('../src/node-each.mjs', import.meta.url));
+  writeFileSync(
+    join(dir, 'cfg.json'),
+    JSON.stringify({
+      cores: 2,
+      services: [],
+      suites: [
+        {
+          name: 'u',
+          adapter: 'command',
+          cwd: '.',
+          defaultWorkers: 2,
+          maxWorkers: 2,
+          command: { run: ['node', each, '--concurrency={workers}', '--coverage={out}/coverage', '--grep={grep}', '--', '{units}'], discover: { glob: 'test/*.test.mjs' }, format: 'tap' },
+          coverage: { format: 'v8', path: 'coverage', include: ['src/**'], role: 'unit' },
+        },
+      ],
+    }),
+  );
+  writeFileSync(join(dir, 'src', 'a.mjs'), 'export const add = (a, b) => a + b;\n');
+  writeFileSync(join(dir, 'src', 'r.mjs'), 'export const rare = (x) => x + 1;\n');
+  const head = "import { test } from 'node:test';\nconst wait = (ms) => new Promise((r) => setTimeout(r, ms));\n";
+  // long: the one test of src/r.mjs, and three slow ones of nothing the change touches
+  writeFileSync(
+    join(dir, 'test', 'long.test.mjs'),
+    `${head}import { rare } from '../src/r.mjs';\ntest('rare', () => { if (rare(1) !== 2) throw new Error('rare'); });\n${[1, 2, 3].map((i) => `test('slow ${i}', async () => { await wait(1500); });\n`).join('')}`,
+  );
+  for (const i of [1, 2, 3]) writeFileSync(join(dir, 'test', `s${i}.test.mjs`), `${head}import { add } from '../src/a.mjs';\ntest('add ${i}', async () => { await wait(200); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
+  git('init', '-q', '.');
+  git('add', '-A');
+  git('commit', '-qm', 'init');
+  assert.equal(ppr(dir).status, 0, 'a first run records the times and the coverage');
+  // a line the three short tests run, and the line only rare runs (broken)
+  writeFileSync(join(dir, 'src', 'a.mjs'), 'export const add = (a, b) => b + a;\n');
+  writeFileSync(join(dir, 'src', 'r.mjs'), 'export const rare = (x) => x + 2;\n');
+  const r = ppr(dir, '--budget', '3.5s');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^budget: 3\.5s from ppr's start \([\d.]+s gone\): 4 of 4 units \(1 of them in part: the tests likeliest to fail\), estimated to take [\d.]+s; the chance one fails: \d+% of these, \d+% of all; left out 1 \([\d.]+s of their time\): u:test\/long\.test\.mjs \(the rest\) p=0\.\d\d [\d.]+s$/m);
+  const plan = JSON.parse(readFileSync(join(lastRunDir(dir), 'plan.json'), 'utf8'));
+  const units = plan.batches.flatMap((b: { units: { path: string; tests?: string[][] }[] }) => b.units);
+  assert.deepEqual(units.find((u: { path: string }) => u.path === 'test/long.test.mjs').tests, [['rare']]);
+  assert.equal(units.length, 4);
+  // rare first (alone it ran the changed line: the likeliest), and the slow tests did not run
+  const res = lastRun(dir);
+  assert.ok(res.firstFailureMs < 1500, `${res.firstFailureMs}ms`);
+  assert.match(r.stdout, /^verdicts: 3 passed, 1 failed/m);
+  assert.match(r.stdout.trim().split('\n').at(-1)!, /^budget: 3\.5s: 4 of 4 units planned \(1 in part\), 0 left out; the tests ended at [\d.]+s from ppr's start; the run is no verdict on what was left out or cut$/);
 });
 
 /** a TAP runner: each unit file holds {"ms", "fail"}; its one test, after ms */

@@ -48,6 +48,11 @@ test('mergeMaps: entries by test (the latest when several), snapshots pruned, ri
   assert.deepEqual(m.entries.map((x) => [x.unit, x.files['src/a.ts'].hash]), [['u1.ts', 'h1'], ['u2.ts', 'h0'], ['u4.ts', 'h2']]);
   assert.deepEqual(Object.keys(m.snapshots).sort(), ['h0', 'h1', 'h2']);
   assert.deepEqual(m.history!.kinds.line, { n: 4, f: 1 });
+  // the changed lines' tally (§99) too: what each machine added to the base's, or a machine's alone
+  const c = (h: CoverageMap, changed: { n: number; f: number }): CoverageMap => ({ ...h, history: { ...h.history!, changed } });
+  assert.deepEqual(mergeMaps(c(base, { n: 10, f: 1 }), [c(m1, { n: 14, f: 2 }), c(m2, { n: 11, f: 1 })]).history!.changed, { n: 15, f: 2 });
+  assert.deepEqual(mergeMaps(base, [c(m1, { n: 3, f: 1 })]).history!.changed, { n: 3, f: 1 });
+  assert.equal(mergeMaps(base, [m1, m2]).history!.changed, undefined);
 });
 
 test('binDirs: node_modules/.bin from the directory up, nearest first, then proctor\'s own', async () => {

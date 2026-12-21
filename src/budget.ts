@@ -33,11 +33,17 @@ export function parseDuration(text: string): number | undefined {
   return ms;
 }
 
-/** a unit to choose: its suite's, how long it takes on its suite's workers, its chance to fail */
+/**
+ * a unit to choose: its suite's, how long it takes on its suite's workers, its chance to fail. A unit
+ * whose tests a change touches unevenly comes as two (§99): its part, the tests likeliest to fail
+ * (bestPart; the unit with them), and the rest of it (restOf: that part), taken only after the
+ * part, and then run with it as the unit whole.
+ */
 export interface BudgetCandidate {
   unit: Unit;
   ms: number;
   p: number;
+  restOf?: BudgetCandidate;
 }
 
 /** what a suite's units take besides their own times, and how many run at once */
@@ -64,8 +70,15 @@ const weightOf = (p: number) => -Math.log(1 - Math.min(0.999, Math.max(0, p)));
 
 /** the quick estimate of a run's end: each suite longest first on its workers, and all the work on the cores */
 export function quickEndMs(keep: BudgetCandidate[], suites: (name: string) => BudgetSuite, cores: number): number {
+  // a part and its rest, both kept: one unit
+  const whole = new Map<BudgetCandidate, number>();
+  const kept = new Set(keep);
+  for (const c of keep) {
+    const head = c.restOf && kept.has(c.restOf) ? c.restOf : c;
+    whole.set(head, (whole.get(head) ?? 0) + c.ms);
+  }
   const by = new Map<string, number[]>();
-  for (const c of keep) by.set(c.unit.suite, [...(by.get(c.unit.suite) ?? []), c.ms]);
+  for (const [c, ms] of whole) by.set(c.unit.suite, [...(by.get(c.unit.suite) ?? []), ms]);
   let end = 0;
   let work = 0;
   let least = Infinity;
@@ -92,24 +105,83 @@ export function estimateBias(rs: KpiRecord[]): { ratio: number; runs: number } {
   return { ratio: Math.min(2, Math.max(1, quantile(ended.map((r) => r.wallMs / r.estWallMs), 0.5)!)), runs: ended.length };
 }
 
+/** of a unit's time (its per-unit overhead in it), what a share of its tests takes: the overhead whole, the rest in share */
+export const partMs = (ms: number, overheadMs: number, share: number) => (share >= 1 ? ms : Math.min(ms, overheadMs) + Math.max(0, ms - overheadMs) * share);
+
+/** a test of a unit that a change touches: its name, its learned time, its chance to fail */
+export interface PartTest {
+  name: string[];
+  ms: number;
+  p: number;
+}
+
+/**
+ * Of a unit's tests a change touches, the ones to take apart from the rest of it (§99): the likeliest
+ * to fail, those as likely together (taken as independent), the ones of them most likely to fail for
+ * the time they take (the unit's overhead whole, then their share of the rest of its time: partMs).
+ * Tests are told apart by their chances alone, not by their times: as likely, the shorter of them
+ * would be no likelier to fail, and a unit whose tests are all as likely is not taken apart. None
+ * (undefined) either when the part is no likelier for its time than the unit whole: all its tests,
+ * the touched ones and the others (restIdle: their own rates together; all: how many it has).
+ */
+export function bestPart(tests: PartTest[], all: number, unitMs: number, overheadMs: number, wholeMs: number, restIdle: number) {
+  if (!tests.length || !(wholeMs > 0) || !(unitMs > 0)) return undefined;
+  const w = (t: PartTest) => weightOf(t.p);
+  const by = [...tests].sort((a, b) => w(b) - w(a) || a.ms - b.ms);
+  const total = by.reduce((a, t) => a + w(t), 0);
+  const whole = (total + weightOf(restIdle)) / unitMs;
+  let best: { n: number; ms: number; weight: number; share: number; v: number } | undefined;
+  let sum = 0;
+  let weight = 0;
+  for (let n = 1; n <= by.length && n < all; n++) {
+    sum += by[n - 1].ms;
+    weight += w(by[n - 1]);
+    // a part ends where the chances do: those as likely as the last go with it
+    if (n < by.length && w(by[n]) >= w(by[n - 1]) * (1 - 1e-9)) continue;
+    const share = Math.min(1, Math.max(0.05, sum / wholeMs));
+    const ms = partMs(unitMs, overheadMs, share);
+    const v = weight / Math.max(1, ms);
+    if (!best || v > best.v) best = { n, ms, weight, share, v };
+  }
+  if (!best || best.v <= whole) return undefined;
+  const chance = (x: number) => 1 - Math.exp(-x);
+  return { tests: by.slice(0, best.n).map((t) => t.name), ms: best.ms, p: chance(best.weight), share: best.share, restP: chance(total - best.weight + weightOf(restIdle)) };
+}
+
 const catchOf = (cs: BudgetCandidate[]) => 1 - cs.reduce((a, c) => a * (1 - Math.min(1, Math.max(0, c.p))), 1);
 
 /**
  * The units to run in availMs: by -ln(1 - p) per ms, each taken while the quick estimate of the end
- * stays within availMs. Equal weights per ms: the shorter first. A unit that cannot fit is left.
+ * stays within availMs. Equal weights per ms: the shorter first. A unit that cannot fit is left. A
+ * unit's rest comes after its part (when it would come first, it waits for it); a part left out
+ * leaves its rest out.
  */
 export function budgetPick(cands: BudgetCandidate[], availMs: number, suites: (name: string) => BudgetSuite, cores: number): BudgetPick {
   const dens = (c: BudgetCandidate) => weightOf(c.p) / Math.max(1, c.ms);
   const order = [...cands].sort((a, b) => dens(b) - dens(a) || a.ms - b.ms || a.unit.path.localeCompare(b.unit.path));
   const keep: BudgetCandidate[] = [];
   const left: BudgetCandidate[] = [];
+  const seen = new Set<BudgetCandidate>();
+  const waiting = new Map<BudgetCandidate, BudgetCandidate>();
   let estMs = 0;
-  for (const c of order) {
-    const e = quickEndMs([...keep, c], suites, cores);
+  const consider = (c: BudgetCandidate): void => {
+    seen.add(c);
+    if (c.restOf && !seen.has(c.restOf)) {
+      waiting.set(c.restOf, c);
+      return;
+    }
+    const e = c.restOf && !keep.includes(c.restOf) ? Infinity : quickEndMs([...keep, c], suites, cores);
     if (e <= availMs) {
       keep.push(c);
       estMs = e;
     } else left.push(c);
-  }
+    const rest = waiting.get(c);
+    if (rest) {
+      waiting.delete(c);
+      consider(rest);
+    }
+  };
+  for (const c of order) consider(c);
+  left.push(...waiting.values());
   return { keep, left, estMs, catchKept: catchOf(keep), catchAll: catchOf(cands) };
 }

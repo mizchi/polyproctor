@@ -9,7 +9,7 @@ import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
 import { batchMsWhen, batchOf, batchOrder, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, inTime, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
-import { DECAY, emptyHistory, observe, PRIOR, riskOf, testKey } from '../src/risk.ts';
+import { DECAY, emptyHistory, observe, PRIOR, riskOf, spread, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
 import { tempDir } from './tmp.ts';
 
@@ -143,6 +143,60 @@ test('selection: tests picked for the same reason fail together, as one; for rea
   const [v] = selectAffected(apart, { root, suites: [suite], units, read: read(SRC.replace('return 1;', 'return 5;').replace('return 2;', 'return 3;')) })[0].units;
   assert.deepEqual(v.picks.map((p) => p.why), ['src/a.mjs:2', 'src/a.mjs:3']);
   near(v.risk, 1 - (1 - PRIOR.line) ** 2);
+});
+
+test('risk: a changed line\'s chance is shared by the tests that ran it, and learned by the line (§99)', () => {
+  const at = (n: number) => () => n;
+  const l = [{ file: 'a', text: 'x' }];
+  // one test ran it: the line's whole chance; n: each 1 - (1 - p)^(1/n), the n together the line's
+  near(riskOf(undefined, 't', 'line', l, 'line', {}, at(1)), PRIOR.line);
+  near(riskOf(undefined, 't', 'line', l, 'line', {}, at(4)), 1 - (1 - PRIOR.line) ** 0.25);
+  near(1 - (1 - spread(0.3, 4)) ** 4, 0.3);
+  // two lines: the one fewest tests ran
+  near(riskOf(undefined, 't', 'line', [...l, { file: 'b', text: 'y' }], 'line', {}, (t) => (t.file === 'a' ? 200 : 2)), spread(PRIOR.line, 2));
+  // a line every test runs: no likelier than a test nothing touches (the idle rate, a floor)
+  near(riskOf(undefined, 't', 'line', l, 'line', {}, at(10_000)), PRIOR.idle);
+  // learned by the line, each run as one (decayed by the run): of a run's 3 changed lines, the one a failing test ran
+  const h = observe(emptyHistory(), [
+    { test: 'p', kind: 'line', touched: [{ file: 'a', text: 'x' }, { file: 'a', text: 'y' }], failed: false },
+    { test: 'q', kind: 'line', touched: [{ file: 'a', text: 'y ' }, { file: 'b', text: 'z' }], failed: true },
+  ]);
+  assert.deepEqual(h.changed, { n: 3, f: 2 });
+  observe(h, [{ test: 'p', kind: 'line', touched: [{ file: 'a', text: 'x' }], failed: false }]);
+  near(h.changed!.n, 3 * DECAY + 1);
+  near(h.changed!.f, 2 * DECAY);
+  // p1 from it, the beta prior of the line's chance (A = 2 observations of PRIOR.line)
+  const p1 = (2 * DECAY + 2 * PRIOR.line) / (3 * DECAY + 1 + 2);
+  near(riskOf(h, 'new', 'line', [{ file: 'c', text: 'w' }], 'line', {}, at(3)), spread(p1, 3));
+});
+
+test('selection: the tests that ran a changed line share its chance; the unit takes its tests\' shares together (§99)', () => {
+  const root = tempDir('proctor-share-');
+  mkdirSync(join(root, 'src'));
+  const SRC = ['export function f(x) {', '  if (x > 0) return 1;', '  return 2;', '}', ''].join('\n');
+  writeFileSync(join(root, 'src/a.mjs'), SRC);
+  for (const u of ['t/one.test.mjs', 't/many.test.mjs']) {
+    mkdirSync(join(root, 't'), { recursive: true });
+    writeFileSync(join(root, u), 'tests\n');
+  }
+  const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['src/**', 't/**'] } };
+  const cov = (unit: string, name: string[], lines: number[]): Coverage => ({ suite: 's', unit, name, lines: new Map([['src/a.mjs', new Set(lines)]]), executable: new Map([['src/a.mjs', new Set([1, 2, 3])]]), ok: true, ms: 10 });
+  const units = new Map([['s', ['t/many.test.mjs', 't/one.test.mjs']]]);
+  const o = { root, suites: [suite], wholeUnits: new Set(['s:t/one.test.mjs', 's:t/many.test.mjs']), wholeSuites: new Set(['s']) };
+  // line 2 (if): all five tests run it; line 3: only one.test's test
+  const map = recordRun(emptyMap(), [cov('t/one.test.mjs', ['rare'], [1, 2, 3]), ...['a', 'b', 'c', 'd'].map((n) => cov('t/many.test.mjs', [n], [1, 2]))], o);
+  const now = SRC.replace('if (x > 0) return 1;', 'if (x >= 0) return 1;').replace('return 2;', 'return 3;');
+  const sel = selectAffected(map, { root, suites: [suite], units, read: (f) => (f === 'src/a.mjs' ? now : f.startsWith('t/') ? 'tests\n' : undefined) })[0];
+  const one = sel.units.find((u) => u.unit === 't/one.test.mjs')!;
+  const many = sel.units.find((u) => u.unit === 't/many.test.mjs')!;
+  // rare ran line 3, which only it ran: the line's chance
+  assert.equal(one.picks[0].ranBy, 1);
+  near(one.risk, PRIOR.line);
+  // the four ran line 2, which five ran: each a fifth of its chance, the unit four fifths of it
+  assert.deepEqual(many.picks.map((p) => p.ranBy), [5, 5, 5, 5]);
+  for (const p of many.picks) near(p.risk, spread(PRIOR.line, 5));
+  near(many.risk, 1 - (1 - PRIOR.line) ** (4 / 5));
+  assert.ok(one.risk > many.risk);
 });
 
 test('carry: a recorded change moves each changed line\'s history to its new text', () => {

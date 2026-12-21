@@ -107,7 +107,8 @@
 //          as the estimates fit, in fail-first order (the default with it); at D the running batches
 //          are killed and no other starts, as --bail stops. What ran decides the exit code (a cut is
 //          no failure); the last line says what was left out and what was cut. With --affected or
-//          --scope it chooses among what they select, else among all
+//          --scope it chooses among what they select, else among all; of a unit a change touches
+//          unevenly, the tests likeliest to fail apart from the rest of it (a long unit's part, §99)
 // --resume: run only what the runs of the same code did not pass (src/checkpoint.ts): the units
 //          that failed, that --bail stopped or never started, that ran in a batch that died. The same
 //          code: the CI's run and commit (a re-run keeps them: GitHub's "Re-run failed jobs";
@@ -196,7 +197,8 @@ import { History } from './history.ts';
 import type { AdapterName, Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
 import { coresOf, unitId } from './model.ts';
 import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, releaseMs, simulate } from './planner.ts';
-import { budgetPick, estimateBias, parseDuration, quickEndMs } from './budget.ts';
+import type { PartTest } from './budget.ts';
+import { bestPart, budgetPick, estimateBias, parseDuration, partMs, quickEndMs } from './budget.ts';
 import type { BudgetCandidate, BudgetPick, BudgetSuite } from './budget.ts';
 import type { PlanContext, Priority, Shape } from './planner.ts';
 import { criticalChain, decisionsOf, slackOf } from './diagnose.ts';
@@ -402,6 +404,12 @@ interface Chosen {
   share: Map<string, number>;
   /** a test's chance to fail (src/risk.ts): what the change touches in it, else its unit's reason, else its own rate */
   risk?: (suite: string, unit: string, name: string[]) => number;
+  /**
+   * --budget (riskChoice): of a whole unit a change touches, its touched tests (their learned times
+   * and chances, taken as independent), how many tests it has, their times together, and its other
+   * tests' own rates together, by unitId: for bestPart to take apart (§99)
+   */
+  parts?: Map<string, { tests: PartTest[]; all: number; wholeMs: number; restIdle: number }>;
 }
 
 const CPU_MODELS = ['workers', 'util', 'learned'] as const;
@@ -510,8 +518,9 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
   const ctx = (cfg = config, model = flags['cpu-model'] as CpuModel, flat = false, only?: Chosen): PlanContext => {
     if (!CPU_MODELS.includes(model)) throw new UsageError(`--cpu-model must be one of ${CPU_MODELS.join(', ')}`);
     const est0 = history.estimates(cfg, variant, (suite) => adapters.get(suite)!.perUnitOverheadPriorMs, flat);
-    // a unit that runs some of its tests takes their share of its time (src/affected.ts)
-    const est = only ? { ...est0, unitMs: (u: Unit, k: number) => est0.unitMs(u, k) * (only.share.get(unitId(u)) ?? 1) } : est0;
+    // a unit that runs some of its tests takes their share of its time (src/affected.ts), and its
+    // per-unit overhead whole (its process, its file's load: as long for one test as for all, §99)
+    const est = only ? { ...est0, unitMs: (u: Unit, k: number) => partMs(est0.unitMs(u, k), est0.unitOverheadMs?.(u.suite) ?? 0, only.share.get(unitId(u)) ?? 1) } : est0;
     const units = only?.units ?? units0;
     const order = { order: planOrder(), live: (suite: string) => !!adapters.get(suite)?.live };
     if (model === 'workers') return { config: cfg, units, est, demand: 'workers', ...order };
@@ -1328,7 +1337,44 @@ function riskChoice(st: Setup): Chosen {
   const idle = (u: Unit) => idleRisk(map, u);
   choiceTouched = touchedOf(sel);
   const touched = new Set(choiceTouched);
-  return { units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u), ...(touched.has(unitId(u)) ? { touched: true } : {}) }))])), share: new Map(), risk: testRisks(sel, map) };
+  // of a unit the change touches: its touched tests, for --budget to take apart (§99). Each with its
+  // chance as independent of the others: a line's tests share it already (ranBy); the tests of a
+  // reason that fail together as one (src/affected.ts's unitRisk) share its chance evenly, so that
+  // none of them is likelier than the rest and a part of them is as likely as its share
+  const parts: NonNullable<Chosen['parts']> = new Map();
+  const weight = (p: number) => -Math.log(1 - Math.min(0.999, Math.max(0, p)));
+  for (const c of sel)
+    for (const u of c.units) {
+      if (!u.picks.length || u.picks.some((p) => !p.name.length)) continue;
+      const es = map.entries.filter((e) => e.suite === c.suite && e.unit === u.unit);
+      const msOf = new Map(es.map((e) => [e.name.join('\0'), e.ms]));
+      const wholeMs = es.reduce((a, e) => a + (e.ms ?? 0), 0);
+      if (!(wholeMs > 0) || u.picks.some((p) => msOf.get(p.name.join('\0')) === undefined)) continue;
+      const together = new Map<string, { max: number; n: number }>();
+      for (const p of u.picks)
+        if (p.ranBy === undefined) {
+          const g = together.get(p.why) ?? { max: 0, n: 0 };
+          together.set(p.why, { max: Math.max(g.max, p.risk), n: g.n + 1 });
+        }
+      const chanceOf = (p: (typeof u.picks)[number]) => {
+        const g = together.get(p.why);
+        return p.ranBy !== undefined || !g ? p.risk : 1 - Math.exp(-weight(g.max) / g.n);
+      };
+      const names = new Set(u.picks.map((p) => p.name.join('\0')));
+      const rest = es.filter((e) => !names.has(e.name.join('\0'))).map((e) => riskOf(map.history, testKey(e.suite, e.unit, e.name), 'idle'));
+      parts.set(`${c.suite}:${u.unit}`, {
+        tests: u.picks.map((p) => ({ name: p.name, ms: msOf.get(p.name.join('\0'))!, p: chanceOf(p) })),
+        all: es.length,
+        wholeMs,
+        restIdle: 1 - rest.reduce((a, p) => a * (1 - p), 1),
+      });
+    }
+  return {
+    units: new Map([...st.units].map(([s, us]) => [s, us.map((u) => ({ ...u, risk: chosen.get(unitId(u)) ?? idle(u), ...(touched.has(unitId(u)) ? { touched: true } : {}) }))])),
+    share: new Map(),
+    risk: testRisks(sel, map),
+    parts,
+  };
 }
 
 /** what ppr takes from --budget's choice to its tests' start: the plan, the run's directory, the quarantine, the first batch's spawn (1.2s of ppr's own, §98) */
@@ -1345,11 +1391,29 @@ function budgetChoice(st: Setup, config: Config, chosen: Chosen, budgetMs: numbe
   const ctx = st.ctx(config, undefined, false, chosen);
   const info = new Map(config.suites.map((s): [string, BudgetSuite] => [s.name, { releaseMs: releaseMs(ctx, s), overheadMs: ctx.est.overheadMs(s.name), workers: maxWorkers(ctx, s) }]));
   const suites = (name: string) => info.get(name)!;
+  // each unit, and of one the change touches unevenly, the tests likeliest to fail apart from the
+  // rest of it (§99): a long unit whose part is short and likely to fail need not be taken whole
+  const heads = new Map<Unit, { head: BudgetCandidate; rest?: BudgetCandidate; share?: number }>();
   const cands = config.suites.flatMap((s): BudgetCandidate[] => {
     const us = chosen.units.get(s.name) ?? [];
     const k = Math.max(1, Math.min(suites(s.name).workers, us.length));
-    return us.map((u) => ({ unit: u, ms: ctx.est.unitMs(u, k), p: u.risk ?? 0 }));
+    return us.flatMap((u): BudgetCandidate[] => {
+      const ms = ctx.est.unitMs(u, k);
+      const part = u.tests ? undefined : chosen.parts?.get(unitId(u));
+      const best = part && bestPart(part.tests, part.all, ms, ctx.est.unitOverheadMs?.(s.name) ?? 0, part.wholeMs, part.restIdle);
+      if (!best) {
+        const head = { unit: u, ms, p: u.risk ?? 0 };
+        heads.set(u, { head });
+        return [head];
+      }
+      const head: BudgetCandidate = { unit: { ...u, tests: best.tests }, ms: best.ms, p: best.p };
+      const rest: BudgetCandidate = { unit: u, ms: Math.max(0, ms - head.ms), p: best.restP, restOf: head };
+      heads.set(u, { head, rest, share: best.share });
+      return [head, rest];
+    });
   });
+  const allUnits = heads.size;
+  const parted = new Set([...heads.values()].filter((h) => h.rest).map((h) => h.head));
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   // the estimates as this machine bears them out
@@ -1363,10 +1427,23 @@ function budgetChoice(st: Setup, config: Config, chosen: Chosen, budgetMs: numbe
       'give the run more time, or fewer units to choose from with --affected or --scope',
     );
   }
+  // a unit kept: whole, or its part alone (the rest left out)
+  const keptOf = (p: BudgetPick) => {
+    const keep = new Set(p.keep);
+    const out = new Map<Unit, Unit>();
+    for (const [u, h] of heads) if (keep.has(h.head)) out.set(u, h.rest && !keep.has(h.rest) ? h.head.unit : u);
+    return out;
+  };
   const choiceOf = (p: BudgetPick) => {
-    const keep = new Set(p.keep.map((c) => c.unit));
-    const units = new Map([...chosen.units].map(([s, us]) => [s, us.filter((u) => keep.has(u))] as [string, Unit[]]).filter(([, us]) => us.length));
-    return { chosen: { ...chosen, units }, config: { ...config, suites: config.suites.filter((s) => units.has(s.name)) } };
+    const kept = keptOf(p);
+    const units = new Map([...chosen.units].map(([s, us]) => [s, us.flatMap((u) => (kept.has(u) ? [kept.get(u)!] : []))] as [string, Unit[]]).filter(([, us]) => us.length));
+    const share = new Map(chosen.share);
+    for (const [u, k] of kept) if (k !== u && k.tests) share.set(unitId(u), heads.get(u)!.share!);
+    return { chosen: { ...chosen, units, share }, config: { ...config, suites: config.suites.filter((s) => units.has(s.name)) } };
+  };
+  const counts = (p: BudgetPick) => {
+    const kept = keptOf(p);
+    return { kept: kept.size, parts: [...kept].filter(([u, k]) => k !== u).length, left: allUnits - kept.size };
   };
   return {
     choice: choiceOf(pick),
@@ -1375,16 +1452,19 @@ function budgetChoice(st: Setup, config: Config, chosen: Chosen, budgetMs: numbe
       const left = (budgetMs - performance.now() - BUDGET_AFTER_PLAN_MS) / bias.ratio;
       if (plan.estMakespanMs <= left || pick.keep.length <= 1) return undefined;
       const next = budgetPick(cands, pick.estMs * (Math.max(0, left) / plan.estMakespanMs), suites, config.cores);
-      if (!next.keep.length || next.keep.length >= pick.keep.length) return undefined;
+      if (!next.keep.length || next.estMs >= pick.estMs) return undefined;
       pick = next;
       return choiceOf(pick);
     },
-    left: () => pick.left.length,
+    left: () => counts(pick).left,
     text: () => {
       const left = [...pick.left].sort((a, b) => b.p - a.p || b.ms - a.ms);
       const leftMs = left.reduce((a, c) => a + c.ms, 0);
-      return `budget: ${secs(budgetMs)} from ppr's start (${secs(performance.now())} gone): ${pick.keep.length} of ${cands.length} units, estimated to take ${secs(pick.estMs * bias.ratio)}${bias.ratio > 1 ? ` (the estimates ×${bias.ratio.toFixed(2)}, as the last ${bias.runs} runs to the end took)` : ''}; the chance one fails: ${pct(pick.catchKept)} of these, ${pct(pick.catchAll)} of all${
-        left.length ? `; left out ${left.length} (${secs(leftMs)} of their time): ${left.slice(0, MAX_NAMES).map((c) => `${c.unit.suite}:${c.unit.path} p=${c.p.toFixed(2)} ${secs(c.ms)}`).join(', ')}${left.length > MAX_NAMES ? ', …' : ''}` : ''
+      const n = counts(pick);
+      const some = n.parts ? ` (${n.parts} of them in part: the tests likeliest to fail)` : '';
+      const name = (c: BudgetCandidate) => `${c.unit.suite}:${c.unit.path}${c.restOf ? ' (the rest)' : parted.has(c) ? ` (${c.unit.tests!.length} test${c.unit.tests!.length === 1 ? '' : 's'})` : ''}`;
+      return `budget: ${secs(budgetMs)} from ppr's start (${secs(performance.now())} gone): ${n.kept} of ${allUnits} units${some}, estimated to take ${secs(pick.estMs * bias.ratio)}${bias.ratio > 1 ? ` (the estimates ×${bias.ratio.toFixed(2)}, as the last ${bias.runs} runs to the end took)` : ''}; the chance one fails: ${pct(pick.catchKept)} of these, ${pct(pick.catchAll)} of all${
+        left.length ? `; left out ${left.length} (${secs(leftMs)} of their time): ${left.slice(0, MAX_NAMES).map((c) => `${name(c)} p=${c.p.toFixed(2)} ${secs(c.ms)}`).join(', ')}${left.length > MAX_NAMES ? ', …' : ''}` : ''
       }`;
     },
     summary: (result: RunResult, plan: Plan) => {
@@ -1394,7 +1474,8 @@ function budgetChoice(st: Setup, config: Config, chosen: Chosen, budgetMs: numbe
       const from = (result.epochMs ?? performance.timeOrigin) - performance.timeOrigin;
       const cut = result.budget;
       const what = pick.left.length || cut ? '; the run is no verdict on what was left out or cut' : '';
-      return `budget: ${secs(budgetMs)}: ${ran} of ${cands.length} units planned, ${pick.left.length} left out; ${
+      const n = counts(pick);
+      return `budget: ${secs(budgetMs)}: ${ran} of ${allUnits} units planned${n.parts ? ` (${n.parts} in part)` : ''}, ${n.left} left out; ${
         cut
           ? `its time was up at ${secs(from + cut.atMs)} from ppr's start: ${cut.stopped.length} batches killed (${units(cut.stopped)} units, ${told} tests reported before), ${cut.notStarted.length} never started (${units(cut.notStarted)} units)`
           : `the tests ended at ${secs(from + result.wallMs)} from ppr's start`

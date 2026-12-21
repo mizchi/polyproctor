@@ -53,7 +53,7 @@ import { codeByLine, lexes, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
 import type { RiskHistory, RiskKind, Touch } from './risk.ts';
-import { carryLines, riskOf, testKey } from './risk.ts';
+import { carryLines, riskOf, testKey, touchKey } from './risk.ts';
 
 export interface MapFile {
   hash: string;
@@ -758,6 +758,8 @@ export interface Pick {
   why: string;
   touched: Touch[];
   risk: number;
+  /** of the changed lines it ran, the fewest tests that ran one (§99: they share its chance) */
+  ranBy?: number;
 }
 
 export interface UnitChoice {
@@ -783,6 +785,22 @@ export interface SuiteChoice {
   units: UnitChoice[];
   /** tests (map entries) left out */
   skipped: { unit: string; name: string[]; ms?: number }[];
+}
+
+/**
+ * A unit's chance from its picks: picks for the same reason (the same changed lines, the same files
+ * read) fail together, as one: the likeliest of them; reasons apart, independently. As independent,
+ * the 7 tests of a file that all read a changed file outranked the one test whose line changed (§84).
+ * But the tests that ran a changed line share its chance (ranBy, §99): those of them here take their
+ * shares together, as much of it as they are of the tests that ran it (all of them: the line's).
+ */
+function unitRisk(picks: Pick[]): number {
+  const byWhy = new Map<string, number>();
+  for (const p of picks) {
+    const was = byWhy.get(p.why) ?? 0;
+    byWhy.set(p.why, p.ranBy !== undefined ? 1 - (1 - was) * (1 - p.risk) : Math.max(was, p.risk));
+  }
+  return 1 - [...byWhy.values()].reduce((a, p) => a * (1 - p), 1);
 }
 
 const MAX_SHOWN = 4;
@@ -890,7 +908,7 @@ export function selectAffected(
     }
     return out;
   };
-  return o.suites.map((s): SuiteChoice => {
+  const out = o.suites.map((s): SuiteChoice => {
     const units = o.units.get(s.name) ?? [];
     const entries = map.entries.filter((e) => e.suite === s.name);
     const wholeUnit = (u: string, kind: RiskKind, why: string): UnitChoice => {
@@ -1004,24 +1022,34 @@ export function selectAffected(
       for (const e of es) if (!chosen.has(e)) skipped.push({ unit: u, name: e.name, ...(e.ms !== undefined ? { ms: e.ms } : {}) });
       if (!picked.length) continue;
       const whole = picked.length === es.length || picked.some((p) => p.e.name.length === 0);
-      // picks for the same reason (the same changed lines, the same files read) fail together, as
-      // one: the likeliest of them; reasons apart, independently. As independent, the 7 tests of a
-      // file that all read a changed file outranked the one test whose line changed (§84)
-      const byWhy = new Map<string, number>();
-      for (const p of picked) byWhy.set(p.p.why, Math.max(byWhy.get(p.p.why) ?? 0, p.p.risk));
-      const risks = [...byWhy.values()];
       choices.push({
         unit: u,
         ...(whole ? {} : { tests: picked.map((p) => p.e.name) }),
         reasons: picked.map((p) => (p.e.name.length ? `${p.e.name.join(' > ')}: ${p.p.why}` : p.p.why)),
         picks: picked.map((p) => p.p),
-        risk: 1 - risks.reduce((a, p) => a * (1 - p), 1),
+        risk: unitRisk(picked.map((p) => p.p)),
         ms: picked.reduce((a, p) => a + (p.e.ms ?? 0), 0),
         wholeMs: es.reduce((a, e) => a + (e.ms ?? 0), 0),
       });
     }
     return { suite: s.name, units: choices, skipped };
   });
+  // a changed line's chance is shared by the tests that ran it (src/risk.ts, §99): how many did, of
+  // every suite (a line that every test goes through makes none of them likely)
+  const ranBy = new Map<string, number>();
+  for (const c of out) for (const u of c.units) for (const p of u.picks) for (const k of new Set(p.touched.map(touchKey))) ranBy.set(k, (ranBy.get(k) ?? 0) + 1);
+  const by = (t: Touch) => ranBy.get(touchKey(t)) ?? 1;
+  for (const c of out)
+    for (const u of c.units) {
+      const lined = u.picks.filter((p) => p.kind === 'line' && p.touched.length);
+      if (!lined.length) continue;
+      for (const p of lined) {
+        p.risk = riskOf(h, testKey(c.suite, u.unit, p.name), 'line', p.touched, 'line', {}, by);
+        p.ranBy = Math.min(...p.touched.map(by));
+      }
+      u.risk = unitRisk(u.picks);
+    }
+  return out;
 }
 
 /**

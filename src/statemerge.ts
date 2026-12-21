@@ -99,7 +99,11 @@ const latest = (vs: MapEntry[]) => vs.reduce((a, e) => (e.at >= a.at ? e : a));
 function mergeRisk(base: RiskHistory | undefined, states: (RiskHistory | undefined)[]): RiskHistory | undefined {
   if (!base && states.every((s) => !s)) return undefined;
   const fields = ['kinds', 'tests', 'idle', 'files', 'lines'] as const;
-  return Object.fromEntries(fields.map((f) => [f, merge3(base?.[f] as Table<{ n: number; f: number }>, states.map((s) => s?.[f] as Table<{ n: number; f: number }>), counterSum)])) as unknown as RiskHistory;
+  const out = Object.fromEntries(fields.map((f) => [f, merge3(base?.[f] as Table<{ n: number; f: number }>, states.map((s) => s?.[f] as Table<{ n: number; f: number }>), counterSum)])) as unknown as RiskHistory;
+  // the changed lines' tally, one of its own (§99): as a table of one
+  const one = (h: RiskHistory | undefined): Table<{ n: number; f: number }> => (h?.changed ? { changed: h.changed } : {});
+  const changed = merge3(one(base), states.map(one), counterSum).changed;
+  return changed ? { ...out, changed } : out;
 }
 
 /** The machines' coverage-map.json files into the base's. */
