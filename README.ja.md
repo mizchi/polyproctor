@@ -240,7 +240,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§95）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§96）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -340,6 +340,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ppr の 11 個の関数を 1 行ずつ壊し、全部、`--affected`、`--affected --scope`、`--scope` だけで流した。どの流し方も、全部で落ちたテストを落とした。全部は 406 件（45.6〜56.9s）、`--affected` は 10〜33 件（3.1〜19.8s）だった。
   - 名前に `\` のあるテストに、カバレッジの記録がなかった（TAP の読み込みが `\\` を戻さなかった）。流れたのに自分のカバレッジのないテストは、そのことと一緒に記録し、`--affected` と `--scope` が、自分の記録ができるまで残す。
   - 11 個のうち 5 個は、どのテストも落ちなかった。そのうち 3 個に、落ちるテストを足した。
+- **自分のテストに受け持ちを当てる、3 回目**（§96）。
+  - ppr の src を、決まった規則と乱数で 30 か所（関数の中 20、関数の外 6、2 つのファイルの組 4）壊し、全部と `--affected` で流した。全部（409 件、60.2〜109.6s）で落ちた 13 個のうち、`--affected`（中央値 10 件、4.75s）が見逃したのは 1 個の 3 件だった。
+  - その 3 件は、node を自分の `NODE_V8_COVERAGE` で起動する。そのプロセスが走らせたコードは、どのテストのものにもなっていなかった。そのプロセスが終わるときにテストのものにした。記録が届く `src/node-texts-hook.cjs` の行は、516 行のうち 21 行から 312 行になり、見逃しは 0 件になった。
+  - どのテストも落ちなかった 17 個のうち、7 個は等価かほぼ等価だった。3 個に、落ちるテストを足した。遅くなるだけのもの（98.1s）と、関数の外の定数で 305 件を選び、全部より長くかかった `--affected` もあった。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -364,7 +368,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §95 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（228 項目）。
+- §96 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（233 項目）。
 
 ## 文書の地図
 
@@ -376,8 +380,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§95）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §95 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§96）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §96 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |
