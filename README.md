@@ -242,7 +242,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§96). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§97). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -346,6 +346,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§96). The ma
   - Thirty breaks of ppr's src (20 inside functions, 6 at the top level, 4 pairs of two files), each run in full and with `--affected`. Of the 13 the full run caught (409 tests, 60.2–109.6s), `--affected` (a median of 10 tests, 4.75s) missed three tests of one.
   - Those three tests start node with a `NODE_V8_COVERAGE` of their own, and what that process ran was no test's. Now it is the test's too, when the process ends: the records reach 312 of the 516 lines of `src/node-texts-hook.cjs` (21 before), and nothing is missed.
   - Of the 17 breaks no test caught, seven are equivalent or nearly so; three now have a test that fails. One only makes the run slower (98.1s), and a top-level constant made `--affected` pick 305 tests and take longer than the full run.
+- **Dogfooding a fourth time: real fixes undone** (§97).
+  - The src of twelve of ppr's own fixes (§87–§96) undone, one at a time, with the tests each fix came with: `--affected` failed every test the full run failed. But it took longer than the full run in nine of the twelve.
+  - A fail-first batch put its longest unit of a little risk last, and its estimate and overhead were counted as LPT runs the units, not as the runner takes them in the batch's order. A batch's order is now the best of three for that batch (by risk, the same with long units started in time, longest first), its estimate and overhead follow that order, and `--affected` took 580.6s where it took 710.6s for the twelve.
+  - A test file that does not load had no file in one process: its retry ran the whole batch again (20–40 units). It is now the file's failure, and the retry runs that file alone.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -370,7 +374,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§96). The ma
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §96, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (233 items).
+- Every limit that remains as of §97, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (234 items).
 
 ## Map of documents (in Japanese)
 
@@ -382,8 +386,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§96). The ma
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§96), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §96 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§97), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §97 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
