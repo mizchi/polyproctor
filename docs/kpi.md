@@ -38,6 +38,7 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 - `ppr kpi [--last N] [--json] [--markdown]` で、どこで（push、pull_request、local）、どう流したか（順序、`--bail`、`--affected`）ごとに、中央値と p90 を出す。
 - `--resume` の実行は、前の実行で通ったので流さなかったユニットの数を `carried` に書く。`units` は流したユニットだけだ。表では `+resumed` で分ける（流したものが少ないので、速さを全部の実行と混ぜない。§86）。
 - `--scope` の実行は `scoped` を書く。表では `+scoped` で分ける（受け持ちのテストだけなので、速さを全部の実行と混ぜない。§87）。
+- `--budget` の実行は `budget` に、その時間（`ms`、ppr の起動から）、外したユニットの数（`left`）、時間が来て止めたか（`cut`）を書く。表では `+budget` で分ける。時間が来て止めた実行は、`--bail` で止めた実行と同じに、終わりの時間と見積もりの誤差に入れない。1 行では `ran` の代わりに `cut at the budget` と書き、後ろに `budget 60.0s: 3 units left out` を足す（§98）。
 - CI では、ppr の後の `scripts/ci-kpi.mjs` が、run ができた時刻とジョブの始まった時刻を API から読んでその実行の行に足し、表をジョブの summary に書く。kpi.jsonl は ppr の状態と一緒に actions/cache に載るので、表はそのブランチ（なければ main）の過去の実行も含む。
 - `node scripts/ci-kpi.mjs --runs N` で、外から最近の N 回の run の内訳（待ち、準備、ppr、後片付け）と、赤（最初の failure の status、なければジョブの終わり）、緑までの時間を出す。
 
