@@ -24,7 +24,7 @@
     "ci"
   ],
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "files": [
     "bin",

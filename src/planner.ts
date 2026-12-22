@@ -122,6 +122,8 @@ export interface PlanContext {
   demand?: 'workers' | 'busy';
   /** plan for the end ('makespan', default) or for the first failure ('fail-first', see above) */
   order?: 'makespan' | 'fail-first';
+  /** Break fail-first ties with past detections, without changing risks or selecting units. */
+  detectedMutation?: (unit: Unit) => boolean;
   /** whether a suite's runner reports each result as it comes (else at its batch's end) */
   live?: (suite: string) => boolean;
   /**
@@ -134,11 +136,41 @@ export interface PlanContext {
 const riskOfUnit = (u: Unit) => u.risk ?? 0;
 /** fail-first: a unit at least PROBE_MIN likely to fail, or one the change touches */
 const isRisky = (u: Unit) => riskOfUnit(u) >= PROBE_MIN || u.touched === true;
+// Compare only within a risk class. Use exactly the same score for tie diagnostics.
+function orderScore(ctx: PlanContext, u: Unit, k: number): number {
+  const t = Math.max(1, ctx.est.unitMs(u, k));
+  return isRisky(u) ? riskOfUnit(u) / t : t;
+}
+
+/** Count a mixed tie once per score and risk class in a final batch, never per sort comparison. */
+export function mutationStats(ctx: PlanContext, batches: Batch[]): Plan['mutation'] {
+  const detected = ctx.detectedMutation;
+  if (!detected || ctx.order !== 'fail-first') return undefined;
+  let matchedUnits = 0;
+  let mixedTies = 0;
+  for (const { units, workers } of batches) {
+    const risky = new Map<number, Set<boolean>>();
+    const other = new Map<number, Set<boolean>>();
+    for (const u of units) {
+      const hit = detected(u);
+      if (hit) matchedUnits++;
+      const group = isRisky(u) ? risky : other;
+      const score = orderScore(ctx, u, workers);
+      group.set(score, (group.get(score) ?? new Set()).add(hit));
+    }
+    for (const hits of [...risky.values(), ...other.values()]) if (hits.size === 2) mixedTies++;
+  }
+  return { matchedUnits, mixedTies };
+}
+
 /** fail-first: risky units by p/t, then the rest longest first */
 export function failFirstOrder(ctx: PlanContext, units: Unit[], k: number): Unit[] {
-  const t = (u: Unit) => Math.max(1, ctx.est.unitMs(u, k));
-  const risky = isRisky;
-  return [...units].sort((a, b) => Number(risky(b)) - Number(risky(a)) || (risky(a) ? riskOfUnit(b) / t(b) - riskOfUnit(a) / t(a) : t(b) - t(a)));
+  const detected = ctx.detectedMutation;
+  return [...units].sort((a, b) => {
+    const order = Number(isRisky(b)) - Number(isRisky(a)) || orderScore(ctx, b, k) - orderScore(ctx, a, k);
+    if (order || !detected) return order;
+    return Number(detected(b)) - Number(detected(a));
+  });
 }
 /**
  * fail-first: the order a batch gives its units to a runner that takes them in order on k workers:

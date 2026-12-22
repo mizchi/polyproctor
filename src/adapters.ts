@@ -8,11 +8,11 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, globSync, openSync, readFileSync, readdirSync, readSync, statSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { delimiter, dirname, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { AdapterName, CommandSpec, SuiteSpec } from './model.ts';
-import { LLVM_TARGET_DIR } from './coverage.ts';
+import { LLVM_TARGET_DIR, suiteRelative as relTo } from './coverage.ts';
 import type { CargoNames, StreamParser, TestCase } from './results.ts';
 import { libtestBinaryTimes, parseAll, parseE2eJson, parseJunit, parsePlaywrightJson, parseVitestJson, parser, unitsOf } from './results.ts';
 
@@ -217,8 +217,6 @@ const bin = (root: string, name: string) => binDirs(root).map((d) => join(d, nam
 const PW_GATE = join(PKG, 'src', 'playwright-gate.mjs');
 /** PYTHONPATH with proctor's plugins (src/pytest_proctor.py, src/pytest_gate.py) in front */
 const withOurPython = () => [join(PKG, 'src'), process.env.PYTHONPATH].filter(Boolean).join(delimiter);
-/** a path the runner reports, relative to the suite's cwd like the units */
-const relTo = (cwd: string) => (p: string) => (isAbsolute(p) ? relative(cwd, p) : p);
 
 /** The adapter of a suite; a name is enough for every adapter but 'command'. */
 export function adapterFor(suite: AdapterName | SuiteSpec, root: string): Adapter {

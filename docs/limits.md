@@ -349,4 +349,4 @@
 10. src 全体の mutant（35,717 個）は、流したことがない。src/comments.ts（3,907 個）は、11 分 44 秒で 2,499 個まで流して止めた（mutator の残りの見積もりは約 5 時間 40 分）。CI は、push か pull request の変更の mutant だけを、900s の予算で流す。予算を超えた分は Pending で残る — §102
 11. CI の mutation のジョブは報告で、関所ではない（`fail-on-survived` も `threshold-break` も付けない）。生き残った mutant は、ログと annotation に出るだけだ — §102
 12. 生き残りを見てテストを足したのは、src/risk.ts だけだ（83.6% から 98.8%、意味の変わらない 2 個を受け入れて 100%）。src/comments.ts の途中までの 725 個の生き残りは見ていない。ほかのファイルは流していない — §102
-13. mutation のテストは Vitest で流す。Vitest の forks は、たくさんのテストのファイルを少しのプロセスで流し、ファイルごとのプロセスで流す node --test とは違う。shim（mutation/node-test.ts）が移すのは、`test`、`it`、`describe` と skip、todo、timeout だけだ（ppr のテストが使うのは `test` だけ）。`t.test`、`mock`、hook は移さない。mutator は Node 24 が要るが、ppr の CI のテストは Node 22 だ — §102
+13. mutation のテストは Vitest で流す。Vitest の forks は、たくさんのテストのファイルを少しのプロセスで流し、ファイルごとのプロセスで流す node --test とは違う。shim（mutation/node-test.ts）が移すのは、`test`、`it`、`describe` と skip、todo、timeout だけだ（ppr のテストが使うのは `test` だけ）。`t.test`、`mock`、hook は移さない。ppr と mutation の CI はどちらも Node 24 で流す — §102、§103

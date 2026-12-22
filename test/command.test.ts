@@ -130,10 +130,10 @@ test("command: a batch's overhead is its time less its units' as its runner take
   };
   // the long one last: two workers take a and b, then c: 21s of the units' time, not LPT's 20s
   const last = await run(['a-1000', 'b-1000', 'c-20000']);
-  assert.ok(last.residual <= last.wall - 21000 + 1, `${last.residual} ${last.wall}`);
+  assert.equal(last.residual, last.wall - 21000);
   // the long one first: LPT's
   const first = await run(['c-20000', 'a-1000', 'b-1000']);
-  assert.ok(first.residual <= first.wall - 20000 + 1 && first.residual > first.wall - 20900, `${first.residual} ${first.wall}`);
+  assert.equal(first.residual, first.wall - 20000);
 });
 
 test('command: the executor reads a stream as it comes and reports each case before the batch ends', async () => {

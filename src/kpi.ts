@@ -18,6 +18,7 @@ export const KPI_KEEP = 2000;
 
 export interface KpiRecord {
   v: 1;
+  mutation?: Plan['mutation'];
   /** when ppr started and when it ended (epoch ms) */
   startedAt: number;
   endedAt: number;
@@ -141,6 +142,7 @@ export function kpiOfRun(o: {
     startedAt: Math.round(o.startedAt),
     endedAt: o.endedAt,
     ...kpiEnv(o.env),
+    ...(o.plan.mutation ? { mutation: o.plan.mutation } : {}),
     order: o.order,
     bail: o.bail,
     affected: o.affected,

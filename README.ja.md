@@ -162,7 +162,21 @@ npm install --save-dev polyproctor
 npx ppr run --affected
 ```
 
-- Node.js 22.18 以上が要る。
+**実験機能。** [mutator](https://github.com/mizchi/mutator) を変更前に一度流し、変異を検出したテストを記録しておく。suite 名が `js`、`cwd` が `.` なら、編集ごとに次を実行する。
+
+```sh
+mkdir -p .proctor
+npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
+  npx ppr run --affected --mutator-selection js=.proctor/mutator.json
+```
+
+`plan` と `run` の fail-first で同点のとき、変異を検出したファイルを先にする。テストの選択と失敗確率は変えない。フラグは suite ごとに 1 つ渡せる。JSON の場所はコマンドを打つディレクトリから、JSON 内のテストの場所は suite の `cwd` からの相対パス。
+
+`schemaVersion: 1` では検出数が正の `detections[].file` を読む。静的解析だけの場合と検出が空の場合は順序を変えない。バージョンのない旧形式は `killers` を読む。未対応のバージョンはテスト実行前に終了コード 2 で止まる。
+
+`ppr plan --affected --json --mutator-selection js=.proctor/mutator.json` で実行前に計画を確認できる。`mutation.matchedUnits` は選んだファイルのうち検出履歴がある数、`mutation.mixedTies` は検出の有無が分かれた同点グループの数。同点でも並列実行の開始順が変わらないことがある。前回のスナップショットを更新する前に JSON を作る。[測定結果は §103](docs/results.md#103-fail-first-で同点のときに変異の検出履歴を使う2026-12-23)。
+
+- Node.js 24 以上が要る。
 - 試したのは Linux だけ（CI は ubuntu-latest）。macOS と Windows では試していない。
 - 0.x の試作。構成、フラグ、状態（`.proctor/`）の形は、マイナーバージョンの間で変わりうる。
 - `ppr --help` はコマンドとフラグの一覧（src/cli.ts の頭）を出す。`ppr --version` は版を出す。

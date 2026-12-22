@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -240,9 +240,10 @@ test('v8: a script another record ran transformed, with its map, maps nothing of
   writeFileSync(join(dir, 'main.mjs'), "import { R } from './r.mjs';\nvoid R;\n");
   const r = spawnSync(process.execPath, [join(dir, 'main.mjs')], { env: { ...process.env, NODE_V8_COVERAGE: join(dir, 'cov') } });
   assert.equal(r.status, 0);
-  const url = pathToFileURL(join(dir, 'r.mjs')).href;
+  const url = pathToFileURL(realpathSync(join(dir, 'r.mjs'))).href;
   const [raw] = readdirSync(join(dir, 'cov'));
   const script = JSON.parse(readFileSync(join(dir, 'cov', raw), 'utf8')).result.find((x: { url: string }) => x.url === url);
+  assert.ok(script, `no V8 script for ${url}`);
   mkdirSync(join(dir, 'recs'));
   // the first: another process's loader ran r.mjs transformed (a longer text, all on its first line) with a map
   const transformed = { url, functions: [{ functionName: '', isBlockCoverage: true, ranges: [{ startOffset: 0, endOffset: 900, count: 1 }] }] };

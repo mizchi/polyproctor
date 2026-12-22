@@ -164,7 +164,21 @@ npm install --save-dev polyproctor
 npx ppr run --affected
 ```
 
-- It needs Node.js 22.18 or later.
+**Experimental fail-first tie breaker.** If you use [mutator](https://github.com/mizchi/mutator), run it on the baseline to record which tests detected mutations. For a suite named `js` with `cwd` set to `.`, regenerate the hints after each edit.
+
+```sh
+mkdir -p .proctor
+npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
+  npx ppr run --affected --mutator-selection js=.proctor/mutator.json
+```
+
+In `plan` and `run`, this gives detecting files priority on a tie in fail-first order. It leaves selection and failure probabilities alone. Use one flag per suite. The JSON path is relative to the invocation directory and the test paths inside it are relative to the suite's `cwd`.
+
+For `schemaVersion: 1`, ppr reads `detections[].file` for positive kill counts. Static selections and empty detections leave the order alone. Older, unversioned reports use `killers`. An unsupported version exits with code 2 before tests run.
+
+Use `ppr plan --affected --json --mutator-selection js=.proctor/mutator.json` to inspect the plan before running. Under `mutation`, `matchedUnits` counts selected files with detections and `mixedTies` counts tied groups with both kinds of files. A tie can leave the parallel start order unchanged. Generate the JSON from the previous snapshot before refreshing it. See [the measurements](docs/results.md#103-fail-first-で同点のときに変異の検出履歴を使う2026-12-23).
+
+- It needs Node.js 24 or later.
 - It is tested on Linux only (CI on ubuntu-latest). macOS and Windows are not tested.
 - It is a 0.x prototype: the config, the flags and the state's format (`.proctor/`) may change from one minor version to the next.
 - `ppr --help` lists the commands and the flags (the head of src/cli.ts). `ppr --version` prints the version.

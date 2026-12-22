@@ -26,6 +26,8 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 | 影響範囲の予測: 精度 | 予測した unit のうち、確定した失敗を出した unit の割合（落ちた実行だけで数える） | `predicted.units`、`failedUnits`。`impact: precision` |
 | 影響範囲の予測: 大きさ | 予測した unit の、計画した unit に対する割合 | `impact: predicted units / planned` |
 | 最初に落ちた unit の順位 | 確定した失敗を出した最初の unit の前に、計画が始める unit の数 + 1。計画が同時に始める unit（同時に始まる batch の、同じ波の unit）は同じ順位（1 が最良） | `firstFailRank` |
+| 変異を検出した unit | fail-first に `--mutator-selection` を渡したとき、最終計画に含まれた unit のうち、suite とファイルが一致した数。1 ファイルで何個検出しても 1 | `mutation.matchedUnits` |
+| 検出の有無が分かれた同点 | 同じ batch で、失敗の見込みによる分類と並べ替えの値が同じ unit のうち、検出の有無が混在するグループの数。実際に順番が変わったかは両方の `plan --json` の開始順を比べる（§103） | `mutation.mixedTies` |
 
 - 予測は、変更が触れた unit だ（カバレッジの map から、`--affected` と同じ規則。src/affected.ts）。map がない実行は予測しない（`predicted` がない）。`--affected` でなくても予測して記録するので、全部を流す main への push で、予測の外で落ちたテストが見える。
 - 「確定」は、そのテストのリトライが全部落ちたことだ（流れてくる結果なら、その試行で決まったとき）。リトライで通ったテストは flaky で、失敗に数えない。
