@@ -34,7 +34,8 @@
 // own scripts).
 
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,12 +58,22 @@ const work = cov ? mkdtempSync(join(process.env.PROCTOR_TMP ?? tmpdir(), 'procto
 const outer = cov ? process.env.NODE_V8_COVERAGE : undefined;
 // and their reads (src/node-reads-hook.cjs): an outer node-each's chunk
 const outerReads = cov ? process.env.PROCTOR_EACH_READS : undefined;
-// the TAP's cases, for the coverage's names: from dist/ when it is as new as src/ (scripts/build.mjs,
-// as bin/ppr.mjs keeps it), since node strips a .ts file's types only after loading a stripper (~50ms)
+// the TAP's cases, for the coverage's names: from dist/ when it was built from this src/results.ts (by
+// content, as scripts/build.mjs and bin/ppr.mjs see it: dist/.sources.json), since node strips a .ts
+// file's types only after loading a stripper (~50ms), and not at all under node_modules (the package
+// installed: its files' times are when they were unpacked, a .ts one's after its .js one's)
 const parseAll = cov || a.grep || greps ? await (async () => {
   const js = fileURLToPath(new URL('../dist/results.js', import.meta.url));
   const ts = fileURLToPath(new URL('./results.ts', import.meta.url));
-  return (await import(existsSync(js) && statSync(js).mtimeMs >= statSync(ts).mtimeMs ? js : ts)).parseAll;
+  const built = (() => {
+    try {
+      const stamps = JSON.parse(readFileSync(fileURLToPath(new URL('../dist/.sources.json', import.meta.url)), 'utf8'));
+      return existsSync(js) && stamps['results.ts'] === createHash('sha1').update(readFileSync(ts)).digest('hex');
+    } catch {
+      return false;
+    }
+  })();
+  return (await import(built ? js : ts)).parseAll;
 })() : undefined;
 
 let points = 0;

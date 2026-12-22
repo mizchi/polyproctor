@@ -169,7 +169,7 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   writeFileSync(join(dir, 'src', 'a.mjs'), 'export const add = (a, b) => a + b;\n');
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b;\n');
   const head = "import { test } from 'node:test';\nconst wait = (ms) => new Promise((r) => setTimeout(r, ms));\n";
-  for (const i of [1, 2, 3]) writeFileSync(join(dir, 'test', `s${i}.test.mjs`), `${head}import { add } from '../src/a.mjs';\ntest('slow ${i}', async () => { await wait(Number(process.env.WAIT ?? 1200)); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
+  for (const i of [1, 2, 3]) writeFileSync(join(dir, 'test', `s${i}.test.mjs`), `${head}import { add } from '../src/a.mjs';\ntest('slow ${i}', async () => { await wait(Number(process.env.WAIT ?? 2500)); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
   writeFileSync(join(dir, 'test', 'z.test.mjs'), `${head}import { mul } from '../src/m.mjs';\ntest('mul', async () => { await wait(200); if (mul(2, 3) !== 6) throw new Error('mul'); });\n`);
   const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '.');
@@ -177,7 +177,9 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   git('commit', '-qm', 'init');
   assert.equal(ppr(dir).status, 0, 'a first run records the times and the coverage');
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b + 1;\n');
-  // 3.5s: less than all four take (two workers for 3.8s of tests), more than the change's test
+  // 3.5s: less than all four take (two workers for 7.7s of tests: they do not fit even when the first
+  // run's times are read a third short, as a CI machine read them with 1.2s tests), more than the
+  // change's test
   const t0 = performance.now();
   const r = ppr(dir, '--budget', '3.5s');
   const took = performance.now() - t0;

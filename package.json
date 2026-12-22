@@ -1,15 +1,35 @@
 {
   "name": "polyproctor",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "A polyglot test orchestrator: selects, schedules, retries and judges the tests of any runner",
+  "license": "MIT",
+  "author": "mizchi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mizchi/polyproctor.git"
+  },
+  "homepage": "https://github.com/mizchi/polyproctor#readme",
+  "bugs": {
+    "url": "https://github.com/mizchi/polyproctor/issues"
+  },
+  "keywords": [
+    "test",
+    "test-runner",
+    "test-selection",
+    "test-impact-analysis",
+    "flaky-tests",
+    "coverage",
+    "scheduler",
+    "ci"
+  ],
   "engines": {
     "node": ">=22.18"
   },
   "files": [
     "bin",
     "src",
+    "dist",
     "scripts/build.mjs",
     "README.md",
     "README.ja.md"
@@ -46,6 +66,7 @@
     "typecheck:tsc": "tsc -p .",
     "lint": "oxlint --deny-warnings src test probes scripts bin examples",
     "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
     "ppr": "node bin/ppr.mjs",
     "discover": "node src/cli.ts discover",
     "plan": "node src/cli.ts plan",

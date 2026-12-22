@@ -85,7 +85,9 @@ test('gate: a file of another batch that does not collect stops every batch, as 
     if (strategy === 'sequential') {
       const [b0, b1] = fine.runs;
       assert.ok(b1.startMs >= b0.endMs, `${b1.startMs} ${b0.endMs}`);
-      assert.ok(b1.endMs - b1.startMs < 400, `${b1.endMs - b1.startMs}`);
+      // (shorter than the first's, which collected and slept 0.5s: not a time in ms, which a slow
+      // machine's pytest teardown alone can pass)
+      assert.ok(b1.endMs - b1.startMs < b0.endMs - b0.startMs, `${b1.endMs - b1.startMs} ${b0.endMs - b0.startMs}`);
       // its overhead from its start, its own collection in it as in the first's, less its wait for its turn
       assert.ok((b1.waitedMs ?? 0) >= 400, `${b1.waitedMs}`);
       assert.ok(b1.residualMs >= 0 && b1.residualMs < b1.endMs - b0.startMs - 400, `${b1.residualMs}`);

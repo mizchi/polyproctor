@@ -32,6 +32,8 @@
 //                                                  (src/statemerge.ts)
 //   node src/cli.ts state import DIR               a state made elsewhere (the CI's, another checkout's .proctor/<config>/)
 //                                                  into this one: a new checkout selects with what the other recorded
+//   node src/cli.ts help, --help, -h               this text (the head of src/cli.ts), with no config
+//   node src/cli.ts --version, -v                  the package's version
 //
 // --reporter R[=FILE] (several, or R,R): run, report and exec write the cases in these formats
 //          (src/reporters.ts: tap, junit, dot, ctrf, list), to FILE or stdout. FORMAT: src/results.ts
@@ -245,9 +247,27 @@ const { values: flags, positionals } = (() => {
   try {
     return parseFlags();
   } catch (e) {
-    return usageExit(new UsageError((e as Error).message, 'the flags are listed at the head of src/cli.ts (and in README.md, How to run it)'));
+    return usageExit(new UsageError((e as Error).message, '`ppr --help` lists them (the head of src/cli.ts; README.md, How to run it)'));
   }
 })();
+
+// help and the version, before the config is read: they need none. Help is the head of src/cli.ts (the
+// package has src/ beside dist/), each command as ppr
+const pkgFile = (f: string) => fileURLToPath(new URL(`../${f}`, import.meta.url));
+if (flags.version) {
+  console.log((JSON.parse(readFileSync(pkgFile('package.json'), 'utf8')) as { version: string }).version);
+  process.exit(0);
+}
+if (flags.help || positionals[0] === 'help') {
+  const head: string[] = [];
+  for (const l of readFileSync(pkgFile('src/cli.ts'), 'utf8').split('\n')) {
+    if (!l.startsWith('//')) break;
+    head.push(l.replace(/^\/\/ ?/, '').replaceAll('node src/cli.ts', 'ppr'));
+  }
+  const version = (JSON.parse(readFileSync(pkgFile('package.json'), 'utf8')) as { version: string }).version;
+  console.log(`${head.join('\n')}\n\nppr ${version}: README.md beside it (${pkgFile('README.md')}), and https://github.com/mizchi/polyproctor`);
+  process.exit(0);
+}
 
 function parseFlags() {
   return parseArgs({
@@ -325,6 +345,8 @@ function parseFlags() {
     status: { type: 'string' },
     last: { type: 'string' },
     markdown: { type: 'boolean', default: false },
+    help: { type: 'boolean', short: 'h', default: false },
+    version: { type: 'boolean', short: 'v', default: false },
   },
   });
 }
@@ -433,7 +455,7 @@ function readConfig(): Config {
   try {
     text = readFileSync(flags.config!, 'utf8');
   } catch (e) {
-    throw new UsageError(`no config at ${flags.config} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`, `write one (README.md, Config), or point --config at it`);
+    throw new UsageError(`no config at ${flags.config} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`, `write one (README.md, Config), or point --config at it (\`ppr --help\` lists the commands)`);
   }
   let raw: Config;
   try {

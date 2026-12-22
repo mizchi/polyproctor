@@ -11,9 +11,10 @@
 
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const bin = (name) => join(root, 'node_modules', '.bin', name);
 const { values: flags } = parseArgs({ options: { full: { type: 'boolean', default: false }, 'keep-going': { type: 'boolean', default: false } } });
 
