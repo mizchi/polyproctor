@@ -200,7 +200,7 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   assert.ok(took < 3500 + 2000, `${took}ms`);
   // --affected: of the units the change reaches
   const a = ppr(dir, '--affected', '--budget', '3.5s');
-  assert.equal(a.status, 1);
+  assert.equal(a.status, 1, a.stdout + a.stderr);
   assert.match(a.stderr, /^budget: 3\.5s from ppr's start \([\d.]+s gone\): 1 of 1 units, estimated to take [\d.]+s; the chance one fails: \d+% of these, \d+% of all$/m);
   assert.match(a.stdout.trim().split('\n').at(-1)!, /^budget: 3\.5s: 1 of 1 units planned, 0 left out; the tests ended at [\d.]+s from ppr's start$/);
   // the change undone, the slow tests now 8s: node-each killed in a test when the time is up, no failure of it.
@@ -278,7 +278,8 @@ function tapProject(units: Record<string, { ms: number; fail?: boolean }>) {
   writeFileSync(
     join(dir, 't.mjs'),
     [
-      "import { readFileSync } from 'node:fs';",
+      "import { appendFileSync, readFileSync } from 'node:fs';",
+      "appendFileSync('runners.pid', process.pid + '\\n');",
       "console.log('TAP version 13');",
       'let n = 0;',
       'let bad = false;',
@@ -297,8 +298,20 @@ function tapProject(units: Record<string, { ms: number; fail?: boolean }>) {
   return dir;
 }
 
-const runnersOf = (dir: string) =>
-  readdirSync('/proc')
+const runnersOf = (dir: string) => {
+  if (process.platform !== 'linux') {
+    // There is no /proc on macOS. Ask the OS about the exact processes the fixture started.
+    return readFileSync(join(dir, 'runners.pid'), 'utf8').trim().split('\n').filter((pid) => {
+      try {
+        process.kill(Number(pid), 0);
+        return true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') return false;
+        throw e;
+      }
+    });
+  }
+  return readdirSync('/proc')
     .filter((f) => /^\d+$/.test(f))
     .filter((p) => {
       try {
@@ -307,6 +320,7 @@ const runnersOf = (dir: string) =>
         return false;
       }
     });
+};
 
 test('--budget: when its time is up the batches running are killed and no other starts; a cut is no failure, and teaches no times', () => {
   const names = ['a.t', 'b.t', 'c.t', 'd.t'];

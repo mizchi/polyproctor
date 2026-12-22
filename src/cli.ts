@@ -158,7 +158,7 @@ mark('cli: modules loaded');
 const statusToken = process.env.PPR_STATUS_TOKEN;
 delete process.env.PPR_STATUS_TOKEN;
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -364,7 +364,9 @@ const root = (() => {
   } catch {
     // no config yet (help), or one that does not parse: setup says so
   }
-  return r ? resolve(dir, r) : dir;
+  // Git reports the physical worktree root even when the config is reached through a symlink.
+  const project = r ? resolve(dir, r) : dir;
+  return existsSync(project) ? realpathSync(project) : project;
 })();
 
 const ORDERS = ['makespan', 'fail-first'] as const;

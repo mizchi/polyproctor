@@ -2,7 +2,7 @@
 // estimates, and how well the change's predicted impact matched what failed
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -287,6 +287,7 @@ function nodeProject() {
 test('a symlinked project joins V8 paths and mutator files in the affected plan and run', () => {
   const dir = join(tempDir('proctor-alias-'), 'alias');
   symlinkSync(nodeProject(), dir, 'junction');
+  execFileSync('git', ['init', '-q'], { cwd: dir });
   const initial = ppr(dir, ['run']);
   assert.equal(initial.status, 0, initial.stderr);
   const hints = ['--mutator-selection', 'unit=hints.json'];
