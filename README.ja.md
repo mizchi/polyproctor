@@ -146,6 +146,7 @@ npm run check
 - `npm run test:changed` は、前回の実行からの変更が届くテストだけを流す（`--affected`）。
   - どのテストのカバレッジにもない `src/` のファイルや、`test/`、`fixtures/`、`scripts/`、`bin/`、package のファイルの変更では、suite を全部流す。ドキュメントの変更では、それを読む test/docs.test.ts だけを流す（§84）。
 - `npm run test:node` は、同じファイルを素の `node --test` で流す。ppr 自身が壊れたとき用だ。
+- `npm run mutation` は、`src/` の mutation tests を [mutator](https://github.com/mizchi/mutator) で流す（§102）。コードを 1 か所ずつ変え、そこに届くテストを Vitest で流す（[mutation/vitest.config.ts](mutation/vitest.config.ts) が `node:test` を Vitest のものに向ける）。引数なしなら origin/main からの変更を、`-- --include src/risk.ts` ならファイルの全部を流す。Node 24 が要る。コードのすることを変えられない mutant は、理由を付けて [mutator.accepted.json](mutator.accepted.json) に入れる（`npx mutator accept <key> --reason <text>`）。CI は、push と pull request の変更で流す。報告で、関所ではない。
 - `npm run lint` は、警告が 1 つでもあれば落ちる（`oxlint --deny-warnings`。examples も見る）。
 - `bin/ppr.mjs` は、`src/` を JS にした `dist/` から速く起動する。`node src/cli.ts` でも同じ CLI が動く。
 - 実験で使ったコマンドの一覧は [docs/commands.md](docs/commands.md) にある。
@@ -245,7 +246,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§101）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§102）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -363,6 +364,9 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - **npm が入れる形のパッケージで試す**（§101）。
   - tarball を空白を含むパスに入れると、ppr が起動しなかった。パッケージの場所を URL の pathname で取り、`%20` が残っていた。node_modules の下では、node-each が .ts を読んだ。node はそこでは型を剥がさない。dist/ を時刻で選んでいて、npm は src/ を dist/ の後に展開する。どちらもリポジトリの中のテストでは起きない。test/package.test.ts は、npm が置く形のパッケージから ppr を流す。
   - パッケージには、作った dist/（`prepack`）、ライセンス（MIT）、`ppr --help` と `ppr --version` がある。ppr が書き込めない場所に入れても、そのまま動く。
+- **ppr 自身のコードの mutation tests**（§102）。
+  - mutator が流すのは Vitest、Jest、Bun で、node:test ではない。ppr のテストは、`node:test` を Vitest に向けて、Vitest で流す。そこで流すと、ppr とそのテストの問題が 4 つ見つかった。道具の問題はなかった。Node 24 はメインスレッドに MainThread という名前を付け、node のプロセスを名前で選ぶテストは 3 つしか見つけなかった。Vitest はプロセスを殺すので、テストの一時ディレクトリが /tmp に残った（3,884 個）。Vitest は文字列の中の `@vitest-environment` を読んだ。ppr の node:test の reporter は、テストの結果と開始のあいだにほかのファイルのキューのイベントが来ると、テストの開始時刻をなくした。
+  - src/risk.ts は、4 つのテストを足して、見つけた mutant が 83.6% から 98.8% になった。何も変えない 2 個を受け入れて 100% だ。src/comments.ts は、3,642 個のうち初めの 2,499 個で 64.4% だった。子プロセスだけが届く mutant（多くのテストが起動する ppr の CLI）は見えない。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -387,7 +391,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §101 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（259 項目）。
+- §102 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（264 項目）。
 
 ## 文書の地図
 
@@ -399,8 +403,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§101）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §101 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§102）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §102 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

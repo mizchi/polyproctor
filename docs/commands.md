@@ -88,6 +88,10 @@ npm run lint                                    # oxlint。警告が 1 つでも
 npm test                                        # 単体テストを ppr 自身で流す（proctor.self.json。node-each でテストごとのカバレッジ、リトライ 1 回、新しい 10 回分の実行だけを残す。77）
 npm run test:changed                            # 前回からの変更が届くテストだけを流す（--affected、77）
 npm run test:node                               # 同じテストを素の node --test で（ppr が壊れたとき用、77）
+npm run mutation                                # mutator で、origin/main からの変更の mutant を流す（なければ HEAD から。Node 24、102）
+npm run mutation -- --include src/risk.ts       # ファイルの mutant を全部（1,000 行のファイルで約 4,000 個、何時間もかかる。2 回目からは変わらないものの結果を使う、102）
+npx mutator accept <key> --reason "<なぜ意味が変わらないか>"  # 生き残った mutant を、意味が変わらないものとして mutator.accepted.json に入れる（102）
+npx vitest run -c mutation/vitest.config.ts     # mutation と同じ形で、テストを全部 Vitest で流す（Node 24、102）
 npm run check                                   # 「通った」の定義: lint → tsrs → tsc → ppr でのテスト（fail-first、--bail）。最初に落ちた段で止まり、最後の行に通った段、落ちた段、流さなかった段を書く（--full で test:node も、--keep-going で全部、84）
 node bin/ppr.mjs run --config proctor.self.json --order fail-first --bail  # 落ちそうなテストから流し、確定した最初の失敗で止める。走っている batch を殺し、残りは始めず、時間を学ばない。最後の行に流さなかったものを書く（84）
 node bin/ppr.mjs run --config proctor.self.json --status github  # ppr の判定を commit status の `ppr` に書く。始めに pending、最初の失敗が確定した瞬間に failure（ジョブの終わりを待たない）、落ちなければ最後に success。PPR_STATUS_TOKEN か GITHUB_TOKEN（statuses: write）、GITHUB_REPOSITORY、PPR_STATUS_SHA か GITHUB_SHA を読む。PPR_STATUS_TOKEN はテストのプロセスに渡さない。書けなくても実行は落とさない（85）

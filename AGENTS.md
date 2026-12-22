@@ -42,6 +42,11 @@ One file: `node --test test/<name>.test.ts`.
   process, and so may be the tool you run in.
 - ppr's state lives in `.proctor/` (history, coverage map, results database, runs); it is not
   committed. A run of `npm test` learns from it and records into it.
+- Mutation tests: `npm run mutation` (Node 24) changes the code of the changes since origin/main
+  one place at a time and runs the tests that reach it, in Vitest (mutation/; docs/results.md §102).
+  A mutant that survives asks for a test that catches it. Accept one (`npx mutator accept <key>
+  --reason <text>`, into mutator.accepted.json) only when no input can tell it from the code, and
+  say why. CI reports them; it is not a gate.
 
 ## Passing checks honestly
 

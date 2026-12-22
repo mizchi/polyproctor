@@ -1,6 +1,6 @@
-# 残っている限界（§101 の時点）
+# 残っている限界（§102 の時点）
 
-[results.md](results.md) の各節の「限界:」、本文の「まだしていない」「確かめていない」、最後の「節ごとの結論」の「次にやるなら」、[watch.md](watch.md) の 10、[model.md](model.md)、[optimizations.md](optimizations.md) から、§101 の時点で残っているものを集めた。後の節で直したものは除いた。どれを直したかは、それぞれの節の「直したこと」にある（§45〜§76 は、どの節も前の節の限界を直した節だ。§65〜§76 と §91〜§94 は、その前の時点のこの一覧から直した）。
+[results.md](results.md) の各節の「限界:」、本文の「まだしていない」「確かめていない」、最後の「節ごとの結論」の「次にやるなら」、[watch.md](watch.md) の 10、[model.md](model.md)、[optimizations.md](optimizations.md) から、§102 の時点で残っているものを集めた。後の節で直したものは除いた。どれを直したかは、それぞれの節の「直したこと」にある（§45〜§76 は、どの節も前の節の限界を直した節だ。§65〜§76 と §91〜§94 は、その前の時点のこの一覧から直した）。
 
 - 書き方: 説明 — 述べた節。一部だけ直ったものは、どこまで直ったかを括弧に書いた。
 - 「結論」は、results.md の「節ごとの結論」の「次にやるなら」を指す。
@@ -345,3 +345,8 @@
 6. ドキュメントの検査（test/docs.test.ts）は、相対リンクと ppr のフラグだけを見る。書いたコマンドを流して出力を比べることも、1 行の長さを見ることもしない — §84
 7. test/cpu.test.ts の `the wrapper passes the exit code through and measures the CPU of the whole tree` は、tick ごとの CPU の和がラッパーの CPU に合うことを見る。§96 の `npm run check -- --full` で、1 回だけ 260ms と 250ms（1 tick）ずれて落ち、再試行で通った。1 つだけ流すと 11 回とも通った — §96
 8. macOS と Windows では、一度も流していない。CI は ubuntu-latest だけだ（12 の 1 は、Linux 以外では測りが一様な進行率に戻るという、コードの上の話だ） — §101
+9. mutation tests（mutator）は、Vitest のプロセスの中で走ったコードしか見ない。ppr のテストの 15 ファイルは、コードを子プロセス（ppr の CLI、node-each、アダプター）で流す。子プロセスだけが届く mutant は、見つからなくても「子プロセスで届いたかもしれない」とされ、`--fail-on-survived` に数えない。src/risk.ts の最初の実行では、見つからなかった 28 個がどれもそうだった — §102
+10. src 全体の mutant（35,717 個）は、流したことがない。src/comments.ts（3,907 個）は、11 分 44 秒で 2,499 個まで流して止めた（mutator の残りの見積もりは約 5 時間 40 分）。CI は、push か pull request の変更の mutant だけを、900s の予算で流す。予算を超えた分は Pending で残る — §102
+11. CI の mutation のジョブは報告で、関所ではない（`fail-on-survived` も `threshold-break` も付けない）。生き残った mutant は、ログと annotation に出るだけだ — §102
+12. 生き残りを見てテストを足したのは、src/risk.ts だけだ（83.6% から 98.8%、意味の変わらない 2 個を受け入れて 100%）。src/comments.ts の途中までの 725 個の生き残りは見ていない。ほかのファイルは流していない — §102
+13. mutation のテストは Vitest で流す。Vitest の forks は、たくさんのテストのファイルを少しのプロセスで流し、ファイルごとのプロセスで流す node --test とは違う。shim（mutation/node-test.ts）が移すのは、`test`、`it`、`describe` と skip、todo、timeout だけだ（ppr のテストが使うのは `test` だけ）。`t.test`、`mock`、hook は移さない。mutator は Node 24 が要るが、ppr の CI のテストは Node 22 だ — §102

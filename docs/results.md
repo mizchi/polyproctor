@@ -8074,6 +8074,73 @@ CI に出す前に、手元で 1 分などの時間を決めて、その中で�
 - `test/gate.test.ts`、`test/budget.test.ts`: 上の直し。
 - `npm run check -- --full`: lint、tsrs、tsc、ppr で流す 433 件（root では流さない 1 件を飛ばした）、`node --test` の 434 件のうち 433 件（同じ 1 件を飛ばした）が通った。ppr では flaky もなかった
 
+## 102. mutation tests（mutator）の導入（2026-12-22）
+
+ppr のテストが src のコードの変化を見つけるかを、mutation testing で測れるようにした。道具は mizchi/mutator（@mizchi/mutator 0.5.12）だ。mutator は、src のコードを 1 か所ずつ変えたもの（mutant）を作り、そこに届くテストを流す。テストが落ちれば Killed、通れば Survived だ。変えたコードは、Vite の transform がメモリの中で差し替える。どの mutant にどのテストが届くかは、テストごとのカバレッジで決める。型が通らない mutant は CompileError として流さない（プロジェクトの TypeScript 7.0.2 で確かめる）。
+
+- mutator が流せるのは Vitest、Jest、Bun（と Playwright）で、node:test は流せない。ppr のテストは node:test で書いてある。test/*.test.ts の 42 ファイルは、どれも `node:test` から `test` だけを使う。
+- そこで、mutation/vitest.config.ts で `node:test` を mutation/node-test.ts に向け、Vitest の test にした。skip（理由か false）、todo、timeout を移す。node:test と同じく、時間の上限は置かない（testTimeout 0）。プールは forks だ。
+- mutator は Node 24 を要る（engines）。ppr 自身と、その CI のテストは Node 22 だ。Node 22 の `npm ci` は、mutator に EBADENGINE の警告を出すが、入れる（devDependencies なので、ppr を入れるプロジェクトには入らない）。
+
+Vitest で全部を流すと（Node 24、Vitest 5.1.2）、4 つの問題が出た。どれも mutation の道具の問題ではなかった。ppr か、そのテストの問題だった。
+
+- test/comments.test.ts は jsdom を読もうとして落ちた。Vitest は、テストのファイルのどこにある `@vitest-environment jsdom` も読む。文字列の中でもだ。このテストは、その文字列を、コメントとして残るかの例に使っていた。文字列を 2 つに分けた。
+- test/reaper.test.ts の「run の node のプロセスを全部一度に殺す（pkill -9 node）」は、Node 24 では落ちた（`3 node processes`）。素の `node --test` でも落ちる。Node 24 はメインスレッドに MainThread という名前を付ける。そのため、/proc/<pid>/comm が node でなく MainThread になる。テストは、node のプロセスを名前でなく実行ファイル（/proc/<pid>/exe）で選ぶ。直した後は、Node 22 と 24 で通る。
+  - Node 24 では、名前で探す `pkill node` は、ppr のどのプロセスにも当たらない。
+- /tmp に、テストのディレクトリが残った。今日の Vitest と mutator の実行で、proctor-* と ppr-* が 3,884 個、`proctor sm "q" *` が 90 個だった。
+  - test/tmp.ts の `tempDir` は、プロセスの exit でディレクトリを消す。Vitest の forks は、たくさんのテストのファイルを 1 つのプロセスで流し、最後にそのプロセスを殺す。そのため exit の処理が走らない。
+  - mutation/vitest-setup.ts は、ファイルが終わるたびに、そのファイルで作ったディレクトリを消す（`removeTempDirs`）。5 ファイルを流すと、これなしで 38 個残り、これありで 0 個だった。全部を流しても、残らなかった。
+  - 残っていたものは、名前で選んで消した。それより前（今日の 12:55 より前）からある proctor-* と ppr-* の 566 個は、そのままにした。
+- test/node-each.test.ts の started_at のテストが、全部を流したときに 1 回落ちた（`a1 undefined`）。これは ppr の reporter（src/node-test-reporter.mjs）の競合だった。
+  - reporter は、テストの点（test:pass）を、そのプロセスが後から送る開始時刻の diagnostic（`proctor:started_at`）まで待たせる。そして、ほかのどのイベントが来ても、待たせた点を書き出していた。
+  - node は、test:enqueue、test:dequeue、test:complete を、起きたときに送る。並んで走るほかのファイルのプロセスのものもだ。CPU を 4 つの busy loop で埋めて 6 回流すと、1 回で、a1 の test:pass と diagnostic のあいだに b.test.mjs の `test:enqueue b2s` が来た。そこで a1 の点は開始時刻なしで書き出された。
+  - Vitest の下では、テストが遅くなり、これが起きやすい。node --test でも、混んだ機械なら起きる。
+  - 直した後は、待たせた点を書き出すのは、reporter が何かを書くイベント（test:start、test:pass、test:fail、test:plan、一番上の diagnostic）だけだ。
+
+その後、Vitest で全部を流すと、42 ファイル、438 件が通り、1 件を飛ばした（root では流さないパッケージのテスト）。79.6s かかった。/tmp には何も残らなかった。直す前は、436 件が通り、1 件が落ちた（69.4s）。
+
+**mutation の実行**（4 コア、Node 24）
+
+- src/risk.ts（初めのファイル）: 237 個の mutant のうち、229 個を流した。dry run は 42 ファイルで 72.2s だった。
+  - Killed 143、Survived 24（うち 3 個は値が変わらなかった）、NoCoverage 4、CompileError 66 だった。スコアは 83.6%（93.2s）。
+  - 見つからなかった 28 個は、どれも「子プロセスで届いたかもしれない」と出た。テストの 15 ファイルが、コードを子プロセス（ppr の CLI、node-each、アダプター）で流す。mutator はそこを見ない。
+  - NoCoverage の 4 個は、`anyFails` だった。どこからも import されていない（planner.ts に自分のものがある）。消した。
+  - Survived を見て、テストを 4 つ足した。観測の数え方（種類ごと、touched のない line、idle だけ、line だけの実行、減衰）、見込みの段（それぞれの段で止まる）、ほかが落ちて自分は通ったテストの見込み、行の履歴を変わった行の新しいテキストへ移す `carryLines` だ。`spread` と `namedWeight` の確かめも 1 つずつ足した。
+  - その後は 232 個で、Killed 165、Survived 2、CompileError 65、スコアは 98.8% だった（22s。dry run は、変わった 1 ファイルだけで 0.6s）。
+  - 残った 2 つは、意味が変わらない mutant だった（mutator.accepted.json に理由を付けて入れた）。
+    - `a.trim() -> a`（src/risk.ts:191）: 行の履歴はコードの行のテキストで引くので、空白だけの行はない。a.trim() と a の真偽が違うのは、a が空白だけのときだけだ。
+    - `!to.size -> false`（src/risk.ts:192）: 移すものがなければ、ループは何も変えない。return は、履歴を歩くのを省くだけだ。
+  - 受け入れた後は、Killed 165、CompileError 65、Ignored 2 で、スコアは 100.0% だった（2s。全部を前の結果から使った）。
+- src/comments.ts（一番大きいファイル）: 3,907 個の mutant のうち、3,642 個を流す。11 分 44 秒で 2,499 個まで流して止めた（mutator の残りの見積もりは約 5 時間 40 分）。
+  - そこまでで、Killed 1,226、Survived 725、Timeout 84、CompileError 464 だった。CompileError を除くと、見つけたのは 64.4%（1,310 / 2,035）だ。
+- src 全体の mutant は 35,717 個だ。全部を流すのは、手元でも CI でも無理だ。
+- `npm run mutation`（引数なし）は、origin/main からの変更の mutant だけを流す。その時の変更では 4 個で、3 個を流し、3 個とも Killed、1 個が CompileError で、100% だった（88s。dry run が 79.7s）。
+
+**入れたもの**
+
+- `npm run mutation`（scripts/mutation.mjs）: 引数なしなら `--since origin/main`（なければ `--since HEAD`）。ほかの引数は mutator にそのまま渡す（`-- --include src/comments.ts`、`-- --since HEAD~3`）。Node が 24 より古ければ、理由と直し方を 2 行で言って、終了コード 1 で終わる。
+- mutator.config.json: src/**/*.ts を変える。ランナーは Vitest で、構成は mutation/vitest.config.ts だ。text と json の報告を出す。
+- mutator.accepted.json: 意味が変わらないと見た mutant と、その理由。mutator はこれを Ignored にし、スコアと `--fail-on-survived` に数えない。
+- `.mutator/`（結果、スコープ、再開の DB）は commit しない（.gitignore）。次の実行は、変わっていない mutant の結果を使う。
+- CI の mutation のジョブ: Node 24 で、test-node と同じツールを入れ、mizchi/mutator@v0.5.12 の Action を流す。push ならその push の commit の、pull request ならその base からの変更の mutant を、900s の予算で流す。`.mutator/` は Action が actions/cache で渡す。関所ではない（`fail-on-survived` も `threshold-break` も付けない）。スコアはログに、見つからなかった mutant は annotation に出る。
+- lint と tsconfig に mutation/ を足した。
+
+**限界**（[limits.md](limits.md) の 12 の 9〜13）
+
+- mutator は、Vitest のプロセスの中で走ったコードしか見ない。子プロセスだけが届く mutant は、見つからなくても `--fail-on-survived` に数えない。ppr の多くのテストは、CLI を子プロセスで流す。
+- src 全体（35,717 個）は流していない。CI は変更の mutant だけを、予算の中で流す。予算を超えた分は Pending で残る。
+- CI のジョブは報告で、関所ではない。
+- 生き残りを見て直したのは src/risk.ts だけだ。src/comments.ts の途中までの 725 個は見ていない。
+- mutation のテストは Vitest で流し、node --test とはプロセスの分け方が違う。shim は `test`、`it`、`describe` と skip、todo、timeout だけを移す。Node 24 が要る。
+
+**テスト**
+
+- `test/risk.test.ts`: 上の 4 つと、2 つの確かめ。どれも、その mutant で落ちる（mutator が Killed にした）。
+- `test/node-each.test.ts`: reporter に、ほかのファイルの test:enqueue、test:dequeue、test:complete と test:stdout を、テストの点と開始時刻のあいだに挟んだイベントを渡す。どの点も開始時刻を持つことを見る。直す前の reporter では落ちる。
+- `test/reaper.test.ts`: Node 24 でも通る。直す前は、Node 24 で落ちる。
+- Vitest で全部を流す（`npx vitest run -c mutation/vitest.config.ts`、Node 24）: 438 件が通り、1 件を飛ばした。/tmp には何も残らない。
+- `npm run check -- --full`: lint、tsrs、tsc、ppr で流す 438 件（root では流さない 1 件を飛ばした。flaky はなかった）、`node --test` の 439 件のうち 438 件（同じ 1 件を飛ばした）が通った。
+
 ## 節ごとの結論
 
 
@@ -8171,4 +8238,5 @@ CI に出す前に、手元で 1 分などの時間を決めて、その中で�
 - **落ちる見込みを、変わった行を流したテストの間で分け、長い unit の一部を予算に入れる**（99）。変わった行を n 件のテストが流せば、テストごとに 1 − (1 − p1) の 1/n 乗で、p1 は実行ごとに学ぶ。§97 では、変わった行を 1 件だけが流したテストの 0.389 が落ち、128 件より多くが流したテストは 0.002 だった。`--budget` は、変更が届くテストの見込みがそろわない unit を、見込みの高いテストの一部と残りに分けて取る。§97 の 12 個で、10s は 36 件のうち 24 件（§98 は 20 件）を落とし、20s の確定した最初の失敗は中央値 3.85s（4.3s）になった。§98 がどの予算でも外した 4695bce の cargo.test.ts（31.7s）は、落ちる 1 件だけを流した。
 - **落ちる見込みを、変わった行のファイルの名前を挙げるテストに多く分ける**（100）。たくさんのテストが流した行で落ちたのは、ファイルの先頭の宣言の変更で、落ちたのはそのファイルの名前を挙げるテストだった（§97 で、32 件より多くが流した行で、名前を挙げる 327 件のうち 6 件、挙げない 1742 件のうち 0 件）。名前を挙げるテストの重みを W（学ぶ。事前の値は 4）にして分けると、§97 の 12 個の選びで、テストの AUC は 0.885 から 0.945 になった。0cedf10 の comments.test.ts（264 件が流した行）は、10s と 20s でも落とすようになった。`--budget` で落とした数は揺れの中で変わらず（同じ機械の 10s で 36 件のうち 21 件から 22 件）、確定した最初の失敗は 10 個のうち 7 個で遅かった。
 - **npm が入れる形のパッケージで試す**（101）。tarball を空白を含むパスに入れると、ppr が起動しなかった（パッケージの場所を URL の pathname で取り、`%20` が残った）。node_modules の下では、node-each が、node が型を剥がさない .ts を読んだ（dist/ を時刻で選び、npm は src/ を dist/ の後に展開する）。どちらもリポジトリの中のテストでは起きない。npm が置く形のパッケージで流すテストを足した。main の CI の 15 回のうち 4 回の失敗は、時間に頼る 2 つのテストの、機械の速さに頼る前提だった。
-- 次にやるなら: 学んだ p1 と W で測り直す（99、100）、パッケージを pnpm、yarn、グローバルインストール、macOS と Windows で流す（101）、名前を挙げないテストの見込みを、import のグラフや変わった束縛の使い方で分ける（100 の 6a9e755）、カバレッジが名前を挙げない入力の届く先を、テストの読んだファイルなどで分ける（99 の 63c00a8）、計画の後の選び直しで外す数を減らす（99、100 の 2ef2ea3）、落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、開始時刻のない unit（shop-e2e、cargo）の混雑の補正を直す（73、74）、基準の n の初めの実行の補正の誤差を基準の値に戻す（74、75）、unit ごとの密度の違い（待つ unit、複数のコアを使う unit）を学ぶ（73）、混んだシャードでの go の伸びをモデルに入れる（73 の 4 シャード）、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)
+- **ppr 自身のコードの mutation tests**（102）。mutator（Vitest、Jest、Bun を流す）で、ppr の node:test のテストを、`node:test` を Vitest に向けて流した。そこで流すと、ppr とそのテストの問題が 4 つ見つかった（Node 24 のメインスレッドの名前、Vitest が殺すプロセスに残る一時ディレクトリ、文字列の中の `@vitest-environment`、reporter の開始時刻の競合）。src/risk.ts は、テストを 4 つ足して 83.6% から 98.8%、何も変えない 2 個を受け入れて 100% になった。src 全体は 35,717 個で、CI は変更の mutant だけを予算の中で流す（関所ではない）。子プロセスだけが届く mutant は見えない。
+- 次にやるなら: src/comments.ts の生き残り（102 の途中までで 725 個）と、ほかのファイルの mutant を見てテストを足す、子プロセスで流すテストの mutant を見る（ppr の CLI を同じプロセスで流すか、子プロセスのカバレッジを mutator に渡す）、mutation のジョブを関所にする（102）、学んだ p1 と W で測り直す（99、100）、パッケージを pnpm、yarn、グローバルインストール、macOS と Windows で流す（101）、名前を挙げないテストの見込みを、import のグラフや変わった束縛の使い方で分ける（100 の 6a9e755）、カバレッジが名前を挙げない入力の届く先を、テストの読んだファイルなどで分ける（99 の 63c00a8）、計画の後の選び直しで外す数を減らす（99、100 の 2ef2ea3）、落ちたところが原因でもある行（py の raise）を、症状の行と見分ける、実際の変更の列で fail-first の段の効き目を確かめる、ランナーのプロセスを残したまま流し直す（Playwright の server モードや、node:test の `--watch` のような常駐）、開始時刻のない unit（shop-e2e、cargo）の混雑の補正を直す（73、74）、基準の n の初めの実行の補正の誤差を基準の値に戻す（74、75）、unit ごとの密度の違い（待つ unit、複数のコアを使う unit）を学ぶ（73）、混んだシャードでの go の伸びをモデルに入れる（73 の 4 シャード）、本物のリポジトリの CI の履歴で検知を確かめる、本物のリポジトリの履歴で行の粒度の効き目を確かめる、広い探索にも E[V] を入れる、同じ変更で一緒に落ちるテストの相関、一部だけを流す unit と全部を流す unit が混ざった batch でも絞る（Playwright の grep はファイル名も見る）、サーバー側のカバレッジと読んだファイル（サービスのプロセスに `NODE_V8_COVERAGE`、42 の e2e）、optimized の計画が parallel より遅い理由（42）、起動の数と形（m×k）ごとの伸びを学ぶ（12 の e2e を分けた形）、干渉を並んで走る時間とワーカー数の関数にする（11、12）、投入の上限を測った使用率で数える（12 の rigid の待ち）、予測超過のオンライン補正、サービスを共有しない suite の混んだときの遅れ（k=4 の vitest）、playwright と e2e のワーカーがブラウザの中で何を取り合っているかを確かめる、プランナーのシミュレーションでも待ちの種類を区別する、タスクごとの I/O 遅延でコールドを判定する、学習が少ないうちの安全装置、プランナー本体での複数台（`examples/multi-machine.ts` は別の模型）、未知の suite に対する悲観的な見積もり、e2e のリプレイキャッシュに当たるかどうかを unit の属性にすること。ほかは [limits.md](limits.md)
