@@ -11,6 +11,12 @@ Chromium は `$PROCTOR_CHROMIUM`、なければ `/opt/pw-browsers/chromium-*/chr
 pytest、Go、Python 3、cargo（Rust）が必要。
 
 ```bash
+npm install --save-dev polyproctor              # プロジェクトで使う（Node.js 22.18 以上。パッケージには作った dist/ が入る）
+npx ppr --help                                  # コマンドとフラグの一覧（src/cli.ts の頭）。構成は要らない。ppr help、ppr -h も同じ
+npx ppr --version                               # パッケージの版（-v も同じ）
+```
+
+```bash
 node src/cli.ts discover                        # unit を列挙して .proctor/units.json に保存
 node src/cli.ts plan --strategy optimized       # 計画と下界、ガントチャート（実行しない）
 node src/cli.ts run --strategy optimized        # 実行して履歴を更新。.proctor/runs/<id>/trace.json を出す

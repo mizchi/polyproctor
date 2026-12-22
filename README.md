@@ -156,13 +156,18 @@ npm run check
 ## Using it in a project
 
 ```bash
-npm install --save-dev github:mizchi/polyproctor
+npm install --save-dev polyproctor
 ```
 
 ```bash
 npx ppr run --affected
 ```
 
+- It needs Node.js 22.18 or later.
+- It is tested on Linux only (CI on ubuntu-latest). macOS and Windows are not tested.
+- It is a 0.x prototype: the config, the flags and the state's format (`.proctor/`) may change from one minor version to the next.
+- `ppr --help` lists the commands and the flags (the head of src/cli.ts). `ppr --version` prints the version.
+- The package has `dist/` built (`npm pack` builds it: `prepack`), so an install ppr cannot write to runs as it is. `npm install --save-dev github:mizchi/polyproctor` installs main instead, without dist/: ppr builds it at its first start, so there it needs a place it can write.
 - The project is the directory of the config (`proctor.config.json` in the current directory by default), or the config's `root`.
 - Runners are found the way npm scripts find them: `node_modules/.bin` from the suite's `cwd` upward, then ppr's own.
 - In a command, `{root}` is the project and `{ppr}` is ppr's package (its reporters and plugins).
@@ -242,7 +247,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§100). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§101). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -357,6 +362,9 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§100). The m
 - **More of a changed line's chance to the tests that name its file** (§100).
   - A changed line run by n tests gives each 1 − (1 − p1)^(1/n), with p1 learned run by run. In §97, 0.389 of the tests that alone ran a changed line failed, and 0.002 of those whose lines more than 128 tests ran.
   - `--budget` takes a unit a change touches unevenly as two: its tests likeliest to fail, and the rest, only after them. On the same twelve states, 10s failed 24 of the 36 (§98: 20), and 20s's first failure for good came at a median 3.85s (4.3s). Of the 31.7s test/cargo.test.ts that §98 left out at every budget, each budget ran the one failing test whose changed line no other test ran.
+- **The package as npm installs it** (§101).
+  - Installed from its tarball into a path with a space, ppr did not start: it took its place from a URL's pathname, `%20` and all. Under node_modules, node-each read a .ts file, which node does not strip there: it chose dist/ by time, and npm unpacks the sources after dist/. Neither happens in the repository's own tests; test/package.test.ts runs ppr from the package as npm lays it out.
+  - The package now has dist/ built (`prepack`), a license (MIT), `ppr --help` and `ppr --version`. An install ppr cannot write to runs as it is.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -381,7 +389,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§100). The m
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §100, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (254 items).
+- Every limit that remains as of §101, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (259 items).
 
 ## Map of documents (in Japanese)
 
@@ -393,8 +401,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§100). The m
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§100), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §100 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§101), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §101 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
@@ -412,3 +420,7 @@ Prior art it draws on:
 - Shopify's ci-queue
 - vitest-pool-fastforks, VMVM
 - Google's and Chromium's LUCI (ResultDB, flaky quarantine)
+
+## License
+
+MIT ([LICENSE](LICENSE))

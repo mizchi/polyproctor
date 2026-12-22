@@ -154,13 +154,18 @@ npm run check
 ## プロジェクトで使う
 
 ```bash
-npm install --save-dev github:mizchi/polyproctor
+npm install --save-dev polyproctor
 ```
 
 ```bash
 npx ppr run --affected
 ```
 
+- Node.js 22.18 以上が要る。
+- 試したのは Linux だけ（CI は ubuntu-latest）。macOS と Windows では試していない。
+- 0.x の試作。構成、フラグ、状態（`.proctor/`）の形は、マイナーバージョンの間で変わりうる。
+- `ppr --help` はコマンドとフラグの一覧（src/cli.ts の頭）を出す。`ppr --version` は版を出す。
+- パッケージには作った `dist/` が入っている（`npm pack` が `prepack` で作る）。だから ppr が書き込めない場所に入れても、そのまま動く。main を入れるなら `npm install --save-dev github:mizchi/polyproctor`。こちらには dist/ がなく、ppr が最初の起動で作るので、書き込める場所に入れる。
 - プロジェクトは構成のあるディレクトリ（既定は今のディレクトリの `proctor.config.json`）か、構成の `root`。
 - ランナーは npm scripts と同じように探す: suite の `cwd` から上へ `node_modules/.bin`、最後に ppr 自身のもの。
 - コマンドの中の `{root}` はプロジェクト、`{ppr}` は ppr のパッケージ（その reporter や plugin）。
@@ -240,7 +245,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§100）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§101）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -355,6 +360,9 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - **変わった行の見込みを、そのファイルの名前を挙げるテストに多く分ける**（§100）。
   - 変わった行を n 件のテストが流せば、テストごとに 1 − (1 − p1) の 1/n 乗で、p1 は実行ごとに学ぶ。§97 では、変わった行を 1 件だけが流したテストの 0.389 が落ち、128 件より多くが流したテストは 0.002 だった。
   - `--budget` は、変更が届くテストの見込みがそろわない unit を、見込みの高いテストの一部と、その後でだけ取る残りに分ける。同じ 12 個で、10s は 36 件のうち 24 件（§98 は 20 件）を落とし、20s の確定した最初の失敗は中央値 3.85s（4.3s）になった。§98 がどの予算でも外した 31.7s の test/cargo.test.ts は、変わった行をほかのテストが流さない、落ちる 1 件を、どの予算でも流した。
+- **npm が入れる形のパッケージで試す**（§101）。
+  - tarball を空白を含むパスに入れると、ppr が起動しなかった。パッケージの場所を URL の pathname で取り、`%20` が残っていた。node_modules の下では、node-each が .ts を読んだ。node はそこでは型を剥がさない。dist/ を時刻で選んでいて、npm は src/ を dist/ の後に展開する。どちらもリポジトリの中のテストでは起きない。test/package.test.ts は、npm が置く形のパッケージから ppr を流す。
+  - パッケージには、作った dist/（`prepack`）、ライセンス（MIT）、`ppr --help` と `ppr --version` がある。ppr が書き込めない場所に入れても、そのまま動く。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -379,7 +387,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §100 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（254 項目）。
+- §101 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（259 項目）。
 
 ## 文書の地図
 
@@ -391,8 +399,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§100）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §100 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§101）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §101 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |
@@ -410,3 +418,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - Shopify の ci-queue
 - vitest-pool-fastforks、VMVM
 - Google と Chromium の LUCI（ResultDB、flaky の隔離）
+
+## ライセンス
+
+MIT（[LICENSE](LICENSE)）
