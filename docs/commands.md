@@ -91,6 +91,8 @@ npm run test:node                               # 同じテストを素の node 
 npm run mutation                                # mutator で、origin/main からの変更の mutant を流す（なければ HEAD から。Node 24、102）
 npm run mutation -- --include src/risk.ts       # ファイルの mutant を全部（1,000 行のファイルで約 4,000 個、何時間もかかる。2 回目からは変わらないものの結果を使う、102）
 npx mutator accept <key> --reason "<なぜ意味が変わらないか>"  # 生き残った mutant を、意味が変わらないものとして mutator.accepted.json に入れる（102）
+npm run mutation -- --include src/comments.ts --config <そのファイルのテストだけを include する Vitest の構成>  # 届くテストのファイルを 1 つにして、1 回を短くする（comments.ts の全部で約 10 分、103）
+npm run mutation -- --include src/comments.ts --only <key> --only <key>  # 見つからなかった mutant だけを流し直す（ほかは前の結果を使う、103）
 npx vitest run -c mutation/vitest.config.ts     # mutation と同じ形で、テストを全部 Vitest で流す（Node 24、102）
 npm run check                                   # 「通った」の定義: lint → tsrs → tsc → ppr でのテスト（fail-first、--bail）。最初に落ちた段で止まり、最後の行に通った段、落ちた段、流さなかった段を書く（--full で test:node も、--keep-going で全部、84）
 node bin/ppr.mjs run --config proctor.self.json --order fail-first --bail  # 落ちそうなテストから流し、確定した最初の失敗で止める。走っている batch を殺し、残りは始めず、時間を学ばない。最後の行に流さなかったものを書く（84）

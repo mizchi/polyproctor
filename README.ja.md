@@ -246,7 +246,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 
 ## 分かったこと
 
-実験の記録は [docs/results.md](docs/results.md) にある（§1〜§102）。主なもの:
+実験の記録は [docs/results.md](docs/results.md) にある（§1〜§103）。主なもの:
 
 - **1 台で CPU が律速なら、全部同時に起動して OS に任せるのが強いベースライン**（§1、§12）。
   - スケジューラが効くのは次の 3 つ:
@@ -364,9 +364,10 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 - **npm が入れる形のパッケージで試す**（§101）。
   - tarball を空白を含むパスに入れると、ppr が起動しなかった。パッケージの場所を URL の pathname で取り、`%20` が残っていた。node_modules の下では、node-each が .ts を読んだ。node はそこでは型を剥がさない。dist/ を時刻で選んでいて、npm は src/ を dist/ の後に展開する。どちらもリポジトリの中のテストでは起きない。test/package.test.ts は、npm が置く形のパッケージから ppr を流す。
   - パッケージには、作った dist/（`prepack`）、ライセンス（MIT）、`ppr --help` と `ppr --version` がある。ppr が書き込めない場所に入れても、そのまま動く。
-- **ppr 自身のコードの mutation tests**（§102）。
+- **ppr 自身のコードの mutation tests**（§102、§103）。
   - mutator が流すのは Vitest、Jest、Bun で、node:test ではない。ppr のテストは、`node:test` を Vitest に向けて、Vitest で流す。そこで流すと、ppr とそのテストの問題が 4 つ見つかった。道具の問題はなかった。Node 24 はメインスレッドに MainThread という名前を付け、node のプロセスを名前で選ぶテストは 3 つしか見つけなかった。Vitest はプロセスを殺すので、テストの一時ディレクトリが /tmp に残った（3,884 個）。Vitest は文字列の中の `@vitest-environment` を読んだ。ppr の node:test の reporter は、テストの結果と開始のあいだにほかのファイルのキューのイベントが来ると、テストの開始時刻をなくした。
-  - src/risk.ts は、4 つのテストを足して、見つけた mutant が 83.6% から 98.8% になった。何も変えない 2 個を受け入れて 100% だ。src/comments.ts は、3,642 個のうち初めの 2,499 個で 64.4% だった。子プロセスだけが届く mutant（多くのテストが起動する ppr の CLI）は見えない。
+  - src/risk.ts は、4 つのテストを足して、見つけた mutant が 83.6% から 98.8% になった。何も変えない 2 個を受け入れて 100% だ。子プロセスだけが届く mutant（多くのテストが起動する ppr の CLI）は見えない。
+  - src/comments.ts は、自分のテストのファイルで見つけた mutant が 51.1% から 84.7% に、全部のテストでは 85.7% になった（§103）。どのテストも見つけなかった mutant ごとに、元のコードと違う読み方をするテキストを探した。少ないテキストで多くの mutant を見分けるものを選び、コメントと文字列に印を付けた 205 個のテキストの表にした。78 個は、どのテキストでも見分けられない理由（memo、oxc の木の形、テキストの終わり）を付けて受け入れた。残りは 432 個で、多いのは Ruby の文字列と言語の表だ。選んだテキストの結果を読むと、正しくないが安全な側の読み方が 3 つ見つかった。負荷の下で全部のテストを流すと、1ms の余裕では足りないテストが 1 つ見つかった。
 - **flaky は、同じコードで通って落ちたかで見つけ、隔離する**（§18、§21、§28）。
   - 「同じコード」は、テストが走らせたコードのブロックで見る。
   - 失敗の理由は、毎回変わるもの（数字、UUID、一時ディレクトリのパス、ランダムな id、日付）を伏せてまとめる（§67）。前の版の DB は、開くときに作り直す。
@@ -391,7 +392,7 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
   - ランナーのプロセスを残したまま流し直す。
   - 実行をまたいでドライバを常駐させるかを決める。
 - 節ごとの結論と次の一歩は、[docs/results.md](docs/results.md) の「節ごとの結論」にある。
-- §102 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（264 項目）。
+- §103 の時点で残っている限界は、層ごとに、述べた節と一緒に [docs/limits.md](docs/limits.md) にまとめた（268 項目）。
 
 ## 文書の地図
 
@@ -403,8 +404,8 @@ proctor.*.json    構成: config（4 コア、5 suite）、generic（command ア
 | [docs/model.md](docs/model.md) | プランナーとシミュレータのモデル: batch の時間、需要、履歴、混雑の補正、落ちるときの終わり（E[T]）、ドライバ |
 | [docs/watch.md](docs/watch.md) | 隔離中のテストの見張りの統計と、その保証 |
 | [docs/kpi.md](docs/kpi.md) | KPI: 赤と緑までの時間（待ち、準備、ppr の起動、確定）、見積もりの誤差、影響範囲の予測の見落としと精度。§86 の時点の値と目標 |
-| [docs/results.md](docs/results.md) | 実験の記録（§1〜§102）。行った順。数字、表、生データへの道筋 |
-| [docs/limits.md](docs/limits.md) | §102 の時点で残っている限界 |
+| [docs/results.md](docs/results.md) | 実験の記録（§1〜§103）。行った順。数字、表、生データへの道筋 |
+| [docs/limits.md](docs/limits.md) | §103 の時点で残っている限界 |
 | [docs/commands.md](docs/commands.md) | コマンドの一覧 |
 | [docs/files.md](docs/files.md) | ファイルの地図 |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Playwright 1.6x と npm `e2e` について確かめた機能 |

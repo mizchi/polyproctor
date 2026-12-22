@@ -248,7 +248,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§102). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§103). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -366,9 +366,10 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§102). The m
 - **The package as npm installs it** (§101).
   - Installed from its tarball into a path with a space, ppr did not start: it took its place from a URL's pathname, `%20` and all. Under node_modules, node-each read a .ts file, which node does not strip there: it chose dist/ by time, and npm unpacks the sources after dist/. Neither happens in the repository's own tests; test/package.test.ts runs ppr from the package as npm lays it out.
   - The package now has dist/ built (`prepack`), a license (MIT), `ppr --help` and `ppr --version`. An install ppr cannot write to runs as it is.
-- **Mutation tests of ppr's own code** (§102).
+- **Mutation tests of ppr's own code** (§102, §103).
   - mutator runs Vitest, Jest or Bun, not node:test; ppr's tests run in Vitest with `node:test` mapped to it. Running them there found four faults of ppr and its tests, none of the tool: Node 24 names its main thread MainThread, so a test that picked node processes by name found three; Vitest kills its processes, so the tests' temporary directories stayed in /tmp (3,884 of them); Vitest read `@vitest-environment` in a string; and ppr's node:test reporter lost a test's start time when another file's queue events came between the test's result and its start.
-  - src/risk.ts went from 83.6% of its mutants found to 98.8% with four new tests, and to 100% with two mutants accepted as not changing anything. Of src/comments.ts, 64.4% of the first 2,499 of 3,642. Mutants that only a child process reaches (ppr's CLI, which many tests start) are not seen.
+  - src/risk.ts went from 83.6% of its mutants found to 98.8% with four new tests, and to 100% with two mutants accepted as not changing anything. Mutants that only a child process reaches (ppr's CLI, which many tests start) are not seen.
+  - src/comments.ts went from 51.1% of its mutants found by its own test file to 84.7%, and 85.7% by all the tests (§103). For each mutant no test found, a search looked for a text the mutant reads otherwise than the code; the fewest texts that tell the most mutants apart became tables of 205 texts with their comments and strings marked. 78 mutants were accepted, each with why no text can tell it apart (a memo, the shape of oxc's tree, the text's end). 432 are left, most in Ruby's strings and the table of languages. Reading the chosen texts' results found three readings that are wrong but on the safe side; running all the tests under load found a test whose 1ms of slack was too little.
 - **Flaky tests are found by passing and failing on the same code, and quarantined** (§18, §21, §28).
   - "The same code" means the code blocks the test ran.
   - Failure reasons are grouped with what changes from run to run masked: numbers, UUIDs, paths in temporary directories, random ids, dates (§67). An older database is regrouped when opened.
@@ -393,7 +394,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§102). The m
   - rerun without ending the runner's process.
   - decide whether to keep drivers alive across runs.
 - Each section's conclusion and next step are under 「節ごとの結論」 in [docs/results.md](docs/results.md).
-- Every limit that remains as of §102, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (264 items).
+- Every limit that remains as of §103, layer by layer with the section that names it, is in [docs/limits.md](docs/limits.md) (268 items).
 
 ## Map of documents (in Japanese)
 
@@ -405,8 +406,8 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§102). The m
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§102), in the order done: numbers, tables, paths to raw data |
-| [docs/limits.md](docs/limits.md) | The limits that remain as of §102 |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§103), in the order done: numbers, tables, paths to raw data |
+| [docs/limits.md](docs/limits.md) | The limits that remain as of §103 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
 | [notes/playwright-and-e2e.md](notes/playwright-and-e2e.md) | Features of Playwright 1.6x and npm `e2e` that were checked |
