@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -283,6 +283,32 @@ function nodeProject() {
   }
   return dir;
 }
+
+test('a symlinked project joins V8 paths and mutator files in the affected plan and run', () => {
+  const dir = join(tempDir('proctor-alias-'), 'alias');
+  symlinkSync(nodeProject(), dir, 'junction');
+  const initial = ppr(dir, ['run']);
+  assert.equal(initial.status, 0, initial.stderr);
+  const hints = ['--mutator-selection', 'unit=hints.json'];
+  writeFileSync(join(dir, 'hints.json'), JSON.stringify({ killers: [{ file: 'test/a.test.js', kills: 2 }, { file: 'test/b.test.js', kills: 1 }] }));
+  writeFileSync(join(dir, 'src', 'b.js'), 'export const b = (x) => x + 2;\n');
+  const run = ppr(dir, ['run', '--affected', '--no-learn', '--no-record', ...hints]);
+  assert.equal(run.status, 1, run.stderr);
+  const last = readKpis(join(dir, '.proctor', 'cfg', 'kpi.jsonl')).at(-1)!;
+  assert.deepEqual(last.predicted?.units, ['unit:test/b.test.js']);
+  assert.deepEqual(last.failed, ['unit:test/b.test.js > b adds one']);
+  assert.deepEqual(last.escaped, []);
+  assert.deepEqual(last.mutation, { matchedUnits: 1, mixedTies: 0 });
+  const planned = ppr(dir, ['plan', '--affected', '--json', ...hints]);
+  assert.equal(planned.status, 0, planned.stderr);
+  const plan: Plan = JSON.parse(planned.stdout);
+  assert.deepEqual(plan.batches.flatMap(b => b.units.map(u => u.path)), ['test/b.test.js']);
+  assert.deepEqual(plan.mutation, last.mutation);
+  writeFileSync(join(dir, 'src', 'b.js'), 'export const b = (x) => x + 1;\n');
+  const empty = ppr(dir, ['plan', '--affected', '--json', ...hints]);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(JSON.parse(empty.stdout), null);
+});
 
 test('run adds its KPIs to kpi.jsonl (the prediction from the coverage map, what failed, what escaped it); kpi sums them up', () => {
   const dir = nodeProject();

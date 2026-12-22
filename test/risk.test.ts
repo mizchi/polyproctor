@@ -7,7 +7,7 @@ import type { Coverage } from '../src/coverage.ts';
 import type { Batch, Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
-import { batchMsWhen, batchOf, batchOrder, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, inTime, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
+import { batchMsWhen, batchOf, batchOrder, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, inTime, knownTimes, makeBatches, mutationStats, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
 import { A, carryLines, DECAY, emptyHistory, NAMED_WEIGHT, namedWeight, observe, PRIOR, riskOf, spread, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
@@ -369,6 +369,36 @@ function ctxOf(cores: number, ds: { ms: number; risk?: number }[], o: { live?: b
 test('fail-first order: risky units by p/t, the rest longest first', () => {
   const ctx = ctxOf(1, [{ ms: 100 }, { ms: 1000, risk: 0.5 }, { ms: 300 }, { ms: 100, risk: 0.2 }, { ms: 50, risk: 0.01 }]);
   assert.deepEqual(failFirstOrder(ctx, ctx.units.get('s')!, 1).map((u) => u.path), ['f3', 'f1', 'f2', 'f0', 'f4']);
+});
+
+test('fail-first: a previous mutation detector breaks ties only, with the same units and risks', () => {
+  const ctx = ctxOf(1, [
+    { ms: 50, risk: 0.2 }, { ms: 100, risk: 0.2 }, { ms: 100, risk: 0.2 },
+    { ms: 100, risk: 0.1 }, { ms: 300 }, { ms: 200 }, { ms: 200 },
+  ]);
+  const us = ctx.units.get('s')!;
+  const before = structuredClone(us);
+  const hinted: PlanContext = { ...ctx, detectedMutation: (u) => ['f2', 'f3', 'f6'].includes(u.path) };
+  assert.deepEqual(failFirstOrder(hinted, us, 1), [0, 2, 1, 3, 4, 6, 5].map((i) => before[i]));
+  assert.deepEqual(failFirstOrder(ctx, us, 1), before);
+  assert.deepEqual(us, before);
+});
+
+test('mutation stats count each mixed score once per final batch, even for partial units', () => {
+  const ctx = ctxOf(1, [
+    { ms: 100, risk: 0.2 }, { ms: 200, risk: 0.4 }, { ms: 100, risk: 0.2 },
+    { ms: 100 }, { ms: 100 }, { ms: 200 }, { ms: 200 },
+  ]);
+  const units = ctx.units.get('s')!;
+  units[1].tests = [['only this case']];
+  const before = structuredClone(units);
+  const hinted = { ...ctx, detectedMutation: (u: Unit) => ['f1', 'f3', 'f6'].includes(u.path) };
+  const batch = (us: Unit[]) => batchOf(ctx, ctx.config.suites[0], us, 1, 'batch');
+  assert.deepEqual(mutationStats(hinted, [batch(units.slice(0, 6)), batch(units.slice(6))]), { matchedUnits: 3, mixedTies: 2 });
+  assert.deepEqual(mutationStats(hinted, [batch(units)]), { matchedUnits: 3, mixedTies: 3 });
+  assert.equal(mutationStats(ctx, [batch(units)]), undefined);
+  assert.equal(mutationStats({ ...hinted, order: 'makespan' }, [batch(units)]), undefined);
+  assert.deepEqual(units, before);
 });
 
 test('fail-first order: a unit the change touches goes ahead of those it does not, however small its risk (§84)', () => {

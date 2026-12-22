@@ -5,7 +5,7 @@
   "description": "Bookshop storefront API: catalog, carts, quotes, orders and the orders export. Serves the web storefront.",
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "scripts": {
     "start": "node src/main.ts",

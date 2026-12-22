@@ -135,6 +135,10 @@ export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, {
     `lower bound ${s1(lb.ms)} (${lb.binding}: area ${s1(lb.areaMs)}, longest suite ${lb.longestSuite} ${s1(lb.longestSuiteMs)}${lb.resource ? `, resource ${lb.resource} ${s1(lb.resourceMs)}` : ''})`,
     `gap to lower bound ${(((plan.estMakespanMs - lb.ms) / lb.ms) * 100).toFixed(1)}%`,
   ];
+  if (plan.mutation) {
+    const { matchedUnits, mixedTies } = plan.mutation;
+    lines.push(`mutation detections: ${matchedUnits} matched unit${matchedUnits === 1 ? '' : 's'}, ${mixedTies} mixed tie${mixedTies === 1 ? '' : 's'}`);
+  }
   if (plan.estEndMs !== undefined) lines.push(`expected end ${s1(plan.estEndMs)} (the units the change may break failing, together or apart, with their retries)`);
   if (plan.estVerdictMs !== undefined) lines.push(`expected verdict ${s1(plan.estVerdictMs)} (fail-first: the first failure known for good, after its retries, or the end)`);
   if (plan.batches.some((b) => b.cores !== undefined && Math.abs(b.cores - b.workers) > 1e-9))
