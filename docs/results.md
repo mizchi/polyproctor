@@ -8363,8 +8363,8 @@ mutator のリプレイは結果を返さなかったスイートがあれば比
 **テスト**
 
 - test/comments.test.ts: 14 件（§102 の 6 件から 8 件足した）。足した確かめは、どれも元のコードで通る。どれも、その mutant を Killed にした（mutator の comments.test.ts だけの実行で）。
-- Vitest で全部を流す（`npx vitest run -c mutation/vitest.config.ts`、Node 24）: 42 ファイル、446 件が通り、1 件を飛ばした（77.9s）。/tmp には何も残らなかった。
-- `npm run check -- --full`: lint、tsrs、tsc、ppr で流す 446 件（1 件を飛ばした。flaky はなかった）、`node --test` の 447 件のうち 446 件（同じ 1 件を飛ばした）が通った。1 回目は、`node --test` で test/reaper.test.ts の 1 件が落ちた（上の限界）。
+- Vitest で全部を流す（`npx vitest run -c mutation/vitest.config.ts`、Node 24）: 42 ファイル、446 件が通り、1 件を飛ばした（77.9s）。§103 と §104 を merge した後は、453 件が通り、1 件を飛ばした（193.8s。§103 から、ファイルを順に流す）。/tmp には何も残らなかった。
+- `npm run check -- --full`: lint、tsrs、tsc、ppr で流す 446 件（1 件を飛ばした。flaky はなかった）、`node --test` の 447 件のうち 446 件（同じ 1 件を飛ばした）が通った。1 回目は、`node --test` で test/reaper.test.ts の 1 件が落ちた（上の限界）。merge の後（Node 24.22.3）は、ppr で流す 453 件と、`node --test` の 454 件のうち 453 件が通った（どちらも 1 件を飛ばした。flaky はなかった）。
 
 ## 節ごとの結論
 
