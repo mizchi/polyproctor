@@ -8366,6 +8366,31 @@ mutator のリプレイは結果を返さなかったスイートがあれば比
 - Vitest で全部を流す（`npx vitest run -c mutation/vitest.config.ts`、Node 24）: 42 ファイル、446 件が通り、1 件を飛ばした（77.9s）。§103 と §104 を merge した後は、453 件が通り、1 件を飛ばした（193.8s。§103 から、ファイルを順に流す）。/tmp には何も残らなかった。
 - `npm run check -- --full`: lint、tsrs、tsc、ppr で流す 446 件（1 件を飛ばした。flaky はなかった）、`node --test` の 447 件のうち 446 件（同じ 1 件を飛ばした）が通った。1 回目は、`node --test` で test/reaper.test.ts の 1 件が落ちた（上の限界）。merge の後（Node 24.22.3）は、ppr で流す 453 件と、`node --test` の 454 件のうち 453 件が通った（どちらも 1 件を飛ばした。flaky はなかった）。
 
+## 106. mutator 0.5.13 の公開版で検出履歴を読む（2026-12-23）
+
+開発用の依存と CI の Action を 0.5.12 から 0.5.13 に上げた。0.5.12 では Node から
+`selectTestsSince` を呼べず、`@mizchi/mutator/schema/selection.schema.json` も公開されていなかった。
+0.5.13 でどちらも読み込めた。ロックファイルが変わるため、更新後はテストを編集する前に
+変異テストを一度流し、スナップショット（0.0.20）を作り直す。
+
+macOS、Node 24.22.2 で、作業ツリーを一時ディレクトリにコピーして `test/risk.test.ts` と
+`test/costmodel.test.ts` の 36 件を使った。`src/risk.ts` の `spread` で指数を `1 * n` から
+`1 / n` に戻す変更をコミットし、`mutator --include src/risk.ts --no-typecheck --since HEAD^ --kill-matrix -j 1`
+を流すと、差分の 8 件すべてを検出した。ppr でも 36 件すべてが通ることを確認した。
+
+指数を再び `1 * n` に変え、`mutator select-tests --include src/risk.ts --no-typecheck --since HEAD --format json`
+と Node API を比較した。両方の出力は schema v1 で一致し、`test/risk.test.ts` に
+`kills` と `fullMatrixKills` が各 8 件付いた。
+
+mutator v0.5.13 の `bench/polyproctor-replay.ts` で `proctor.self.json` を 1 コアで流した。
+全件実行では 36 件中 4 件が失敗した。`--affected` は検出履歴の有無にかかわらず、その 4 件だけを実行し、
+同じ 4 件が失敗した。実行単位は 1 つで、同点の並べ替えは起きなかった。
+この 1 回で失敗が分かるまでの時間は履歴なしで 624 ms、履歴ありで 815 ms（うち選択レポートの生成が 172 ms）。
+実行順による短縮は測れない。普段の実行で履歴を自動生成する設定は加えていない。
+
+Linux arm64、Node 24.24.0 の新しい環境で `npm ci` の後に `npm run check -- --full` を実行した。
+lint と 2 系統の型検査が通り、ppr と `node --test` はどちらも 454 件すべてが通った。ppr の flaky は 0 件だった。
+
 ## 節ごとの結論
 
 
