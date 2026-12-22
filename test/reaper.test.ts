@@ -51,7 +51,7 @@ function project(): string {
     join(dir, 't.mjs'),
     [
       "import { spawn, spawnSync } from 'node:child_process';",
-      "import { mkdirSync, writeFileSync } from 'node:fs';",
+      "import { mkdirSync, renameSync, writeFileSync } from 'node:fs';",
       "import { join } from 'node:path';",
       "mkdirSync(join(process.env.PROCTOR_TMP, 'work'));",
       "writeFileSync(join(process.env.PROCTOR_TMP, 'work', 'left'), 'x');",
@@ -61,7 +61,9 @@ function project(): string {
       "const mid = spawnSync(process.execPath, ['-e', `const c = require('node:child_process').spawn(process.execPath, ${JSON.stringify(sleep)}, { detached: true, stdio: 'ignore' }); c.unref(); process.stdout.write(String(c.pid))`]);",
       // not named node: a kill of node by name leaves it
       "const other = process.platform === 'win32' ? kid : spawn('sleep', ['60'], { stdio: 'ignore' });",
-      "writeFileSync('batch.json', JSON.stringify({ tmp: process.env.PROCTOR_TMP, pids: [process.pid, kid.pid, Number(mid.stdout), other.pid] }));",
+      // The parent treats the file's existence as readiness. Publish only the complete JSON.
+      "writeFileSync('batch.tmp', JSON.stringify({ tmp: process.env.PROCTOR_TMP, pids: [process.pid, kid.pid, Number(mid.stdout), other.pid] }));",
+      "renameSync('batch.tmp', 'batch.json');",
       'setTimeout(() => {}, 60000);',
       '',
     ].join('\n'),

@@ -1,7 +1,7 @@
 // proctor (polyproctor): a polyglot test orchestrator. The command is ppr (bin/ppr.mjs).
 //
 //   node src/cli.ts discover                       list units per suite (cached in .proctor/units.json)
-//   node src/cli.ts plan  [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M]
+//   node src/cli.ts plan  [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M] [--affected] [--json]
 //   node src/cli.ts run   [--strategy S] [--cores N] [--own-browser] [--admit F,F,...] [--cpu-model M] [--no-learn]
 //   node src/cli.ts analyze                        bottleneck report from history
 //   node src/cli.ts calibrate [--ks K,K,...]       every suite alone at its default k, then at each k (learns)
@@ -83,7 +83,7 @@
 //          CI_NODE_INDEX/CI_NODE_TOTAL, ...) without --shard; auto/W: W lanes. Every CI run records
 //          its number and what its copy did not have, auto or not
 // --measure-cpu: measure the batches' CPU (/proc) in a run that does not learn (one that learns always does)
-// --only S,S: run only these suites
+// --only S,S: plan or run only these suites
 // --scope PATH[,PATH] (repeatable): of what the run would run (with --affected, what a change touches;
 //          else every test), keep the tests that reach these paths: whose recorded coverage ran code in
 //          them or read a file of them, or whose test file is in them, and those nothing is recorded of;
@@ -93,7 +93,7 @@
 //          Foo.bar; a function inside one, a closure: bar.inner, §89), FILE:N-M its lines: the tests
 //          whose records ran a line of it (§88). An empty value is no scope (--scope "$AGENT_SCOPE"
 //          with nothing declared)
-// --affected: run only the tests whose recorded coverage a change touches (`affected` prints them);
+// --affected: plan or run only the tests whose recorded coverage a change touches (`affected` prints them);
 //          every run of a suite with "coverage" records what its tests ran (.proctor/<config>/coverage-map.json)
 //          unless --no-record
 // --keep-runs N: after the run, keep the N newest runs' directories in .proctor/<config>/runs and remove
@@ -101,6 +101,9 @@
 // --order makespan | fail-first: plan for the end, or for the first failure: the tests most likely to
 //          fail first (src/risk.ts learns how likely a test is to fail from the changed lines it ran),
 //          and a small probe batch of them in front (default fail-first with --affected, else makespan)
+// --mutator-selection SUITE=FILE (experimental, repeatable): break fail-first ties in plan and run
+//          with detecting files from `mutator select-tests --since REF --format json`.
+//          FILE is relative to the current directory. Run mutator at the suite's cwd.
 // --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
 //          the batches running are killed, no other starts, and the run learns no times; the last line
 //          says what did not run (src/executor.ts, ExecOptions.bail)
@@ -155,9 +158,9 @@ mark('cli: modules loaded');
 const statusToken = process.env.PPR_STATUS_TOKEN;
 delete process.env.PPR_STATUS_TOKEN;
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
@@ -198,7 +201,7 @@ import type { HistoryData } from './history.ts';
 import { History } from './history.ts';
 import type { AdapterName, Config, Plan, Strategy, SuiteSpec, Unit } from './model.ts';
 import { coresOf, unitId } from './model.ts';
-import { lowerBound, makeBatches, makespan, maxWorkers, plan as makePlan, releaseMs, simulate } from './planner.ts';
+import { lowerBound, makeBatches, makespan, maxWorkers, mutationStats, plan as makePlan, releaseMs, simulate } from './planner.ts';
 import type { PartTest } from './budget.ts';
 import { bestPart, budgetPick, estimateBias, parseDuration, partMs, quickEndMs } from './budget.ts';
 import type { BudgetCandidate, BudgetPick, BudgetSuite } from './budget.ts';
@@ -302,6 +305,7 @@ function parseFlags() {
     only: { type: 'string' },
     /** run: only the tests a change since they last ran touches (src/affected.ts) */
     affected: { type: 'boolean', default: false },
+    'mutator-selection': { type: 'string', multiple: true },
     /** run, affected: only the tests that reach these paths (src/affected.ts, scopeChoice) */
     scope: { type: 'string', multiple: true },
     /** run: leave the coverage map as it is */
@@ -360,7 +364,9 @@ const root = (() => {
   } catch {
     // no config yet (help), or one that does not parse: setup says so
   }
-  return r ? resolve(dir, r) : dir;
+  // Git reports the physical worktree root even when the config is reached through a symlink.
+  const project = r ? resolve(dir, r) : dir;
+  return existsSync(project) ? realpathSync(project) : project;
 })();
 
 const ORDERS = ['makespan', 'fail-first'] as const;
@@ -514,9 +520,55 @@ function checkPrograms(config: Config): void {
   }
 }
 
+/** Only the suite-relative file is shared across runners. Their test names and ids can differ. */
+function mutationDetectors(config: Config, selections: string[]): (unit: Unit) => boolean {
+  const bySuite = new Map<string, Set<string>>();
+  for (const arg of selections) {
+    const split = arg.indexOf('=');
+    if (split < 1 || split === arg.length - 1) throw new UsageError('--mutator-selection expects SUITE=FILE');
+    const suite = arg.slice(0, split);
+    const file = arg.slice(split + 1);
+    if (!config.suites.some((s) => s.name === suite)) throw new UsageError(`--mutator-selection: no suite ${suite}`);
+    if (bySuite.has(suite)) throw new UsageError(`--mutator-selection: duplicate suite ${suite}`);
+    const fix = `run \`mutator select-tests --since REF --format json\` in suite ${suite}'s cwd and save its output to ${file}`;
+    let data: unknown;
+    try {
+      data = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (e) {
+      throw new UsageError(`--mutator-selection: cannot read ${file}: ${(e as Error).message}`, fix);
+    }
+    if (!data || typeof data !== 'object') throw new UsageError(`--mutator-selection: ${file} needs a selection object`, fix);
+    // Read only the fields needed to order files. A future format must not silently fall back to legacy killers.
+    let rows: unknown;
+    let field: string;
+    if ('schemaVersion' in data) {
+      if (data.schemaVersion !== 1) throw new UsageError(`--mutator-selection: unsupported schemaVersion in ${file} (expected 1)`, fix);
+      if (!('basis' in data) || (data.basis !== 'snapshot' && data.basis !== 'static'))
+        throw new UsageError(`--mutator-selection: ${file} needs a snapshot or static basis`, fix);
+      field = 'detections';
+      rows = 'detections' in data && data.detections;
+      if (data.basis === 'static' && Array.isArray(rows) && rows.length)
+        throw new UsageError(`--mutator-selection: static selection in ${file} cannot contain detections`, fix);
+    } else {
+      field = 'killers';
+      rows = 'killers' in data && data.killers;
+    }
+    if (!Array.isArray(rows)) throw new UsageError(`--mutator-selection: ${file} needs a ${field} array`, fix);
+    const files = new Set<string>();
+    for (const row of rows) {
+      if (typeof row?.file !== 'string' || !row.file || !Number.isSafeInteger(row.kills) || row.kills < 1)
+        throw new UsageError(`--mutator-selection: ${file} needs a file and a positive kill count in each ${field} entry`, fix);
+      files.add(normalize(row.file));
+    }
+    bySuite.set(suite, files);
+  }
+  return (u) => bySuite.get(u.suite)?.has(normalize(u.path)) ?? false;
+}
+
 async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
   const raw = readConfig();
   checkCwds(raw);
+  const detectedMutation = flags['mutator-selection'] && mutationDetectors(raw, flags['mutator-selection']);
   const chromium = findChromium();
   // --own-browser: Playwright workers launch their own Chromium (Playwright's default),
   // so the suite no longer waits for the shared browser service.
@@ -544,7 +596,7 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
     // per-unit overhead whole (its process, its file's load: as long for one test as for all, §99)
     const est = only ? { ...est0, unitMs: (u: Unit, k: number) => partMs(est0.unitMs(u, k), est0.unitOverheadMs?.(u.suite) ?? 0, only.share.get(unitId(u)) ?? 1) } : est0;
     const units = only?.units ?? units0;
-    const order = { order: planOrder(), live: (suite: string) => !!adapters.get(suite)?.live };
+    const order = { order: planOrder(), detectedMutation, live: (suite: string) => !!adapters.get(suite)?.live };
     if (model === 'workers') return { config: cfg, units, est, demand: 'workers', ...order };
     return { config: cfg, units, est: model === 'util' ? { ...est, cpuWeight: () => 1 } : est, demand: 'busy', ...order };
   };
@@ -1527,6 +1579,21 @@ function bailText(result: RunResult, plan: Plan): string {
   return `bail: stopped at ${(b.atMs / 1000).toFixed(1)}s by a test of ${b.batch} that failed for good; not run to the end: ${b.stopped.length} batches killed (${units(b.stopped)} units, ${told} tests reported before), ${b.notStarted.length} never started (${units(b.notStarted)} units)`;
 }
 
+function onlySuites(config: Config): Config {
+  const names = flags.only?.split(',');
+  if (!names) return config;
+  for (const n of names) if (!config.suites.some((s) => s.name === n)) throw new UsageError(`--only: no suite ${n}`);
+  return { ...config, suites: config.suites.filter((s) => names.includes(s.name)) };
+}
+
+/** plan and run apply the same per-test filters before the planner sees the units. */
+function selectedSuites(st: Setup, scope: string[] | undefined, config: Config) {
+  const a = affectedChoice(st, scope, !flags.affected);
+  const sel = a.sel.filter((c) => config.suites.some((s) => s.name === c.suite));
+  const suites = config.suites.filter((s) => sel.some((c) => c.suite === s.name && c.units.length));
+  return { chosen: a.chosen, sel, config: { ...config, suites } };
+}
+
 function selectionSummary(sel: SuiteChoice[], st: Setup): string {
   const ran = sel.reduce((a, c) => a + c.units.length, 0);
   const all = [...st.units.values()].reduce((a, us) => a + us.length, 0);
@@ -1538,7 +1605,10 @@ function selectionSummary(sel: SuiteChoice[], st: Setup): string {
 function planWith(ctx: PlanContext, strategy: Strategy, admitFactors: number[], search: Search): Plan {
   if (!SEARCHES.includes(search)) throw new UsageError(`--search must be one of ${SEARCHES.join(', ')}`);
   const fixed = parseShapes(flags.shapes);
-  return strategy === 'optimized' && search === 'full' ? planSearch(ctx, { admitFactors, fixed, margin: Number(flags['search-margin']) }) : makePlan(ctx, strategy, { admitFactors, fixed });
+  const plan = strategy === 'optimized' && search === 'full' ? planSearch(ctx, { admitFactors, fixed, margin: Number(flags['search-margin']) }) : makePlan(ctx, strategy, { admitFactors, fixed });
+  const mutation = mutationStats(ctx, plan.batches);
+  if (mutation) plan.mutation = mutation;
+  return plan;
 }
 
 /** Where a unit's estimate comes from: runs alone, only crowded runs, only cold runs, or none (a prior). */
@@ -1765,9 +1835,20 @@ async function main() {
 
   if (cmd === 'plan') {
     // the plan a run would make: fail-first with the change's risks, and the retries a broken test gets (runOnce's)
-    const chosen = planOrder() === 'fail-first' ? riskChoice(st) : undefined;
-    const ctx = { ...st.ctx(undefined, undefined, false, chosen), retriesWhenBroken: retriesOfBroken(st, retryRuleOf(st, chosen)) };
+    const scope = scopeOf();
+    const config = onlySuites(st.config);
+    const selected = flags.affected || scope ? selectedSuites(st, scope, config) : undefined;
+    if (selected && !selected.config.suites.length) {
+      console.log(flags.json ? 'null' : 'nothing to run');
+      return;
+    }
+    const chosen = selected?.chosen ?? (planOrder() === 'fail-first' ? riskChoice(st) : undefined);
+    const ctx = { ...st.ctx(selected?.config ?? config, undefined, false, chosen), retriesWhenBroken: retriesOfBroken(st, retryRuleOf(st, chosen)) };
     const p = planWith(ctx, strategy, parseAdmit(flags.admit!), flags.search as Search);
+    if (flags.json) {
+      console.log(JSON.stringify(p));
+      return;
+    }
     console.log(summarizePlan(p));
     console.log(planGantt(p));
     return;
@@ -1829,13 +1910,11 @@ async function main() {
     const keepRuns = Number(flags['keep-runs']);
     if (flags['keep-runs'] !== undefined && !(Number.isInteger(keepRuns) && keepRuns >= 1)) throw new UsageError('--keep-runs must be a whole number of runs, 1 or more');
     const reporters = flags.reporter?.length ? openReporters(flags.reporter) : undefined;
-    const only = flags.only?.split(',');
+    let config = onlySuites(st.config);
     scope = scopeOf();
-    if (only) for (const n of only) if (!st.config.suites.some((s) => s.name === n)) throw new UsageError(`--only: no suite ${n}`);
-    let config = only ? { ...st.config, suites: st.config.suites.filter((s) => only.includes(s.name)) } : undefined;
-    checkPrograms(config ?? st.config);
+    checkPrograms(config);
     // a suite that finds no tests is not a pass: its discovery (a glob, a cwd) is wrong, or its tests went
-    const none = (config ?? st.config).suites.filter((s) => !st.units.get(s.name)?.length);
+    const none = config.suites.filter((s) => !st.units.get(s.name)?.length);
     if (none.length && !flags['pass-with-no-tests'])
       throw new UsageError(
         `${none.map((s) => `suite ${s.name}`).join(', ')} found no tests (in ${[...new Set(none.map((s) => join(root, s.cwd)))].join(', ')})`,
@@ -1844,14 +1923,14 @@ async function main() {
     if (none.length) console.error(`no tests: ${none.map((s) => `suite ${s.name}`).join(', ')} found none (--pass-with-no-tests)`);
     let chosen: Chosen | undefined;
     if (flags.affected || scope) {
-      const a = affectedChoice(st, scope, !flags.affected);
-      chosen = a.chosen;
-      const sel = a.sel.filter((c) => !only || only.includes(c.suite));
+      const selected = selectedSuites(st, scope, config);
+      const { sel } = selected;
+      chosen = selected.chosen;
       if (flags.affected) {
         console.error(selectionText(sel));
         console.error(selectionSummary(sel, st));
       }
-      config = { ...st.config, suites: st.config.suites.filter((s) => sel.some((c) => c.suite === s.name && c.units.length)) };
+      config = selected.config;
       if (!config.suites.length) {
         console.error('nothing to run');
         reporters?.end({ wallMs: 0 });
@@ -1860,7 +1939,7 @@ async function main() {
     } else if (planOrder() === 'fail-first' || budgetMs !== undefined) chosen = riskChoice(st);
     if (flags.shard) {
       const { i, n } = parseShard(flags.shard);
-      const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => (config ?? st.config).suites.some((x) => x.name === s)));
+      const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => config.suites.some((x) => x.name === s)));
       const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : shardSplit(st, n, pool, shardBy());
       if (split.n !== n) throw new UsageError(`--shard-plan has ${split.n} shards, --shard says ${n}`);
       const mine = new Map(Object.entries(split.shards[i - 1]));
@@ -1885,7 +1964,7 @@ async function main() {
     let carriedFrom = '';
     if (flags.resume && resumeOn === 'off') console.error(`resume: off (PPR_RESUME=${process.env.PPR_RESUME}): running all, the checkpoint aside`);
     else if (flags.resume) {
-      const suites = (config ?? st.config).suites;
+      const suites = config.suites;
       const c = code ? carriedOf(old, code, suites, st.units) : { carried: new Map<string, Set<string>>(), why: key && 'none' in key ? key.none : 'no key' };
       const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => suites.some((x) => x.name === s)));
       const rest = new Map([...pool].map(([s, us]) => [s, us.filter((u) => !c.carried.get(s)?.has(u.path))] as [string, Unit[]]).filter(([, us]) => us.length));
@@ -1905,7 +1984,7 @@ async function main() {
     }
     const carriedText = carried ? `${carried} unit${carried === 1 ? '' : 's'} passed in ${carriedFrom}` : '';
     // --budget: of these, the units most likely to fail for their time that fit in what is left of it
-    const budget = budgetMs === undefined ? undefined : budgetChoice(st, config ?? st.config, chosen!, budgetMs);
+    const budget = budgetMs === undefined ? undefined : budgetChoice(st, config, chosen!, budgetMs);
     if (budget) {
       mark('budget: choice');
       ({ chosen, config } = budget.choice);
@@ -1959,7 +2038,12 @@ async function main() {
     const kpi = flags['no-kpi']
       ? undefined
       : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, ...(scope ? { scoped: true } : {}), carried, ...(budget ? { budget: { ms: budgetMs!, left: budget.left() } } : {}) });
-    if (kpi) appendKpi(join(stateDir, KPI_FILE), kpi);
+    // Keep this evidence even when another suite failed or --pass-with-no-tests permits silence.
+    const silent = result.bail || result.budget ? undefined : silentSuites(plan, result);
+    if (kpi) {
+      if (silent) kpi.silentSuites = silent.map(([name]) => name);
+      appendKpi(join(stateDir, KPI_FILE), kpi);
+    }
     // what passed, for a run again of this code (the units that started: what they did now is what counts)
     if (code && !flags['no-record']) {
       const ran = new Map<string, Set<string>>();
@@ -1990,7 +2074,7 @@ async function main() {
     if (!reporters && failedText(vs)) say(failedText(vs));
     // a suite whose units ran whole and told of no test passed nothing (a runner that found no test
     // in its files, a report it did not write): not a pass either
-    const quiet = result.bail || result.budget || flags['pass-with-no-tests'] ? [] : silentSuites(plan, result);
+    const quiet = flags['pass-with-no-tests'] ? [] : (silent ?? []);
     if (quiet.length) say(`no tests: ${quiet.map(([n, k]) => `suite ${n} ran ${k} units and they reported no test`).join('; ')} (--pass-with-no-tests allows it)`);
     // what --bail left out, last (the run is not a verdict on those tests)
     if (result.bail) say(bailText(result, plan));

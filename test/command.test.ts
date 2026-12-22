@@ -128,15 +128,12 @@ test("command: a batch's overhead is its time less its units' as its runner take
     assert.deepEqual(b.units.map((u) => [u.path, u.ms]).sort(), [['a-1000', 1000], ['b-1000', 1000], ['c-20000', 20000]]);
     return { wall: b.endMs - b.startMs, residual: b.residualMs };
   };
-  // (the overhead counts from the process's spawn, a little before the batch's start: §103 saw 2.4ms
-  // under load; far less than the 1s the two orders differ by)
-  const slack = 200;
   // the long one last: two workers take a and b, then c: 21s of the units' time, not LPT's 20s
   const last = await run(['a-1000', 'b-1000', 'c-20000']);
-  assert.ok(last.residual <= last.wall - 21000 + slack, `${last.residual} ${last.wall}`);
+  assert.equal(last.residual, last.wall - 21000);
   // the long one first: LPT's
   const first = await run(['c-20000', 'a-1000', 'b-1000']);
-  assert.ok(first.residual <= first.wall - 20000 + slack && first.residual > first.wall - 20900, `${first.residual} ${first.wall}`);
+  assert.equal(first.residual, first.wall - 20000);
 });
 
 test('command: the executor reads a stream as it comes and reports each case before the batch ends', async () => {

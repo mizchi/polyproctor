@@ -8,7 +8,7 @@
 //   npm run mutation -- --include src/comments.ts  every mutant of a file (a file of 1,000 lines: some
 //                                                  4,000 mutants, hours; a rerun reuses what did not change)
 //   npm run mutation -- --since HEAD~3             the mutants in the last three commits
-// It needs Node.js 24 or later (mutator does); ppr itself runs on 22.18.
+// Both ppr and mutator require Node.js 24 or later.
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

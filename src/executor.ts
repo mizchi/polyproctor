@@ -881,7 +881,9 @@ export async function execute(o: ExecOptions): Promise<RunResult> {
       stopping.add(proc);
       proc.kill();
     }
-    const startMs = now();
+    // A fresh process is already running during registration. Count that interval once,
+    // using the same start for busy time and the boundary between launch and execution.
+    const startMs = heldMs === undefined ? spawnMs : now();
     // a held batch's process started before its turn: what it prepared is not in the turn's time
     const launchMs = heldMs === undefined ? Math.max(0, startMs - turnMs) : undefined;
     o.log(`start ${b.id} k=${b.workers} units=${b.units.length} est=${(b.estMs / 1000).toFixed(1)}s${heldMs !== undefined ? ` (held ${(heldMs / 1000).toFixed(1)}s)` : ''}`);

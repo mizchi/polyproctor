@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,72 @@ test('exit 0 when the tests pass, 1 when one fails', () => {
   assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 0);
   writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nnot ok 1 - a\n1..1\n');
   assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 1);
+});
+
+test('--mutator-selection: only the named suite breaks ties, including with --affected', () => {
+  const dir = project();
+  const suites = ['a', 'b'].map((name) => ({
+    name, cwd: '.', adapter: 'command', defaultWorkers: 1,
+    command: { run: ['node', 'log.mjs', name, '{units}'], discover: { glob: 'tests/*.t' }, format: 'tap' },
+  }));
+  writeFileSync(join(dir, 'cfg.json'), JSON.stringify({ cores: 1, suites }));
+  writeFileSync(join(dir, 'log.mjs'), `import { writeFileSync } from 'node:fs';
+const [suite, ...files] = process.argv.slice(2);
+writeFileSync(suite + '.json', JSON.stringify(files));
+console.log('TAP version 13');
+files.forEach((file, i) => console.log('ok ' + (i + 1) + ' - ' + file));
+console.log('1..' + files.length);`);
+  const files = ['tests/a.t', 'tests/b.t', 'tests/c.t'];
+  for (const file of files) writeFileSync(join(dir, file), '');
+  writeFileSync(join(dir, 'hints.json'), JSON.stringify({
+    files, killers: [{ test: 'tests/b.t#exact', file: 'tests/b.t', kills: 2 }, { file: 'missing.t', kills: 1 }],
+    covering: [{ file: 'tests/c.t', covers: 8 }], changedTests: [],
+  }));
+  const run = (...args: string[]) => {
+    const r = ppr(dir, 'run', '--config', 'cfg.json', '--strategy', 'sequential', '--no-learn', '--no-record', ...args);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return suites.map((s) => JSON.parse(readFileSync(join(dir, s.name + '.json'), 'utf8')));
+  };
+  const hints = ['--mutator-selection', 'b=hints.json'];
+  const metrics = () => JSON.parse(readFileSync(join(dir, '.proctor', 'cfg', 'kpi.jsonl'), 'utf8').trim().split('\n').at(-1)!).mutation;
+  assert.deepEqual(run('--affected'), [files, files]);
+  assert.equal(metrics(), undefined);
+  assert.deepEqual(run('--affected', ...hints), [files, [files[1], files[0], files[2]]]);
+  assert.deepEqual(metrics(), { matchedUnits: 1, mixedTies: 1 });
+  assert.deepEqual(run('--order', 'makespan', ...hints), [files, files]);
+  assert.equal(metrics(), undefined);
+  // v1 reads the file-level detections. No runner ids or human-readable reasons are needed.
+  const detection = { source: 'lib/a.ts', scopeId: 'double', file: 'tests/c.t', kills: 2, fullMatrixKills: 0 };
+  writeFileSync(join(dir, 'hints.json'), JSON.stringify({ schemaVersion: 1, basis: 'snapshot', detections: [detection] }));
+  assert.deepEqual(run('--affected', ...hints), [files, [files[2], files[0], files[1]]]);
+  assert.deepEqual(metrics(), { matchedUnits: 1, mixedTies: 1 });
+  const plan = ppr(dir, 'plan', '--config', 'cfg.json', '--order', 'fail-first', '--strategy', 'sequential', ...hints);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /mutation detections: 1 matched unit, 1 mixed tie$/m);
+  const one = ppr(dir, 'plan', '--config', 'cfg.json', '--order', 'fail-first', '--only', 'a', '--json', ...hints);
+  assert.equal(one.status, 0, one.stderr);
+  assert.deepEqual(JSON.parse(one.stdout).mutation, { matchedUnits: 0, mixedTies: 0 });
+  usage(ppr(dir, 'plan', '--config', 'cfg.json', '--affected', '--only', 'oops', ...hints), /no suite oops/);
+  writeFileSync(join(dir, 'hints.json'), JSON.stringify({ schemaVersion: 1, basis: 'static', detections: [] }));
+  assert.deepEqual(run('--affected', ...hints), [files, files]);
+  assert.deepEqual(metrics(), { matchedUnits: 0, mixedTies: 0 });
+});
+
+test('--mutator-selection: bad input is a usage error before running the tests', () => {
+  const dir = project();
+  const plan = (arg: string) => ppr(dir, 'plan', '--config', 'cfg.json', '--order', 'fail-first', '--mutator-selection', arg);
+  usage(plan('other=unknown.json'), /no suite other/);
+  usage(plan('s=unknown.json'), /unknown\.json/);
+  writeFileSync(join(dir, 'bad.json'), JSON.stringify({ killers: [{ file: 1, kills: 2 }] }));
+  usage(plan('s=bad.json'), /killers/);
+  const bad = (data: object, what: RegExp) => {
+    writeFileSync(join(dir, 'bad.json'), JSON.stringify({ killers: [], ...data }));
+    usage(plan('s=bad.json'), what);
+  };
+  bad({ schemaVersion: 2 }, /schemaVersion/);
+  bad({ schemaVersion: 1, basis: 'snapshot' }, /detections/);
+  bad({ schemaVersion: 1, basis: 'snapshot', detections: [{ file: 'a.t', kills: 0 }] }, /detections/);
+  bad({ schemaVersion: 1, basis: 'static', detections: [{ file: 'a.t', kills: 1 }] }, /static/);
 });
 
 test('exit 2, one line and its fix: an unknown flag, a bad value, an unknown command, a config not there or not JSON', () => {
@@ -125,6 +191,20 @@ test('a suite that finds no tests fails the run (exit 2: its discovery is wrong)
   const ok = ppr(dir, 'run', '--config', 'cfg.json', '--pass-with-no-tests');
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stderr, /no tests: suite s found none \(--pass-with-no-tests\)/);
+});
+
+test('the KPI identifies a silent suite even when a different suite reports a failure', () => {
+  const dir = project();
+  const cfg = join(dir, 'cfg.json');
+  const { suites: [suite] } = JSON.parse(readFileSync(cfg, 'utf8'));
+  writeFileSync(cfg, JSON.stringify({ cores: 1, suites: [suite, { ...suite, name: 'empty', command: { ...suite.command, run: ['node', '-e', "console.log('TAP version 13\\n1..0')", '{units}'] } }] }));
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nnot ok 1 - a\n1..1\n');
+  const r = ppr(dir, 'run', '--config', 'cfg.json');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^no tests: suite empty ran 1 units/m);
+  const kpi = JSON.parse(readFileSync(join(dir, '.proctor', 'cfg', 'kpi.jsonl'), 'utf8'));
+  assert.equal(kpi.failed.length, 1);
+  assert.deepEqual(kpi.silentSuites, ['empty']);
 });
 
 test('a suite whose units ran whole and reported no test fails the run (exit 1), unless --pass-with-no-tests', () => {

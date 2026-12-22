@@ -186,6 +186,8 @@ function sweep() {
       continue;
     }
     if (o.host !== host) continue;
+    // Without a local boot id we cannot identify the owner of a boot-scoped directory.
+    if (o.boot && !boot) continue;
     if (boot && o.boot && o.boot !== boot) {
       over.push(d);
       continue;

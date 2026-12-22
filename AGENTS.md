@@ -31,7 +31,7 @@ One file: `node --test test/<name>.test.ts`.
 
 ## How changes are made here
 
-- Node 22 runs the TypeScript as it is, by stripping the types: only syntax that can be erased (no
+- Node 24+ runs the TypeScript as it is, by stripping the types: only syntax that can be erased (no
   parameter properties, `enum`, `namespace`). `tsc` checks this (`erasableSyntaxOnly`).
 - A change that fixes or measures something gets a section in docs/results.md: what it was before
   and after (measured), the cause, the fix, what it costs, what it still does not do, and the tests.

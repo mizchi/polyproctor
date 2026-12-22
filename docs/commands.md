@@ -11,7 +11,7 @@ Chromium は `$PROCTOR_CHROMIUM`、なければ `/opt/pw-browsers/chromium-*/chr
 pytest、Go、Python 3、cargo（Rust）が必要。
 
 ```bash
-npm install --save-dev polyproctor              # プロジェクトで使う（Node.js 22.18 以上。パッケージには作った dist/ が入る）
+npm install --save-dev polyproctor              # プロジェクトで使う（Node.js 24 以上。パッケージには作った dist/ が入る）
 npx ppr --help                                  # コマンドとフラグの一覧（src/cli.ts の頭）。構成は要らない。ppr help、ppr -h も同じ
 npx ppr --version                               # パッケージの版（-v も同じ）
 ```
@@ -19,6 +19,8 @@ npx ppr --version                               # パッケージの版（-v も
 ```bash
 node src/cli.ts discover                        # unit を列挙して .proctor/units.json に保存
 node src/cli.ts plan --strategy optimized       # 計画と下界、ガントチャート（実行しない）
+node src/cli.ts plan --order fail-first --mutator-selection js=.proctor/mutator.json  # plan と run。mutator select-tests --since HEAD --format json の出力を suite ごとに 1 つ。fail-first で同点なら、変異を検出したファイルを先にする（103）
+node src/cli.ts plan --affected --json --mutator-selection js=.proctor/mutator.json  # 選んだテスト、失敗確率、開始順と mutation の集計。対象がなければ null。--only、--scope も指定できる
 node src/cli.ts run --strategy optimized        # 実行して履歴を更新。.proctor/runs/<id>/trace.json を出す
 node src/cli.ts analyze                         # suite ごとの a, b とオーバーヘッドの割合、学んだ f(n)
 node src/cli.ts calibrate                       # 全 suite を既定の k で、次に k = 1〜C で単独に走らせて学ぶ（--ks 1,2,4 で k を選ぶ）
@@ -91,8 +93,8 @@ npm run test:node                               # 同じテストを素の node 
 npm run mutation                                # mutator で、origin/main からの変更の mutant を流す（なければ HEAD から。Node 24、102）
 npm run mutation -- --include src/risk.ts       # ファイルの mutant を全部（1,000 行のファイルで約 4,000 個、何時間もかかる。2 回目からは変わらないものの結果を使う、102）
 npx mutator accept <key> --reason "<なぜ意味が変わらないか>"  # 生き残った mutant を、意味が変わらないものとして mutator.accepted.json に入れる（102）
-npm run mutation -- --include src/comments.ts --config <そのファイルのテストだけを include する Vitest の構成>  # 届くテストのファイルを 1 つにして、1 回を短くする（comments.ts の全部で約 10 分、103）
-npm run mutation -- --include src/comments.ts --only <key> --only <key>  # 見つからなかった mutant だけを流し直す（ほかは前の結果を使う、103）
+npm run mutation -- --include src/comments.ts --config <そのファイルのテストだけを include する Vitest の構成>  # 届くテストのファイルを 1 つにして、1 回を短くする（comments.ts の全部で約 10 分、105）
+npm run mutation -- --include src/comments.ts --only <key> --only <key>  # 見つからなかった mutant だけを流し直す（ほかは前の結果を使う、105）
 npx vitest run -c mutation/vitest.config.ts     # mutation と同じ形で、テストを全部 Vitest で流す（Node 24、102）
 npm run check                                   # 「通った」の定義: lint → tsrs → tsc → ppr でのテスト（fail-first、--bail）。最初に落ちた段で止まり、最後の行に通った段、落ちた段、流さなかった段を書く（--full で test:node も、--keep-going で全部、84）
 node bin/ppr.mjs run --config proctor.self.json --order fail-first --bail  # 落ちそうなテストから流し、確定した最初の失敗で止める。走っている batch を殺し、残りは始めず、時間を学ばない。最後の行に流さなかったものを書く（84）

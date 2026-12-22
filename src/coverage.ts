@@ -48,7 +48,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commentsOf, lexOf } from './comments.ts';
 import { type Mapper, type SourceMapEntry, lineLengthsOf, mapOfText, mapperOf } from './sourcemap.ts';
@@ -119,6 +119,18 @@ const realOr = (p: string) => {
     return p;
   }
 };
+
+/** V8 and reporters can emit canonical absolute paths when the suite runs through a symlink. */
+export function suiteRelative(cwd: string): (path: string) => string {
+  const real = realOr(cwd);
+  return (p) => {
+    if (!isAbsolute(p)) return p;
+    // With --preserve-symlinks a path can be under both cwd and its target.
+    const local = relative(cwd, p);
+    if (real === cwd || !(local === '..' || local.startsWith('..' + sep) || isAbsolute(local))) return local;
+    return readOf(real, cwd, p) ?? local;
+  };
+}
 /** reads (absolute paths, real ones too: the kernel's) as the coverages' reads, from the root (its real path too) */
 function readsInto(root: string, cwd: string): (cs: Coverage[], reads?: string[]) => Coverage[] {
   let real: string | undefined;
@@ -664,14 +676,6 @@ function inlineMappings(text: string): string | undefined {
   }
 }
 
-/** A script's URL as a path relative to cwd: file:// as it is, http(s):// under the web root. */
-function urlPath(url: string, cwd: string, webRoot?: string): string | undefined {
-  if (url.startsWith('file://')) return relative(cwd, fileURLToPath(url));
-  if (/^https?:\/\//.test(url) && webRoot !== undefined) return relative(cwd, join(resolve(cwd, webRoot), decodeURIComponent(new URL(url).pathname)));
-  if (isAbsolute(url)) return relative(cwd, url);
-  return undefined;
-}
-
 /**
  * A directory of V8 coverage JSON: one Coverage per file, or per test where the file says which
  * (`test: { file, name, ms }`, as fixtures/shop/e2e/cov.ts writes), else the unit among its
@@ -680,6 +684,14 @@ function urlPath(url: string, cwd: string, webRoot?: string): string | undefined
  */
 export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
   const cwd = o.cwd ?? o.root;
+  const local = suiteRelative(cwd);
+  const urlPath = (url: string) => {
+    if (url.startsWith('file://')) return local(fileURLToPath(url));
+    if (/^https?:\/\//.test(url) && o.webRoot !== undefined) return relative(cwd, join(resolve(cwd, o.webRoot), decodeURIComponent(new URL(url).pathname)));
+    if (isAbsolute(url)) return local(url);
+    return undefined;
+  };
+  const realRoot = realOr(o.root);
   const keep = includer(o);
   const sources = new Map<string, string | undefined>();
   const source = (f: string) => {
@@ -708,9 +720,9 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     if (mappers.has(key)) return mappers.get(key);
     let m: Mapper | undefined;
     const sourcePath = (base: string) => (src: string) => {
-      if (isAbsolute(src) && existsSync(src)) return relative(cwd, src);
+      if (isAbsolute(src) && existsSync(src)) return local(src);
       try {
-        return urlPath(new URL(src, base).href, cwd, o.webRoot);
+        return urlPath(new URL(src, base).href);
       } catch {
         return undefined;
       }
@@ -782,7 +794,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     const j = JSON.parse(readFileSync(f, 'utf8')) as { result: V8Script[]; reads?: string[]; test?: { file?: string; name?: string[]; ms?: number }; 'source-map-cache'?: Record<string, SourceMapEntry> };
     // the hook's own script (src/node-texts-hook.cjs): ppr's, not the run's
     j.result = j.result.filter((s) => s.url !== TEXTS_HOOK);
-    const paths = j.result.map((s) => urlPath(s.url, cwd, o.webRoot));
+    const paths = j.result.map((s) => urlPath(s.url));
     const maps = j.result.map((s, i) => mapperFor(s, paths[i], j['source-map-cache']));
     // a script's files: itself, and its sources where its map maps it (a test file built to dist/ is the unit, or its source)
     const filesOf = (i: number) => [...(paths[i] === undefined ? [] : [paths[i]!]), ...(maps[i]?.sources ?? [])];
@@ -792,7 +804,7 @@ export function readV8(dir: string | string[], o: ReadOptions): Coverage[] {
     const key = `${unit}\0${name.join('\0')}`;
     const cov: Coverage = byTest.get(key) ?? { suite: o.suite, ...(unit !== undefined ? { unit } : {}), name, lines: new Map(), executable: new Map(), ...(j.test?.ms !== undefined ? { ms: j.test.ms } : {}) };
     byTest.set(key, cov);
-    for (const r of j.reads ?? []) addRead(cov, readOf(o.root, cwd, r));
+    for (const r of j.reads ?? []) addRead(cov, readOf(o.root, cwd, r) ?? readOf(realRoot, cwd, r));
     j.result.forEach((s, i) => {
       const [m, p0] = [maps[i], paths[i]];
       // a unit's script, and the sources it was built from: the test's own code

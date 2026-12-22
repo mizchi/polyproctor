@@ -18,6 +18,7 @@ export const KPI_KEEP = 2000;
 
 export interface KpiRecord {
   v: 1;
+  mutation?: Plan['mutation'];
   /** when ppr started and when it ended (epoch ms) */
   startedAt: number;
   endedAt: number;
@@ -36,6 +37,8 @@ export interface KpiRecord {
   /** the units planned, and the tests that got a verdict (not skipped) */
   units: number;
   tests: number;
+  /** Whole suites that reported no cases. Absent on older records and interrupted runs. */
+  silentSuites?: string[];
   // ---- how soon it told
   /** ppr's start (the process's) to the run's: node, the config, discovery, the map, the plan */
   startupMs: number;
@@ -141,6 +144,7 @@ export function kpiOfRun(o: {
     startedAt: Math.round(o.startedAt),
     endedAt: o.endedAt,
     ...kpiEnv(o.env),
+    ...(o.plan.mutation ? { mutation: o.plan.mutation } : {}),
     order: o.order,
     bail: o.bail,
     affected: o.affected,
