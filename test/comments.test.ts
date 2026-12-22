@@ -5,7 +5,7 @@ import { codeByLine, commentSpans, commentsOf, lexes, lexOf, TYPE_META, TYPE_PRE
 const code = (file: string, text: string) => codeByLine(file, text);
 
 /**
- * a text with its comments and strings marked (§103): ‹a comment›, ⟪one a tool reads⟫, «a string»;
+ * a text with its comments and strings marked (§105): ‹a comment›, ⟪one a tool reads⟫, «a string»;
  * undefined where lexOf knows none (a text that does not close, a language not here)
  */
 const marked = (file: string, text: string): string | undefined => {
@@ -32,7 +32,7 @@ const parts = (file: string, text: string) => {
   return l && { types: l.types?.map(([a, b, f]) => (f ? [text.slice(a, b), f] : text.slice(a, b))), strings: t(l.strings), modules: t(l.modules), constEnums: t(l.constEnums), routines: t(l.routines), statements: t(l.statements) };
 };
 
-// first in the file: commentsOf loads the parser itself when no lexOf has (§103)
+// first in the file: commentsOf loads the parser itself when no lexOf has (§105)
 test('comments: commentsOf, a JS/TS text by its parse alone, another by its scan', () => {
   assert.deepEqual(commentsOf('a.ts', 'let a: A; // c'), [[10, 14]]);
   // the same text as JS does not parse (each language its own memo)
@@ -185,7 +185,7 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and wh
   assert.equal(code('a.sh', 'cat <<A "x\ny"\nA'), undefined);
 });
 
-test('comments: Python, Go, Rust, MoonBit and OCaml at the edges of their strings and comments (§103)', () => {
+test('comments: Python, Go, Rust, MoonBit and OCaml at the edges of their strings and comments (§105)', () => {
   // (a string's prefix, an f-string's braces, a rune, a char literal or a lifetime, a raw string's hashes, MoonBit's #| and $| lines; undefined: a text that does not close, or that reads two ways)
   const cases: [string, string, string | undefined][] = [
     ['a.py', '#', '‹#›'],
@@ -230,7 +230,7 @@ test('comments: Python, Go, Rust, MoonBit and OCaml at the edges of their string
   for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
 });
 
-test('comments: CSS, HTML, YAML, TOML and shell at the edges of their strings and comments (§103)', () => {
+test('comments: CSS, HTML, YAML, TOML and shell at the edges of their strings and comments (§105)', () => {
   // (a string a newline ends, url(), a tag's values, CDATA, a quoted or block scalar where one starts, $'', a here-document, a case's ) in a $(...); undefined: a text that does not close, or that reads two ways)
   const cases: [string, string, string | undefined][] = [
     ['a.css', 'u', 'u'],
@@ -255,7 +255,7 @@ test('comments: CSS, HTML, YAML, TOML and shell at the edges of their strings an
     ['a.xml', '<![CDATA[]]>', '«<![CDATA[]]>»'],
     ['a.html', '<style></style>', '«<style></style>»'],
     ['a.yaml', " '", undefined],
-    ['a.yaml', "-'", undefined],
+    ['a.yaml', "-'", "-'"],
     ['a.yaml', "['", undefined],
     ['a.yml', '{|', '{|'],
     ['A.YML', '|\n', '«|\n»'],
@@ -338,7 +338,7 @@ test('comments: CSS, HTML, YAML, TOML and shell at the edges of their strings an
   for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
 });
 
-test('comments: SQL, C, make, Dockerfile and .env at the edges of their strings and comments (§103)', () => {
+test('comments: SQL, C, make, Dockerfile and .env at the edges of their strings and comments (§105)', () => {
   // (a dollar quote and a body read as SQL, a digit separator, a raw string's prefix, a define, a recipe's line, a comment kept after a blank, a value's quotes; undefined: a text that does not close, or that reads two ways)
   const cases: [string, string, string | undefined][] = [
     ['a.sql', '$x$', undefined],
@@ -455,7 +455,7 @@ test('comments: SQL, C, make, Dockerfile and .env at the edges of their strings 
   for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
 });
 
-test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby at the edges of their strings and comments (§103)', () => {
+test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby at the edges of their strings and comments (§105)', () => {
   // (a template, an interpolator's $, a raw string's quotes, a verbatim or raw C# string, R's raw strings, Ruby's ?x, $', % literals, here-documents, =begin and __END__; undefined: a text that does not close, or that reads two ways)
   const cases: [string, string, string | undefined][] = [
     ['A.java', "'\\'", undefined],
@@ -500,7 +500,7 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby at the edges of their
     ['a.gemspec', '?', '?'],
     ['a.gemspec', "$'", "«$'»"],
     ['a.rb', '?I', '«?I»'],
-    ['a.gemspec', '?\\', '«?\\»'],
+    ['a.gemspec', '?\\', undefined],
     ['a.gemspec', '#!/', '⟪#!/⟫'],
     ['a.gemspec', '%<>', '«%<>»'],
     ['a.gemspec', '%{}', '«%{}»'],
@@ -528,7 +528,7 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby at the edges of their
   for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
 });
 
-test('comments: which files a scan reads, by their names (§103)', () => {
+test('comments: which files a scan reads, by their names (§105)', () => {
   // a name's case where a tool does not care, a dotfile, a file name alone; not a name with more after it
   const files: [string, boolean][] = [
     ['A.CSs', true],
@@ -576,7 +576,7 @@ test('comments: which files a scan reads, by their names (§103)', () => {
   assert.equal(marked('a.css', 'Stryker was here!'), 'Stryker was here!');
 });
 
-test('comments: what JS/TS lexOf gives besides comments: strings, types, modules, const enums, routines (§103)', () => {
+test('comments: what JS/TS lexOf gives besides comments: strings, types, modules, const enums, routines (§105)', () => {
   // strings: with a template in the text, every string literal (not a number)
   assert.deepEqual(parts('a.js', "const a = 'x', b = 1, c = `y`;"), { types: undefined, strings: ["'x'", '`y`'], modules: [], constEnums: undefined, routines: [], statements: ["const a = 'x', b = 1, c = `y`;"] });
   assert.equal(parts('a.js', 'function g() {}')?.types, undefined);
@@ -611,7 +611,7 @@ test('comments: what JS/TS lexOf gives besides comments: strings, types, modules
   assert.deepEqual(code('a.ts', '///#\nlet a = 1;'), ['', 'let a = 1;']);
 });
 
-test('comments: JS/TS at the edges: comments a tool reads, types by their blanks, holes, class fields (§103)', () => {
+test('comments: JS/TS at the edges: comments a tool reads, types by their blanks, holes, class fields (§105)', () => {
   // a /*#__PURE__*/ or a bundler's magic comment kept only as a block, a magic word before its colon after blanks
   const kept: [string, string, string][] = [
     ['a.js', 'f(); // x /*#__PURE__*/', 'f(); ‹// x /*#__PURE__*/›'],
@@ -640,4 +640,70 @@ test('comments: JS/TS at the edges: comments a tool reads, types by their blanks
   assert.deepEqual(parts('a.ts', 'class A { private accessor x = 1 }'), { types: [['private', TYPE_PRE]], strings: [], modules: [], constEnums: [], routines: ['private accessor x = 1'], statements: ['class A { private accessor x = 1 }'] });
   assert.deepEqual(parts('a.ts', 'class A { static /* readonly */ x = 1 }')?.types, []);
   assert.deepEqual(parts('a.ts', 'class A { static f = () => {} }')?.routines, []);
+});
+
+test("comments: YAML's -'a', Ruby's ?\\ and its escapes, a comment next to a TS type (§107)", () => {
+  // YAML: - ? : are indicators before a blank; right after them a quote is in a plain scalar, and a # after
+  // a blank there is a comment. A quote right after the : of a JSON-like key opens (in a flow collection)
+  const cases: [string, string, string | undefined][] = [
+    ['a.yaml', "-'a # b'", "-'a ‹# b'›"],
+    // (a quote read open here closed on a string after it, and its text was a comment: a change to it selected nothing)
+    ['a.yaml', "x: -'a\ny: 'b # c'", "x: -'a\ny: «'b # c'»"],
+    ['a.yaml', '-"a # b"', '-"a ‹# b"›'],
+    ['a.yml', "?'a # b'", "?'a ‹# b'›"],
+    ['a.yaml', "a:'b # c'", "a:'b ‹# c'›"],
+    ['a.yaml', "x-'y'", "x-'y'"],
+    ['a.yaml', "- 'a # b'", "- «'a # b'»"],
+    ['a.yaml', "? 'a # b'", "? «'a # b'»"],
+    ['a.yaml', "a: 'b # c'", "a: «'b # c'»"],
+    ['a.yaml', '{"a":\'b # c\'}', '{«"a"»:«\'b # c\'»}'],
+    ['a.yaml', "['a':'b # c']", "[«'a'»:«'b # c'»]"],
+    ['a.yaml', '{[a]:"b # c"}', '{[a]:«"b # c"»}'],
+    // (a block scalar wants a blank after the : all the same)
+    ['a.yaml', '"a":| # b', '«"a"»:| ‹# b›'],
+    // Ruby: ?\ and its escape (\C-x, \M-x, \cx and both, \u, \x, octal) or one character, a line break too;
+    // at the text's end it does not close (a # in an escape is no comment: `, 1]` was one)
+    ['a.rb', 'x = ?\\', undefined],
+    ['a.rb', 'x = [?\\C-#, 1] # c', 'x = [«?\\C-#», 1] ‹# c›'],
+    ['a.rb', 'x = ?\\M-\\C-# # c', 'x = «?\\M-\\C-#» ‹# c›'],
+    ['a.rb', 'x = ?\\c# # c', 'x = «?\\c#» ‹# c›'],
+    ['a.rb', 'x = ?\\C-\\M-# # c', 'x = «?\\C-\\M-#» ‹# c›'],
+    ['a.rb', 'x = ?\\M-\\\\ # c', 'x = «?\\M-\\\\» ‹# c›'],
+    ['a.rb', 'x = ?\\u0023 # c', 'x = «?\\u0023» ‹# c›'],
+    ['a.rb', 'x = ?\\u{23} # c', 'x = «?\\u{23}» ‹# c›'],
+    ['a.rb', 'x = ?\\x23 # c', 'x = «?\\x23» ‹# c›'],
+    ['a.rb', 'x = ?\\101 # c', 'x = «?\\101» ‹# c›'],
+    ['a.rb', 'x = ?\\# # c', 'x = «?\\#» ‹# c›'],
+    ['a.rb', 'x = ?\\\n# c', 'x = «?\\\n»‹# c›'],
+    ['a.rb', 'x = ?\\ # c', 'x = «?\\ »‹# c›'],
+    ['a.rb', 'x = ?\\n # c', 'x = «?\\n» ‹# c›'],
+    // (a / with a \ after it opens a regular expression, not a ?\)
+    ['a.rb', 'x = /\\d/ # c', 'x = «/\\d/» ‹# c›'],
+  ];
+  for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
+  // TS: a comment next to a type is one of the blanks the type takes, on either side
+  const ts = (text: string) => codeByLine('a.ts', text, false, true);
+  assert.deepEqual(ts('let x /* c */: T;'), ['let x;']);
+  assert.deepEqual(ts('let x /* c */ : T;'), ['let x;']);
+  assert.deepEqual(ts('let x : T;'), ['let x;']);
+  assert.deepEqual(ts('class A { x /* c */?: T }'), ['class A { x }']);
+  assert.deepEqual(ts('f /* c */<T>();'), ['f();']);
+  assert.deepEqual(ts('class A { private /* c */ x = 1 }'), ['class A { x = 1 }']);
+  assert.deepEqual(ts('class A { private /* a */ /* b */ x = 1 }'), ['class A { x = 1 }']);
+  assert.deepEqual(ts('class A { private x = 1 }'), ['class A { x = 1 }']);
+  assert.deepEqual(ts('class A { private readonly x = 1 }'), ['class A { x = 1 }']);
+  // (two words stay apart; a type with blanks after it keeps them; a comment over lines keeps its line
+  // break; a comment before code, or a type after a type, takes no blank from the code)
+  assert.deepEqual(ts('function f() { return<T>/* c */x }'), ['function f() { return x }']);
+  assert.deepEqual(ts('let /* c */ x: T;'), ['let x;']);
+  assert.deepEqual(ts('f!<T>();'), ['f();']);
+  assert.deepEqual(ts('let x: T /* c */;'), ['let x ;']);
+  assert.deepEqual(ts('let x /* c\n */: T;'), ['let x', ';']);
+  // any language: comments one after another are one blank, as one comment is
+  assert.deepEqual(code('a.js', 'f(x /* a */ /* b */, y);'), code('a.js', 'f(x /* a */, y);'));
+  assert.deepEqual(code('a.js', 'f(x/* a *//* b */, y);'), ['f(x , y);']);
+  assert.deepEqual(code('a.js', 'f(x /* a */, y /* b */, z);'), ['f(x , y , z);']);
+  assert.deepEqual(code('a.js', '/* c */ x;'), [' x;']);
+  assert.deepEqual(code('a.c', 'int x /* a */ /* b */ = 1;'), ['int x = 1;']);
+  assert.deepEqual(code('a.sql', 'select 1 /* a */ /* b */ from t'), ['select 1 from t']);
 });

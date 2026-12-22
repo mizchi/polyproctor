@@ -253,10 +253,11 @@ function lineOf(s: string, i: number): { start: number; indent: number } {
 }
 
 /**
- * YAML: a quoted scalar where a scalar starts (a line's start, after : - ? [ { , or a tag or an
- * anchor; not the ' of it's), to its close ('' in a single-quoted one, \ in a double-quoted one,
- * over lines); a block scalar (| or >, with its indicators, as a node's value) with its lines, those
- * more indented than its own line and the blank ones
+ * YAML: a quoted scalar where a scalar starts (a line's start, after [ { , or : - ? and a blank, right
+ * after the : of a JSON-like key, or after a tag or an anchor; not the ' of it's, nor of -'a'), to its
+ * close ('' in a single-quoted one, \ in a double-quoted one, over lines); a block scalar (| or >, with
+ * its indicators, as a node's value) with its lines, those more indented than its own line and the
+ * blank ones
  */
 function yamlString(s: string, i: number): number | undefined {
   const c = s[i];
@@ -270,7 +271,9 @@ function yamlString(s: string, i: number): number | undefined {
   while (w >= start && !/\s/.test(s[w])) w--;
   const token = s.slice(w + 1, k + 1);
   const spaced = k < i - 1;
-  const opens = before === '' || '[{,'.includes(before) || ((before === ':' || before === '-' || before === '?') && (spaced || c === '"' || c === "'")) || (spaced && /^[!&]/.test(token)) || (spaced && token === '---');
+  // - ? : are indicators before a blank (-'a' is a plain scalar); a scalar right after : is the value of a
+  // JSON-like key ("a":'b', in a flow collection; a block scalar wants the blank all the same, below)
+  const opens = before === '' || '[{,'.includes(before) || ((before === '-' || before === '?') && spaced) || (before === ':' && (spaced || /["'\]}]/.test(s[k - 1] ?? ''))) || (spaced && /^[!&]/.test(token)) || (spaced && token === '---');
   if (!opens) return i;
   if (c === '"') return quoted(s, i, 1, '"', { esc: true, multiline: true });
   if (c === "'") {
@@ -606,9 +609,10 @@ const RUBY_KEYWORD = /(?:^|[^\w$@])(?:if|unless|while|until|when|and|or|not|retu
 
 /**
  * Ruby: "..." and `...` with #{...}, '...', %q() %Q[] %w{} %i<> %r|| %x() %() (a pair nests),
- * /.../ where an expression starts, ?x, here-documents (<<~ID, <<-ID, <<ID, quoted; a comment
- * after them on their line is one), =begin...=end and __END__'s data. undefined where a / is division or a literal
- * as the parser decides by what a name is (a /b), or a here-document or a literal does not close.
+ * /.../ where an expression starts, ?x and ?\ with its escape, here-documents (<<~ID, <<-ID, <<ID,
+ * quoted; a comment after them on their line is one), =begin...=end and __END__'s data. undefined where
+ * a / is division or a literal as the parser decides by what a name is (a /b), or a here-document or a
+ * literal does not close.
  */
 function rubyString(s: string, i: number): number | undefined {
   const c = s[i];
@@ -636,7 +640,13 @@ function rubyString(s: string, i: number): number | undefined {
   const before = s.slice(Math.max(0, b - 15), b + 1);
   const value = b >= 0 && /[\w)\]}]/.test(s[b]) && !RUBY_KEYWORD.test(before) && !(s[b] === '?' || s[b] === '!');
   if (c === '?' && !value && /[^\s\\]/.test(s[i + 1] ?? '') && !/\w/.test(s[i + 2] ?? '')) return i + 2;
-  if (c === '?' && !value && s[i + 1] === '\\') return i + 3;
+  // ?\ and its escape: \C-x, \M-x, \cx (and \M-\C-x), \u{...}, \uXXXX, \xHH, \NNN, or one character (a
+  // line break too); one the text ends in does not close
+  if (c === '?' && !value && s[i + 1] === '\\') {
+    const m = /\?\\(?:(?:[CM]-|c)(?:\\(?:[CM]-|c))*\\?[^]|u\{[^}\n]*\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{1,2}|[0-7]{1,3}|[^])/y;
+    m.lastIndex = i;
+    return m.exec(s) ? m.lastIndex : undefined;
+  }
   if (c === '<' && s[i + 1] === '<') {
     const m = /<<([~-]?)(?:(['"`])([^'"`\n]+)\2|([A-Za-z_]\w*))/y;
     m.lastIndex = i;
@@ -1331,10 +1341,10 @@ export function commentSpans(file: string, text: string, all = false): CommentSp
 }
 
 /**
- * Each line of a source with its comments out (each, with the blanks around it, one space; its line
- * breaks kept) and no trailing blanks; all: the ones a tool reads too; types: and in TS what type
- * stripping erases (cutOut), but the types decorators may emit (TYPE_META); undefined where its
- * comments are not known (commentSpans).
+ * Each line of a source with its comments out (each, or a run of them, with the blanks around, one
+ * space; its line breaks kept) and no trailing blanks; all: the ones a tool reads too; types: and in
+ * TS what type stripping erases (cutOut), but the types decorators may emit (TYPE_META); undefined
+ * where its comments are not known (commentSpans).
  */
 export function codeByLine(file: string, text: string, all = false, types = false): string[] | undefined {
   const cs = commentSpans(file, text, all);
@@ -1343,7 +1353,7 @@ export function codeByLine(file: string, text: string, all = false, types = fals
   return cutOut(text, cs, ts).split('\n').map((l) => l.trimEnd());
 }
 
-/** a text with these spans out, each with the blanks around it one space, its line breaks kept */
+/** a text with these spans out, each (or a run of them) with the blanks around one space, its line breaks kept */
 export const blankOut = (text: string, cs: CommentSpan[]): string => cutOut(text, cs);
 
 const word = (c: string | undefined) => c !== undefined && /[\w$]/.test(c);
@@ -1351,15 +1361,18 @@ const word = (c: string | undefined) => c !== undefined && /[\w$]/.test(c);
 /**
  * A text with its comments out (blankOut) and these types: each with the blanks on one side of it,
  * after a word that comes first (TYPE_PRE: `private x`, `<T>x`), else before (`a: T`, `x as T`, `f<T>`),
- * nothing in its place but a blank between two words, its line breaks kept. So `f(a)` and
- * `f(a: string)`, `f() {` and `f(): void {`, `x = 1` and `private x = 1` are the same code. A span
- * in one before it is in it. Spans as lexOf gives them, sorted by start.
+ * a comment there one of those blanks (`x`, a comment, `: T` as `x: T`), nothing in its place but a
+ * blank between two words, its line breaks kept. So `f(a)` and `f(a: string)`, `f() {` and
+ * `f(): void {`, `x = 1` and `private x = 1` are the same code. A span in one before it is in it.
+ * Spans as lexOf gives them, sorted by start.
  */
 export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = []): string {
   const spans: TypeSpan[] = ts.length ? [...cs.map(([a, b]): TypeSpan => [a, b, -1]), ...ts].sort((x, y) => x[0] - y[0] || y[1] - x[1]) : cs.map(([a, b]): TypeSpan => [a, b, -1]);
   const blank = (i: number) => text[i] === ' ' || text[i] === '\t';
   let out = '';
   let at = 0;
+  // the span before ends at at and has taken the blanks after it (a comment, a TYPE_PRE type)
+  let took = false;
   for (const [a0, b0, f] of spans) {
     if (b0 <= at) continue;
     let [a, b] = [Math.max(a0, at), b0];
@@ -1368,12 +1381,21 @@ export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = []): st
       // a comment: the blanks around it too, as one: a comment put between two tokens, or taken out, is the same code
       while (a > at && blank(a - 1)) a--;
       while (b < text.length && blank(b)) b++;
-      out += `${text.slice(at, a)} ${nl}`;
+      // right after a comment or a type that took the blanks, it is one of those blanks (two words do not
+      // meet: a modifier follows a blank or a mark, a type assertion's span runs to its expression)
+      const one = took && a === at ? '' : ' ';
+      out += `${text.slice(at, a)}${one}${nl}`;
+      took = true;
     } else {
       if (f & TYPE_PRE) while (b < text.length && blank(b)) b++;
-      else while (a > at && blank(a - 1)) a--;
+      else {
+        while (a > at && blank(a - 1)) a--;
+        // a comment just before it is one of the blanks before it: `x /* c */: T` as `x : T`
+        if (a === at && out.endsWith(' ')) out = out.slice(0, -1);
+      }
       out += text.slice(at, a);
       out += nl || (word(out[out.length - 1]) && word(text[b]) ? ' ' : '');
+      took = !!(f & TYPE_PRE);
     }
     at = b;
   }
