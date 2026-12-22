@@ -100,11 +100,13 @@ function mergeRisk(base: RiskHistory | undefined, states: (RiskHistory | undefin
   if (!base && states.every((s) => !s)) return undefined;
   const fields = ['kinds', 'tests', 'idle', 'files', 'lines'] as const;
   const out = Object.fromEntries(fields.map((f) => [f, merge3(base?.[f] as Table<{ n: number; f: number }>, states.map((s) => s?.[f] as Table<{ n: number; f: number }>), counterSum)])) as unknown as RiskHistory;
-  // the changed lines' tally, one of its own (§99): as a table of one
-  const one = (h: RiskHistory | undefined): Table<{ n: number; f: number }> => (h?.changed ? { changed: h.changed } : {});
-  const changed = merge3(one(base), states.map(one), counterSum).changed;
-  return changed ? { ...out, changed } : out;
+  // the tallies of their own (the changed lines', §99; the line observations', named or not, §100): as a table
+  const one = (h: RiskHistory | undefined): Table<{ n: number; f: number }> => Object.fromEntries(TALLIES.flatMap((k) => (h?.[k] ? [[k, h[k]]] : [])));
+  return { ...out, ...merge3(one(base), states.map(one), counterSum) };
 }
+
+/** the risk history's tallies outside its tables */
+const TALLIES = ['changed', 'named', 'plain'] as const;
 
 /** The machines' coverage-map.json files into the base's. */
 export function mergeMaps(base: CoverageMap, states: CoverageMap[]): CoverageMap {
@@ -181,9 +183,14 @@ export function importMap(mine: CoverageMap, other: CoverageMap): { map: Coverag
     }
   const inventory = { ...other.inventory, ...mine.inventory };
   const fields = ['kinds', 'tests', 'idle', 'files', 'lines'] as const;
+  // the tallies outside the tables (§99, §100): the one of more observations, as the records are
+  const tallies = (h: RiskHistory) => Object.fromEntries(TALLIES.flatMap((k) => (h[k] ? [[k, h[k]]] : []))) as Table<{ n: number }>;
   const history =
     mine.history && other.history
-      ? (Object.fromEntries(fields.map((f) => [f, both(mine.history![f] as Table<{ n: number }>, other.history![f] as Table<{ n: number }>, moreObserved)])) as unknown as RiskHistory)
+      ? ({
+          ...Object.fromEntries(fields.map((f) => [f, both(mine.history![f] as Table<{ n: number }>, other.history![f] as Table<{ n: number }>, moreObserved)])),
+          ...both(tallies(mine.history), tallies(other.history), moreObserved),
+        } as unknown as RiskHistory)
       : (mine.history ?? other.history);
   const all = { ...other.snapshots, ...mine.snapshots };
   const used = new Set([...entries.flatMap((e) => [...Object.values(e.files).map((f) => f.hash), ...(e.unitHash ? [e.unitHash] : [])]), ...Object.values(inventory).flatMap((m) => Object.values(m))]);

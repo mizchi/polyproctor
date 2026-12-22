@@ -46,14 +46,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
-import { join, matchesGlob, relative } from 'node:path';
+import { basename, join, matchesGlob, relative } from 'node:path';
 import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, innerFunctions, isBlockFile, langOf, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
 import { codeByLine, lexes, lexOf } from './comments.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
 import type { RiskHistory, RiskKind, Touch } from './risk.ts';
-import { carryLines, riskOf, testKey, touchKey } from './risk.ts';
+import { carryLines, namedWeight, riskOf, testKey, touchKey } from './risk.ts';
 
 export interface MapFile {
   hash: string;
@@ -760,6 +760,8 @@ export interface Pick {
   risk: number;
   /** of the changed lines it ran, the fewest tests that ran one (§99: they share its chance) */
   ranBy?: number;
+  /** the files of those lines that the test names (namesFile, §100: it takes more of their chance) */
+  names?: string[];
 }
 
 export interface UnitChoice {
@@ -801,6 +803,40 @@ function unitRisk(picks: Pick[]): number {
     byWhy.set(p.why, p.ranBy !== undefined ? 1 - (1 - was) * (1 - p.risk) : Math.max(was, p.risk));
   }
   return 1 - [...byWhy.values()].reduce((a, p) => a * (1 - p), 1);
+}
+
+/** a file's stem: its name before the first dot, without a test's affix (test_foo, foo_test, foo-spec, FooTest: foo), lower case */
+export const stemOf = (path: string) =>
+  basename(path)
+    .split('.')[0]
+    .replace(/^tests?_|[_-](?:tests?|spec)$|(?<=[a-z0-9])(?:Tests?|Spec)$/, '')
+    .toLowerCase();
+
+const KEYWORDS = new Set(['import', 'export', 'default', 'const', 'function', 'class', 'async', 'static', 'public', 'private', 'protected', 'interface', 'type', 'enum', 'struct', 'impl', 'trait', 'func', 'module', 'package', 'describe', 'test']);
+
+/** the names a file declares at its top (its blocks' ids: const JS_FN, function innerFunctions, def parse), of 4 letters or more */
+export function topNames(text: string, file: string): Set<string> {
+  const out = new Set<string>();
+  for (const b of blocksOf(text, file)) {
+    if (b.parent !== undefined) continue;
+    const w = /([A-Za-z_$][\w$]*)\s*(?:#\d+)?$/.exec(b.id)?.[1];
+    if (w && w.length >= 4 && !KEYWORDS.has(w)) out.add(w);
+  }
+  return out;
+}
+
+/**
+ * Whether a test names a file (§100): the file is its own, has its stem (foo.test.ts, test_foo.py,
+ * foo_test.go, FooTest.java of foo), or a word of its title is the file's stem or a name the file
+ * declares at its top (top: topNames). A line at the top of a module runs in every test that loads
+ * it; of those, the ones that fail are those about it.
+ */
+export function namesFile(unitFile: string, name: string[], file: string, top: Set<string>): boolean {
+  if (unitFile === file) return true;
+  const stem = stemOf(file);
+  if (stem && stemOf(unitFile) === stem) return true;
+  for (const w of wordsOf(name.join(' '))) if (top.has(w) || (stem.length >= 3 && w.toLowerCase() === stem)) return true;
+  return false;
 }
 
 const MAX_SHOWN = 4;
@@ -1035,17 +1071,43 @@ export function selectAffected(
     return { suite: s.name, units: choices, skipped };
   });
   // a changed line's chance is shared by the tests that ran it (src/risk.ts, §99): how many did, of
-  // every suite (a line that every test goes through makes none of them likely)
+  // every suite (a line that every test goes through makes none of them likely), each by its weight:
+  // W for a test that names the line's file, 1 for the others (§100)
+  const W = namedWeight(h);
+  const tops = new Map<string, Set<string>>();
+  const topOf = (f: string) => {
+    let t = tops.get(f);
+    if (!t) {
+      const text = now(f);
+      t = text === undefined || !isBlockFile(f) ? new Set<string>() : topNames(text, f);
+      tops.set(f, t);
+    }
+    return t;
+  };
+  const cwdOf = new Map(o.suites.map((s) => [s.name, s.cwd ?? '.']));
   const ranBy = new Map<string, number>();
-  for (const c of out) for (const u of c.units) for (const p of u.picks) for (const k of new Set(p.touched.map(touchKey))) ranBy.set(k, (ranBy.get(k) ?? 0) + 1);
-  const by = (t: Touch) => ranBy.get(touchKey(t)) ?? 1;
+  const shares = new Map<string, number>();
+  const weight = (p: Pick, file: string) => (p.names?.includes(file) ? W : 1);
+  for (const c of out)
+    for (const u of c.units) {
+      const unitFile = relative(o.root, join(o.root, cwdOf.get(c.suite) ?? '.', u.unit));
+      for (const p of u.picks) {
+        if (p.kind !== 'line' || !p.touched.length) continue;
+        const names = [...new Set(p.touched.map((t) => t.file))].filter((f) => namesFile(unitFile, p.name, f, topOf(f)));
+        if (names.length) p.names = names;
+        for (const k of new Map(p.touched.map((t) => [touchKey(t), t.file]))) {
+          ranBy.set(k[0], (ranBy.get(k[0]) ?? 0) + 1);
+          shares.set(k[0], (shares.get(k[0]) ?? 0) + weight(p, k[1]));
+        }
+      }
+    }
   for (const c of out)
     for (const u of c.units) {
       const lined = u.picks.filter((p) => p.kind === 'line' && p.touched.length);
       if (!lined.length) continue;
       for (const p of lined) {
-        p.risk = riskOf(h, testKey(c.suite, u.unit, p.name), 'line', p.touched, 'line', {}, by);
-        p.ranBy = Math.min(...p.touched.map(by));
+        p.risk = riskOf(h, testKey(c.suite, u.unit, p.name), 'line', p.touched, 'line', {}, (t) => (shares.get(touchKey(t)) ?? 1) / weight(p, t.file));
+        p.ranBy = Math.min(...p.touched.map((t) => ranBy.get(touchKey(t)) ?? 1));
       }
       u.risk = unitRisk(u.picks);
     }
@@ -1070,7 +1132,7 @@ export function observationsOf(sel: SuiteChoice[], ran: { suite: string; unit: s
     const p = picks.get(test);
     // a test with no record yet: the reason its unit ran whole (a new test file), else nothing
     const kind: RiskKind = p?.kind ?? units.get(`${r.suite}\0${r.unit}`)?.kind ?? 'idle';
-    return { test, kind, touched: p?.touched ?? [], failed: !r.ok };
+    return { test, kind, touched: p?.touched ?? [], failed: !r.ok, ...(p?.names?.length ? { names: true } : {}) };
   });
 }
 

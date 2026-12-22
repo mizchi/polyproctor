@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { emptyMap, observationsOf, recordRun, selectAffected } from '../src/affected.ts';
+import { emptyMap, namesFile, observationsOf, recordRun, selectAffected, stemOf, topNames } from '../src/affected.ts';
 import type { Coverage } from '../src/coverage.ts';
 import type { Batch, Config, Estimates, SuiteSpec, Unit } from '../src/model.ts';
 import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
 import { batchMsWhen, batchOf, batchOrder, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, inTime, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
-import { DECAY, emptyHistory, observe, PRIOR, riskOf, spread, testKey } from '../src/risk.ts';
+import { DECAY, emptyHistory, NAMED_WEIGHT, namedWeight, observe, PRIOR, riskOf, spread, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
 import { tempDir } from './tmp.ts';
 
@@ -197,6 +197,61 @@ test('selection: the tests that ran a changed line share its chance; the unit ta
   for (const p of many.picks) near(p.risk, spread(PRIOR.line, 5));
   near(many.risk, 1 - (1 - PRIOR.line) ** (4 / 5));
   assert.ok(one.risk > many.risk);
+});
+
+test('namesFile: a test names a file by its own file, by the file\'s stem, or by a word of its title, the stem or a name the file declares at its top (§100)', () => {
+  assert.deepEqual(['src/comments.ts', 'test/comments.test.ts', 'tests/test_parse.py', 'pkg/parse_test.go', 'src/FooTest.java', 'spec/foo-spec.js', 'lib/foo_spec.rb'].map(stemOf), ['comments', 'comments', 'parse', 'parse', 'foo', 'foo', 'foo']);
+  const top = topNames('export const JS_FN = /x/;\nexport function innerFunctions(t) {\n  return t;\n}\nconst ok = 1;\n', 'src/blocks.ts');
+  // of 4 letters or more (ok is too short to tell)
+  assert.deepEqual([...top].sort(), ['JS_FN', 'innerFunctions']);
+  assert.ok(namesFile('test/blocks.test.ts', ['x'], 'src/blocks.ts', top));
+  assert.ok(namesFile('test/scope.test.ts', ['innerFunctions: the functions inside a function'], 'src/blocks.ts', top));
+  assert.ok(namesFile('test/x.test.ts', ['the blocks of a file'], 'src/blocks.ts', top));
+  assert.ok(namesFile('src/lib.rs', ['tests', 'parse'], 'src/lib.rs', new Set()));
+  assert.ok(!namesFile('test/status.test.ts', ['run --status github: pending, then failure'], 'src/blocks.ts', top));
+});
+
+test('selection: of the tests that ran a changed line at the top of a module, those that name its file take more of its chance (§100)', () => {
+  const root = tempDir('proctor-named-');
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 't'));
+  const SRC = ['export const RE = /a/;', 'export function match(x) {', '  return RE.test(x);', '}', ''].join('\n');
+  writeFileSync(join(root, 'src/re.mjs'), SRC);
+  for (const u of ['t/re.test.mjs', 't/cli.test.mjs']) writeFileSync(join(root, u), 'tests\n');
+  const suite: SuiteSpec = { name: 's', adapter: 'command', cwd: '.', coverage: { format: 'v8', path: 'cov', inputs: ['src/**', 't/**'] } };
+  const cov = (unit: string, name: string[]): Coverage => ({ suite: 's', unit, name, lines: new Map([['src/re.mjs', new Set([1, 2, 3])]]), executable: new Map([['src/re.mjs', new Set([1, 2, 3])]]), ok: true, ms: 10 });
+  const units = new Map([['s', ['t/cli.test.mjs', 't/re.test.mjs']]]);
+  const o = { root, suites: [suite], wholeUnits: new Set(['s:t/re.test.mjs', 's:t/cli.test.mjs']), wholeSuites: new Set(['s']) };
+  // the three load the module and call match; re.test is its file's, 'match: ...' names what it declares
+  const map = recordRun(emptyMap(), [cov('t/re.test.mjs', ['a']), cov('t/cli.test.mjs', ['match: a word']), cov('t/cli.test.mjs', ['run the cli'])], o);
+  const now = SRC.replace('/a/', '/b/');
+  const sel = selectAffected(map, { root, suites: [suite], units, read: (f) => (f === 'src/re.mjs' ? now : f.startsWith('t/') ? 'tests\n' : undefined) })[0];
+  const picks = sel.units.flatMap((u) => u.picks.map((p) => ({ unit: u.unit, ...p })));
+  const of = (n: string) => picks.find((p) => p.name[0] === n)!;
+  assert.deepEqual(['a', 'match: a word', 'run the cli'].map((n) => [of(n).ranBy, of(n).names]), [[3, ['src/re.mjs']], [3, ['src/re.mjs']], [3, undefined]]);
+  // W shares each of the two that name it, one the other's: 4 + 4 + 1; the three together, the line's
+  for (const n of ['a', 'match: a word']) near(of(n).risk, 1 - (1 - PRIOR.line) ** (NAMED_WEIGHT / 9));
+  near(of('run the cli').risk, 1 - (1 - PRIOR.line) ** (1 / 9));
+  near(picks.reduce((a, p) => a * (1 - p.risk), 1), 1 - PRIOR.line);
+  // what the run's observations say of them, for W
+  const obs = observationsOf([sel], picks.map((p) => ({ suite: 's', unit: p.unit, name: p.name, ok: true })));
+  assert.deepEqual(obs.map((x) => [x.test.split('\0').at(-1), x.names ?? false]).sort(), [['a', true], ['match: a word', true], ['run the cli', false]]);
+});
+
+test('namedWeight: W from the failures among the line observations, against the share that named the file; a run with no failure leaves it (§100)', () => {
+  assert.equal(namedWeight(undefined), NAMED_WEIGHT);
+  const o = (i: number, names: boolean, failed: boolean) => ({ test: `t${i}`, kind: 'line' as const, touched: [{ file: 'src/a.ts', text: 'x' }], failed, ...(names ? { names: true } : {}) });
+  const run = (failed: (i: number) => boolean) => [...Array(10).keys()].map((i) => o(i, i < 2, failed(i)));
+  // 2 of 10 name the file; none fails: W is the prior's
+  let h = observe(emptyHistory(), run(() => false));
+  assert.deepEqual([h.named, h.plain], [{ n: 2, f: 0 }, { n: 8, f: 0 }]);
+  near(namedWeight(h), NAMED_WEIGHT);
+  // then a run whose failures all named it: s = 0.2, π from 0.5 to (2 + 4 · 0.5) / (2 + 4), W = π 0.8 / ((1 - π) 0.2)
+  h = observe(h, run((i) => i < 2));
+  assert.deepEqual(h.named, { n: 2 * DECAY + 2, f: 2 });
+  near(namedWeight(h), ((4 / 6) * 0.8) / ((2 / 6) * 0.2));
+  // failures that did not name it: below 1, (2 / 12) 0.8 / ((10 / 12) 0.2)
+  near(namedWeight(observe(emptyHistory(), run((i) => i >= 2))), ((2 / 12) * 0.8) / ((10 / 12) * 0.2));
 });
 
 test('carry: a recorded change moves each changed line\'s history to its new text', () => {

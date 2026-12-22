@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CoverageMap, MapEntry } from '../src/affected.ts';
 import type { HistoryData } from '../src/history.ts';
-import { counterSum, merge3, mergeHistory, mergeMaps } from '../src/statemerge.ts';
+import { counterSum, importMap, merge3, mergeHistory, mergeMaps } from '../src/statemerge.ts';
 import { tempDir } from './tmp.ts';
 
 test('merge3: a record one state changed is taken, several: the most observed, removed by all that changed it: gone', () => {
@@ -53,6 +53,13 @@ test('mergeMaps: entries by test (the latest when several), snapshots pruned, ri
   assert.deepEqual(mergeMaps(c(base, { n: 10, f: 1 }), [c(m1, { n: 14, f: 2 }), c(m2, { n: 11, f: 1 })]).history!.changed, { n: 15, f: 2 });
   assert.deepEqual(mergeMaps(base, [c(m1, { n: 3, f: 1 })]).history!.changed, { n: 3, f: 1 });
   assert.equal(mergeMaps(base, [m1, m2]).history!.changed, undefined);
+  // the line observations' tallies, named or not (§100), as the changed lines'
+  const t = (h: CoverageMap, named: { n: number; f: number }, plain: { n: number; f: number }): CoverageMap => ({ ...h, history: { ...h.history!, named, plain } });
+  const mt = mergeMaps(t(base, { n: 2, f: 0 }, { n: 8, f: 1 }), [t(m1, { n: 5, f: 1 }, { n: 20, f: 1 }), t(m2, { n: 3, f: 0 }, { n: 9, f: 2 })]).history!;
+  assert.deepEqual([mt.named, mt.plain], [{ n: 6, f: 1 }, { n: 21, f: 2 }]);
+  // a state imported from elsewhere keeps them too, the one of more observations (§99's changed was lost)
+  const im = importMap(c(t(base, { n: 2, f: 0 }, { n: 8, f: 1 }), { n: 4, f: 1 }), c(t(m1, { n: 5, f: 1 }, { n: 20, f: 1 }), { n: 3, f: 0 })).map.history!;
+  assert.deepEqual([im.changed, im.named, im.plain], [{ n: 4, f: 1 }, { n: 5, f: 1 }, { n: 20, f: 1 }]);
 });
 
 test('binDirs: node_modules/.bin from the directory up, nearest first, then proctor\'s own', async () => {

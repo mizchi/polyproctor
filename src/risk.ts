@@ -23,7 +23,20 @@
 // one as likely as p1. p1 is learned by the changed line: of the lines a run's tests ran, those that
 // a failing test ran (decayed by the run). Of ppr's own changes (§97's twelve fixes undone, §95's
 // eleven mutants), the touched tests that failed were 0.39 of those whose rarest changed line one
-// test ran, 0.07 at 4-8 tests, 0.002 past 128: about p1 / n. Counts decay by DECAY at each
+// test ran, 0.07 at 4-8 tests, 0.002 past 128: about p1 / n.
+//
+// Not every test that runs a line is as likely to see it break (§100): a line at the top of a module
+// (a constant, a regex) runs in every test that loads the module, and the ones that fail are those
+// about it. A test that names the line's file, by its own file (foo.test.ts, test_foo.py,
+// foo_test.go of foo) or by a word of its title (the file's stem, or a name the file declares at the
+// top: innerFunctions, readV8), takes W shares of the line's chance, the others one:
+//
+//   p(kind, n)     = 1 - (1 - p1)^(w / Σw)          w: W for a test that names the file, else 1
+//
+// Of §97's touched tests whose line more than 32 tests ran, the 6 that failed all named the file
+// (327 did, 1742 did not). W is learned from the run's line observations (namedWeight), from 4.
+//
+// Counts decay by DECAY at each
 // new observation of the same key, so that a line that stopped breaking things cools down. A test
 // that fails with nothing touching it (flaky, or broken by something coverage does not see) keeps
 // its own rate, a floor under the rest. When a run records a file's new text, the history of each
@@ -52,6 +65,9 @@ export interface RiskHistory {
   lines: Record<string, Tally>;
   /** per changed line a run's tests ran: whether a test that ran it failed (decayed by the run, §99) */
   changed?: Tally;
+  /** the line observations whose test names a file of its changed lines, and the others (decayed by the run, §100) */
+  named?: Tally;
+  plain?: Tally;
 }
 
 /** a changed line a test ran, by its text as the test ran it */
@@ -66,6 +82,8 @@ export interface Observation {
   kind: RiskKind;
   touched: Touch[];
   failed: boolean;
+  /** whether the test names a file of the changed lines it ran (src/affected.ts namesFile, §100) */
+  names?: boolean;
 }
 
 export const DECAY = 0.9;
@@ -98,6 +116,9 @@ export function observe(h: RiskHistory, obs: Observation[]): RiskHistory {
   let idleF = 0;
   // each changed line the run's tests ran: whether one of them failed
   const changed = new Map<string, boolean>();
+  // the line observations, those whose test names a file of its lines and the others: [n, failed]
+  const named = [0, 0];
+  const plain = [0, 0];
   for (const o of obs) {
     if (o.kind === 'idle') {
       h.idle[o.test] = add(h.idle[o.test], o.failed);
@@ -108,6 +129,11 @@ export function observe(h: RiskHistory, obs: Observation[]): RiskHistory {
     h.kinds[o.kind] = add(h.kinds[o.kind], o.failed);
     if (o.kind !== 'line') continue;
     for (const t of o.touched) changed.set(touchKey(t), (changed.get(touchKey(t)) ?? false) || o.failed);
+    if (o.touched.length) {
+      const c = o.names ? named : plain;
+      c[0]++;
+      if (o.failed) c[1]++;
+    }
     h.tests[o.test] = add(h.tests[o.test], o.failed);
     for (const f of new Set(o.touched.map((t) => t.file))) h.files[fileKey(f, o.test)] = add(h.files[fileKey(f, o.test)], o.failed);
     for (const k of new Set(o.touched.map((t) => lineKey(t, o.test)))) h.lines[k] = add(h.lines[k], o.failed);
@@ -123,7 +149,36 @@ export function observe(h: RiskHistory, obs: Observation[]): RiskHistory {
     const t = h.changed;
     h.changed = { n: (t?.n ?? 0) * DECAY + changed.size, f: (t?.f ?? 0) * DECAY + [...changed.values()].filter(Boolean).length };
   }
+  // and the two kinds of line observation (§100): a run has hundreds
+  if (named[0] + plain[0]) {
+    const by = (t: Tally | undefined, c: number[]): Tally => ({ n: (t?.n ?? 0) * DECAY + c[0], f: (t?.f ?? 0) * DECAY + c[1] });
+    h.named = by(h.named, named);
+    h.plain = by(h.plain, plain);
+  }
   return h;
+}
+
+/** before any failure is seen: W, how many shares of a changed line's chance a test that names its file takes (§100) */
+export const NAMED_WEIGHT = 4;
+/** the prior's weight, in failures */
+const NAMED_PRIOR = 4;
+
+/**
+ * W, learned (§100): of the failures among the line observations, the share whose test named the
+ * file, against the share of the observations that did. With s of the observations naming, a
+ * failure names with π = W s / (W s + 1 - s); π is estimated from the failures (NAMED_PRIOR of them
+ * at NAMED_WEIGHT's π before any), and W is π (1 - s) / ((1 - π) s), within 1/4 and 64. Runs with
+ * no failure leave W as it was (only failures tell the two apart).
+ */
+export function namedWeight(h: RiskHistory | undefined): number {
+  const nn = h?.named?.n ?? 0;
+  const np = h?.plain?.n ?? 0;
+  if (!(nn > 0 && np > 0)) return NAMED_WEIGHT;
+  const s = nn / (nn + np);
+  const pi0 = (NAMED_WEIGHT * s) / (NAMED_WEIGHT * s + 1 - s);
+  const fn = h!.named!.f;
+  const pi = (fn + NAMED_PRIOR * pi0) / (fn + h!.plain!.f + NAMED_PRIOR);
+  return Math.min(64, Math.max(0.25, (pi * (1 - s)) / ((1 - pi) * s)));
 }
 
 /**
@@ -156,8 +211,10 @@ export type RiskWeights = Partial<Record<'test' | 'file' | 'line', number>>;
 export const spread = (p: number, n: number) => (n <= 1 ? p : 1 - (1 - p) ** (1 / n));
 
 /**
- * The chance that a test fails, for this reason and these changed lines it ran. ranBy: how many
- * tests ran a changed line (default 1: the line's whole chance; src/affected.ts counts them).
+ * The chance that a test fails, for this reason and these changed lines it ran. ranBy: among how
+ * many tests a changed line's chance is shared, this one's share being one: the tests that ran it,
+ * each by its weight, over this test's weight (§100; default 1: the line's whole chance;
+ * src/affected.ts counts them).
  */
 export function riskOf(
   h: RiskHistory | undefined,
