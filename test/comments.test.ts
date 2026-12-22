@@ -1,8 +1,44 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { codeByLine, commentSpans } from '../src/comments.ts';
+import { codeByLine, commentSpans, commentsOf, lexes, lexOf, TYPE_META, TYPE_PRE } from '../src/comments.ts';
 
 const code = (file: string, text: string) => codeByLine(file, text);
+
+/**
+ * a text with its comments and strings marked (§103): ‹a comment›, ⟪one a tool reads⟫, «a string»;
+ * undefined where lexOf knows none (a text that does not close, a language not here)
+ */
+const marked = (file: string, text: string): string | undefined => {
+  const l = lexOf(file, text);
+  if (!l) return undefined;
+  const at: [number, number, string][] = [];
+  l.comments.forEach(([a, b], i) => at.push([a, 1, l.kept[i] ? '⟪' : '‹'], [b, 0, l.kept[i] ? '⟫' : '›']));
+  for (const [a, b] of l.strings) at.push([a, 1, '«'], [b, 0, '»']);
+  // at one offset, a close before an open
+  at.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  let out = '';
+  let k = 0;
+  for (const [p, , m] of at) {
+    out += text.slice(k, p) + m;
+    k = p;
+  }
+  return out + text.slice(k);
+};
+
+/** a JS/TS text's spans from lexOf as their texts; a type with its flags (TYPE_PRE, TYPE_META) as [text, flags] */
+const parts = (file: string, text: string) => {
+  const l = lexOf(file, text);
+  const t = (xs?: [number, number][]) => xs?.map(([a, b]) => text.slice(a, b));
+  return l && { types: l.types?.map(([a, b, f]) => (f ? [text.slice(a, b), f] : text.slice(a, b))), strings: t(l.strings), modules: t(l.modules), constEnums: t(l.constEnums), routines: t(l.routines), statements: t(l.statements) };
+};
+
+// first in the file: commentsOf loads the parser itself when no lexOf has (§103)
+test('comments: commentsOf, a JS/TS text by its parse alone, another by its scan', () => {
+  assert.deepEqual(commentsOf('a.ts', 'let a: A; // c'), [[10, 14]]);
+  // the same text as JS does not parse (each language its own memo)
+  assert.equal(commentsOf('a.js', 'let a: A; // c'), undefined);
+  assert.deepEqual(commentsOf('a.py', 'x = 1 # c'), [[6, 9]]);
+});
 
 test('comments: JS/TS by the parser, a // in a string or a regex is none', () => {
   const js = ['function g(url) {', '  if (/^https?:\\/\\//.test(url)) return 1; // a URL', "  const s = 'http://x'; /* c */ f();", '  return `a // b', '${s /* in */}`; // done', '}'].join('\n');
@@ -18,6 +54,9 @@ test('comments: JS/TS by the parser, a // in a string or a regex is none', () =>
   assert.deepEqual(code('a.ts', 'const a = 1; /* x\ny */ const b = 2;'), ['const a = 1;', 'const b = 2;']);
   assert.equal(commentSpans('a.js', 'const = ;'), undefined);
   assert.equal(commentSpans('a.php', '<?php // x'), undefined);
+  // commentSpans: those that run nothing; all: the ones a tool reads too
+  assert.deepEqual(commentSpans('a.go', '//go:build x\n// c'), [[13, 17]]);
+  assert.deepEqual(commentSpans('a.go', '//go:build x\n// c', true), [[0, 12], [13, 17]]);
 });
 
 test('comments: Python, its strings, f-strings and directives', () => {
@@ -144,4 +183,461 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and wh
   assert.deepEqual(code('a.rb', 'x = <<-A + <<B # c\n  a # no\n  A\nb # no\nB\ny = foo(<<~X, "# no") # d\n  x\nX'), ['x = <<-A + <<B', '  a # no', '  A', 'b # no', 'B', 'y = foo(<<~X, "# no")', '  x', 'X']);
   assert.deepEqual(code('a.sh', 'cat <<A <<B # c\n# no\nA\n# no\nB\ncat <<E | grep "#x" a#b # d\n# no\nE'), ['cat <<A <<B', '# no', 'A', '# no', 'B', 'cat <<E | grep "#x" a#b', '# no', 'E']);
   assert.equal(code('a.sh', 'cat <<A "x\ny"\nA'), undefined);
+});
+
+test('comments: Python, Go, Rust, MoonBit and OCaml at the edges of their strings and comments (§103)', () => {
+  // (a string's prefix, an f-string's braces, a rune, a char literal or a lifetime, a raw string's hashes, MoonBit's #| and $| lines; undefined: a text that does not close, or that reads two ways)
+  const cases: [string, string, string | undefined][] = [
+    ['a.py', '#', '‹#›'],
+    ['a.py', 'y"', undefined],
+    ['a.py', '"\n"', undefined],
+    ['a.py', '"\\"', undefined],
+    ['a.py', "ef''", "ef«''»"],
+    ['a.py', 'f"]"', '«f"]"»'],
+    ['a.py', 'f"{[\'\'}]"', undefined],
+    ['a.py', '\n\n#coding:x', '\n\n‹#coding:x›'],
+    ['a.go', "'c", undefined],
+    ['a.go', '"\\"', undefined],
+    ['a.go', "'\\'", undefined],
+    ['a.go', 'n"C"', 'n«"C"»'],
+    ['a.go', '\'\'"\n"', undefined],
+    ['a.go', '//*line ', '‹//*line ›'],
+    ['a.go', '// +build', '⟪// +build⟫'],
+    ['a.go', 'func Example(\n}\nfunc Example(//', 'func Example(\n}\nfunc Example(//'],
+    ['a.rs', "'\\", "'\\"],
+    ['a.rs', "'c", "'c"],
+    ['a.rs', "😀'", "😀'"],
+    ['a.rs', '"\n"', '«"\n"»'],
+    ['a.rs', "'😀'", "«'😀'»"],
+    ['a.rs', "'\\ &", "'\\ &"],
+    ['a.rs', "'\\''", "«'\\''»"],
+    ['a.rs', 'br""', '«br""»'],
+    ['a.rs', "'\\u{'", "«'\\u{'»"],
+    ['a.rs', 'r""""', '«r""»«""»'],
+    ['.a.mbt', '$', '$'],
+    ['aa.mbt', ' |', ' |'],
+    ['a.mbt', " /'", " /'"],
+    ['a.mbt', "'''", "'''"],
+    ['a.mbt', "'/'", "«'/'»"],
+    ['a.mbt', '$|\\{', undefined],
+    ['a.ml', '"\n"', '«"\n"»'],
+    ['a.ml', "'a'", "«'a'»"],
+    ['a.ml', '{d|', undefined],
+    ['a.ml', '{{|}', undefined],
+    ['a.ml', "'\\|\n'", "'\\|\n'"],
+    ['a.ml', '(*(*)', undefined],
+  ];
+  for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
+});
+
+test('comments: CSS, HTML, YAML, TOML and shell at the edges of their strings and comments (§103)', () => {
+  // (a string a newline ends, url(), a tag's values, CDATA, a quoted or block scalar where one starts, $'', a here-document, a case's ) in a $(...); undefined: a text that does not close, or that reads two ways)
+  const cases: [string, string, string | undefined][] = [
+    ['a.css', 'u', 'u'],
+    ['a.css', '"""\n', '«""»«"»\n'],
+    ['a.css', 'URL(', undefined],
+    ['a.css', '""\'\\\'', undefined],
+    ['a.css', 'url()', '«url()»'],
+    ['a.css', "url( ')", undefined],
+    ['a.scss', 'url(', undefined],
+    ['a.scss', 'url(")', undefined],
+    ['a.html', '<', '<'],
+    ['a.html', ' d', ' d'],
+    ['a.html', '<p', undefined],
+    ['a.xml', '><c', undefined],
+    ['a.html', "<!'>", undefined],
+    ['a.htm', '<!--', undefined],
+    ['a.html', '<e=">', undefined],
+    ['a.html', "<e=t'>", "«<e=t'>»"],
+    ['a.html', '<c<style>', '«<c<style>»'],
+    ['a.htm', '<!-- ko-->', '⟪<!-- ko-->⟫'],
+    ['a.xml', '<![CDATA[>', undefined],
+    ['a.xml', '<![CDATA[]]>', '«<![CDATA[]]>»'],
+    ['a.html', '<style></style>', '«<style></style>»'],
+    ['a.yaml', " '", undefined],
+    ['a.yaml', "-'", undefined],
+    ['a.yaml', "['", undefined],
+    ['a.yml', '{|', '{|'],
+    ['A.YML', '|\n', '«|\n»'],
+    ['a.yaml', '| ', '«| »'],
+    ['a.yaml', '|>', '|>'],
+    ['a.yml', '| #', '«| »‹#›'],
+    ['a.yaml', ">& '", ">& '"],
+    ['a.yaml', "t & '", undefined],
+    ['a.yml', '#cloud-config', '⟪#cloud-config⟫'],
+    [
+      'a.yaml',
+      [
+        'a: "x # no',
+        'b # no" # c',
+        "b: 'it''s' # d",
+        "c: &anc 'v # no' # e",
+        'd: !tag "w # no" # f',
+        'e: [ \'x # no\', "y # no" ] # g',
+        "f: { k: 'v' } # h",
+        "? 'key # no' # i",
+        "- 'item # no' # j",
+        'g: |+2 # k',
+        '   x # no',
+        '',
+        '   y # no',
+        'h: >1',
+        '  z # no',
+        "--- 'doc # no' # l",
+        "it's: here # m",
+        '#cloud-config',
+        '',
+      ].join('\n'),
+      [
+        'a: «"x # no',
+        'b # no"» ‹# c›',
+        "b: «'it''s'» ‹# d›",
+        "c: &anc «'v # no'» ‹# e›",
+        'd: !tag «"w # no"» ‹# f›',
+        'e: [ «\'x # no\'», «"y # no"» ] ‹# g›',
+        "f: { k: «'v'» } ‹# h›",
+        "? «'key # no'» ‹# i›",
+        "- «'item # no'» ‹# j›",
+        'g: «|+2 »‹# k›«',
+        '   x # no',
+        '',
+        '   y # no»',
+        'h: «>1',
+        '  z # no»',
+        "--- «'doc # no'» ‹# l›",
+        "it's: here ‹# m›",
+        '‹#cloud-config›',
+        '',
+      ].join('\n'),
+    ],
+    ['Cargo.toml', "'x", undefined],
+    ['Cargo.toml', '"\\"', undefined],
+    ['Cargo.toml', '"""\n"""', '«"""\n"""»'],
+    ['Cargo.toml', '#:schema ', '⟪#:schema ⟫'],
+    ['a.sh', "'", undefined],
+    ['A.SH', '""', '«""»'],
+    ['A.SH', '\n#!', '\n‹#!›'],
+    ['a.bash', '""`', undefined],
+    ['a.sh', '"$"', '«"$"»'],
+    ['a.sh', '\\ #', '«\\ »#'],
+    ['a.bash', '" ("', '«" ("»'],
+    ['a.bash', "$'\\'", undefined],
+    ['a.sh', '"" \'\'', '«""» «\'\'»'],
+    ['a.sh', '"`"`"', undefined],
+    ['a.bash', '<<"E"', undefined],
+    ['a.bash', '"$(()"', undefined],
+    ['a.bash', '<<"E]"', undefined],
+    ['a.sh', '"$("\n")"', '«"$("\n")"»'],
+    ['a.sh', '"${\n#""}"', '«"${\n#""}"»'],
+    ['a.bash', "<<'EOF'\n\tEOF", undefined],
+    ['a.bash', "<<-'EOF'\n\tEOF", "«<<-'EOF'\n\tEOF»"],
+    ['a.sh', '"$(case $v in )"', undefined],
+    ['a.sh', '"$(case v in "";[sac)"', undefined],
+    ['a.sh', '"""$(case v in "";case x in;esac)"', undefined],
+  ];
+  for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
+});
+
+test('comments: SQL, C, make, Dockerfile and .env at the edges of their strings and comments (§103)', () => {
+  // (a dollar quote and a body read as SQL, a digit separator, a raw string's prefix, a define, a recipe's line, a comment kept after a blank, a value's quotes; undefined: a text that does not close, or that reads two ways)
+  const cases: [string, string, string | undefined][] = [
+    ['a.sql', '$x$', undefined],
+    ['a.sql', "'\\''", undefined],
+    ['b.sql', "''''``$$$$", "«''''»«``»«$$$$»"],
+    ['b.sql', "''``[]]$$$$", "«''»«``»[]]«$$$$»"],
+    ['b.sql', 'DO LANGUAGEql $$--$$', 'DO LANGUAGEql «$$--$$»'],
+    ['b.sql', 'DO LANGUAGE plpgsql $$--$$', 'DO LANGUAGE plpgsql «$$»‹--›«$$»'],
+    ['b.sql', 'LANGUAGE sql $body$--$body$', 'LANGUAGE sql «$body$--$body$»'],
+    [
+      'b.sql',
+      [
+        'SELECT 1; -- c',
+        'SELECT e\'x\\\'y -- no\'; /*+ hint */ SELECT "a""b -- no", \'c\'\'d -- no\', `e``f -- no`, [g]]h -- no];',
+        'CREATE PROCEDURE p() LANGUAGE sql AS $body$ SELECT 1; -- d',
+        '$body$;',
+        'DO LANGUAGE plpgsql $$ BEGIN -- e',
+        'END $$;',
+        "CREATE FUNCTION q() RETURNS int LANGUAGE 'plpgsql' AS $$ /* f */ BEGIN RETURN 1; END $$;",
+        'SELECT $a$ -- no $a$, $_1$x$_1$;',
+        'SELECT x$y$z; --- g',
+        '--h',
+        '-- name: Q :many',
+        '--+migrate Up',
+        '-- migrate:up',
+        '--liquibase formatted',
+        '-- changeset a:1',
+        '-- rollback x',
+        '-- precondition-x',
+        '-- validCheckSum: 1',
+        '-- ignoreLines:1',
+        '-- comment: x',
+        '/*! 50001 x */',
+        '[open',
+        '',
+      ].join('\n'),
+      [
+        'SELECT 1; ‹-- c›',
+        'SELECT «e\'x\\\'y -- no\'»; ⟪/*+ hint */⟫ SELECT «"a""b -- no"», «\'c\'\'d -- no\'», «`e``f -- no`», «[g]]h -- no]»;',
+        'CREATE PROCEDURE p() LANGUAGE sql AS «$body$ SELECT 1; »‹-- d›«',
+        '$body$»;',
+        'DO LANGUAGE plpgsql «$$ BEGIN »‹-- e›«',
+        'END $$»;',
+        "CREATE FUNCTION q() RETURNS int LANGUAGE «'plpgsql'» AS «$$ »‹/* f */›« BEGIN RETURN 1; END $$»;",
+        'SELECT «$a$ -- no $a$», «$_1$x$_1$»;',
+        'SELECT x$y$z; ‹--- g›',
+        '--h',
+        '⟪-- name: Q :many⟫',
+        '--+migrate Up',
+        '⟪-- migrate:up⟫',
+        '--liquibase formatted',
+        '⟪-- changeset a:1⟫',
+        '⟪-- rollback x⟫',
+        '⟪-- precondition-x⟫',
+        '⟪-- validCheckSum: 1⟫',
+        '⟪-- ignoreLines:1⟫',
+        '⟪-- comment: x⟫',
+        '⟪/*! 50001 x */⟫',
+        '[open',
+        '',
+      ].join('\n'),
+    ],
+    ['A.C', '""', '«""»'],
+    ['a.c', "'*", "'*"],
+    ['a.h', '"\n"', undefined],
+    ['a.h', "'\\'", "'\\'"],
+    ['a.h', "0''", "0''"],
+    ['a.h', " 0''", " 0''"],
+    ['a.h', "c1''", "c1«''»"],
+    ['a.h', 'xR"("', 'xR«"("»'],
+    ['a.cpp', '""R"("', undefined],
+    ['a.h', 'R" R"(', 'R«" R"»('],
+    ['a.c', '/*fallcthrough*/', '‹/*fallcthrough*/›'],
+    ['a.mk', '$', '$'],
+    ['a.mk', '$\n', '$\n'],
+    ['Makefile', '\t\\\n', '«\t\\\n»'],
+    ['Makefile', '$(i', undefined],
+    ['GNUmakefile', '${}', '«${}»'],
+    ['GNUmakefile', '#\\\\\n', '‹#\\\\›\n'],
+    ['GNUmakefile', '=\n #', '=\n ‹#›'],
+    ['GNUmakefile', '= #\n', '= ⟪#⟫\n'],
+    ['GNUmakefile', '=$$# ', '=«$$»‹# ›'],
+    ['GNUmakefile', 'edefine ', 'edefine '],
+    ['GNUmakefile', 'X = a \\\n  b # c', 'X = a «\\\n»  b ⟪# c⟫'],
+    ['GNUmakefile', 'override define', undefined],
+    ['GNUmakefile', 'define\nendefendef', undefined],
+    [
+      'GNUmakefile',
+      [
+        'define ',
+        'define ',
+        'endef',
+        'endef',
+      ].join('\n'),
+      [
+        '«define ',
+        'define ',
+        'endef',
+        'endef»',
+      ].join('\n'),
+    ],
+    ['AX.DOCKERFILE', '\t#', '\t‹#›'],
+    ['Dockerfile.dev', '"n', '"n'],
+    ['Dockerfile.dev', "'\\''\n'", "«'\\'»'\n'"],
+    ['x.dockerfile', '<<~<<-X\nX', '<<~«<<-X\nX»'],
+    ['Dockerfile', 'RUN echo "a \\" b"', 'RUN echo «"a \\" b"»'],
+    ['x.env', "'# ", "'# "],
+    ['.env.prod', 'C=`', undefined],
+    ['.env', "'A='", "'A='"],
+    ['.env.prod', "D ='", undefined],
+    ['.env.prod', 'B="\n"', 'B=«"\n"»'],
+    ['.env.prod', "export A='", undefined],
+  ];
+  for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
+});
+
+test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby at the edges of their strings and comments (§103)', () => {
+  // (a template, an interpolator's $, a raw string's quotes, a verbatim or raw C# string, R's raw strings, Ruby's ?x, $', % literals, here-documents, =begin and __END__; undefined: a text that does not close, or that reads two ways)
+  const cases: [string, string, string | undefined][] = [
+    ['A.java', "'\\'", undefined],
+    ['a.kts', '"$"', '«"$"»'],
+    ['a.kts', '"\\"', undefined],
+    ['a.kts', "'\\'", undefined],
+    ['a.kts', '"?{"', '«"?{"»'],
+    ['a.kts', '""\'\n\'', undefined],
+    ['a.kt', '""-"\n"""', undefined],
+    ['a.scala', '"\n"', undefined],
+    ['a.sc', '"$"', '«"$"»'],
+    ['a.sc', "'a'", "«'a'»"],
+    ['a.scala', '"""a', undefined],
+    ['a.scala', 's"$"', undefined],
+    ['a.scala', 's"${"', undefined],
+    ['a.sc', '"""""""', '«"""""""»'],
+    ['a.scala', 's"${""{""}"', undefined],
+    ['Package.swift', '"\n"', undefined],
+    ['b.swift', '"\\""', '«"\\""»'],
+    ['a.swift', '"\\("")', undefined],
+    ['b.swift', '"\\(()"', undefined],
+    ['Package.swift', '""""""x#""', '«""""""»x#«""»'],
+    ['Package.swift', '//swift-tools-version:', '⟪//swift-tools-version:⟫'],
+    ['Package.swift', '// swift-tools-version:', '⟪// swift-tools-version:⟫'],
+    ['a.cs', '$"{"', undefined],
+    ['a.cs', '$$""', '«$$""»'],
+    ['a.cs', '"}"""', '«"}"»«""»'],
+    ['a.cs', '""""""', undefined],
+    ['a.cs', '@"}"""', '«@"}"""»'],
+    ['a.cs', '"""o""""', '«"""o""""»'],
+    ['a.cs', '\'\\\'"/"""', undefined],
+    ['a.cs', '"""o"""x$""', '«"""o"""»x$«""»'],
+    ['a.r', '# ', '‹# ›'],
+    ['a.r', '\n#!', '\n‹#!›'],
+    ['a.r', '#!/', '⟪#!/⟫'],
+    ['a.R', 'r"("', undefined],
+    ['a.r', 'r"{"', undefined],
+    ['a.r', 'br"("', 'br«"("»'],
+    ['a.r', 'r"-{}-"', '«r"-{}-"»'],
+    ['a.r', 'R\'[]\'r""', '«R\'[]\'»r«""»'],
+    ['Gemfile', "'", undefined],
+    ['a.gemspec', '?', '?'],
+    ['a.gemspec', "$'", "«$'»"],
+    ['a.rb', '?I', '«?I»'],
+    ['a.gemspec', '?\\', '«?\\»'],
+    ['a.gemspec', '#!/', '⟪#!/⟫'],
+    ['a.gemspec', '%<>', '«%<>»'],
+    ['a.gemspec', '%{}', '«%{}»'],
+    ['Vagrantfile', "'\\'", undefined],
+    ['a.ru', '/\\/', undefined],
+    ['a.rb', '?EG', '?EG'],
+    ['a.rb', 'l#!', 'l‹#!›'],
+    ['a.rb', 'o%(', 'o%('],
+    ['a.rb', '%"#"', '«%"#"»'],
+    ['a.gemspec', '%{#{', undefined],
+    ['a.gemspec', 'pb?:', 'pb?:'],
+    ['a.rb', '<<X\nX', '«<<X\nX»'],
+    ['a.ru', '`${/`', '«`${/`»'],
+    ['a.rb', 'x <<A', undefined],
+    ['a.gemspec', '""x<<y', '«""»x<<y'],
+    ['a.rb', ' =begin', ' =begin'],
+    ['a.gemspec', '__END__', '«__END__»'],
+    ['a.rb', 'x = <<A\nb', undefined],
+    ['a.gemspec', '""\n__END__\n', '«""»\n«__END__\n»'],
+    ['a.gemspec', '#-*-coding:', '⟪#-*-coding:⟫'],
+    ['a.rb', '=begin\n=end\n', '‹=begin\n=end›\n'],
+    ['a.gemspec', '#warn_indent:', '⟪#warn_indent:⟫'],
+    ['a.gemspec', '=begin \n=end ', '‹=begin \n=end ›'],
+  ];
+  for (const [file, text, want] of cases) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
+});
+
+test('comments: which files a scan reads, by their names (§103)', () => {
+  // a name's case where a tool does not care, a dotfile, a file name alone; not a name with more after it
+  const files: [string, boolean][] = [
+    ['A.CSs', true],
+    ['A.SCSS', true],
+    ['A.SVG', true],
+    ['B.SQL', true],
+    ['Containerfile', true],
+    ['TOX.INI', true],
+    ['.editorconfigx', false],
+    ['.Gemfile', false],
+    ['.Makefile', false],
+    ['a.cssx', false],
+    ['a.goi', false],
+    ['a.htmli', false],
+    ['A.javai', false],
+    ['a.mbts', false],
+    ['a.mkc', false],
+    ['a.mlc', false],
+    ['a.pys', false],
+    ['a.rb.bak', false],
+    ['a.scssi', false],
+    ['a.sh.bak', false],
+    ['a.sqls', false],
+    ['A.YMLC', false],
+    ['aDockerfile.dev', false],
+    ['Cargo.tomls', false],
+    ['GNUmakefiles', false],
+    ['Rakefilex', false],
+    ['setup.cfgs', false],
+    ['x.dockerfilex', false],
+    ['x.env.prod', false],
+    ['a.ts.orig', false],
+  ];
+  for (const [file, read] of files) {
+    assert.equal(marked(file, ''), read ? '' : undefined, file);
+    assert.equal(lexes(file), read, file);
+  }
+  assert.equal(lexes('a.ts'), true);
+  assert.equal(lexes('a.txt'), false);
+  // one text in two files of no extension (Makefile, Gemfile), each by its own scan
+  assert.equal(marked('Makefile', 'x = "#"'), 'x = "‹#"›');
+  assert.equal(marked('Gemfile', 'x = "#"'), 'x = «"#"»');
+  // a JS file with .ts in its name has no types; a CSS has no line comment, whatever the text
+  assert.equal(lexOf('a.ts.js', 'f()')?.types, undefined);
+  assert.equal(marked('a.css', 'Stryker was here!'), 'Stryker was here!');
+});
+
+test('comments: what JS/TS lexOf gives besides comments: strings, types, modules, const enums, routines (§103)', () => {
+  // strings: with a template in the text, every string literal (not a number)
+  assert.deepEqual(parts('a.js', "const a = 'x', b = 1, c = `y`;"), { types: undefined, strings: ["'x'", '`y`'], modules: [], constEnums: undefined, routines: [], statements: ["const a = 'x', b = 1, c = `y`;"] });
+  assert.equal(parts('a.js', 'function g() {}')?.types, undefined);
+  // a type whole, not the types in it; a member's ! or ?; as, satisfies, <T>x; types sorted by where they start
+  assert.deepEqual(parts('a.ts', 'let u: Y<G> = 1;')?.types, [': Y<G>']);
+  assert.deepEqual(parts('a.ts', 'class K { d!: D; e?: E }')?.types, ['!: D', '?: E']);
+  assert.deepEqual(parts('a.ts', 'x satisfies T; <T>y;')?.types, [' satisfies T', ['<T>', TYPE_PRE]]);
+  assert.deepEqual(parts('a.ts', 'const v = x as unknown as T;')?.types, [' as unknown', ' as T']);
+  assert.deepEqual(parts('a.mts', 'let a: A;')?.types, [': A']);
+  // a decorated class, member or parameter: its annotations may be emitted (TYPE_META), not its type parameters, nor a function body's
+  assert.deepEqual(parts('a.ts', '@d class K { m<X>(): R { const z: Z = 1; } }')?.types, ['<X>', [': R', TYPE_META], ': Z']);
+  assert.deepEqual(parts('a.ts', 'class A { @d m(x: X) {} n(y: Y) {} }\nclass B { m(@d x: X) {} }\nclass C { m(x: X) {} }')?.types, [[': X', TYPE_META], [': Y', TYPE_META], [': X', TYPE_META], ': X']);
+  // a member's modifiers, each; abstract members whole
+  assert.deepEqual(parts('a.ts', 'class A { private m() {} private readonly x = 1 }')?.types, [['private', TYPE_PRE], ['private', TYPE_PRE], ['readonly', TYPE_PRE]]);
+  // type-only imports and exports, a specifier's type; a namespace of types only whole, one with a value not
+  const mods = "import type { A } from 'a';\nimport { type B, c } from 'b';\nexport { type C, d } from 'c';\nimport { e } from 'e';\nexport { f } from 'f';\nexport * from 'g';";
+  assert.deepEqual(parts('a.ts', mods)?.types, ["import type { A } from 'a';", 'type B', 'type C']);
+  assert.deepEqual(parts('a.ts', mods)?.modules, mods.split('\n'));
+  assert.deepEqual(parts('a.ts', 'namespace N { export type Q = 1 }\nnamespace M { export type Q = 1; export const r = 1 }')?.types, ['namespace N { export type Q = 1 }', 'export type Q = 1;']);
+  // const enums: an exported one once, not declare's (a type)
+  const enums = parts('a.ts', 'export const enum X { A }\ndeclare const enum D { B }\nconst enum C { E }');
+  assert.deepEqual([enums?.constEnums, enums?.types], [['export const enum X { A }', 'const enum C { E }'], ['declare const enum D { B }']]);
+  // routines: methods but decorated or abstract ones, instance fields, a class expression's, functions (exported or not)
+  const r = parts('a.ts', 'class A { @d m() {} n() {} y = 1; static s = 1 }\nabstract class B { abstract m(): void; abstract p: number; n() {} }\nconst e = class { m() {} z = 1 };\nfunction f() {}\nexport function g() {}');
+  assert.deepEqual(r?.routines, ['n() {}', 'y = 1;', 'n() {}', 'm() {}', 'z = 1', 'function f() {}', 'export function g() {}']);
+  assert.deepEqual(r?.types, [['abstract', TYPE_PRE], 'abstract m(): void;', 'abstract p: number;']);
+  // codeByLine: types stay but with types; a blank between two words a type parted; a comment's blanks by its own rule there too
+  assert.deepEqual(code('a.ts', 'let a: A = 1;'), ['let a: A = 1;']);
+  assert.deepEqual(codeByLine('a.ts', 'function f() { return<T>x }', false, true), ['function f() { return x }']);
+  assert.deepEqual(codeByLine('a.ts', 'function f(/* x */ b: B) {}', false, true), ['function f( b) {}']);
+  // a /// of words with a # in it is a doc comment, not //#
+  assert.deepEqual(code('a.ts', '///#\nlet a = 1;'), ['', 'let a = 1;']);
+});
+
+test('comments: JS/TS at the edges: comments a tool reads, types by their blanks, holes, class fields (§103)', () => {
+  // a /*#__PURE__*/ or a bundler's magic comment kept only as a block, a magic word before its colon after blanks
+  const kept: [string, string, string][] = [
+    ['a.js', 'f(); // x /*#__PURE__*/', 'f(); ‹// x /*#__PURE__*/›'],
+    ['a.js', '/* #__PURE__ */ f();', '⟪/* #__PURE__ */⟫ f();'],
+    ['a.js', 'import(/* webpackChunkName: "a" */ \'a\');', 'import(⟪/* webpackChunkName: "a" */⟫ \'a\');'],
+    ['a.js', "import(/* webpackPrefetch : true */ 'a');", "import(⟪/* webpackPrefetch : true */⟫ 'a');"],
+    ['a.js', "const s = 'a\\\nb';", "const s = «'a\\\nb'»;"],
+    ['a.ts', 'class /* abstract */ A {}', 'class ‹/* abstract */› A {}'],
+    ['a.tsx', 'const a = <b>hi</b>, c = `y`;', 'const a = <b>hi</b>, c = «`y`»;'],
+  ];
+  for (const [file, text, want] of kept) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
+  // a comment's blanks are tabs too
+  assert.deepEqual(code('a.js', 'a\t/* x */\t+b;'), ['a +b;']);
+  // types: an interface as a default export, a modifier after a decorator, a non-null with type arguments,
+  // blanks inside a member's ? and before an annotation, a class expression's implements
+  assert.deepEqual(parts('a.ts', 'export default interface I {}')?.types, ['export default interface I {}']);
+  assert.deepEqual(parts('a.ts', 'class A { @readonly private x = 1 }')?.types, [['private', TYPE_PRE]]);
+  assert.deepEqual(parts('a.ts', 'f!<T>();')?.types, ['!', '<T>']);
+  assert.deepEqual(parts('a.ts', 'class K { e ? : E }')?.types, ['? : E']);
+  assert.deepEqual(parts('a.ts', 'let x : T;')?.types, [': T']);
+  assert.deepEqual(parts('a.ts', 'const C = class implements I {};')?.types, ['implements I', 'I']);
+  // a class that is not abstract: no abstract word is its, not even one in a comment
+  assert.deepEqual(parts('a.ts', 'class /* abstract */ A {}')?.types, []);
+  // a hole in an array pattern; an accessor field and an arrow-function field
+  assert.deepEqual(parts('a.ts', 'const [, a] = b;')?.types, []);
+  assert.deepEqual(parts('a.ts', 'class A { private accessor x = 1 }'), { types: [['private', TYPE_PRE]], strings: [], modules: [], constEnums: [], routines: ['private accessor x = 1'], statements: ['class A { private accessor x = 1 }'] });
+  assert.deepEqual(parts('a.ts', 'class A { static /* readonly */ x = 1 }')?.types, []);
+  assert.deepEqual(parts('a.ts', 'class A { static f = () => {} }')?.routines, []);
 });
