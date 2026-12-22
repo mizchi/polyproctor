@@ -48,7 +48,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, globSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commentsOf, lexOf } from './comments.ts';
 import { type Mapper, type SourceMapEntry, lineLengthsOf, mapOfText, mapperOf } from './sourcemap.ts';
@@ -125,7 +125,10 @@ export function suiteRelative(cwd: string): (path: string) => string {
   const real = realOr(cwd);
   return (p) => {
     if (!isAbsolute(p)) return p;
-    return (real !== cwd ? readOf(real, cwd, p) : undefined) ?? relative(cwd, p);
+    // With --preserve-symlinks a path can be under both cwd and its target.
+    const local = relative(cwd, p);
+    if (real === cwd || !(local === '..' || local.startsWith('..' + sep) || isAbsolute(local))) return local;
+    return readOf(real, cwd, p) ?? local;
   };
 }
 /** reads (absolute paths, real ones too: the kernel's) as the coverages' reads, from the root (its real path too) */

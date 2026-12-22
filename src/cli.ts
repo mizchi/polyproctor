@@ -2038,7 +2038,12 @@ async function main() {
     const kpi = flags['no-kpi']
       ? undefined
       : kpiOfRun({ startedAt: performance.timeOrigin, endedAt: Date.now(), plan, result, verdicts: vs, predicted, order: planOrder(), bail: !!flags.bail, affected: !!flags.affected, ...(scope ? { scoped: true } : {}), carried, ...(budget ? { budget: { ms: budgetMs!, left: budget.left() } } : {}) });
-    if (kpi) appendKpi(join(stateDir, KPI_FILE), kpi);
+    // Keep this evidence even when another suite failed or --pass-with-no-tests permits silence.
+    const silent = result.bail || result.budget ? undefined : silentSuites(plan, result);
+    if (kpi) {
+      if (silent) kpi.silentSuites = silent.map(([name]) => name);
+      appendKpi(join(stateDir, KPI_FILE), kpi);
+    }
     // what passed, for a run again of this code (the units that started: what they did now is what counts)
     if (code && !flags['no-record']) {
       const ran = new Map<string, Set<string>>();
@@ -2069,7 +2074,7 @@ async function main() {
     if (!reporters && failedText(vs)) say(failedText(vs));
     // a suite whose units ran whole and told of no test passed nothing (a runner that found no test
     // in its files, a report it did not write): not a pass either
-    const quiet = result.bail || result.budget || flags['pass-with-no-tests'] ? [] : silentSuites(plan, result);
+    const quiet = flags['pass-with-no-tests'] ? [] : (silent ?? []);
     if (quiet.length) say(`no tests: ${quiet.map(([n, k]) => `suite ${n} ran ${k} units and they reported no test`).join('; ')} (--pass-with-no-tests allows it)`);
     // what --bail left out, last (the run is not a verdict on those tests)
     if (result.bail) say(bailText(result, plan));

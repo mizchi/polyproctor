@@ -193,6 +193,20 @@ test('a suite that finds no tests fails the run (exit 2: its discovery is wrong)
   assert.match(ok.stderr, /no tests: suite s found none \(--pass-with-no-tests\)/);
 });
 
+test('the KPI identifies a silent suite even when a different suite reports a failure', () => {
+  const dir = project();
+  const cfg = join(dir, 'cfg.json');
+  const { suites: [suite] } = JSON.parse(readFileSync(cfg, 'utf8'));
+  writeFileSync(cfg, JSON.stringify({ cores: 1, suites: [suite, { ...suite, name: 'empty', command: { ...suite.command, run: ['node', '-e', "console.log('TAP version 13\\n1..0')", '{units}'] } }] }));
+  writeFileSync(join(dir, 'tests', 'a.t'), 'TAP version 13\nnot ok 1 - a\n1..1\n');
+  const r = ppr(dir, 'run', '--config', 'cfg.json');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^no tests: suite empty ran 1 units/m);
+  const kpi = JSON.parse(readFileSync(join(dir, '.proctor', 'cfg', 'kpi.jsonl'), 'utf8'));
+  assert.equal(kpi.failed.length, 1);
+  assert.deepEqual(kpi.silentSuites, ['empty']);
+});
+
 test('a suite whose units ran whole and reported no test fails the run (exit 1), unless --pass-with-no-tests', () => {
   const dir = project();
   // a runner that found no test in its file: TAP's empty plan

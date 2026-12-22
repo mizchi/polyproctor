@@ -37,6 +37,8 @@ export interface KpiRecord {
   /** the units planned, and the tests that got a verdict (not skipped) */
   units: number;
   tests: number;
+  /** Whole suites that reported no cases. Absent on older records and interrupted runs. */
+  silentSuites?: string[];
   // ---- how soon it told
   /** ppr's start (the process's) to the run's: node, the config, discovery, the map, the plan */
   startupMs: number;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -231,6 +231,23 @@ test('v8: a class field (static, #private, with TS modifiers and a type) and a c
   assert.equal(r.status, 0, r.stderr.toString());
   const [c] = readV8(join(dir, 'cov'), { suite: 's', root: dir, include: ['fields.ts'] });
   assert.deepEqual(lineSet(c), { 'fields.ts': [2, 9, 10, 15] });
+});
+
+test('v8: a suite symlink inside its target keeps the same unit with logical and canonical URLs', () => {
+  const dir = realpathSync(tempDir('proctor-v8-link-'));
+  const cwd = join(dir, 'alias');
+  symlinkSync(dir, cwd, 'junction');
+  mkdirSync(join(dir, 'test'));
+  const unit = join('test', 'main.mjs');
+  writeFileSync(join(dir, unit), "import '../dep.mjs';\n");
+  writeFileSync(join(dir, 'dep.mjs'), 'export const n = 1;\n');
+  for (const flags of [[], ['--preserve-symlinks', '--preserve-symlinks-main']]) {
+    const cov = join(dir, 'cov-' + flags.length);
+    execFileSync(process.execPath, [...flags, join(cwd, unit)], { env: { ...process.env, NODE_V8_COVERAGE: cov } });
+    const cs = readV8(cov, { root: dir, cwd, suite: 's', units: [unit], include: ['dep.mjs'] });
+    assert.deepEqual(cs.map((c) => c.unit), [unit], flags.join(' '));
+    assert.deepEqual(lineSet(cs[0]), { [join('alias', 'dep.mjs')]: [1] });
+  }
 });
 
 test('v8: a script another record ran transformed, with its map, maps nothing of a record that ran the file as it is', () => {
