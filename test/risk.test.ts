@@ -9,7 +9,7 @@ import { unitId } from '../src/model.ts';
 import type { PlanContext } from '../src/planner.ts';
 import { batchMsWhen, batchOf, batchOrder, expectedEndMs, expectedFailingVerdictMs, expectedVerdictMs, failFirstOrder, inTime, knownTimes, makeBatches, planOptimized, sequentialSchedule, shapesFor, simulate, simulateGiven } from '../src/planner.ts';
 import { parseAll } from '../src/results.ts';
-import { DECAY, emptyHistory, NAMED_WEIGHT, namedWeight, observe, PRIOR, riskOf, spread, testKey } from '../src/risk.ts';
+import { A, carryLines, DECAY, emptyHistory, NAMED_WEIGHT, namedWeight, observe, PRIOR, riskOf, spread, testKey } from '../src/risk.ts';
 import TapReporter from '../src/playwright-tap-reporter.mjs';
 import { tempDir } from './tmp.ts';
 
@@ -121,6 +121,62 @@ test('risk: a test\'s own rate with nothing touching it starts from every test\'
   assert.ok(riskOf(h, 'flaky', 'idle') > 0.25);
 });
 
+test('risk: a test that passed while the others failed, nothing touching them, is below every test\'s rate: its own (§102)', () => {
+  const h = emptyHistory();
+  for (let i = 0; i < 5; i++) observe(h, [{ test: 'calm', kind: 'idle', touched: [], failed: false }, { test: 'o', kind: 'idle', touched: [], failed: true }]);
+  // every test's: of the 2n observations (n, decayed, a test's), half failed
+  const n = (1 - DECAY ** 5) / (1 - DECAY);
+  const all = (n + A * PRIOR.idle) / (2 * n + A);
+  assert.ok(riskOf(h, 'calm', 'idle') < all - 0.05, `${riskOf(h, 'calm', 'idle')} vs ${all}`);
+  assert.ok(riskOf(h, 'o', 'idle') > all);
+});
+
+test('observe: each tally counts its own observations; a run with none of a kind leaves its tally as it was (§102)', () => {
+  // a test that failed last time, run again: not a line observation, nor an idle one
+  const h = observe(emptyHistory(), [{ test: 't', kind: 'again', touched: [], failed: true }]);
+  assert.deepEqual(h.kinds, { again: { n: 1, f: 1 } });
+  assert.deepEqual([h.tests, h.idle, h.files, h.lines], [{}, {}, {}, {}]);
+  assert.deepEqual([h.changed, h.named, h.plain], [undefined, undefined, undefined]);
+  // a line observation with no changed line it ran: the test's, and no named or plain one
+  observe(h, [{ test: 't', kind: 'line', touched: [], failed: false }]);
+  assert.deepEqual(h.kinds, { again: { n: 1, f: 1 }, line: { n: 1, f: 0 } });
+  assert.deepEqual(h.tests, { t: { n: 1, f: 0 } });
+  assert.deepEqual([h.changed, h.named, h.plain], [undefined, undefined, undefined]);
+  // a run of idle tests alone leaves the changed lines as they were; one of line tests alone, the idle rate
+  const l = { file: 'f', text: 'x' };
+  const g = observe(emptyHistory(), [{ test: 'a', kind: 'idle', touched: [], failed: true }, { test: 'b', kind: 'line', touched: [l], failed: true }]);
+  observe(g, [{ test: 'a', kind: 'idle', touched: [], failed: false }]);
+  assert.deepEqual(g.changed, { n: 1, f: 1 });
+  observe(g, [{ test: 'b', kind: 'line', touched: [l], failed: false }]);
+  assert.deepEqual(g.kinds.idle, { n: DECAY + 1, f: DECAY });
+  // a changed line is a failing one when a test that ran it failed, whichever of them ran first
+  assert.deepEqual(observe(emptyHistory(), [{ test: 'q', kind: 'line', touched: [l], failed: true }, { test: 'p', kind: 'line', touched: [l], failed: false }]).changed, { n: 1, f: 1 });
+  // one test of a run named the file and one did not: each counts its own, its failures decayed as its observations are
+  const run = [
+    { test: 'n', kind: 'line' as const, touched: [l], failed: true, names: true },
+    { test: 'm', kind: 'line' as const, touched: [{ file: 'f', text: 'y' }], failed: true },
+  ];
+  const k = observe(emptyHistory(), run);
+  assert.deepEqual([k.named, k.plain], [{ n: 1, f: 1 }, { n: 1, f: 1 }]);
+  observe(k, run);
+  assert.deepEqual([k.named, k.plain], [{ n: DECAY + 1, f: DECAY + 1 }, { n: DECAY + 1, f: DECAY + 1 }]);
+});
+
+test('risk: each level stops there, for comparing the levels (probes/fail-first-priors.ts, §102)', () => {
+  const h = emptyHistory();
+  const l = { file: 'f', text: 'x' };
+  for (let i = 0; i < 3; i++) observe(h, [{ test: 't', kind: 'line', touched: [l], failed: true }]);
+  // the changed line's chance, learned by the line: three runs, each of one line that failed
+  const n = 1 + DECAY + DECAY ** 2;
+  const p1 = (n + A * PRIOR.line) / (n + A);
+  near(riskOf(h, 't', 'line', [l], 'kind'), p1);
+  near(riskOf(h, 't', 'line', [], 'kind'), p1);
+  // each narrower level, having seen the same failures, a little more sure of them
+  const at = (level: 'test' | 'file' | 'line') => riskOf(h, 't', 'line', [l], level);
+  assert.ok(p1 < at('test') && at('test') < at('file') && at('file') < at('line'), `${p1} ${at('test')} ${at('file')} ${at('line')}`);
+  near(riskOf(h, 't', 'line', [], 'test'), at('test'));
+});
+
 test('selection: tests picked for the same reason fail together, as one; for reasons apart, independently (§84)', () => {
   const root = tempDir('proctor-sel-');
   mkdirSync(join(root, 'src'));
@@ -152,6 +208,8 @@ test('risk: a changed line\'s chance is shared by the tests that ran it, and lea
   near(riskOf(undefined, 't', 'line', l, 'line', {}, at(1)), PRIOR.line);
   near(riskOf(undefined, 't', 'line', l, 'line', {}, at(4)), 1 - (1 - PRIOR.line) ** 0.25);
   near(1 - (1 - spread(0.3, 4)) ** 4, 0.3);
+  // one share is the line's chance exactly (1 - (1 - p) is a little off it: 0.30000000000000004)
+  assert.equal(spread(0.3, 1), 0.3);
   // two lines: the one fewest tests ran
   near(riskOf(undefined, 't', 'line', [...l, { file: 'b', text: 'y' }], 'line', {}, (t) => (t.file === 'a' ? 200 : 2)), spread(PRIOR.line, 2));
   // a line every test runs: no likelier than a test nothing touches (the idle rate, a floor)
@@ -240,6 +298,8 @@ test('selection: of the tests that ran a changed line at the top of a module, th
 
 test('namedWeight: W from the failures among the line observations, against the share that named the file; a run with no failure leaves it (§100)', () => {
   assert.equal(namedWeight(undefined), NAMED_WEIGHT);
+  // no test has named a file yet: nothing to learn W from (§102)
+  assert.equal(namedWeight({ ...emptyHistory(), plain: { n: 5, f: 1 } }), NAMED_WEIGHT);
   const o = (i: number, names: boolean, failed: boolean) => ({ test: `t${i}`, kind: 'line' as const, touched: [{ file: 'src/a.ts', text: 'x' }], failed, ...(names ? { names: true } : {}) });
   const run = (failed: (i: number) => boolean) => [...Array(10).keys()].map((i) => o(i, i < 2, failed(i)));
   // 2 of 10 name the file; none fails: W is the prior's
@@ -272,6 +332,22 @@ test('carry: a recorded change moves each changed line\'s history to its new tex
   recordRun(map, [cov([1, 3])], o);
   assert.deepEqual(Object.keys(map.history.lines).sort(), ['src/p.mjs\0return Math.floor(a * r);\0' + test, 'src/p.mjs\0return Math.floor(r * a);\0' + test].sort());
   assert.ok(riskOf(map.history, test, 'line', [{ file: 'src/p.mjs', text: '  return Math.floor(r * a);' }]) > PRIOR.line);
+});
+
+test('carryLines: a line\'s history goes to its new text when its text changed, in its file only (§102)', () => {
+  const h = emptyHistory();
+  h.lines['src/a.ts\0return x;\0t'] = { n: 1, f: 1 };
+  // a line the change leaves as it is
+  h.lines['src/a.ts\0const k = 1;\0t'] = { n: 1, f: 1 };
+  // the same text in another file, of a name as long, by another test
+  h.lines['src/b.ts\0return x;\0u'] = { n: 1, f: 1 };
+  carryLines(h, 'src/a.ts', [
+    ['  return x;', '  return y;'],
+    // the same text again in the file, re-indented only: no change of its own, nor one that keeps the line where it was
+    ['  return x;', '    return x;'],
+  ]);
+  assert.deepEqual(Object.keys(h.lines).sort(), ['src/a.ts\0const k = 1;\0t', 'src/a.ts\0return x;\0t', 'src/a.ts\0return y;\0t', 'src/b.ts\0return x;\0u']);
+  assert.deepEqual(h.lines['src/a.ts\0return y;\0t'], { n: 1, f: 1 });
 });
 
 function ctxOf(cores: number, ds: { ms: number; risk?: number }[], o: { live?: boolean; overhead?: number; maxWorkers?: number; parallelTests?: boolean; retries?: number } = {}): PlanContext {

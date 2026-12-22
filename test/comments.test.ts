@@ -7,8 +7,9 @@ const code = (file: string, text: string) => codeByLine(file, text);
 test('comments: JS/TS by the parser, a // in a string or a regex is none', () => {
   const js = ['function g(url) {', '  if (/^https?:\\/\\//.test(url)) return 1; // a URL', "  const s = 'http://x'; /* c */ f();", '  return `a // b', '${s /* in */}`; // done', '}'].join('\n');
   assert.deepEqual(code('a.js', js), ['function g(url) {', '  if (/^https?:\\/\\//.test(url)) return 1;', "  const s = 'http://x'; f();", '  return `a // b', '${s }`;', '}']);
-  // ones a tool reads: code
-  const kept = ['#!/usr/bin/env node', '/** @vitest-environment jsdom */', '/// <reference types="node" />', 'export const a = /*#__PURE__*/ g(); //# sourceMappingURL=a.js.map'].join('\n');
+  // ones a tool reads: code (the environment comment in two pieces: Vitest reads it in any text of
+  // a test file, a string too, and runs the file in jsdom, as mutation/ runs these tests in Vitest)
+  const kept = ['#!/usr/bin/env node', '/** @vitest' + '-environment jsdom */', '/// <reference types="node" />', 'export const a = /*#__PURE__*/ g(); //# sourceMappingURL=a.js.map'].join('\n');
   assert.deepEqual(code('a.ts', kept), kept.split('\n'));
   // a /// of words is a doc comment, as in Rust (§88): no tool reads it
   assert.deepEqual(code('a.ts', '/// The bulk threshold.\n///<amd-module name="a"/>\nexport const BULK = 5;'), ['', '///<amd-module name="a"/>', 'export const BULK = 5;']);

@@ -398,3 +398,33 @@ test('node-test-reporter: when each test started (started_at), from its own proc
     else assert.ok(at.b1! - at.a1! >= 590, `${at.b1! - at.a1!}`);
   }
 });
+
+test("node-test-reporter: what node reports as it happens, from the files beside a test's, between the test's point and its start, does not lose its start (§102)", async () => {
+  // (its import adds the started hook to this process's flags: as they were, for the tests after)
+  const flags = [...process.execArgv];
+  const { default: tap } = await import('../src/node-test-reporter.mjs');
+  process.execArgv.splice(0, Infinity, ...flags);
+  const point = (name: string, n: number) => ({ name, nesting: 0, testNumber: n, file: '/r/a.test.mjs', line: n, column: 1, details: { duration_ms: 1, type: 'test' } });
+  const started = (ms: number, nesting = 0) => ({ type: 'test:diagnostic', data: { message: `proctor:started_at ${ms}`, nesting, file: '/r/a.test.mjs' } });
+  const b = (type: string, name: string, nesting = 0) => ({ type, data: { name, nesting, file: '/r/b.test.mjs' } });
+  // the order node gave once with three files in processes of their own, on a busy machine
+  const events = [
+    { type: 'test:start', data: point('a1', 1) },
+    { type: 'test:pass', data: point('a1', 1) },
+    b('test:enqueue', 'b2s', 1),
+    b('test:dequeue', 'b2s', 1),
+    b('test:complete', 'b2s', 1),
+    started(1000),
+    { type: 'test:start', data: point('a2', 2) },
+    { type: 'test:pass', data: point('a2', 2) },
+    { type: 'test:stdout', data: { message: 'out', file: '/r/a.test.mjs' } },
+    b('test:complete', 'b.test.mjs'),
+    started(2000),
+    { type: 'test:plan', data: { nesting: 0, count: 2 } },
+  ];
+  let out = '';
+  for await (const s of tap((async function* () { yield* events; })())) out += s;
+  const cs = parseAll('tap', out, 'unit');
+  assert.deepEqual(cs.map((c) => [c.name.join(' > '), c.startedAt]), [['a1', 1000], ['a2', 2000]], out);
+  assert.ok(!out.includes('proctor:started_at') && !out.includes('b2s'), out);
+});

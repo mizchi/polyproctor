@@ -1,6 +1,8 @@
 // The temporary directories of a test file: made in the OS's (tmpdir()), removed when the file's
 // process exits, as it passes or fails (PPR_KEEP_TMP=1 keeps them, to look into a failure). Not those
-// of a process killed (SIGKILL), nor what a process the test left running writes after.
+// of a process killed (SIGKILL), nor what a process the test left running writes after. Vitest
+// (mutation/) runs many test files in a process it kills at the end: there each file's are removed as
+// the file ends (removeTempDirs, mutation/vitest-setup.ts).
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,4 +27,10 @@ export function tempDir(prefix: string): string {
   const d = mkdtempSync(join(tmpdir(), prefix));
   made.push(d);
   return d;
+}
+
+/** Remove the directories made so far, now, not at the process's exit (mutation/vitest-setup.ts). */
+export function removeTempDirs(): void {
+  process.off('exit', removeAll);
+  removeAll();
 }

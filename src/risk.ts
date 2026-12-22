@@ -243,6 +243,3 @@ export function riskOf(
   }
   return Math.max(idle, p);
 }
-
-/** P(at least one fails), independent */
-export const anyFails = (ps: number[]) => 1 - ps.reduce((a, p) => a * (1 - p), 1);

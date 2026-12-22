@@ -9,6 +9,8 @@
 # A re-run ("Re-run failed jobs") goes on from the attempt before: the units that passed in it are not
 # run again (--resume: the state's checkpoint of this run and commit, from the cache; §86). A re-run
 # with "Enable debug logging" runs every test again.
+# Mutation tests (mutator, §102), on both: the mutants in the change (the pull request's, the push's),
+# each run against the tests that run its code; a report, not a gate yet (docs/results.md §102).
 name: ci
 on:
   push:
@@ -138,3 +140,35 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - run: npm run test:node
+
+  # mutation tests of the change (§102): mutator mutates src/*.ts in the change's lines and runs each
+  # mutant against the tests that ran its line, ppr's tests in Vitest (mutation/: mutator runs Vitest,
+  # not node:test), on Node 24, which mutator needs. A report: undetected mutants are warnings on the
+  # diff; the job fails when the tests fail with no mutant, not when a mutant survives. Its .mutator/
+  # (each mutant's verdict, with what it depends on) is cached, so what did not change is not run again
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest coverage
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - run: rustup component add llvm-tools
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - uses: mizchi/mutator@v0.5.12
+        with:
+          # a push: its commits; a pull request: its base (the action's default)
+          since: ${{ github.event_name == 'push' && github.event.before || '' }}
+          time-budget: '900'

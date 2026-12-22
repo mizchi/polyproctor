@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Writable } from 'node:stream';
 import { test } from 'node:test';
 import { killTree } from '../src/cpu.ts';
@@ -79,6 +79,14 @@ const proc = (pid: number, f: string) => {
   }
 };
 const comm = (pid: number) => proc(pid, 'comm').trim();
+/** a node process: by its executable, as its name is node on Node 22 but MainThread on Node 24 (it names its main thread) */
+const isNode = (pid: number) => {
+  try {
+    return /^node(\.exe)?$/.test(basename(readlinkSync(`/proc/${pid}/exe`)));
+  } catch {
+    return false;
+  }
+};
 const envOf = (pid: number) => proc(pid, 'environ').split('\0');
 
 /** the reapers of ppr process `of` (its environment's PROCTOR_REAPER_OF), running the reaper: not the shell that starts it, nor node not yet at it */
@@ -159,7 +167,7 @@ test("ppr's whole tree killed (a CI job's end, killTree of an outer ppr): its re
 test("every node process of the run killed at once (pkill -9 node): its reaper is not named node, and kills what is left of the batch (not node) and removes the directory", { skip: !linux && 'the name by /proc' }, () =>
   killed(async (ppr, { tmp }) => {
     assert.ok(await until(() => reapersOf(ppr.pid!).length === 1), 'a reaper, named ppr-reaper');
-    const named = runOf(ppr.pid!, tmp).filter((p) => comm(p) === 'node');
+    const named = runOf(ppr.pid!, tmp).filter(isNode);
     assert.ok(named.includes(ppr.pid!) && named.length >= 4, `${named.length} node processes`);
     killAll(named);
   }),

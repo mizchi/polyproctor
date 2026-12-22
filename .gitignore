@@ -8,3 +8,4 @@ fixtures/**/.pytest_cache/
 test-results/
 dist/
 src/__pycache__/
+.mutator/

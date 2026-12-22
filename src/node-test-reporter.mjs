@@ -26,6 +26,8 @@ const inProcess = process.execArgv.some((x) => /^--(experimental-)?test-isolatio
 const started = new URL('./node-test-started.mjs', import.meta.url).href;
 if (!inProcess && !process.execArgv.includes(started)) process.execArgv.push('--import', started);
 const STARTED = /^proctor:started_at (\d+)$/;
+/** the events this reporter writes something for */
+const WRITTEN = new Set(['test:start', 'test:pass', 'test:fail', 'test:plan', 'test:diagnostic']);
 
 export default async function* tap(source) {
   yield 'TAP version 14\n';
@@ -44,12 +46,16 @@ export default async function* tap(source) {
       if (held && held.nesting === (data.nesting ?? 0)) held.startedAt = Number(STARTED.exec(data.message)[1]);
       continue;
     }
-    if (held) yield flush();
-    const indent = '    '.repeat(data?.nesting ?? 0);
     if (type === 'test:dequeue' && inProcess) {
       const k = keyOf(data);
       dequeued.set(k, [...(dequeued.get(k) ?? []), Date.now()]);
-    } else if (type === 'test:start') yield `${indent}# Subtest: ${escape(data.name)}\n`;
+    }
+    // what node reports as it happens (a test queued, taken, done) comes between a test's point and
+    // its start, from the files that run beside it: only what is written lets the point go (§102)
+    if (!WRITTEN.has(type) || (type === 'test:diagnostic' && data.nesting)) continue;
+    if (held) yield flush();
+    const indent = '    '.repeat(data?.nesting ?? 0);
+    if (type === 'test:start') yield `${indent}# Subtest: ${escape(data.name)}\n`;
     else if (type === 'test:pass' || type === 'test:fail') {
       const d = data.details ?? {};
       const ok = type === 'test:pass';

@@ -1,0 +1,10 @@
+{
+  "28kiid8synb": {
+    "reason": "equivalent: a's untrimmed text differs from a.trim() in truth only when a is blank, and no blank line is in the history (lines are keyed by code lines' text)",
+    "where": "src/risk.ts:191:35 a.trim() -> a"
+  },
+  "pmxktcw83p": {
+    "reason": "equivalent: with no pair to carry the loop changes nothing; the return only saves the walk over the history",
+    "where": "src/risk.ts:192:7 !to.size -> false"
+  }
+}
