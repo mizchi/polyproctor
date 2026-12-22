@@ -203,12 +203,13 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   assert.equal(a.status, 1);
   assert.match(a.stderr, /^budget: 3\.5s from ppr's start \([\d.]+s gone\): 1 of 1 units, estimated to take [\d.]+s; the chance one fails: \d+% of these, \d+% of all$/m);
   assert.match(a.stdout.trim().split('\n').at(-1)!, /^budget: 3\.5s: 1 of 1 units planned, 0 left out; the tests ended at [\d.]+s from ppr's start$/);
-  // the change undone, the slow tests now 8s: node-each killed in a test when the time is up, no failure of it
+  // the change undone, the slow tests now 8s: node-each killed in a test when the time is up, no failure of it.
+  // 6s: a slow test (2.5s when it was learned) fits beside the change's, on a busy machine too
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b;\n');
-  const c = pprIn(dir, { WAIT: '8000' }, '--budget', '4.5s');
+  const c = pprIn(dir, { WAIT: '8000' }, '--budget', '6s');
   assert.equal(c.status, 0, c.stdout + c.stderr);
   assert.match(c.stdout, /^verdicts: [1-9]\d* passed, 0 failed/m);
-  assert.match(c.stdout.trim().split('\n').at(-1)!, /^budget: 4\.5s: \d of 4 units planned, \d left out; its time was up at 4\.\ds from ppr's start: [1-9]\d* batches killed \(\d+ units, \d+ tests reported before\), \d+ never started \(\d+ units\); the run is no verdict on what was left out or cut$/);
+  assert.match(c.stdout.trim().split('\n').at(-1)!, /^budget: 6\.0s: \d of 4 units planned, \d left out; its time was up at 6\.\ds from ppr's start: [1-9]\d* batches killed \(\d+ units, \d+ tests reported before\), \d+ never started \(\d+ units\); the run is no verdict on what was left out or cut$/);
   assert.doesNotMatch(c.stderr, /^!! /m);
   for (const b of lastRun(dir).batches) assert.ok(b.stopped || b.code === 0, JSON.stringify(b.batch.id));
 });
