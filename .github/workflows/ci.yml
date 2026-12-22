@@ -167,7 +167,7 @@ jobs:
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      - uses: mizchi/mutator@v0.5.12
+      - uses: mizchi/mutator@v0.5.13
         with:
           # a push: its commits; a pull request: its base (the action's default)
           since: ${{ github.event_name == 'push' && github.event.before || '' }}
