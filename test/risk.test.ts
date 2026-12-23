@@ -431,6 +431,24 @@ test('bail: isolate a serial detector prefix only when it reduces the expected w
   assert.equal(planOptimized(ctx, { bail: true }).batches.length, 1);
 });
 
+test('bail: cheap serial retries can start with individual detectors even if the original probes were singletons', () => {
+  const ctx = ctxOf(1, Array.from({ length: 6 }, () => ({ ms: 550, risk: 0.2 })), { retries: 1, overhead: 30 });
+  ctx.est.failCase = () => ({ tests: 1, failing: 1, testMs: 500, fixedMs: 50 });
+  const plain = planOptimized(ctx, { bail: true });
+  const loaded: string[] = [];
+  const hinted = {
+    ...ctx, detectedMutation: (u: Unit) => loaded.includes(u.suite) && ['f4', 'f5'].includes(u.path),
+    mutationSelection: { load: (name: string) => loaded.push(name), generatedSuites: loaded, selectionMs: 0 },
+  };
+  const plan = planOptimized(hinted, { bail: true });
+  assert.deepEqual(loaded, ['s']);
+  assert.deepEqual(plan.batches.slice(0, 2).map((b) => b.units.map((u) => u.path)), [['f4'], ['f5']]);
+  assert.deepEqual(plan.batches.flatMap((b) => b.units.map((u) => u.path)).sort(), ['f0', 'f1', 'f2', 'f3', 'f4', 'f5']);
+  assert.deepEqual(makeBatches(hinted, ctx.config.suites[0], plan.search.shapes.s), plan.batches);
+  assert.ok(plan.estVerdictMs! <= plain.estVerdictMs!);
+  assert.deepEqual(planOptimized(hinted).batches.map((b) => b.id), planOptimized(ctx).batches.map((b) => b.id));
+});
+
 test('a detector tie cannot postpone a long file past the estimated end of its batch', () => {
   const ctx = ctxOf(2, [400, 100, 100].map((ms) => ({ ms, risk: ms / 1000 })), { retries: 1 });
   const plan = planOptimized({ ...ctx, detectedMutation: (u) => u.path !== 'f0' }, { fixed: { s: { m: 1, k: 2 } } });

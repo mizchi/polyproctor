@@ -3,7 +3,7 @@
 // a run that finds or reports no test does not pass (--pass-with-no-tests lets it).
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -137,6 +137,54 @@ console.log(JSON.stringify({schemaVersion:1, basis:'snapshot', detections:[{file
   const kpi = JSON.parse(readFileSync(join(dir, '.proctor/cfg/kpi.jsonl'), 'utf8').trim());
   assert.deepEqual(kpi.mutation.generatedSuites, ['js']);
   assert.ok(kpi.mutation.selectionMs > 0 && kpi.mutation.selectionMs <= kpi.startupMs);
+});
+
+test('--mutator-cache: reuse only the same ref, tree, configuration and snapshot', () => {
+  const dir = project();
+  const write = (file: string, text: string) => writeFileSync(join(dir, file), text);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir });
+  for (const d of ['node_modules/.bin', '.mutator/scopes']) mkdirSync(join(dir, d), { recursive: true });
+  write('.gitignore', '.mutator/\n.proctor/\nnode_modules/\nrunner.json\n');
+  write('tests/a.t', 'a');
+  write('tests/b.t', 'b');
+  write('mutator.config.json', '{}');
+  const snapshot = '.mutator/scopes/sample.json';
+  write(snapshot, JSON.stringify({ envFiles: ['runner.json'] }));
+  const bin = join(dir, 'node_modules/.bin/mutator');
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync('.mutator/calls', 'x');
+const file = fs.readFileSync('tests/a.t', 'utf8') === 'a' ? 'tests/b.t' : 'tests/a.t';
+console.log(JSON.stringify({schemaVersion:1,basis:'snapshot',detections:[{file,kills:1}]}));`, { mode: 0o755 });
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base');
+  const plan = (ref = 'HEAD') => {
+    const r = ppr(dir, 'plan', '--config', 'cfg.json', '--affected', '--mutator-since', 's=' + ref, '--mutator-cache', '--json');
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const first = plan();
+  assert.deepEqual(first.mutation.generatedSuites, ['s']);
+  const hit = plan();
+  assert.deepEqual(hit.mutation.generatedSuites, []);
+  assert.deepEqual(hit.mutation.cachedSuites, ['s']);
+  assert.deepEqual(hit.batches, first.batches);
+  assert.equal(hit.batches[0].units[0].path, 'tests/b.t');
+  write('tests/a.t', 'A');
+  assert.equal(plan().batches[0].units[0].path, 'tests/a.t');
+  for (const [file, content] of [['untracked.ts', 'a'], ['untracked.ts', 'b'], ['runner.json', '{}'], [snapshot, '{}'], ['mutator.config.json', '{"runner":"vitest"}']]) {
+    write(file, content);
+    assert.deepEqual(plan().mutation.generatedSuites, ['s']);
+  }
+  assert.deepEqual(plan('HEAD~0').mutation.generatedSuites, ['s']);
+  assert.equal(readFileSync(join(dir, '.mutator/calls'), 'utf8'), 'xxxxxxxx');
+  git('add', 'untracked.ts');
+  assert.deepEqual(plan('HEAD~0').mutation.generatedSuites, ['s']);
+  assert.deepEqual(plan('HEAD~0').mutation.cachedSuites, ['s']);
+  write('mutator.config.js', 'export default {}');
+  assert.deepEqual(plan().mutation.generatedSuites, ['s']);
+  assert.deepEqual(plan().mutation.generatedSuites, ['s']);
 });
 
 test('--mutator-since: reject ambiguous input and fail before running tests if selection fails', () => {

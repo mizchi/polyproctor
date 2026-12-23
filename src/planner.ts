@@ -109,7 +109,7 @@ export interface Shape {
    * runs again as soon as it ends, not when the others of its batch do (§85)
    */
   apart?: boolean;
-  /** --bail: take this many leading detector files out of a single serial batch for an earlier retry. */
+  /** --bail: leading detectors in the serial probe, together or one per invocation. */
   detectorProbe?: number;
 }
 
@@ -127,7 +127,7 @@ export interface PlanContext {
   /** Break fail-first ties with past detections, without changing risks or selecting units. */
   detectedMutation?: (unit: Unit) => boolean;
   /** Resolve optional reports after the search. The caller caches each suite across budget refits. */
-  mutationSelection?: { load: (suite: string) => void; generatedSuites: string[]; selectionMs: number };
+  mutationSelection?: { load: (suite: string) => void; generatedSuites: string[]; cachedSuites?: string[]; selectionMs: number };
   /** whether a suite's runner reports each result as it comes (else at its batch's end) */
   live?: (suite: string) => boolean;
   /**
@@ -174,7 +174,8 @@ export function mutationStats(ctx: PlanContext, batches: Batch[]): Plan['mutatio
     }
   }
   const selection = ctx.mutationSelection;
-  return { matchedUnits, mixedTies, ...(selection && { generatedSuites: [...selection.generatedSuites], selectionMs: selection.selectionMs }) };
+  return { matchedUnits, mixedTies, ...(selection && { generatedSuites: [...selection.generatedSuites], selectionMs: selection.selectionMs }),
+    ...(selection?.cachedSuites && { cachedSuites: [...selection.cachedSuites] }) };
 }
 
 /** Only after choosing batches: a different probe or shape also changes when retries can start. */
@@ -342,21 +343,17 @@ export function makeBatches(ctx: PlanContext, suite: SuiteSpec, shape: Shape): B
   let units = ctx.units.get(suite.name) ?? [];
   const failFirst = ctx.order === 'fail-first';
   const out: Batch[] = [];
-  if (failFirst && shape.probe) {
+  const probe = shape.probe ?? shape.detectorProbe;
+  if (failFirst && probe) {
+    // Serial batches start with the LPT order before breaking ties, as in the unsplit batch.
+    if (shape.detectorProbe) units = lptPartition(units, (u) => ctx.est.unitMs(u, 1), 1)[0];
     const order = failFirstOrder(ctx, units, shape.k);
-    if (shape.apart) order.slice(0, shape.probe).forEach((u, i) => out.push(batchOf(ctx, suite, [u], 1, `${suite.name}#probe${i + 1}`)));
-    else out.push(batchOf(ctx, suite, order.slice(0, shape.probe), shape.k, `${suite.name}#probe`));
-    units = order.slice(shape.probe);
+    if (shape.apart) order.slice(0, probe).forEach((u, i) => out.push(batchOf(ctx, suite, [u], 1, `${suite.name}#probe${i + 1}`)));
+    else out.push(batchOf(ctx, suite, order.slice(0, probe), shape.k, `${suite.name}#probe`));
+    units = order.slice(probe);
   }
   const groups = lptPartition(units, (u) => ctx.est.unitMs(u, shape.k), shape.m);
   const one = groups.length === 1 && !out.length;
-  if (failFirst && one && shape.k === 1 && shape.detectorProbe && shape.detectorProbe < units.length) {
-    const ordered = failFirstOrder(ctx, groups[0], 1);
-    return [
-      batchOf(ctx, suite, ordered.slice(0, shape.detectorProbe), 1, `${suite.name}#probe`),
-      batchOf(ctx, suite, ordered.slice(shape.detectorProbe), 1, `${suite.name}#1`),
-    ];
-  }
   out.push(...groups.map((g, i) => batchOf(ctx, suite, failFirst ? batchOrder(ctx, suite, g, shape.k) : g, shape.k, one ? suite.name : `${suite.name}#${i + 1}`)));
   return out;
 }
@@ -1063,20 +1060,40 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
   // Only a run that stops at the verdict saves the tail. Compare E[V] including the
   // extra launch on green runs, keeping the order, workers and other suites in place.
   if (opts.bail && failFirst && ctx.detectedMutation) {
-    for (const b of order) {
-      const shape = shapes.get(b.suite)!;
-      const suite = suiteOf(ctx, b.suite);
-      if (fixed[b.suite] || suite.splittable === false || shape.probe || shape.m !== 1 || shape.k !== 1) continue;
-      const detectorProbe = detectorPrefix(ctx, suite, b.units);
+    for (const suite of suites) {
+      const name = suite.name;
+      const shape = shapes.get(name)!;
+      if (fixed[name] || suite.splittable === false || shape.m !== 1 || shape.k !== 1) continue;
+      let units = order.find((b) => b.suite === name)!.units;
+      if (shape.probe) {
+        // Do not move work across concurrent batches. A wholly tied serial run
+        // can already have one-file probes, even with no ties left inside them.
+        if (suites.length !== 1 || ctx.config.cores !== 1) continue;
+        const all = ctx.units.get(name)!;
+        if (!all.every((u) => riskOfUnit(u) === riskOfUnit(all[0]) && isRisky(u) === isRisky(all[0])
+          && ctx.est.unitMs(u, 1) === ctx.est.unitMs(all[0], 1)) || !all.some((u) => u.path !== all[0].path)) continue;
+        const selection = ctx.mutationSelection;
+        if (selection && !selection.generatedSuites.includes(name) && !selection.cachedSuites?.includes(name)) selection.load(name);
+        units = failFirstOrder(ctx, all, 1);
+      }
+      const detectorProbe = detectorPrefix(ctx, suite, units);
       if (!detectorProbe) continue;
-      const split = { ...shape, detectorProbe };
-      const candidate = order.flatMap((batch) => batch === b ? makeBatches(ctx, suite, split) : [batch]);
-      const trial = resim(candidate);
-      evaluations++;
-      if (expectedVerdictMs(ctx, trial) < expectedVerdictMs(ctx, schedule) - 0.5) {
-        shapes.set(b.suite, split);
-        order = candidate;
-        schedule = trial;
+      const split = { m: 1, k: 1, detectorProbe };
+      const candidates: Shape[] = [split];
+      if (detectorProbe > 1) candidates.push({ ...split, apart: true });
+      if (shape.apart && shape.probe && shape.probe > detectorProbe) candidates.push({ ...shape, detectorProbe });
+      for (const option of candidates) {
+        const batches = makeBatches(ctx, suite, option);
+        const candidate = shape.probe ? batches : order.flatMap((b) => b.suite === name ? batches : [b]);
+        const trial = resim(candidate);
+        evaluations++;
+        const gain = expectedVerdictMs(ctx, schedule) - expectedVerdictMs(ctx, trial);
+        // Equal estimates: prefer the same one-file probes with detectors first.
+        if (gain > 0.5 || (gain >= 0 && shape.apart && option.apart && (option.probe ?? detectorProbe) === shape.probe)) {
+          shapes.set(name, option);
+          order = candidate;
+          schedule = trial;
+        }
       }
     }
   }

@@ -5,6 +5,17 @@ import { CO_FAIL_DECAY, CO_FAIL_PRIOR, History, fitInterference, fitOverhead, mo
 import type { Unit } from '../src/model.ts';
 import { tempDir } from './tmp.ts';
 
+test('node-each has a small launch prior until the suite measures its own overhead', () => {
+  const h = new History(join(tempDir('proctor-launch-'), 'history.json'));
+  const suites = ['{ppr}/src/node-each.mjs', 'src/node-each.mjs', 'other.mjs'].map((file) => ({
+    name: file, adapter: 'command' as const, cwd: '.', command: { run: ['node', file, '--', '{units}'], format: 'tap' as const },
+  }));
+  const est = h.estimates({ cores: 1, services: [], suites }, (s) => s, () => 50);
+  assert.deepEqual(suites.map((s) => est.overheadMs(s.name)), [30, 1000, 1000]);
+  h.observeOverhead(suites[0].name, 430, 2, 1, 50);
+  assert.equal(est.overheadMs(suites[0].name), 330);
+});
+
 test('a weight observed under contention moves the estimate less', () => {
   const h = new History(join(tempDir('proctor-history-test-'), 'history.json'));
   h.observeWeight('s', 1.0);

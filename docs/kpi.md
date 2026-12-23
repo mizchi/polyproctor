@@ -28,7 +28,7 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 | 影響範囲の予測: 大きさ | 予測した unit の、計画した unit に対する割合 | `impact: predicted units / planned` |
 | 最初に落ちた unit の順位 | 確定した失敗を出した最初の unit の前に、計画が始める unit の数 + 1。計画が同時に始める unit（同時に始まる batch の、同じ波の unit）は同じ順位（1 が最良） | `firstFailRank` |
 | 変異を検出した unit | fail-first で読み込んだ検出履歴に suite とファイルが一致した unit の数。1 ファイルで何個検出しても 1。生成を省いた suite の検出履歴は数えない | `mutation.matchedUnits` |
-| 検出履歴の生成 | `--mutator-since` で実際に mutator を呼んだ suite の一覧と、生成・読み込みに費やした合計 ms。呼ばなければ空配列と 0。`startupMs` に含まれるので合計時間には足さない（§109） | `mutation.generatedSuites`、`mutation.selectionMs` |
+| 検出履歴の生成 | `--mutator-since` で mutator を呼んだ suite と、`--mutator-cache` で再利用した suite。合計 ms は入力の照合と生成・読み込みを含む。履歴が不要なら 0。`startupMs` に含まれるので合計時間には足さない（§109、§112） | `mutation.generatedSuites`、`mutation.cachedSuites`、`mutation.selectionMs` |
 | 検出の有無が分かれた同点 | 同じ batch で、失敗の見込みによる分類と並べ替えの値が同じ unit のうち、検出の有無が混在するグループの数。実際に順番が変わったかは両方の `plan --json` の開始順を比べる（§103） | `mutation.mixedTies` |
 
 - 予測は、変更が触れた unit だ（カバレッジの map から、`--affected` と同じ規則。src/affected.ts）。map がない実行は予測しない（`predicted` がない）。`--affected` でなくても予測して記録するので、全部を流す main への push で、予測の外で落ちたテストが見える。

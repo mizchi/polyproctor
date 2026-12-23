@@ -182,9 +182,13 @@ npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
 
 In `plan` and `run`, fail-first chooses the batches before using the report. Within each batch, detecting files win ties unless the new order would increase the batch's estimated duration. Selection and failure probabilities stay the same. Use one flag per suite. The JSON path is relative to the invocation directory and the test paths inside it are relative to the suite's `cwd`.
 
-To stop at the first confirmed failure, run `npx ppr run --affected --bail --mutator-since js=HEAD`. With `--bail`, the default optimizer also considers splitting a single batch on one worker. It puts the leading detectors in their own batch so they can retry sooner, but only if the expected verdict improves including the extra launch on passing runs. Pass the same flags to `plan` to preview the split. See [§111 for measurements and limits](docs/results.md#111-先頭の検出ファイルを分けてリトライを早める2026-12-23).
+To stop at the first confirmed failure, run `npx ppr run --affected --bail --mutator-since js=HEAD`. For a serial run, the default optimizer compares running the leading detectors together with giving each its own batch. It counts the extra launches in the expected time to a verdict. Pass the same flags to `plan` to preview the split.
+
+When running `plan` and `run` on the same edit, add `--mutator-cache` to both to reuse the detecting files if the inputs match. The first lookup adds work. This requires a Git root with a local mutator, `mutator.config.json` and a local snapshot. Dynamic settings, plugins and shared snapshots bypass the cache. Leave the flag off when other inputs such as ignored files can affect the result. See [§112](docs/results.md#112-直列の先行バッチと検出履歴の再利用2026-12-23).
 
 For `schemaVersion: 1`, ppr reads `detections[].file` for positive kill counts. Static selections and empty detections leave the order alone. Older, unversioned reports use `killers`. An unsupported version exits with code 2 before tests run.
+
+Other runners can provide the same ordering signal with `--detections SUITE=FILE`. Use cargo-mutants' `mutants.out/outcomes.json` with its logs, a manifest pairing baseline and mutated `go test -json` logs, or a list of units and positive kill counts. Use one source per suite. [Input formats and examples](docs/results.md#113-rust-と-go-で検出したテストを先に流す2026-12-23).
 
 Use `ppr plan --affected --json --mutator-selection js=.proctor/mutator.json` to inspect the plan before running. Under `mutation`, `matchedUnits` counts selected files with detections and `mixedTies` counts tied groups with both kinds of files. A tie can leave the parallel start order unchanged. Generate the JSON from the previous snapshot before refreshing it. See [the measurements](docs/results.md#103-fail-first-で同点のときに変異の検出履歴を使う2026-12-23).
 

@@ -180,9 +180,13 @@ npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
 
 `plan` と `run` の fail-first では、バッチを決めてから検出履歴を使う。同じバッチ内で同点なら、変異を検出したファイルを先にする。バッチの所要時間の見積もりが増えるときは元の順序を保つ。テストの選択と失敗確率は変えない。フラグは suite ごとに 1 つ渡せる。JSON の場所はコマンドを打つディレクトリから、JSON 内のテストの場所は suite の `cwd` からの相対パス。
 
-リトライを待って最初の失敗で止めるには `npx ppr run --affected --bail --mutator-since js=HEAD` を使う。`--bail` を付けると、既定の探索は 1 バッチ・1 ワーカーの suite で、先頭の検出ファイルだけを別バッチにする案も比べる。残りを待たずにリトライでき、全件成功時の追加起動も含めて判定が早まる見込みなら分ける。`plan` にも同じ指定を渡せる。[実測と適用条件は §111](docs/results.md#111-先頭の検出ファイルを分けてリトライを早める2026-12-23)。
+リトライ後に最初の失敗が確定したら止めるには `npx ppr run --affected --bail --mutator-since js=HEAD` を使う。既定の探索では直列実行の先頭の検出ファイルをまとめる案と、1 件ずつ流す案を比べる。追加の起動も判定時間の見積もりに入れる。`plan` に同じ指定を渡せば、選んだバッチを確認できる。
+
+同じ変更で `plan` と `run` を続ける場合は両方に `--mutator-cache` を付けると、入力が一致したときに検出ファイルを再利用する。初回は照合の分だけ遅くなる。Git のルートでローカルの mutator、`mutator.config.json` と snapshot を使う場合が対象。動的設定、プラグイン、共有キャッシュは毎回生成する。照合範囲外の入力（Git が無視するファイルなど）が結果に影響する場合は付けない。実測は [§112](docs/results.md#112-直列の先行バッチと検出履歴の再利用2026-12-23)。
 
 `schemaVersion: 1` では検出数が正の `detections[].file` を読む。静的解析だけの場合と検出が空の場合は順序を変えない。バージョンのない旧形式は `killers` を読む。未対応のバージョンはテスト実行前に終了コード 2 で止まる。
+
+他のランナーの検出履歴も `--detections SUITE=FILE` で渡せる。cargo-mutants の `mutants.out/outcomes.json` とログ、変異前後の `go test -json` のログを組にした JSON、または unit と検出数の一覧を使う。suite ごとに入力は 1 つ。[入力の形式と例](docs/results.md#113-rust-と-go-で検出したテストを先に流す2026-12-23)。
 
 `ppr plan --affected --json --mutator-selection js=.proctor/mutator.json` で実行前に計画を確認できる。`mutation.matchedUnits` は選んだファイルのうち検出履歴がある数、`mutation.mixedTies` は検出の有無が分かれた同点グループの数。同点でも並列実行の開始順が変わらないことがある。前回のスナップショットを更新する前に JSON を作る。[測定結果は §103](docs/results.md#103-fail-first-で同点のときに変異の検出履歴を使う2026-12-23)。
 

@@ -137,10 +137,12 @@ export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, S
     `gap to lower bound ${(((plan.estMakespanMs - lb.ms) / lb.ms) * 100).toFixed(1)}%`,
   ];
   if (plan.mutation) {
-    const { matchedUnits, mixedTies, generatedSuites, selectionMs } = plan.mutation;
-    if (generatedSuites) lines.push(generatedSuites.length
+    const { matchedUnits, mixedTies, generatedSuites, cachedSuites, selectionMs } = plan.mutation;
+    if (cachedSuites?.length) lines.push(`mutator cache hit: ${cachedSuites.join(', ')} (${selectionMs} ms total selection)`);
+    if (generatedSuites && !cachedSuites?.length) lines.push(generatedSuites.length
       ? `mutator select-tests: ${generatedSuites.join(', ')} in ${selectionMs} ms`
       : 'mutator select-tests: skipped');
+    else if (generatedSuites?.length) lines.push(`mutator select-tests: ${generatedSuites.join(', ')}`);
     lines.push(`mutation detections: ${matchedUnits} matched unit${matchedUnits === 1 ? '' : 's'}, ${mixedTies} mixed tie${mixedTies === 1 ? '' : 's'}`);
   }
   if (plan.estEndMs !== undefined) lines.push(`expected end ${s1(plan.estEndMs)} (the units the change may break failing, together or apart, with their retries)`);
@@ -150,7 +152,7 @@ export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, S
   if (plan.search) {
     const f = plan.search.admitFactor;
     for (const [name, shape] of Object.entries(plan.search.shapes)) {
-      if (shape.detectorProbe) lines.push(`mutation probe: ${name} starts ${shape.detectorProbe} unit${shape.detectorProbe === 1 ? '' : 's'} in a separate batch`);
+      if (shape.detectorProbe) lines.push(`mutation probe: ${name} starts ${shape.detectorProbe} unit${shape.detectorProbe === 1 ? '' : 's'} ${shape.apart ? 'in individual batches' : 'in a separate batch'}`);
     }
     lines.push(`shapes: ${Object.entries(plan.search.shapes).map(([s, sh]) => `${s}=${sh.m}x${sh.k}`).join(' ')} (batches x workers), priority=${plan.search.priority}, admit=${Number.isFinite(f) ? `${f}xC` : 'unbounded'}`);
   }

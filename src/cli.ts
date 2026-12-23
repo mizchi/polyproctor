@@ -106,6 +106,9 @@
 //          FILE is relative to the current directory. Run mutator at the suite's cwd.
 // --mutator-since SUITE=REF (experimental, repeatable): run mutator select-tests in that suite's
 //          cwd only if a fail-first tie could start a queued file sooner. One source per suite.
+// --mutator-cache: reuse --mutator-since detections for an unchanged local Git project with JSON settings.
+// --detections SUITE=FILE (experimental, repeatable): order ties with unit detections,
+//          cargo-mutants outcomes.json or paired go test -json logs. One input per suite.
 // --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
 //          the batches running are killed, no other starts, and the run learns no times; the last line
 //          says what did not run (src/executor.ts, ExecOptions.bail). In plan and run the default
@@ -168,6 +171,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
 import { adapterFor, missingProgram, pathFor, treeKey } from './adapters.ts';
+import { cachedDetections } from './mutation-cache.ts';
+import { readDetections } from './detections.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { pruneRuns } from './runs.ts';
@@ -310,6 +315,8 @@ function parseFlags() {
     affected: { type: 'boolean', default: false },
     'mutator-selection': { type: 'string', multiple: true },
     'mutator-since': { type: 'string', multiple: true },
+    'mutator-cache': { type: 'boolean' },
+    detections: { type: 'string', multiple: true },
     /** run, affected: only the tests that reach these paths (src/affected.ts, scopeChoice) */
     scope: { type: 'string', multiple: true },
     /** run: leave the coverage map as it is */
@@ -558,20 +565,28 @@ function mutationFiles(text: string, flag: string, file: string, fix: string): S
   return files;
 }
 
-function mutationDetectors(config: Config): Pick<PlanContext, 'detectedMutation' | 'mutationSelection'> {
-  if (!flags['mutator-selection'] && !flags['mutator-since']) return {};
+async function mutationDetectors(config: Config): Promise<Pick<PlanContext, 'detectedMutation' | 'mutationSelection'>> {
+  if (!flags['mutator-selection'] && !flags['mutator-since'] && !flags.detections) return {};
   const bySuite = new Map<string, Set<string>>();
   const pending = new Map<string, { cwd: string; ref: string }>();
-  for (const flag of ['mutator-selection', 'mutator-since'] as const) {
+  for (const flag of ['mutator-selection', 'mutator-since', 'detections'] as const) {
     for (const arg of flags[flag] ?? []) {
       const split = arg.indexOf('=');
       if (split < 1 || split === arg.length - 1)
-        throw new UsageError(`--${flag} expects SUITE=${flag === 'mutator-selection' ? 'FILE' : 'REF'}`);
+        throw new UsageError(`--${flag} expects SUITE=${flag === 'mutator-since' ? 'REF' : 'FILE'}`);
       const suite = arg.slice(0, split);
       const value = arg.slice(split + 1);
       const spec = config.suites.find((s) => s.name === suite);
       if (!spec) throw new UsageError(`--${flag}: no suite ${suite}`);
       if (bySuite.has(suite) || pending.has(suite)) throw new UsageError(`--${flag}: duplicate suite ${suite}`);
+      if (flag === 'detections') {
+        try {
+          bySuite.set(suite, await readDetections(value, spec, join(root, spec.cwd)));
+        } catch (e) {
+          throw new UsageError(`--detections: ${suite}: ${(e as Error).message}`, `check the detection report at ${value}`);
+        }
+        continue;
+      }
       if (flag === 'mutator-since') {
         if (value.startsWith('-')) throw new UsageError(`--mutator-since: expected a Git ref for ${suite}`);
         pending.set(suite, { cwd: join(root, spec.cwd), ref: value });
@@ -591,22 +606,28 @@ function mutationDetectors(config: Config): Pick<PlanContext, 'detectedMutation'
   if (!pending.size) return { detectedMutation };
   const mutationSelection: NonNullable<PlanContext['mutationSelection']> = {
     generatedSuites: [], selectionMs: 0,
+    ...(flags['mutator-cache'] && { cachedSuites: [] }),
     load(suite) {
       const source = pending.get(suite);
       if (!source) return;
       const { cwd, ref } = source;
       const start = performance.now();
-      const r = spawnSync('mutator', ['select-tests', '--since', ref, '--format', 'json'], {
-        cwd, env: { ...process.env, PATH: pathFor(cwd) }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-      });
-      const fix = `check mutator select-tests in ${cwd}, or pass --mutator-selection ${suite}=FILE`;
-      if (r.error || r.status !== 0) {
-        const reason = r.error?.message ?? (r.stderr.trim().split('\n')[0] || r.signal || `exit ${r.status}`);
-        throw new UsageError(`--mutator-since: ${suite}: ${reason}`, fix);
-      }
-      bySuite.set(suite, mutationFiles(r.stdout, '--mutator-since', suite, fix));
+      const generate = () => {
+        const r = spawnSync('mutator', ['select-tests', '--since', ref, '--format', 'json'], {
+          cwd, env: { ...process.env, PATH: pathFor(cwd) }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+        });
+        const fix = `check mutator select-tests in ${cwd}, or pass --mutator-selection ${suite}=FILE`;
+        if (r.error || r.status !== 0) {
+          const reason = r.error?.message ?? (r.stderr.trim().split('\n')[0] || r.signal || `exit ${r.status}`);
+          throw new UsageError(`--mutator-since: ${suite}: ${reason}`, fix);
+        }
+        return mutationFiles(r.stdout, '--mutator-since', suite, fix);
+      };
+      const { files, cached } = flags['mutator-cache'] ? cachedDetections(stateDir, suite, cwd, ref, generate) : { files: generate(), cached: false };
+      bySuite.set(suite, files);
       pending.delete(suite);
-      mutationSelection.generatedSuites.push(suite);
+      if (cached) mutationSelection.cachedSuites!.push(suite);
+      else mutationSelection.generatedSuites.push(suite);
       mutationSelection.selectionMs += Math.round(performance.now() - start);
     },
   };
@@ -616,7 +637,7 @@ function mutationDetectors(config: Config): Pick<PlanContext, 'detectedMutation'
 async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
   const raw = readConfig();
   checkCwds(raw);
-  const mutation = mutationDetectors(raw);
+  const mutation = await mutationDetectors(raw);
   const chromium = findChromium();
   // --own-browser: Playwright workers launch their own Chromium (Playwright's default),
   // so the suite no longer waits for the shared browser service.

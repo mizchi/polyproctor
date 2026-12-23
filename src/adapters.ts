@@ -398,12 +398,12 @@ function goExec(env: NodeJS.ProcessEnv = process.env): { flag: string[]; env: Re
   const prog = sh ? ['sh', GO_EXEC_SH] : [process.execPath, GO_EXEC_MJS];
   return { flag: ['-exec', prog.map(goQuote).join(' ')], env: theirs ? { PROCTOR_GO_EXEC: theirs } : {} };
 }
+export function goUnitOf(cwd: string) {
+  const mod = /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))![1];
+  return (pkg: string) => (pkg === mod ? './' : pkg.startsWith(`${mod}/`) ? `./${pkg.slice(mod.length + 1)}` : pkg);
+}
+
 function goAdapter(): Adapter {
-  const modOf = (cwd: string) => /^module\s+(\S+)/m.exec(readFileSync(join(cwd, 'go.mod'), 'utf8'))![1];
-  const unitOf = (cwd: string) => {
-    const mod = modOf(cwd);
-    return (pkg: string) => (pkg === mod ? './' : pkg.startsWith(`${mod}/`) ? `./${pkg.slice(mod.length + 1)}` : pkg);
-  };
   return {
     perUnitOverheadPriorMs: 300, // each package is its own test binary: compile + link
     async discover(cwd) {
@@ -411,7 +411,7 @@ function goAdapter(): Adapter {
       return stdout.trim().split('\n').filter(Boolean).map((d) => './' + relative(cwd, d)).sort();
     },
     invocation(cwd, units, k, _out, _grep, tests) {
-      const unit = unitOf(cwd);
+      const unit = goUnitOf(cwd);
       const exec = goExec();
       // -count=1: Go caches passing results, which would hide the work we want to schedule
       const go = (run: string[], pkgs: string[]) => ['go', 'test', '-json', '-count=1', `-p=${k}`, ...exec.flag, ...run, ...pkgs];
@@ -428,7 +428,7 @@ function goAdapter(): Adapter {
       return { argv: [process.execPath, GO_EXEC_MJS, '--groups', JSON.stringify([go([], [...whole]), go(run, somePkgs)])], env: exec.env };
     },
     parse(cwd, _out, stdout) {
-      const unit = unitOf(cwd);
+      const unit = goUnitOf(cwd);
       const out: UnitResult[] = [];
       for (const line of stdout.split('\n')) {
         if (!line.startsWith('{')) continue;
@@ -439,7 +439,7 @@ function goAdapter(): Adapter {
       return out;
     },
     live(cwd, suite, tests) {
-      const unit = unitOf(cwd);
+      const unit = goUnitOf(cwd);
       // a package's own case asked for again
       const packages = new Set((tests ?? []).filter((t) => t.name.length === 1 && unit(t.name[0]) === t.file).map((t) => t.name[0]));
       const p = parser('go-json', suite, { packages });
@@ -619,6 +619,16 @@ export const exists = existsSync;
  */
 const CARGO_EACH = fileURLToPath(new URL('../src/cargo-each.mjs', import.meta.url));
 const CARGO_META = new URL('../src/cargo-meta.mjs', import.meta.url).href;
+export interface CargoTarget { pkg: string; kind: string; name: string; unit: string }
+/** Resolve both discovery and mutation evidence against the same tested workspace targets. */
+export async function cargoTargets(cwd: string): Promise<CargoTarget[]> {
+  const m = await import(CARGO_META);
+  const meta = m.cargoMetadata(cwd);
+  return m.selectedPackages(meta, cwd).flatMap((p: { name: string }) =>
+    m.testedTargets(p).map((t: { name: string; src_path: string }) => ({
+      pkg: p.name, kind: m.kindOf(t), name: t.name, unit: relative(cwd, t.src_path),
+    })));
+}
 type CargoFast = { argv: string[]; env: Record<string, string>; names: CargoNames; post(stdout: string, code: number): Promise<string> };
 type CargoEach = { fast(cwd: string, units: string[], k: number, out: string, o: { tests?: SelectedTest[]; coverage?: string; env?: Record<string, string | undefined> }): CargoFast | undefined };
 let cargoEach: Promise<CargoEach> | undefined;
@@ -649,9 +659,7 @@ export function cargoAdapter(suite?: SuiteSpec): Adapter {
         },
     async discover(cwd) {
       // what cargo test tests from here, from cargo metadata, kept while its sources stay (src/cargo-meta.mjs)
-      const m = await import(CARGO_META);
-      const meta = m.cargoMetadata(cwd);
-      return [...new Set(m.selectedPackages(meta, cwd).flatMap((p: unknown) => m.testedTargets(p).map((t: { src_path: string }) => relative(cwd, t.src_path))))].sort() as string[];
+      return [...new Set((await cargoTargets(cwd)).map((t) => t.unit))].sort();
     },
     invocation(cwd, units, k, out, _grep, tests) {
       const env = { CARGO_TERM_COLOR: 'never', ...covEnv(cwd, out) };

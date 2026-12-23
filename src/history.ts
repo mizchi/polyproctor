@@ -779,7 +779,11 @@ export class History {
 
   /** flat: ignore the stretch f(k), as the planner did before it was learned (for comparison) */
   estimates(config: Config, variant: (suite: string) => string, bPrior: (suite: string) => number, flat = false): Estimates {
-    const suiteAdapter = new Map(config.suites.map((s) => [s.name, s.adapter]));
+    // node-each starts one Node process per file. That cost is in b, not the launcher (§112).
+    const launch = new Map(config.suites.map((s) => {
+      const run = s.adapter === 'command' ? s.command?.run : undefined;
+      return [s.name, run?.[0] === 'node' && run[1] === '{ppr}/src/node-each.mjs' ? 30 : OVERHEAD_PRIOR[s.adapter]];
+    }));
     const serviceKind = new Map(config.services.map((s) => [s.name, s.kind]));
     // A unit never seen gets the median of its suite's known units (new files look like old ones).
     const medianMs = new Map<string, number>();
@@ -812,7 +816,7 @@ export class History {
       stretch: (suite, n) => (flat ? 1 : this.stretchAt(suite, n)),
       selfRate: (suite, k) => this.selfRateAt(variant(suite), k),
       interference: (suite, beside) => this.interferenceAt(suite, Object.fromEntries(beside.map((t) => [t, 1]))),
-      overheadMs: (suite) => ov(suite)?.a ?? OVERHEAD_PRIOR[suiteAdapter.get(suite)!] ?? 1000,
+      overheadMs: (suite) => ov(suite)?.a ?? launch.get(suite) ?? 1000,
       unitOverheadMs: (suite) => ov(suite)?.b ?? bPrior(suite),
       serviceStartMs: (name) => this.data.services[name]?.ms ?? SERVICE_PRIOR[serviceKind.get(name) ?? 'command'] ?? 1000,
       // unknown: one core per worker, the assumption the planner made before weights were learned

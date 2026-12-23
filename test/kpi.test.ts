@@ -304,8 +304,15 @@ function nodeProject() {
   return dir;
 }
 
-test('a detector probe retries a failure before the tail and runs the tail on green', () => {
+for (const individual of [true, false]) test(`a ${individual ? 'one-file' : 'grouped'} detector probe retries a failure before the tail and runs the tail on green`, () => {
   const dir = nodeProject();
+  if (!individual) {
+    // A custom launcher keeps the general command prior.
+    const file = join(dir, 'cfg.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.suites[0].command.run.splice(1, 0, '--no-warnings');
+    writeFileSync(file, JSON.stringify(cfg));
+  }
   for (const file of ['d', 'e', 'f']) {
     writeFileSync(join(dir, 'test', file + '.test.js'), `import { test } from 'node:test'; test('${file}', () => {});`);
   }
@@ -317,14 +324,15 @@ test('a detector probe retries a failure before the tail and runs the tail on gr
   writeFileSync(join(dir, 'hints.json'), JSON.stringify({ schemaVersion: 1, basis: 'snapshot', detections: files.map((file) => ({ file, kills: 1 })) }));
   args.push('--affected', '--mutator-selection', 'unit=hints.json', '--bail', '--no-record');
   const plan = JSON.parse(ppr(dir, ['plan', ...args, '--json']).stdout);
-  assert.deepEqual(plan.batches[0].units.map((u: Unit) => u.path), files);
+  assert.deepEqual(plan.batches.slice(0, individual ? 2 : 1).map((b: Batch) => b.units.map((u) => u.path)),
+    individual ? files.map((file) => [file]) : [files]);
   assert.equal(plan.search.shapes.unit.detectorProbe, 2);
   const last = () => readKpis(join(dir, '.proctor', 'cfg', 'kpi.jsonl')).at(-1)!;
   const red = ppr(dir, ['run', ...args], { KPI_BREAK: '1' });
   assert.equal(red.status, 1, red.stderr);
   assert.equal(last().bailed, true);
   assert.deepEqual(last().failedUnits, ['unit:test/c.test.js']);
-  assert.equal(last().tests, 2);
+  assert.equal(last().tests, individual ? 1 : 2);
   assert.ok((last().firstRetryWaitMs ?? -1) >= 0);
   assert.match(red.stdout, /mutation probe: unit.*2/);
   const green = ppr(dir, ['run', ...args]);

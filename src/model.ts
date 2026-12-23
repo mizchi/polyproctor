@@ -224,7 +224,7 @@ export type Strategy = 'sequential' | 'parallel' | 'optimized';
 
 export interface Plan {
   /** Optional diagnostics on the final fail-first batches, independent of the risk model. */
-  mutation?: { matchedUnits: number; mixedTies: number; generatedSuites?: string[]; selectionMs?: number };
+  mutation?: { matchedUnits: number; mixedTies: number; generatedSuites?: string[]; cachedSuites?: string[]; selectionMs?: number };
   strategy: Strategy;
   cores: number;
   /** Admission cap in workers: the executor never runs batches asking for more than this at once. */

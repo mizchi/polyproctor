@@ -6,6 +6,8 @@
 ```
 src/
   model.ts      データモデル（Suite, Unit, Batch, Service, Resource, Plan）
+  mutation-cache.ts  Git の比較元と作業ツリー、設定、snapshot が一致したときだけ検出ファイルを再利用する（112）
+  detections.ts  unit ごとの検出回数、cargo-mutants の結果とログ、go test の実行前後のログを検出した unit に変換する。test/detections.test.ts で CLI を通して確かめる（113）
   planner.ts    スケジューラ: LPT, シミュレータ（投入上限 + processor sharing）, 下界, 探索。batch の需要の段（`profileOf`）と、steal と ppr 自身が取るコアを引いた使えるコア（`capacityOf`、72）。fail-first の順序と、判定までの時間の期待値 E[V]（15）。落ちそうな unit が落ちるときの期待終了時間 E[T]（43）。一緒に落ちる場合と別々の場合の混合、再シミュレーション、リトライ（44）。batch の見積もりは、ランナーが渡した順に unit を空いたワーカーへ取るとみる（`listMakespan`、`listLoads`）。fail-first の batch の中の順は、p/t の順、長い unit を間に合うように先に出す順（`inTime`）、長い順のうち、その batch だけの E[V] と終わりの和が最小のもの（`batchOrder`、97）
   graph.ts      汎用のタスクグラフ（ノード、辺、資源、機械）と、そのイベント駆動のシミュレータ。planner.ts はこれを通してシミュレーションする（12）。節点の需要の段（`profile`、`cpuNow`、72）
   replay.ts     記録した計画を、batch・順序・投入のコスト・上限のまま、モデルの時間で再生する（12）
