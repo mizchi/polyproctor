@@ -144,6 +144,14 @@ const lastRunDir = (dir: string) => {
 const lastRun = (dir: string) => JSON.parse(readFileSync(join(lastRunDir(dir), 'result.json'), 'utf8'));
 const planned = (dir: string): string[] => JSON.parse(readFileSync(join(lastRunDir(dir), 'plan.json'), 'utf8')).batches.flatMap((b: { units: { path: string }[] }) => b.units.map((u) => u.path));
 
+// Both node-each projects run four files on two workers. Keep a busy first launch out of
+// the estimates, while still recording real per-test coverage and enforcing the real deadline.
+function budgetHistory(dir: string) {
+  const history = new History(join(dir, '.proctor', 'cfg', 'history.json'));
+  history.observeOverhead('u', 130, 4, 2, 50); // 30 ms to launch, 50 ms per file (§112)
+  return history;
+}
+
 test('--budget: the change\'s test first, as many others as fit; it says what it left out, and the tests end in the time', () => {
   const dir = tempDir('proctor-budget-');
   mkdirSync(join(dir, 'src'));
@@ -170,8 +178,7 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   writeFileSync(join(dir, 'src', 'a.mjs'), 'export const add = (a, b) => a + b;\n');
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b;\n');
   const head = "import { test } from 'node:test';\nconst wait = (ms) => new Promise((r) => setTimeout(r, ms));\n";
-  // Keep the real deadlines. Learning a busy first launch can price even z out of 3.5s.
-  const history = new History(join(dir, '.proctor', 'cfg', 'history.json'));
+  const history = budgetHistory(dir);
   const slowMs = 2500;
   for (const i of [1, 2, 3]) {
     const path = `test/s${i}.test.mjs`;
@@ -179,7 +186,6 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
     writeFileSync(join(dir, path), `${head}import { add } from '../src/a.mjs';\ntest('slow ${i}', async () => { await wait(Number(process.env.WAIT)); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
   }
   history.observeUnit({ suite: 'u', path: 'test/z.test.mjs' }, 200, false);
-  history.observeOverhead('u', 130, 4, 2, 50); // node-each: 30 ms to launch, 50 ms per file (§112)
   writeFileSync(join(dir, 'test', 'z.test.mjs'), `${head}import { mul } from '../src/m.mjs';\ntest('mul', async () => { await wait(200); if (mul(2, 3) !== 6) throw new Error('mul'); });\n`);
   const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '.');
@@ -252,16 +258,26 @@ test('--budget: of a long unit, the test the change reaches and that alone runs 
   writeFileSync(join(dir, 'src', 'r.mjs'), 'export const rare = (x) => x + 1;\n');
   const head = "import { test } from 'node:test';\nconst wait = (ms) => new Promise((r) => setTimeout(r, ms));\n";
   // long: the one test of src/r.mjs, and three slow ones of nothing the change touches
+  const history = budgetHistory(dir);
+  const slowMs = 1500;
+  const shortMs = 200;
+  const slow = [1, 2, 3].map((i) => `test('slow ${i}', async () => { await wait(${slowMs}); });\n`);
+  history.observeUnit({ suite: 'u', path: 'test/long.test.mjs' }, slow.length * slowMs, false);
   writeFileSync(
     join(dir, 'test', 'long.test.mjs'),
-    `${head}import { rare } from '../src/r.mjs';\ntest('rare', () => { if (rare(1) !== 2) throw new Error('rare'); });\n${[1, 2, 3].map((i) => `test('slow ${i}', async () => { await wait(1500); });\n`).join('')}`,
+    `${head}import { rare } from '../src/r.mjs';\ntest('rare', () => { if (rare(1) !== 2) throw new Error('rare'); });\n${slow.join('')}`,
   );
-  for (const i of [1, 2, 3]) writeFileSync(join(dir, 'test', `s${i}.test.mjs`), `${head}import { add } from '../src/a.mjs';\ntest('add ${i}', async () => { await wait(200); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
+  for (const i of [1, 2, 3]) {
+    const path = `test/s${i}.test.mjs`;
+    history.observeUnit({ suite: 'u', path }, shortMs, false);
+    writeFileSync(join(dir, path), `${head}import { add } from '../src/a.mjs';\ntest('add ${i}', async () => { await wait(${shortMs}); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
+  }
   const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '.');
   git('add', '-A');
   git('commit', '-qm', 'init');
-  assert.equal(ppr(dir).status, 0, 'a first run records the times and the coverage');
+  history.save();
+  assert.equal(ppr(dir, '--no-learn').status, 0, 'a first run records the coverage');
   // a line the three short tests run, and the line only rare runs (broken)
   writeFileSync(join(dir, 'src', 'a.mjs'), 'export const add = (a, b) => b + a;\n');
   writeFileSync(join(dir, 'src', 'r.mjs'), 'export const rare = (x) => x + 2;\n');
