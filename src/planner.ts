@@ -124,6 +124,8 @@ export interface PlanContext {
   order?: 'makespan' | 'fail-first';
   /** Break fail-first ties with past detections, without changing risks or selecting units. */
   detectedMutation?: (unit: Unit) => boolean;
+  /** Resolve optional reports after the search. The caller caches each suite across budget refits. */
+  mutationSelection?: { load: (suite: string) => void; generatedSuites: string[]; selectionMs: number };
   /** whether a suite's runner reports each result as it comes (else at its batch's end) */
   live?: (suite: string) => boolean;
   /**
@@ -169,13 +171,26 @@ export function mutationStats(ctx: PlanContext, batches: Batch[]): Plan['mutatio
       if (hits && hits < positions.length) mixedTies++;
     }
   }
-  return { matchedUnits, mixedTies };
+  const selection = ctx.mutationSelection;
+  return { matchedUnits, mixedTies, ...(selection && { generatedSuites: [...selection.generatedSuites], selectionMs: selection.selectionMs }) };
 }
 
 /** Only after choosing batches: a different probe or shape also changes when retries can start. */
 export function orderWithinBatches(ctx: PlanContext, batches: Batch[]): Batch[] {
   const detected = ctx.detectedMutation;
   if (!detected || ctx.order !== 'fail-first') return batches;
+  // All k initial slots start together. Only a tie extending into the queue can advance a file.
+  // Load before ordering any batch so the whole suite sees the same evidence.
+  if (ctx.mutationSelection) {
+    const needed = new Set<string>();
+    for (const b of batches) {
+      if (b.units.length <= b.workers || needed.has(b.suite)) continue;
+      const canAdvance = tieGroups(ctx, b).some((positions) =>
+        positions.at(-1)! >= b.workers && positions.some((i) => b.units[i].path !== b.units[positions[0]].path));
+      if (canAdvance) needed.add(b.suite);
+    }
+    for (const suite of needed) ctx.mutationSelection.load(suite);
+  }
   let changed = false;
   const result = batches.map((b) => {
     const units = [...b.units];

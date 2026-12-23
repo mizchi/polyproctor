@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +86,75 @@ console.log('1..' + files.length);`);
   writeFileSync(join(dir, 'hints.json'), JSON.stringify({ schemaVersion: 1, basis: 'static', detections: [] }));
   assert.deepEqual(run('--affected', ...hints), [files, files]);
   assert.deepEqual(metrics(), { matchedUnits: 0, mixedTies: 0 });
+});
+
+test('--mutator-since: pay for a report once, only when a tied file can start earlier', () => {
+  const dir = project();
+  const cwd = join(dir, 'app');
+  mkdirSync(join(cwd, 'node_modules/.bin'), { recursive: true });
+  const files = ['a.t', 'b.t', 'c.t', 'd.t'];
+  for (const file of files) writeFileSync(join(cwd, file), '');
+  const suite = { name: 'js', cwd: 'app', adapter: 'command', command: {
+    discover: { glob: '*.t' }, run: ['node', 'run.mjs', '{units}'], format: 'tap',
+  } };
+  writeFileSync(join(dir, 'cfg.json'), JSON.stringify({ cores: 4, suites: [suite] }));
+  writeFileSync(join(cwd, 'run.mjs'), `import { appendFileSync } from 'node:fs';
+const files = process.argv.slice(2);
+appendFileSync('ran', JSON.stringify(files) + '\\n');
+console.log('TAP version 13');
+files.forEach((f,i) => console.log('ok ' + (i+1) + ' - ' + f));
+console.log('1..' + files.length);`);
+  writeFileSync(join(cwd, 'node_modules/.bin/mutator'), `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs');
+appendFileSync('calls', JSON.stringify(process.argv.slice(2)) + '\\n');
+console.log(JSON.stringify({schemaVersion:1, basis:'snapshot', detections:[{file:'d.t', kills:1}]}));`, { mode: 0o755 });
+  const args = ['--config', 'cfg.json', '--affected', '--mutator-since', 'js=HEAD~2'];
+  const plan = (...extra: string[]) => {
+    const r = ppr(dir, 'plan', ...args, '--json', ...extra);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const calls = () => readFileSync(join(cwd, 'calls'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(plan('--order', 'makespan').mutation, undefined);
+  for (const shape of ['js=1x4', 'js=4x1']) {
+    assert.deepEqual(plan('--shapes', shape).mutation, { matchedUnits: 0, mixedTies: 0, selectionMs: 0, generatedSuites: [] });
+  }
+  const together = ppr(dir, 'plan', ...args, '--shapes', 'js=1x4');
+  assert.match(together.stdout, /mutator select-tests: skipped/);
+  assert.equal(existsSync(join(cwd, 'calls')), false);
+  const split = plan('--shapes', 'js=2x1');
+  assert.deepEqual(split.mutation.generatedSuites, ['js']);
+  assert.equal(split.mutation.matchedUnits, 1);
+  assert.equal(split.mutation.mixedTies, 1);
+  assert.ok(split.mutation.selectionMs > 0);
+  assert.deepEqual(calls(), [['select-tests', '--since', 'HEAD~2', '--format', 'json']]);
+  const run = ppr(dir, 'run', ...args, '--shapes', 'js=1x1', '--no-record', '--no-learn');
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'ran'), 'utf8')), ['d.t', 'a.t', 'b.t', 'c.t']);
+  assert.equal(calls().length, 2);
+  const detail = ppr(dir, 'plan', ...args, '--shapes', 'js=1x1');
+  assert.match(detail.stdout, /mutator select-tests: js in \d+ ms/);
+  const kpi = JSON.parse(readFileSync(join(dir, '.proctor/cfg/kpi.jsonl'), 'utf8').trim());
+  assert.deepEqual(kpi.mutation.generatedSuites, ['js']);
+  assert.ok(kpi.mutation.selectionMs > 0 && kpi.mutation.selectionMs <= kpi.startupMs);
+});
+
+test('--mutator-since: reject ambiguous input and fail before running tests if selection fails', () => {
+  const dir = project();
+  for (const file of ['a.t', 'b.t']) writeFileSync(join(dir, 'tests', file), '');
+  const run = (...args: string[]) => ppr(dir, 'run', '--config', 'cfg.json', '--order', 'fail-first', '--strategy', 'sequential', '--mutator-since', ...args);
+  usage(run('s='), /SUITE=REF/);
+  usage(run('bad=HEAD'), /no suite bad/);
+  usage(run('s=HEAD', '--mutator-since', 's=HEAD^'), /duplicate suite s/);
+  writeFileSync(join(dir, 'empty.json'), JSON.stringify({ killers: [] }));
+  usage(run('s=HEAD', '--mutator-selection', 's=empty.json'), /duplicate suite s/);
+  usage(run('s=--other'), /expected a Git ref/);
+  mkdirSync(join(dir, 'node_modules/.bin'), { recursive: true });
+  writeFileSync(join(dir, 'node_modules/.bin/mutator'), '#!/usr/bin/env node\nconsole.error("snapshot incompatible"); process.exit(1);', { mode: 0o755 });
+  usage(run('s=HEAD'), /--mutator-since.*snapshot incompatible/);
+  writeFileSync(join(dir, 'node_modules/.bin/mutator'), '#!/usr/bin/env node\nconsole.log("invalid")');
+  usage(run('s=HEAD'), /--mutator-since.*not valid JSON/);
+  assert.equal(existsSync(join(dir, '.proctor/cfg/runs')), false);
 });
 
 test('--mutator-selection: bad input is a usage error before running the tests', () => {

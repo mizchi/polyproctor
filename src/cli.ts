@@ -104,6 +104,8 @@
 // --mutator-selection SUITE=FILE (experimental, repeatable): break fail-first ties in plan and run
 //          with detecting files from `mutator select-tests --since REF --format json`.
 //          FILE is relative to the current directory. Run mutator at the suite's cwd.
+// --mutator-since SUITE=REF (experimental, repeatable): run mutator select-tests in that suite's
+//          cwd only if a fail-first tie could start a queued file sooner. One source per suite.
 // --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
 //          the batches running are killed, no other starts, and the run learns no times; the last line
 //          says what did not run (src/executor.ts, ExecOptions.bail)
@@ -157,14 +159,14 @@ mark('cli: modules loaded');
 // the tests) gets it (src/status.ts)
 const statusToken = process.env.PPR_STATUS_TOKEN;
 delete process.env.PPR_STATUS_TOKEN;
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Adapter } from './adapters.ts';
-import { adapterFor, missingProgram, treeKey } from './adapters.ts';
+import { adapterFor, missingProgram, pathFor, treeKey } from './adapters.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { pruneRuns } from './runs.ts';
@@ -306,6 +308,7 @@ function parseFlags() {
     /** run: only the tests a change since they last ran touches (src/affected.ts) */
     affected: { type: 'boolean', default: false },
     'mutator-selection': { type: 'string', multiple: true },
+    'mutator-since': { type: 'string', multiple: true },
     /** run, affected: only the tests that reach these paths (src/affected.ts, scopeChoice) */
     scope: { type: 'string', multiple: true },
     /** run: leave the coverage map as it is */
@@ -521,54 +524,98 @@ function checkPrograms(config: Config): void {
 }
 
 /** Only the suite-relative file is shared across runners. Their test names and ids can differ. */
-function mutationDetectors(config: Config, selections: string[]): (unit: Unit) => boolean {
-  const bySuite = new Map<string, Set<string>>();
-  for (const arg of selections) {
-    const split = arg.indexOf('=');
-    if (split < 1 || split === arg.length - 1) throw new UsageError('--mutator-selection expects SUITE=FILE');
-    const suite = arg.slice(0, split);
-    const file = arg.slice(split + 1);
-    if (!config.suites.some((s) => s.name === suite)) throw new UsageError(`--mutator-selection: no suite ${suite}`);
-    if (bySuite.has(suite)) throw new UsageError(`--mutator-selection: duplicate suite ${suite}`);
-    const fix = `run \`mutator select-tests --since REF --format json\` in suite ${suite}'s cwd and save its output to ${file}`;
-    let data: unknown;
-    try {
-      data = JSON.parse(readFileSync(file, 'utf8'));
-    } catch (e) {
-      throw new UsageError(`--mutator-selection: cannot read ${file}: ${(e as Error).message}`, fix);
-    }
-    if (!data || typeof data !== 'object') throw new UsageError(`--mutator-selection: ${file} needs a selection object`, fix);
-    // Read only the fields needed to order files. A future format must not silently fall back to legacy killers.
-    let rows: unknown;
-    let field: string;
-    if ('schemaVersion' in data) {
-      if (data.schemaVersion !== 1) throw new UsageError(`--mutator-selection: unsupported schemaVersion in ${file} (expected 1)`, fix);
-      if (!('basis' in data) || (data.basis !== 'snapshot' && data.basis !== 'static'))
-        throw new UsageError(`--mutator-selection: ${file} needs a snapshot or static basis`, fix);
-      field = 'detections';
-      rows = 'detections' in data && data.detections;
-      if (data.basis === 'static' && Array.isArray(rows) && rows.length)
-        throw new UsageError(`--mutator-selection: static selection in ${file} cannot contain detections`, fix);
-    } else {
-      field = 'killers';
-      rows = 'killers' in data && data.killers;
-    }
-    if (!Array.isArray(rows)) throw new UsageError(`--mutator-selection: ${file} needs a ${field} array`, fix);
-    const files = new Set<string>();
-    for (const row of rows) {
-      if (typeof row?.file !== 'string' || !row.file || !Number.isSafeInteger(row.kills) || row.kills < 1)
-        throw new UsageError(`--mutator-selection: ${file} needs a file and a positive kill count in each ${field} entry`, fix);
-      files.add(normalize(row.file));
-    }
-    bySuite.set(suite, files);
+function mutationFiles(text: string, flag: string, file: string, fix: string): Set<string> {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new UsageError(`${flag}: ${file} is not valid JSON`, fix);
   }
-  return (u) => bySuite.get(u.suite)?.has(normalize(u.path)) ?? false;
+  if (!data || typeof data !== 'object') throw new UsageError(`${flag}: ${file} needs a selection object`, fix);
+  // Read only the fields needed to order files. A future format must not silently fall back to legacy killers.
+  let rows: unknown;
+  let field: string;
+  if ('schemaVersion' in data) {
+    if (data.schemaVersion !== 1) throw new UsageError(`${flag}: unsupported schemaVersion in ${file} (expected 1)`, fix);
+    if (!('basis' in data) || (data.basis !== 'snapshot' && data.basis !== 'static'))
+      throw new UsageError(`${flag}: ${file} needs a snapshot or static basis`, fix);
+    field = 'detections';
+    rows = 'detections' in data && data.detections;
+    if (data.basis === 'static' && Array.isArray(rows) && rows.length)
+      throw new UsageError(`${flag}: static selection in ${file} cannot contain detections`, fix);
+  } else {
+    field = 'killers';
+    rows = 'killers' in data && data.killers;
+  }
+  if (!Array.isArray(rows)) throw new UsageError(`${flag}: ${file} needs a ${field} array`, fix);
+  const files = new Set<string>();
+  for (const row of rows) {
+    if (typeof row?.file !== 'string' || !row.file || !Number.isSafeInteger(row.kills) || row.kills < 1)
+      throw new UsageError(`${flag}: ${file} needs a file and a positive kill count in each ${field} entry`, fix);
+    files.add(normalize(row.file));
+  }
+  return files;
+}
+
+function mutationDetectors(config: Config): Pick<PlanContext, 'detectedMutation' | 'mutationSelection'> {
+  if (!flags['mutator-selection'] && !flags['mutator-since']) return {};
+  const bySuite = new Map<string, Set<string>>();
+  const pending = new Map<string, { cwd: string; ref: string }>();
+  for (const flag of ['mutator-selection', 'mutator-since'] as const) {
+    for (const arg of flags[flag] ?? []) {
+      const split = arg.indexOf('=');
+      if (split < 1 || split === arg.length - 1)
+        throw new UsageError(`--${flag} expects SUITE=${flag === 'mutator-selection' ? 'FILE' : 'REF'}`);
+      const suite = arg.slice(0, split);
+      const value = arg.slice(split + 1);
+      const spec = config.suites.find((s) => s.name === suite);
+      if (!spec) throw new UsageError(`--${flag}: no suite ${suite}`);
+      if (bySuite.has(suite) || pending.has(suite)) throw new UsageError(`--${flag}: duplicate suite ${suite}`);
+      if (flag === 'mutator-since') {
+        if (value.startsWith('-')) throw new UsageError(`--mutator-since: expected a Git ref for ${suite}`);
+        pending.set(suite, { cwd: join(root, spec.cwd), ref: value });
+        continue;
+      }
+      const fix = `run \`mutator select-tests --since REF --format json\` in suite ${suite}'s cwd and save its output to ${value}`;
+      let text: string;
+      try {
+        text = readFileSync(value, 'utf8');
+      } catch (e) {
+        throw new UsageError(`--mutator-selection: cannot read ${value}: ${(e as Error).message}`, fix);
+      }
+      bySuite.set(suite, mutationFiles(text, '--mutator-selection', value, fix));
+    }
+  }
+  const detectedMutation = (u: Unit) => bySuite.get(u.suite)?.has(normalize(u.path)) ?? false;
+  if (!pending.size) return { detectedMutation };
+  const mutationSelection: NonNullable<PlanContext['mutationSelection']> = {
+    generatedSuites: [], selectionMs: 0,
+    load(suite) {
+      const source = pending.get(suite);
+      if (!source) return;
+      const { cwd, ref } = source;
+      const start = performance.now();
+      const r = spawnSync('mutator', ['select-tests', '--since', ref, '--format', 'json'], {
+        cwd, env: { ...process.env, PATH: pathFor(cwd) }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+      });
+      const fix = `check mutator select-tests in ${cwd}, or pass --mutator-selection ${suite}=FILE`;
+      if (r.error || r.status !== 0) {
+        const reason = r.error?.message ?? (r.stderr.trim().split('\n')[0] || r.signal || `exit ${r.status}`);
+        throw new UsageError(`--mutator-since: ${suite}: ${reason}`, fix);
+      }
+      bySuite.set(suite, mutationFiles(r.stdout, '--mutator-since', suite, fix));
+      pending.delete(suite);
+      mutationSelection.generatedSuites.push(suite);
+      mutationSelection.selectionMs += Math.round(performance.now() - start);
+    },
+  };
+  return { detectedMutation, mutationSelection };
 }
 
 async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Setup> {
   const raw = readConfig();
   checkCwds(raw);
-  const detectedMutation = flags['mutator-selection'] && mutationDetectors(raw, flags['mutator-selection']);
+  const mutation = mutationDetectors(raw);
   const chromium = findChromium();
   // --own-browser: Playwright workers launch their own Chromium (Playwright's default),
   // so the suite no longer waits for the shared browser service.
@@ -596,7 +643,7 @@ async function setup(opts: { ownBrowser: boolean; cores?: number }): Promise<Set
     // per-unit overhead whole (its process, its file's load: as long for one test as for all, §99)
     const est = only ? { ...est0, unitMs: (u: Unit, k: number) => partMs(est0.unitMs(u, k), est0.unitOverheadMs?.(u.suite) ?? 0, only.share.get(unitId(u)) ?? 1) } : est0;
     const units = only?.units ?? units0;
-    const order = { order: planOrder(), detectedMutation, live: (suite: string) => !!adapters.get(suite)?.live };
+    const order = { order: planOrder(), ...mutation, live: (suite: string) => !!adapters.get(suite)?.live };
     if (model === 'workers') return { config: cfg, units, est, demand: 'workers', ...order };
     return { config: cfg, units, est: model === 'util' ? { ...est, cpuWeight: () => 1 } : est, demand: 'busy', ...order };
   };

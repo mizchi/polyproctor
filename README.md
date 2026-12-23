@@ -164,7 +164,15 @@ npm install --save-dev polyproctor
 npx ppr run --affected
 ```
 
-**Experimental fail-first tie breaker.** If you use [mutator](https://github.com/mizchi/mutator), run it on the baseline to record which tests detected mutations. For a suite named `js` with `cwd` set to `.`, regenerate the hints after each edit.
+**Experimental fail-first tie breaker.** If you use [mutator](https://github.com/mizchi/mutator), run it on the baseline to record which tests detected mutations. For a suite named `js`, let ppr request a report only when a tied file could start sooner.
+
+```sh
+npx ppr run --affected --mutator-since js=HEAD
+```
+
+Both `plan` and `run` can invoke `mutator select-tests --since HEAD --format json` in the suite's `cwd`. Install mutator there and keep the baseline settings in its configuration. The command runs at most once per suite per invocation. It is skipped when all tied files start together. In `plan --json` and the run's KPI, `mutation.generatedSuites` lists the suites that ran it and `mutation.selectionMs` measures its cost, already included in startup. See [the comparison in §109](docs/results.md#109-開始順が変わりうるときだけ-mutator-を呼ぶ2026-12-23).
+
+To share a report between commands or pass extra mutator flags, generate the JSON yourself after each edit. This example uses a suite with `cwd` set to `.`.
 
 ```sh
 mkdir -p .proctor

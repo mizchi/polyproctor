@@ -162,7 +162,15 @@ npm install --save-dev polyproctor
 npx ppr run --affected
 ```
 
-**実験機能。** [mutator](https://github.com/mizchi/mutator) を変更前に一度流し、変異を検出したテストを記録しておく。suite 名が `js`、`cwd` が `.` なら、編集ごとに次を実行する。
+**実験機能。** [mutator](https://github.com/mizchi/mutator) を変更前に一度流し、変異を検出したテストを記録しておく。たとえば `js` という suite で、同点のファイルを早く開始できる場合だけ検出履歴を取得するには次を実行する。
+
+```sh
+npx ppr run --affected --mutator-since js=HEAD
+```
+
+`plan` と `run` は suite の `cwd` で `mutator select-tests --since HEAD --format json` を呼ぶ。そこに mutator をインストールし、変更前と同じ設定を構成ファイルに置く。呼び出しは 1 コマンドで suite ごとに最大 1 回。同点のファイルが全部同時に始まるときは呼ばない。`plan --json` と run の KPI には、呼んだ suite を `mutation.generatedSuites`、起動時間に含まれる生成時間を `mutation.selectionMs` に記録する。[比較は §109](docs/results.md#109-開始順が変わりうるときだけ-mutator-を呼ぶ2026-12-23)。
+
+複数のコマンドで同じ JSON を使う場合や、mutator に追加の引数を渡す場合は、編集のたびに自分で生成する。たとえば `cwd` が `.` なら次のようにする。
 
 ```sh
 mkdir -p .proctor

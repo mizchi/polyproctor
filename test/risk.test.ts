@@ -413,6 +413,19 @@ test('a detector tie cannot postpone a long file past the estimated end of its b
   assert.deepEqual(plan.schedule[0].batch.units.map((u) => u.path), ['f0', 'f1', 'f2']);
 });
 
+test('defer detection when only the initial workers tie, even with a longer queue', () => {
+  const ctx = ctxOf(2, [{ ms: 300 }, { ms: 300 }, { ms: 100 }]);
+  const loaded: string[] = [];
+  const plan = (k: number) => planOptimized({
+    ...ctx, detectedMutation: (u) => loaded.includes(u.suite) && u.path === 'f1',
+    mutationSelection: { load: (suite) => loaded.push(suite), generatedSuites: loaded, selectionMs: 0 },
+  }, { fixed: { s: { m: 1, k } } });
+  assert.deepEqual(plan(2).batches[0].units.map((u) => u.path), ['f0', 'f1', 'f2']);
+  assert.deepEqual(loaded, []);
+  assert.deepEqual(plan(1).batches[0].units.map((u) => u.path), ['f1', 'f0', 'f2']);
+  assert.deepEqual(loaded, ['s']);
+});
+
 test('mutation stats count each mixed score once per final batch, even for partial units', () => {
   const ctx = ctxOf(1, [
     { ms: 100, risk: 0.2 }, { ms: 200, risk: 0.4 }, { ms: 100, risk: 0.2 },
