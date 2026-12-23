@@ -1,11 +1,7 @@
 {
-  "128o15qra0z": {
+  "13fz8zpq02": {
     "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
-    "where": "src/comments.ts:1521:12 j < le -> true"
-  },
-  "13ac07qtngl": {
-    "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
-    "where": "src/comments.ts:1546:16 e < le -> e <= le"
+    "where": "src/comments.ts:1638:16 e < le -> e <= le"
   },
   "144rjzghqxy": {
     "reason": "equivalent: for JS and TS, n and its scan are not read (the memo key and the lex come from the parse)",
@@ -35,6 +31,10 @@
     "reason": "equivalent: inner holds only the comments the reader met inside this string (from i to k), in their order, so none starts before at or ends after k",
     "where": "src/comments.ts:1289:13 c[0] < at || c[1] > k -> false"
   },
+  "199vo1xtf2i": {
+    "reason": "equivalent: blanks that end a line outside a keep span are trimmed by every caller; on a line whose break is in a string (a tail) they are the string's text, a keep span copied as it is",
+    "where": "src/comments.ts:1639:13 e === le -> false"
+  },
   "19b7oqa2ia3": {
     "reason": "equivalent: no other oxc node type contains these names (the regex without one anchor matches the same types)",
     "where": "src/comments.ts:1168:14 /^(ArrowFunction|Function)Expression$/ -> /^(ArrowFunction|Function)Expression/"
@@ -43,13 +43,13 @@
     "reason": "equivalent: inner holds only the comments the reader met inside this string (from i to k), in their order, so none starts before at or ends after k",
     "where": "src/comments.ts:1289:26 c[1] > k -> false"
   },
+  "1aeykywuj1": {
+    "reason": "equivalent: an annotation follows a name or a pattern (its ? or !, comments too, between), so the scan back stops at a character before text[0]; at j = 0 too, text[0] is no blank, ? or !",
+    "where": "src/comments.ts:1208:31 j >= 0 -> j > 0"
+  },
   "1b2kycza10e": {
     "reason": "equivalent: an abstract method has no body, so it adds no routine anyway",
     "where": "src/comments.ts:1172:68 'TSAbstractMethodDefinition' -> ''"
-  },
-  "1b5fwtk41pk": {
-    "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
-    "where": "src/comments.ts:1546:16 e < le -> true"
   },
   "1bf470z2640": {
     "reason": "equivalent: p reaches b with no blank after n only when the string's last character is the break n, and none ends right after a break: a line string and a block scalar end before theirs, a here-document at its terminator, a quasi at ` or ${",
@@ -87,9 +87,9 @@
     "reason": "equivalent: oxc always gives these fields (body, decorators, declarations, a type), so the ?? default is never read",
     "where": "src/comments.ts:1170:63 [] -> [\"Stryker was here!\"]"
   },
-  "1gf2u9701hc": {
-    "reason": "equivalent: an annotation follows a name (its ? or ! between), so the scan back stops before text[0]; at j = -1, text[j] is undefined and the regex fails anyway",
-    "where": "src/comments.ts:1117:64 j >= 0 -> j > 0"
+  "1fufgwpxi2h": {
+    "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
+    "where": "src/comments.ts:1638:16 e < le -> true"
   },
   "1hriodp8cmp": {
     "reason": "equivalent: a break at offset 0 is found only from 0, the start of a string at 0, and no string starts with a break",
@@ -130,10 +130,6 @@
   "1o875unsmd2": {
     "reason": "equivalent: p only skips pieces that end at or before the keep span's start; a piece left unskipped overlaps nothing, so the loop over it pushes nothing",
     "where": "src/comments.ts:1626:33 pieces[p][1] <= x -> pieces[p][1] < x"
-  },
-  "1oijkv3i8t9": {
-    "reason": "equivalent: blanks that end a line outside a keep span are trimmed by every caller; on a line whose break is in a string (a tail) they are the string's text, a keep span copied as it is",
-    "where": "src/comments.ts:1547:13 e === le -> false"
   },
   "1oodfyvghpz": {
     "reason": "equivalent: of the top-level statements that the filter's other arms leave, only ExportNamedDeclaration has a source",
@@ -191,10 +187,6 @@
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
     "where": "src/comments.ts:1303:7 m.size >= 256 -> m.size > 256"
   },
-  "1y3u363xddo": {
-    "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
-    "where": "src/comments.ts:1521:12 j < le -> j <= le"
-  },
   "1yblcwa59c4": {
     "reason": "equivalent: the loop visits only pieces with u < y and v > x, so a nonempty keep span overlaps each (and min/max of the two ends agree on it); an empty span (an empty template quasi) sits between two marks, no blank, so splitting a run there changes nothing",
     "where": "src/comments.ts:1629:11 Math.max(x, u) < Math.min(y, v) -> Math.max(x, u) <= Math.min(y, v)"
@@ -210,6 +202,10 @@
   "20op3m82dd3": {
     "reason": "equivalent: every string starts at its opener (a quote, a marker, a here-document's <<, a block scalar's indicator) and a template quasi right after ` or }, never at a blank or a break, so the trailing blanks of a line it holds start at or after its start",
     "where": "src/comments.ts:1447:35 a <= x -> true"
+  },
+  "20ugm3cznlk": {
+    "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
+    "where": "src/comments.ts:1613:12 j < le -> true"
   },
   "21b4sslal13": {
     "reason": "equivalent: oxc's tree has no parent keys, and null, undefined and primitives return at once in walk",
@@ -267,6 +263,10 @@
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
     "where": "src/comments.ts:1301:7 !m -> true"
   },
+  "2dc4wfpsih0": {
+    "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
+    "where": "src/comments.ts:1613:12 j < le -> j <= le"
+  },
   "2dkkoskljf8": {
     "reason": "equivalent: no other oxc node type contains these names (the regex without one anchor matches the same types)",
     "where": "src/comments.ts:1174:67 /^(PropertyDefinition|AccessorProperty)$/ -> /(PropertyDefinition|AccessorProperty)$/"
@@ -279,9 +279,9 @@
     "reason": "equivalent: oxc always gives these fields (body, decorators, declarations, a type), so the ?? default is never read",
     "where": "src/comments.ts:1185:42 '' -> 'Stryker was here!'"
   },
-  "3etdqg6dx1": {
+  "2u6twbcdmy": {
     "reason": "equivalent: k here only feeds the cpp test kept(j), and no keep span ends at a line's first non-blank: strings end with their quote, comments before their break, so the stale span is never one that ends at j",
-    "where": "src/comments.ts:1522:31 keep[k][1] <= j -> keep[k][1] < j"
+    "where": "src/comments.ts:1614:31 keep[k][1] <= j -> keep[k][1] < j"
   },
   "3r1dba9f83": {
     "reason": "equivalent: a line comment ends after its mark, so its end is never 0 (it is -1 when no line break follows)",
@@ -290,6 +290,10 @@
   "3v4cqd2arr": {
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
     "where": "src/comments.ts:1281:54 '.' -> ''"
+  },
+  "48g32544eu": {
+    "reason": "equivalent: at i = t.length the slice is the token's last character alone, and pairs are read by two characters (l + r) only",
+    "where": "src/comments.ts:950:52 i < t.length -> i <= t.length"
   },
   "56a8frcte3": {
     "reason": "equivalent: oxc always gives these fields (body, decorators, declarations, a type), so the ?? default is never read",
@@ -310,6 +314,10 @@
   "9svzdzjlnz": {
     "reason": "equivalent: oxc gives a namespace's body as a TSModuleBlock (a dotted name A.B is a qualified id with one block) or none",
     "where": "src/comments.ts:1089:24 body.type === 'TSModuleBlock' -> true"
+  },
+  "a41p1ngrce": {
+    "reason": "equivalent: /^\\d/ reads the word's first character only, and the slice starts at i either way; the word is empty only when i = j - 1, and then out[j - 1] is the . itself, no digit",
+    "where": "src/comments.ts:1590:52 j - 1 -> j + 1"
   },
   "chtyfdy1ui": {
     "reason": "equivalent: the loop visits only pieces with u < y and v > x, so a nonempty keep span overlaps each (and min/max of the two ends agree on it); an empty span (an empty template quasi) sits between two marks, no blank, so splitting a run there changes nothing",
@@ -386,10 +394,6 @@
   "ted9nwf4xq": {
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
     "where": "src/comments.ts:1287:7 commentMemo.size >= 256 -> commentMemo.size < 256"
-  },
-  "tejaqqpa7n": {
-    "reason": "equivalent: an annotation follows a name (its ? or ! between), so the scan back stops before text[0]; at j = -1, text[j] is undefined and the regex fails anyway",
-    "where": "src/comments.ts:1117:64 j >= 0 -> true"
   },
   "tpe8cij4jm": {
     "reason": "equivalent: Go's example spans (code) start at their func, never where a comment starts",

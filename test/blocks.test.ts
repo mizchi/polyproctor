@@ -62,8 +62,8 @@ test('a block is a statement at the top of the file: comments, continuations and
   );
   // its text: without comments (a trailing one too, not the // in a string), blank lines and indent, the
   // blanks between tokens that are no code squeezed (§110)
-  assert.equal(bs[2].text, 'export function total(items){\nreturn items.reduce((s,i) => s + i.price,0);\n}');
-  assert.equal(bs[4].text, "const url = 'http://example.com';");
+  assert.equal(bs[2].text, 'export function total(items){\nreturn items.reduce((s,i)=>s+i.price,0);\n}');
+  assert.equal(bs[4].text, "const url='http://example.com';");
   assert.equal(bs[6].text.split('\n')[0], '@sealed');
   // the blocks a test ran: those that hold a line its coverage ran
   assert.deepEqual(ranBlocks(SRC, 'x.mjs', [9, 28]), ['export function total', "test 'a'"]);
@@ -316,7 +316,7 @@ def test_lookup():
   // a docstring and a comment are not its text; its indent is
   assert.equal(b[2].text, '@cache\ndef lookup(sku):\n    return db[sku]');
   // a string that is an argument is code
-  assert.equal(b[5].text, 'query = (\n    """SELECT 1"""\n)');
+  assert.equal(b[5].text, 'query=(\n    """SELECT 1"""\n)');
   // new functions: a def without decorators (one with them runs them on import)
   assert.deepEqual(newFunctions(py, `${py}\n@cache\ndef a():\n    pass\n\ndef b():\n    pass\n`, 'shop.py'), ['def b']);
   // the other tests: by their function's or class's name
@@ -374,7 +374,7 @@ mod tests {
     ['mod tests', 29, 33],
     ['mod tests > fn adds', 31, 32],
   ]);
-  assert.equal(blocksOf(rs, 'src/lib.rs')[5].text, 'pub fn restock(n: u32) -> u32{\nn + RESTOCK\n}');
+  assert.equal(blocksOf(rs, 'src/lib.rs')[5].text, 'pub fn restock(n:u32)->u32{\nn+RESTOCK\n}');
   const tests = '#[test]\nfn takes() {}\n\n#[test]\nfn survives() {\n    race(|| {});\n}\n';
   assert.deepEqual(ids(tests, 'tests/stock.rs'), [
     ['fn takes', 1, 2],
@@ -857,7 +857,7 @@ test('comments and strings are lexed exactly: a // in a regex is code, a line in
   const same = (a: string, b: string, f: string) => codeDigest(a, f) === codeDigest(b, f);
   // JS: the // that ends an escaped slash in a regex is no comment; the code after it is code
   const re = 'const web = (s) => /^https?:\\/\\//.test(s) && s.length > 8; // a URL\nexport function f(s) {\n  return web(s);\n}\n';
-  assert.equal(blocksOf(re, 'a.js')[0].text, 'const web = (s) => /^https?:\\/\\//.test(s) && s.length > 8;');
+  assert.equal(blocksOf(re, 'a.js')[0].text, 'const web=(s)=>/^https?:\\/\\//.test(s)&&s.length>8;');
   assert.ok(!same(re, re.replace('> 8', '> 9'), 'a.js'));
   assert.ok(same(re, re.replace('// a URL', '// an address'), 'a.js'));
   // a template literal's lines at column 0, a block comment's: no block of their own
@@ -877,9 +877,9 @@ test('comments and strings are lexed exactly: a // in a regex is code, a line in
   assert.deepEqual(
     blocksOf(py, 'a.py').map((b) => [b.id, b.text]),
     [
-      ['def f', 'def f():\n    x = """\nnot doc\n"""\n    return x'],
+      ['def f', 'def f():\n    x="""\nnot doc\n"""\n    return x'],
       ['class A', 'class A:'],
-      ['class A > y', '    y = 1'],
+      ['class A > y', '    y=1'],
     ],
   );
   assert.ok(same(py, py.replace('more"""', 'and more"""'), 'a.py'));
@@ -923,9 +923,9 @@ test("TS: a block's text is without the types type stripping erases; the ids and
     [
       ['export interface Item', ''],
       ['export class Cart implements Totals', 'export class Cart{\n}'],
-      ['export class Cart implements Totals > private readonly lines', 'lines = [];'],
-      ['export class Cart implements Totals > total', 'total(){\nreturn this.lines.reduce((s,l) => s + l.qty,0);\n}'],
-      ['export function sum', 'export function sum(a,b){\nreturn a + (b ?? 0);\n}'],
+      ['export class Cart implements Totals > private readonly lines', 'lines=[];'],
+      ['export class Cart implements Totals > total', 'total(){\nreturn this.lines.reduce((s,l)=>s+l.qty,0);\n}'],
+      ['export function sum', 'export function sum(a,b){\nreturn a+(b??0);\n}'],
     ],
   );
   assert.equal(bs[1].head, 'export class Cart<T extends Item> implements Totals {');
@@ -994,7 +994,7 @@ test("a generator method is a member of its own, not the method before it going 
 test("blocks: a string's blanks at a line's ends and its blank lines are in a block's text (an inline snapshot's); the code's are not (§110)", () => {
   const t = ["test('renders', () => {", '  expect(render()).toMatchInlineSnapshot(`', '    <ul>', '      <li>a</li>', '    </ul>', '  `);', '});', ''].join('\n');
   const same = (a: string, f = 'r.test.js', b = t) => codeDigest(a, f) === codeDigest(b, f);
-  assert.equal(blocksOf(t, 'r.test.js')[0].text, "test('renders',() => {\nexpect(render()).toMatchInlineSnapshot(`\n    <ul>\n      <li>a</li>\n    </ul>\n  `);\n});");
+  assert.equal(blocksOf(t, 'r.test.js')[0].text, "test('renders',()=>{\nexpect(render()).toMatchInlineSnapshot(`\n    <ul>\n      <li>a</li>\n    </ul>\n  `);\n});");
   assert.ok(!same(t.replace('<ul>\n', '<ul>  \n')));
   assert.ok(!same(t.replace('<ul>\n', '<ul>\n\n')));
   assert.ok(!same(t.replace('<ul>\n\n', '<ul>\n'), 'r.test.js', t.replace('<ul>\n', '<ul>\n\n')));

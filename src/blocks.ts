@@ -361,7 +361,8 @@ function strip(src: string, L: Lang, file: string): Stripped {
   // TS: what type stripping erases, out of a block's text: a change to a type only changes no block
   const ts = (lex.types ?? []).filter((t) => !(t[2] & TYPE_META));
   // and the blanks between tokens squeezed where they are no code (cutOut): a re-spaced line changes no block
-  const qs = squeezeOf(lex)?.keep;
+  const sq = squeezeOf(lex);
+  const qs = sq?.keep;
   // and a string's blanks at a line's ends, its blank lines, in (an inline snapshot's)
   const edge = stringEdges(lex, src);
   const tails = stringTails(lex, src, true);
@@ -401,7 +402,7 @@ function strip(src: string, L: Lang, file: string): Stripped {
     for (let k = ti; k < ts.length && ts[k][0] < e; k++) if (ts[k][1] > s) tcut.push([Math.max(ts[k][0], s) - s, Math.min(ts[k][1], e) - s, ts[k][2]]);
     const qcut: CommentSpan[] = [];
     for (let k = qi; qs && k < qs.length && qs[k][0] < e; k++) qcut.push([Math.max(qs[k][0], s) - s, Math.min(qs[k][1], e) - s]);
-    const cut2 = tcut.length || qs ? cutOut(line, cut, tcut, qs && { keep: qcut }) : undefined;
+    const cut2 = tcut.length || qs ? cutOut(line, cut, tcut, sq && { ...sq, keep: qcut }) : undefined;
     const [tail, head] = [tails.has(li), edge.head.has(li)];
     const raw = (tail || head) && !!text.trim();
     const edged = (t: string) => {

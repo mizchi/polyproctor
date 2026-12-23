@@ -42,16 +42,16 @@ test('comments: commentsOf, a JS/TS text by its parse alone, another by its scan
 
 test('comments: JS/TS by the parser, a // in a string or a regex is none', () => {
   const js = ['function g(url) {', '  if (/^https?:\\/\\//.test(url)) return 1; // a URL', "  const s = 'http://x'; /* c */ f();", '  return `a // b', '${s /* in */}`; // done', '}'].join('\n');
-  assert.deepEqual(code('a.js', js), ['function g(url){', '  if(/^https?:\\/\\//.test(url))return 1;', "  const s = 'http://x';f();", '  return `a // b', '${s}`;', '}']);
+  assert.deepEqual(code('a.js', js), ['function g(url){', '  if(/^https?:\\/\\//.test(url))return 1;', "  const s='http://x';f();", '  return`a // b', '${s}`;', '}']);
   // ones a tool reads: code (the environment comment in two pieces: Vitest reads it in any text of
   // a test file, a string too, and runs the file in jsdom, as mutation/ runs these tests in Vitest)
-  const kept = ['#!/usr/bin/env node', '/** @vitest' + '-environment jsdom */', '/// <reference types="node" />', 'export const a = /*#__PURE__*/ g(); //# sourceMappingURL=a.js.map'].join('\n');
+  const kept = ['#!/usr/bin/env node', '/** @vitest' + '-environment jsdom */', '/// <reference types="node" />', 'export const a=/*#__PURE__*/g();//# sourceMappingURL=a.js.map'].join('\n');
   assert.deepEqual(code('a.ts', kept), kept.split('\n'));
   // a /// of words is a doc comment, as in Rust (§88): no tool reads it
-  assert.deepEqual(code('a.ts', '/// The bulk threshold.\n///<amd-module name="a"/>\nexport const BULK = 5;'), ['', '///<amd-module name="a"/>', 'export const BULK = 5;']);
+  assert.deepEqual(code('a.ts', '/// The bulk threshold.\n///<amd-module name="a"/>\nexport const BULK = 5;'), ['', '///<amd-module name="a"/>', 'export const BULK=5;']);
   // a comment and the blanks around it are one blank; its line breaks stay
-  assert.deepEqual(code('a.js', 'f(a /* x */ ,b); x = a/**/+b;'), ['f(a,b);x = a +b;']);
-  assert.deepEqual(code('a.ts', 'const a = 1; /* x\ny */ const b = 2;'), ['const a = 1;', 'const b = 2;']);
+  assert.deepEqual(code('a.js', 'f(a /* x */ ,b); x = a/**/+b;'), ['f(a,b);x=a+b;']);
+  assert.deepEqual(code('a.ts', 'const a = 1; /* x\ny */ const b = 2;'), ['const a=1;', 'const b=2;']);
   assert.equal(commentSpans('a.js', 'const = ;'), undefined);
   assert.equal(commentSpans('a.php', '<?php // x'), undefined);
   // commentSpans: those that run nothing; all: the ones a tool reads too
@@ -61,23 +61,23 @@ test('comments: JS/TS by the parser, a // in a string or a regex is none', () =>
 
 test('comments: Python, its strings, f-strings and directives', () => {
   const py = ['#!/usr/bin/env python', '# -*- coding: utf-8 -*-', "x = f\"{d['#']}\" # c", "y = '''a # b", "# c''' # d", 's = f"{x:#x}"  # e', '# f'].join('\n');
-  assert.deepEqual(code('a.py', py), ['#!/usr/bin/env python', '# -*- coding: utf-8 -*-', "x = f\"{d['#']}\"", "y = '''a # b", "# c'''", 's = f"{x:#x}"', '']);
+  assert.deepEqual(code('a.py', py), ['#!/usr/bin/env python', '# -*- coding: utf-8 -*-', "x=f\"{d['#']}\"", "y='''a # b", "# c'''", 's=f"{x:#x}"', '']);
   assert.equal(code('a.py', "x = 'open\ny = 1"), undefined);
 });
 
 test('comments: Go, Rust, MoonBit, OCaml', () => {
   const go = ['package a', '//go:embed x', 'var q = `', 'SELECT // no', '` // yes', "var r = '/' // c", '/* b */ var z = "//"'].join('\n');
-  assert.deepEqual(code('a.go', go), ['package a', '//go:embed x', 'var q = `', 'SELECT // no', '`', "var r = '/'", 'var z = "//"']);
+  assert.deepEqual(code('a.go', go), ['package a', '//go:embed x', 'var q=`', 'SELECT // no', '`', "var r='/'", 'var z="//"']);
   // an example compares its // Output: (code); cgo's preamble is C
   assert.deepEqual(code('a_test.go', 'package a\n\n// F prints 1.\nfunc ExampleF() {\n\tfmt.Println(1) // one\n\t// Output: 1\n}\n\n// a helper\nfunc g() {}'), ['package a', '', '', 'func ExampleF() {', '\tfmt.Println(1) // one', '\t// Output: 1', '}', '', '', 'func g(){}']);
   assert.equal(code('a.go', 'package a\n\n// #include <stdio.h>\nimport "C"'), undefined);
   const rs = ['/// doc', "fn f<'a>(x: &'a str) -> char { let s = r#\"// \"no\" \"#; '/' } // c", "/* a /* nested */ b */ let c = '\\'';", "let e = '😀'; // x"].join('\n');
   // doc comments are comments: ppr runs no doc tests
-  assert.deepEqual(code('a.rs', rs), ['', "fn f<'a>(x: &'a str) -> char{let s = r#\"// \"no\" \"#;'/'}", "let c = '\\'';", "let e = '😀';"]);
+  assert.deepEqual(code('a.rs', rs), ['', "fn f<'a>(x:&'a str)->char{let s=r#\"// \"no\" \"#;'/'}", "let c='\\'';", "let e='😀';"]);
   const mbt = ['let s = "\\{f("//")}" // c', 'let m =', '  #| raw // not', '  $| \\{x} // not', '/// doc', "let c = '/' // y"].join('\n');
   assert.deepEqual(code('a.mbt', mbt), ['let s = "\\{f("//")}"', 'let m =', '  #| raw // not', '  $| \\{x} // not', '', "let c = '/'"]);
   const ml = ['let x\' = 1 (* a "*)" b *) let c = \'"\' (* d *)', 'let s = {|(* no *)|} (** doc *)'].join('\n');
-  assert.deepEqual(code('a.ml', ml), ["let x' = 1 let c = '\"'", 'let s = {|(* no *)|}']);
+  assert.deepEqual(code('a.ml', ml), ["let x'=1 let c='\"'", 'let s={|(* no *)|}']);
 });
 
 test('comments: CSS, HTML, YAML, TOML and shell, their strings and what is no comment there', () => {
@@ -135,7 +135,7 @@ test('comments: SQL, C, make, Dockerfile, INI and .env, and a language by its ow
   assert.deepEqual(code('a.sql', fn), ['CREATE FUNCTION f() RETURNS int AS $$', 'BEGIN', '', '  RETURN 1;', 'END;', '$$ LANGUAGE plpgsql;', "SELECT $$it's -- no$$;", 'DO $x$ BEGIN', ' PERFORM 1; END $x$;', 'CREATE FUNCTION g() RETURNS int AS $$', 'return 1 -- no', '$$ LANGUAGE plpython3u;']);
   // C: a // a backslash continues; a digit separator, a char, a raw string; GCC's fallthrough kept
   const c = ["int a = 1'000; // c \\", ' still c', "char q = '\"'; /* d */ const char *s = \"// no\"; // e", 'auto r = R"x(a // no', ')" )x"; // f', '/* fallthrough */'].join('\n');
-  assert.deepEqual(code('a.c', c), ["int a = 1'000;", '', "char q = '\"';const char *s = \"// no\";", 'auto r = R"x(a // no', ')" )x";', '/* fallthrough */']);
+  assert.deepEqual(code('a.c', c), ["int a=1'000;", '', "char q='\"';const char*s=\"// no\";", 'auto r=R"x(a // no', ')" )x";', '/* fallthrough */']);
   // make: a # out of a recipe, a define, a $(...), $#, \#; a comment after a blank in an assignment kept (the blank is the value's)
   const mk = ['X = a # kept', 'Y := $(info # no) $# x', '# d \\', '  still d', 'all: x # e', '\techo # no \\', '\t  # no', '\\# no \\\\# f', 'define T', '# no', 'endef # g'].join('\n');
   assert.deepEqual(code('Makefile', mk), ['X = a # kept', 'Y := $(info # no) $# x', '', '', 'all: x', '\techo # no \\', '\t  # no', '\\# no \\\\', 'define T', '# no', 'endef']);
@@ -156,10 +156,10 @@ test('comments: SQL, C, make, Dockerfile, INI and .env, and a language by its ow
 
 test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and what is no comment there', () => {
   // Java: a text block, a char, an escaped quote; jbang's //DEPS kept; a \u escape of a line break: not known
-  assert.deepEqual(code('A.java', 'String a = """\n  // no\n  """; // c\nchar q = \'"\'; /* d */ String s = "// no \\" /* no"; // e\n//DEPS a:b:1'), ['String a = """', '  // no', '  """;', 'char q = \'"\';String s = "// no \\" /* no";', '//DEPS a:b:1']);
+  assert.deepEqual(code('A.java', 'String a = """\n  // no\n  """; // c\nchar q = \'"\'; /* d */ String s = "// no \\" /* no"; // e\n//DEPS a:b:1'), ['String a="""', '  // no', '  """;', 'char q=\'"\';String s="// no \\" /* no";', '//DEPS a:b:1']);
   assert.equal(code('A.java', 'int x = 1; // \\u000a x = 2;'), undefined);
   // Kotlin: a template's own strings, a raw string (no escapes), nested block comments
-  assert.deepEqual(code('a.kt', 'val a = "${"/*"} // no" // c\nval r = """\\ // no\n""" /* d /* e */ */\nval c = \'"\' // f'), ['val a = "${"/*"} // no"', 'val r = """\\ // no', '"""', "val c = '\"'"]);
+  assert.deepEqual(code('a.kt', 'val a = "${"/*"} // no" // c\nval r = """\\ // no\n""" /* d /* e */ */\nval c = \'"\' // f'), ['val a="${"/*"} // no"', 'val r="""\\ // no', '"""', "val c='\"'"]);
   // Scala: an interpolator's ${...} and $$, a symbol, a raw string's trailing quote; scala-cli's //> using kept
   assert.deepEqual(code('a.scala', 'val a = s"${x + "}"} $$ // no" // c\nval b = \'sym // d\nval r = """a\\""" // e\n//> using scala 3'), ['val a = s"${x + "}"} $$ // no"', "val b = 'sym", 'val r = """a\\"""', '//> using scala 3']);
   // Swift: raw strings by their # count, \(...) with its own strings, a multi-line string
@@ -167,9 +167,9 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and wh
   // \(...) with brackets and braces of its own inside it (§96: only its parens were tested)
   assert.deepEqual(code('b.swift', 'let c = "\\(a[i]) // no" // f\nlet d = "\\(g { [1][0] }) // no" // g\nlet e = "\\(h(["(": 1])) // no" // h'), ['let c = "\\(a[i]) // no"', 'let d = "\\(g { [1][0] }) // no"', 'let e = "\\(h(["(": 1])) // no"']);
   // C#: verbatim ("" a quote), interpolated ({{ a brace), both, raw
-  assert.deepEqual(code('a.cs', 'var a = @"a "" // no"; // c\nvar b = $"{x} // no {{"; // d\nvar i = $@"{y}"" // no"; // e\nvar r = """raw "" // no"""; // f'), ['var a = @"a "" // no";', 'var b = $"{x} // no {{";', 'var i = $@"{y}"" // no";', 'var r = """raw "" // no""";']);
+  assert.deepEqual(code('a.cs', 'var a = @"a "" // no"; // c\nvar b = $"{x} // no {{"; // d\nvar i = $@"{y}"" // no"; // e\nvar r = """raw "" // no"""; // f'), ['var a=@"a "" // no";', 'var b=$"{x} // no {{";', 'var i=$@"{y}"" // no";', 'var r="""raw "" // no""";']);
   // a raw interpolated string's holes are code: a string in one may hold the quotes that close it; $$ holes open with {{ ({ is text)
-  assert.deepEqual(code('a.cs', 'var h = $"""a {f(""" // no """)} b // no"""; // c\nvar d = $$"""{ "x" {{g("}")}} // no """; /* d */\nvar m = $"""\n  {x}\n  // no\n  """;'), ['var h = $"""a {f(""" // no """)} b // no""";', 'var d = $$"""{ "x" {{g("}")}} // no """;', 'var m = $"""', '  {x}', '  // no', '  """;']);
+  assert.deepEqual(code('a.cs', 'var h = $"""a {f(""" // no """)} b // no"""; // c\nvar d = $$"""{ "x" {{g("}")}} // no """; /* d */\nvar m = $"""\n  {x}\n  // no\n  """;'), ['var h=$"""a {f(""" // no """)} b // no""";', 'var d=$$"""{ "x" {{g("}")}} // no """;', 'var m=$"""', '  {x}', '  // no', '  """;']);
   // R: a raw string, a string over lines, a `name`; roxygen's @export kept, its prose not
   assert.deepEqual(code('a.R', "x <- r\"(# no)\" # c\n#' @export\n#' doc\ny <- 'a # no\nb' # d\n`a # no` <- 1"), ['x <- r"(# no)"', "#' @export", '', "y <- 'a # no", "b'", '`a # no` <- 1']);
   // Ruby: #{...}, %w(), a here-document, =begin, ?#, a division, a regex, a remainder; magic comments kept
@@ -606,11 +606,11 @@ test('comments: what JS/TS lexOf gives besides comments: strings, types, modules
   assert.deepEqual(r?.routines, ['n() {}', 'y = 1;', 'n() {}', 'm() {}', 'z = 1', 'function f() {}', 'export function g() {}']);
   assert.deepEqual(r?.types, [['abstract', TYPE_PRE], 'abstract m(): void;', 'abstract p: number;']);
   // codeByLine: types stay but with types; a blank between two words a type parted; a comment's blanks by its own rule there too
-  assert.deepEqual(code('a.ts', 'let a: A = 1;'), ['let a: A = 1;']);
+  assert.deepEqual(code('a.ts', 'let a: A = 1;'), ['let a:A=1;']);
   assert.deepEqual(codeByLine('a.ts', 'function f() { return<T>x }', false, true), ['function f(){return x}']);
   assert.deepEqual(codeByLine('a.ts', 'function f(/* x */ b: B) {}', false, true), ['function f(b){}']);
   // a /// of words with a # in it is a doc comment, not //#
-  assert.deepEqual(code('a.ts', '///#\nlet a = 1;'), ['', 'let a = 1;']);
+  assert.deepEqual(code('a.ts', '///#\nlet a = 1;'), ['', 'let a=1;']);
 });
 
 test('comments: JS/TS at the edges: comments a tool reads, types by their blanks, holes, class fields (§105)', () => {
@@ -626,7 +626,7 @@ test('comments: JS/TS at the edges: comments a tool reads, types by their blanks
   ];
   for (const [file, text, want] of kept) assert.equal(marked(file, text), want, `${file}: ${JSON.stringify(text)}`);
   // a comment's blanks are tabs too
-  assert.deepEqual(code('a.js', 'a\t/* x */\t+b;'), ['a +b;']);
+  assert.deepEqual(code('a.js', 'a\t/* x */\t+b;'), ['a+b;']);
   // types: an interface as a default export, a modifier after a decorator, a non-null with type arguments,
   // blanks inside a member's ? and before an annotation, a class expression's implements
   assert.deepEqual(parts('a.ts', 'export default interface I {}')?.types, ['export default interface I {}']);
@@ -690,10 +690,10 @@ test("comments: YAML's -'a', Ruby's ?\\ and its escapes, a comment next to a TS 
   assert.deepEqual(ts('let x : T;'), ['let x;']);
   assert.deepEqual(ts('class A { x /* c */?: T }'), ['class A{x}']);
   assert.deepEqual(ts('f /* c */<T>();'), ['f();']);
-  assert.deepEqual(ts('class A { private /* c */ x = 1 }'), ['class A{x = 1}']);
-  assert.deepEqual(ts('class A { private /* a */ /* b */ x = 1 }'), ['class A{x = 1}']);
-  assert.deepEqual(ts('class A { private x = 1 }'), ['class A{x = 1}']);
-  assert.deepEqual(ts('class A { private readonly x = 1 }'), ['class A{x = 1}']);
+  assert.deepEqual(ts('class A { private /* c */ x = 1 }'), ['class A{x=1}']);
+  assert.deepEqual(ts('class A { private /* a */ /* b */ x = 1 }'), ['class A{x=1}']);
+  assert.deepEqual(ts('class A { private x = 1 }'), ['class A{x=1}']);
+  assert.deepEqual(ts('class A { private readonly x = 1 }'), ['class A{x=1}']);
   // (two words stay apart; a type with blanks after it keeps them; a comment over lines keeps its line
   // break; a comment before code, or a type after a type, takes no blank from the code)
   assert.deepEqual(ts('function f() { return<T>/* c */x }'), ['function f(){return x}']);
@@ -706,7 +706,7 @@ test("comments: YAML's -'a', Ruby's ?\\ and its escapes, a comment next to a TS 
   assert.deepEqual(code('a.js', 'f(x/* a *//* b */, y);'), ['f(x,y);']);
   assert.deepEqual(code('a.js', 'f(x /* a */, y /* b */, z);'), ['f(x,y,z);']);
   assert.deepEqual(code('a.js', '/* c */ x;'), ['x;']);
-  assert.deepEqual(code('a.c', 'int x /* a */ /* b */ = 1;'), ['int x = 1;']);
+  assert.deepEqual(code('a.c', 'int x /* a */ /* b */ = 1;'), ['int x=1;']);
   assert.deepEqual(code('a.sql', 'select 1 /* a */ /* b */ from t'), ['select 1 from t']);
 });
 
@@ -719,31 +719,32 @@ test("comments: blanks between tokens that are no code, a comment's too; Ruby's 
   // a comment first on its line: its indent stays (any language)
   assert.deepEqual(code('a.js', '  /* c */ x;\n\t/* a */ /* b */y;'), ['  x;', '\ty;']);
   assert.deepEqual(code('a.css', '  /* c */ b { }'), ['  b { }']);
-  // next to an operator, between two words or two quotes, a blank stays (one): `a - -b` is no `a --b`
-  assert.deepEqual(code('a.js', 'x = a - -b;'), ['x = a - -b;']);
-  assert.deepEqual(code('a.js', 'y = a - --b;'), ['y = a - --b;']);
-  assert.deepEqual(code('a.js', 'x  =\t a ?.[ 0 ]  ? [ 1 ] : 2;'), ['x = a ?.[0] ? [1] : 2;']);
-  assert.deepEqual(code('a.js', 'x = "a" ;'), ['x = "a";']);
-  assert.deepEqual(code('a.py', 'x = "a" "b"'), ['x = "a" "b"']);
-  // [ [, ] ] and ; ; stay apart (R's [[, C++'s attributes, OCaml's ;;)
+  // between two words or two quotes a blank stays (one), next to a mark where the two make one token too (§115): `a - -b` is no `a --b`
+  assert.deepEqual(code('a.js', 'x = a - -b;'), ['x=a- -b;']);
+  assert.deepEqual(code('a.js', 'y = a - --b;'), ['y=a- --b;']);
+  assert.deepEqual(code('a.js', 'x  =\t a ?.[ 0 ]  ? [ 1 ] : 2;'), ['x=a?.[0]?[1]:2;']);
+  assert.deepEqual(code('a.js', 'x = "a" ;'), ['x="a";']);
+  assert.deepEqual(code('a.py', 'x = "a" "b"'), ['x="a" "b"']);
+  // [ [, ] ] and ; ; stay apart where they are one token (R's [[, C and C++'s attributes, OCaml's ;;), not elsewhere (§115)
   assert.deepEqual(code('a.R', 'x[[ 1 ]] ; y[ [1] ]'), ['x[[1]];y[ [1] ]']);
-  assert.deepEqual(code('a.cpp', '[[nodiscard]] int f ( ) ; for (; ;) {}'), ['[[nodiscard]]int f();for(; ;){}']);
-  assert.deepEqual(code('a.ml', 'let x = ( * ) ;; let y = [| 1 |] ; ;'), ['let x = ( * );;let y = [| 1 |]; ;']);
+  assert.deepEqual(code('a.cpp', '[[nodiscard]] int f ( ) ; for (; ;) {} int a[ [] { return 0; }() ];'), ['[[nodiscard]]int f();for(;;){}int a[ []{return 0;}()];']);
+  assert.deepEqual(code('a.js', 'x = [ [1] ]; for (; ;) {}'), ['x=[[1]];for(;;){}']);
+  assert.deepEqual(code('a.ml', 'let x = ( * ) ;; let y = [| 1 |] ; ;'), ['let x=( * );;let y=[|1|]; ;']);
   // blanks in a text stay: strings, templates (not in their ${}, code), regular expressions, JSX text, a comment a tool reads
-  assert.deepEqual(code('a.js', 'f( "a ( b" , `c ( ${ d } )` , / ( e /g );'), ['f("a ( b",`c ( ${d} )`, / ( e /g);']);
+  assert.deepEqual(code('a.js', 'f( "a ( b" , `c ( ${ d } )` , / ( e /g );'), ['f("a ( b",`c ( ${d} )`,/ ( e /g);']);
   assert.deepEqual(code('a.js', 'w(`${f({ a, b })}`);'), code('a.js', 'w(`${f({ a,/* c */b })}`);'));
-  assert.deepEqual(code('a.jsx', 'x = <a b="c ( d">{e} ( f ) {g}</a> ;'), ['x = <a b="c ( d">{e} ( f ) {g}</a> ;']);
+  assert.deepEqual(code('a.jsx', 'x = <a b="c ( d">{e} ( f ) {g}</a> ;'), ['x=<a b="c ( d">{e} ( f ) {g}</a>;']);
   assert.deepEqual(code('a.js', '#!/usr/bin/env -S node ( a )\n//# sourceMappingURL=a( b ).map'), ['#!/usr/bin/env -S node ( a )', '//# sourceMappingURL=a( b ).map']);
   assert.deepEqual(code('a.go', '//go:build ( linux )\npackage a'), ['//go:build ( linux )', 'package a']);
   assert.deepEqual(code('a.py', 'print ( f"{ x = }" , r"a ( b" )'), ['print(f"{ x = }",r"a ( b")']);
   // a Go example's body (its output is compared), a C or C# preprocessor's lines (`#define f (x)` is no `#define f(x)`)
   assert.deepEqual(code('a_test.go', 'func ExampleF() {\n\tf( 1 )\n\t// Output: a ( b )\n}\nfunc g ( ) { }'), ['func ExampleF() {', '\tf( 1 )', '\t// Output: a ( b )', '}', 'func g(){}']);
-  assert.deepEqual(code('a.c', '#define f (x) x\n#define g( x ) \\\n  ( x )\n %: define h ( x )\nint y = f ( 1 );'), ['#define f (x) x', '#define g( x ) \\', '  ( x )', ' %: define h ( x )', 'int y = f(1);']);
+  assert.deepEqual(code('a.c', '#define f (x) x\n#define g( x ) \\\n  ( x )\n %: define h ( x )\nint y = f ( 1 );'), ['#define f (x) x', '#define g( x ) \\', '  ( x )', ' %: define h ( x )', 'int y=f(1);']);
   assert.deepEqual(code('a.cs', '/* c */ #region a ( b )\nvoid F ( ) { }'), ['#region a ( b )', 'void F(){}']);
   // (a # in a string over lines is no directive)
-  assert.deepEqual(code('a.cpp', 'auto s = R"(\n#x ( y )\n)" ;'), ['auto s = R"(', '#x ( y )', ')";']);
+  assert.deepEqual(code('a.cpp', 'auto s = R"(\n#x ( y )\n)" ;'), ['auto s=R"(', '#x ( y )', ')";']);
   // Kotlin's `names` (a test's), OCaml's quoted extensions are texts, and no comment opens in them
-  assert.deepEqual(code('a.kt', 'fun `adds ( two ) items` ( ) { }'), ['fun `adds ( two ) items`(){}']);
+  assert.deepEqual(code('a.kt', 'fun `adds ( two ) items` ( ) { }'), ['fun`adds ( two ) items`(){}']);
   assert.equal(marked('a.kt', 'fun `a//b`() {} // c'), 'fun «`a//b`»() {} ‹// c›');
   assert.equal(marked('a.kt', 'val x = `a'), undefined);
   assert.equal(marked('a.ml', 'let x = {%sql| a (* b |} (* c *)'), 'let x = «{%sql| a (* b |}» ‹(* c *)›');
@@ -827,7 +828,7 @@ test("comments: a string's blanks at a line's ends are its, a blank line in one 
   const tt = 'type A = `a  \n\nb`;\nconst s = `c  \nd`;\n';
   assert.deepEqual([...stringTails(lexOf('a.ts', tt)!, tt, true)], [3]);
   assert.deepEqual([...stringTails(lexOf('a.ts', tt)!, tt, false)], [0, 1, 3]);
-  assert.deepEqual(codeByLine('a.ts', tt, false, true), ['', '', '', 'const s = `c  ', 'd`;', '']);
+  assert.deepEqual(codeByLine('a.ts', tt, false, true), ['', '', '', 'const s=`c  ', 'd`;', '']);
 });
 
 test("comments: a line string's end, lexOf's texts and own strings, cutOut before the squeeze, a preprocessor's lines (§110's mutants)", () => {
@@ -847,7 +848,7 @@ test("comments: a line string's end, lexOf's texts and own strings, cutOut befor
   assert.deepEqual(edges('a.js', 'x = "a\\\n  b";'), { tail: [], head: [1] });
   // a template in a template's ${}: its lines too, in order; a text that starts with a break
   assert.deepEqual(edges('a.js', 'x = `a${`b  \nc`}d  \ne`;'), { tail: [0, 1], head: [] });
-  assert.deepEqual(code('a.js', '\nx = ` \n`;'), ['', 'x = ` ', '`;']);
+  assert.deepEqual(code('a.js', '\nx = ` \n`;'), ['', 'x=` ', '`;']);
   assert.deepEqual(code('a.js', '\n  x;'), ['', '  x;']);
   // with types, a tail whose break is before a type's stays
   const tt = 'const s = `a  \nb`;\ntype A = 1;\n';
@@ -855,31 +856,34 @@ test("comments: a line string's end, lexOf's texts and own strings, cutOut befor
   // and a decorated class's template literal type, code that stripping keeps, keeps its tail
   const td = '@d class A { x: `a  \nb` = 1 }';
   assert.deepEqual([...stringTails(lexOf('a.ts', td)!, td, true)], [0]);
-  assert.deepEqual(codeByLine('a.ts', td, false, true), ['@d class A{x: `a  ', 'b` = 1}']);
+  assert.deepEqual(codeByLine('a.ts', td, false, true), ['@d class A{x:`a  ', 'b`=1}']);
   // texts (where blanks are kept): a string, a template's (not its ${}), a template literal type's, a regular expression, JSX text; no number, no hashbang
   const js = '#!/bin/node\nf(1, "a", `b${c}d`, /e/);';
   assert.deepEqual(lexOf('a.js', js)!.squeeze!.keep.map(([a, b]) => js.slice(a, b)), ['"a"', 'b', 'd', '/e/']);
-  assert.deepEqual(code('a.ts', 'type A = `a${ B }`;'), ['type A = `a${B}`;']);
+  assert.deepEqual(code('a.ts', 'type A = `a${ B }`;'), ['type A=`a${B}`;']);
   // own (where a line's break can be a string's): a template's text, a string; no regular expression, no JSX text (with a template in the text or none)
   assert.deepEqual(lexOf('a.js', 'x = /a/; `b`;')!.own!.map(([a, b]) => 'x = /a/; `b`;'.slice(a, b)), ['b']);
   assert.equal(marked('a.js', 'x = /a/; `b`;'), 'x = /a/; «`b`»;');
-  assert.deepEqual(code('a.jsx', 'x = <a>b  \n</a>;'), ['x = <a>b', '</a>;']);
-  assert.deepEqual(code('a.jsx', 'x = <a>b  \n</a>; `c`;'), ['x = <a>b', '</a>;`c`;']);
+  assert.deepEqual(code('a.jsx', 'x = <a>b  \n</a>;'), ['x=<a>b', '</a>;']);
+  assert.deepEqual(code('a.jsx', 'x = <a>b  \n</a>; `c`;'), ['x=<a>b', '</a>;`c`;']);
   // squeezeOf: the comments a tool reads kept too, but with all
   const hb = '#!/bin/node\n// c\nf( 1 );';
   const l = lexOf('a.js', hb)!;
   assert.deepEqual([squeezeOf(l)!.keep, squeezeOf(l, true)!.keep], [[[0, 11]], []]);
   assert.deepEqual([union([[0, 2], [2, 4]]), union([[3, 4], [0, 1]]), union([[0, 5], [1, 2]])], [[[0, 4]], [[0, 1], [3, 4]], [[0, 5]]]);
-  // a word's character: any but ASCII (no DEL)
+  // a word's character: any but ASCII (no DEL: a mark)
   assert.deepEqual(code('a.py', 'print( é )'), ['print(é)']);
-  assert.deepEqual(code('a.py', 'f( \x7f)'), ['f( \x7f)']);
+  assert.deepEqual(code('a.py', 'f(x \x7f é é)'), ['f(x\x7fé é)']);
   // a preprocessor's lines: C's and C#'s, no Rust attribute's; a line after a string's, after another's; a \ that does not end its line
   assert.deepEqual(code('a.rs', '#[derive ( Debug )]\nstruct A ;'), ['#[derive(Debug)]', 'struct A;']);
-  assert.deepEqual(code('a.c', 'int x;\nint y = f ( 1 );'), ['int x;', 'int y = f(1);']);
+  assert.deepEqual(code('a.c', 'int x;\nint y = f ( 1 );'), ['int x;', 'int y=f(1);']);
   assert.deepEqual(code('a.c', '#include "a.h"\n#define f (x) x'), ['#include "a.h"', '#define f (x) x']);
-  assert.deepEqual(code('a.c', '#define f(x) "\\n"\nint y = f ( 1 );'), ['#define f(x) "\\n"', 'int y = f(1);']);
+  assert.deepEqual(code('a.c', '#define f(x) "\\n"\nint y = f ( 1 );'), ['#define f(x) "\\n"', 'int y=f(1);']);
+  // TS: an optional's ? goes with its type, a comment between them too (§115)
+  assert.deepEqual(codeByLine('a.ts', 'function f(a?/* c */: T, b /* d */?: T) {}', false, true), ['function f(a,b){}']);
+  assert.deepEqual(codeByLine('a.ts', 'class A { a?/* c */: T; b!/* e */ /* f */: T; c?: T }', false, true), ['class A{a;b;c}']);
   // TS: a decorated class's annotation is code (its type is emitted), a type assertion first on its line keeps the indent, a type to the text's end
-  assert.deepEqual(codeByLine('a.ts', '@d class A { x: T }', false, true), ['@d class A{x: T}']);
+  assert.deepEqual(codeByLine('a.ts', '@d class A { x: T }', false, true), ['@d class A{x:T}']);
   assert.deepEqual(codeByLine('a.ts', '  <T>x;', false, true), ['  x;']);
   assert.deepEqual(codeByLine('a.ts', 'type A = "a"', false, true), ['']);
   // cutOut before the squeeze (as a language with none reads it): a type takes the blanks on one side, a comment next to it is one of them
@@ -916,4 +920,66 @@ test("comments: a line string's end, lexOf's texts and own strings, cutOut befor
   assert.equal(marked('a.ml', 'let x = {%foo  bar| a (* b |bar} (* c *)'), 'let x = «{%foo  bar| a (* b |bar}» ‹(* c *)›');
   assert.equal(marked('a.kt', 'fun `a\\`() {} // c'), 'fun «`a\\`»() {} ‹// c›');
   assert.equal(marked('a.kt', 'val x = `a\n` // c'), undefined);
+});
+
+test('comments: blanks and comments next to a mark, as each language makes its tokens (§115)', () => {
+  // a comment put next to a mark where no blank was is the same code as the code without it
+  const same: [string, string, string][] = [
+    ['a.js', 'x = a+b;', 'x = a/* c */+b;'],
+    ['a.ts', 'let x: T = a*b;', 'let x: T = a /* c */ * /* d */ b;'],
+    ['a.go', 'x := a+b', 'x := a/* c */+b'],
+    ['a.rs', 'let x = a+b;', 'let x = a/* c /* d */ */+b;'],
+    ['a.ml', 'let x = a+b', 'let x = a(* c *)+b'],
+    ['A.java', 'x = a+b;', 'x = a/* c */+b;'],
+    ['a.kt', 'val x = a+b', 'val x = a/* c */+b'],
+    ['a.cs', 'x = a+b;', 'x = a/* c */+b;'],
+    ['a.c', 'x = a+b;', 'x = a/* c */+b;'],
+    ['a.py', 'x = a+b', 'x = a + b'],
+  ];
+  for (const [f, a, b] of same) assert.deepEqual(code(f, b), code(f, a), f);
+  // but not where the two marks make one token, a number goes on, or a mark and a word make one
+  const apart: [string, string, string][] = [
+    // JS: ++, --, an HTML-like comment's <!-- and -->, // before a regular expression, a number's . and exponent, ?. before a digit, a private name, a decorator, !=
+    ['a.js', 'x = a + +b, y = a - --b, z = a < !--b, w = a-- > b;', 'x=a+ +b,y=a- --b,z=a< !--b,w=a-- >b;'],
+    ['a.js', 'x = a / /re/.lastIndex, y = 1 .toFixed(), z = 1.5 .x, w = a ? .5 : 1, v = 1e3 - 1, u = x1e -1;', 'x=a/ /re/.lastIndex,y=1 .toFixed(),z=1.5 .x,w=a? .5:1,v=1e3-1,u=x1e-1;'],
+    ['a.ts', 'class A { #x = 1; @ d m() { return #x in this; } }', 'class A{#x=1;@ d m(){return #x in this;}}'],
+    ['a.ts', 'let x: A<B<C> > = [], y = a! == b;', 'let x:A<B<C> > =[],y=a! ==b;'],
+    // Python: no -- (a--b is a - -b), but ** // := ; a backslash's line
+    ['a.py', 'x = a - -b; y = a * * b; z = 1 .real; w = a / / b; v = a : = b; u = (1 + \\\n  2)', 'x=a--b;y=a* *b;z=1 .real;w=a/ /b;v=a: =b;u=(1+ \\\n  2)'],
+    ['a.go', 'x := a < -b; y := a & ^b; z := 0x1p -2', 'x:=a< -b;y:=a& ^b;z:=0x1p -2'],
+    // Rust: a raw name's r#, an attribute's #[, .., a tuple's field, an exponent's sign
+    ['a.rs', 'let x = r #y; # [a] let w = 0 .. 10 + t. 0 + 1e +5 + 1e+ 5;', 'let x=r #y;# [a]let w=0 .. 10+t. 0+1e +5+1e+ 5;'],
+    // OCaml: any two of its operators' marks ($ one), a label's ~ and ?, a type's :, [|
+    ['a.ml', 'let x = a = - b let y = f ~ x ?y : z let v = a $ b let w = [ | 1. +. 2. | ]', 'let x=a= -b let y=f ~ x ?y : z let v=a$b let w=[ |1. +. 2. | ]'],
+    ['A.java', 'x = a >> > b; @ Override void f () {}', 'x=a>> >b;@Override void f(){}'],
+    // Kotlin: a ? or ! or @ by its blanks (a label's return@l, as?, !!)
+    ['a.kt', 'return @l x; val y = a ?. b !! .c; x as ? T; val z = a - -b', 'return @l x;val y=a ?.b !! .c;x as ? T;val z=a- -b'],
+    // C#: a verbatim string's or name's @
+    ['a.cs', 'var x = @ "a" + @ if + (a ? .5 : 1);', 'var x=@ "a"+@ if+(a? .5:1);'],
+    // C: /* after a /, a pp-number's exponent (a text's first too), ->, a digraph's <:, a universal character name's \\u; but != and ! as any mark
+    ['a.c', 'x = a / *p + 0xe +1 + a - > b; int *p = & x;', 'x=a/ *p+0xe +1+a- >b;int*p=&x;'],
+    ['a.c', '1e +5 + 1e- 5;', '1e +5+1e- 5;'],
+    // a number's . before a word (0. f is the number 0., Rust's s.0. f its field 0., but x1. f no number), next to a quote
+    // that opens or closes no string (Rust's lifetime, OCaml's type variable, a char's quote an edit broke: ' @' is no '@',
+    // at the text's start too), but a name's x'
+    ['a.c', '0. f + 1. f + 1.f + x1. f;', '0. f+1. f+1.f+x1.f;'],
+    ['a.rs', "let y: &'static str = s.0. f(); fn g<'a>(x: & 'a T) {}", "let y:&'static str=s.0. f();fn g<'a>(x:& 'a T){}"],
+    ['a.ml', "let c = ' @' let f (x : ' a) = x'", "let c= ' @' let f(x : ' a)=x'"],
+    ['a.ml', "' @' = c", "' @' =c"],
+    ['a.c', 'if (a != b) x = !y; y = 0x1e *2 + (\\ u00e9);', 'if(a!=b)x=!y;y=0x1e*2+(\\ u00e9);'],
+    ['a.cpp', 'std :: vector < std :: vector < int > > v = a < :: b;', 'std::vector<std::vector<int> >v=a< ::b;'],
+    // R: %in% is one token and is.na one name, and a blank next to a mark stays (after a bracket too)
+    ['a.R', 'x <- a % in % b; y <- is.na (x); z <- f( -1)', 'x <- a % in % b;y <- is.na(x);z <- f( -1)'],
+    // a language whose blanks stay (Swift): a comment is one blank, after a bracket too
+    ['a.swift', 'f(/* c */ x)', 'f( x)'],
+    // a word and a quote: two tokens but for a string's prefix (Python's), or where a word and a quote may be one (Rust, C++, OCaml); two quotes stay apart
+    ['a.js', "import a from 'a'; x = `b` in c, y = typeof `d`;", "import a from'a';x=`b`in c,y=typeof`d`;"],
+    ['a.py', 'x = r "a" if f "b" else "c" "d"; y = rb "e" or xr "f" or "" "g"; z = bar "h"', 'x=r "a"if f "b"else"c" "d";y=rb "e"or xr"f"or"" "g";z=bar"h"'],
+    ['a.go', 'import _ "a"', 'import _"a"'],
+    ['A.java', 'return "a" + \'b\';', 'return"a"+\'b\';'],
+    ['a.rs', 'let x = r "a"; let y = b \'c\';', 'let x=r "a";let y=b \'c\';'],
+    ['a.cpp', 'auto x = L "a" + "b" _s;', 'auto x=L "a"+"b" _s;'],
+    ['a.ml', "let y = x 'a'", "let y=x 'a'"],
+  ];
+  for (const [f, t, want] of apart) assert.equal(codeByLine(f, t, false)?.join('\n'), want, `${f}: ${t}`);
 });

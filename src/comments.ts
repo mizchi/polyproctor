@@ -53,8 +53,8 @@ interface Scan {
   opaque?: (s: string) => boolean;
   /** spans of the file where comments are code (Go's examples) */
   code?: (s: string) => CommentSpan[];
-  /** the blanks between its tokens are no code but where two tokens would meet (Squeeze); cpp: but in a preprocessor's lines */
-  squeeze?: 'plain' | 'cpp';
+  /** the blanks between its tokens are no code but where two tokens would meet (Squeeze), as its tokens meet */
+  squeeze?: Tokens;
   /** a text's scan begins: string's state back to its start (YAML's flow depth) */
   start?: () => void;
 }
@@ -922,6 +922,51 @@ function dockerString(s: string, i: number): number | undefined {
 const wordStart = (ops: string) => (s: string, i: number) => i === 0 || s[i - 1] === '\n' || ((s[i - 1] === ' ' || s[i - 1] === '\t') && s[i - 2] !== '\\') || ops.includes(s[i - 1]);
 
 /** SQL (see sqlString), its directives as code: MySQL's /*! and hints, a migration tool's (goose, sql-migrate, dbmate, Liquibase), sqlc's and HugSQL's query names */
+/**
+ * How a language's tokens meet, for the blanks between them (Squeeze). pairs: two marks side by
+ * side in a token of its of two or more marks, or in a comment's opening (`--`, `=>`, `/*`): a
+ * blank between them is code (`a - -b`, `a / *p`); marks: any two of which make one token (OCaml's
+ * operators: `=-` is one, its `$` one of them); word: marks that make one token with a word or a
+ * quote next to them (Rust's `r#x`, OCaml's `~x:`, C#'s `@x`); stay: marks a blank next to which
+ * is code (Kotlin's `a ?.b`, `return @l`); quote: a word and a quote next to it are two tokens
+ * but where the word is one of these (a string's prefix: Python's `r "x"` is no `r"x"`; absent: they
+ * may be one, as Rust's `r"x"`, C++'s `L"x"` and `"x"_s`, OCaml's `x'a'`); plain: a blank next to a
+ * mark is code (R: `%in%` and `is.na` are names); cpp: a preprocessor's lines as they are
+ * (`#define f (x)` is no `#define f(x)`); bare: a quote may open or close no string (Rust's
+ * lifetime, OCaml's type variable), and a blank next to such a quote is code (a char's quote an
+ * edit broke: `'>'` with a comment in it is no `'>'`), but for a name's (OCaml's `x'`).
+ */
+export interface Tokens {
+  pairs: Set<string>;
+  marks: string;
+  word: string;
+  stay: string;
+  quote?: RegExp;
+  plain?: boolean;
+  cpp?: boolean;
+  bare?: boolean;
+}
+
+/** a language's Tokens: its tokens of two or more marks (space apart), and the rest */
+function tokens(glue: string, o: Partial<Omit<Tokens, 'pairs'>> = {}): Tokens {
+  const pairs = new Set<string>();
+  for (const t of glue.split(' ')) for (let i = 1; i < t.length; i++) pairs.add(t.slice(i - 1, i + 1));
+  return { pairs, marks: '', word: '', stay: '', ...o };
+}
+
+const C_OPS = '++ -- && || == != <= >= += -= *= /= %= &= |= ^= <<= >>= << >> -> ... // /* */';
+/** JS and TS (an HTML-like comment's <!-- and -->, a private name's #, a decorator's @) */
+export const JS_TOKENS = tokens(`${C_OPS} ** **= === !== >>> >>>= ?? ??= &&= ||= ?. => <!-- --> #!`, { word: '#@', quote: /$^/ });
+const PY_TOKENS = tokens('** // -> := == != <> <= >= << >> += -= *= /= //= %= &= |= ^= >>= <<= **= @= ...', { quote: /^[rRbBuUfFtT]{1,2}$/ });
+const GO_TOKENS = tokens(`${C_OPS} &^ &^= <- :=`, { quote: /$^/ });
+const RS_TOKENS = tokens(`${C_OPS} :: => ..= #! #[ <-`, { word: '#', bare: true });
+const ML_TOKENS = tokens('[| |] {| |} (* *) [@ [@@ [% [%% {< >} [< [> .( .[ .{ ;; ::', { marks: '!$%&*+-./:<=>?@^|~#', word: '~?:#', bare: true });
+const JAVA_TOKENS = tokens(`${C_OPS} >>> >>>= ::`, { quote: /$^/ });
+const KT_TOKENS = tokens(`${C_OPS} === !== :: .. ..< ?. ?: !!`, { stay: '?!@', quote: /$^/ });
+const CS_TOKENS = tokens(`${C_OPS} >>> >>>= => :: ?. ?[ ?? ??= ..`, { word: '@', cpp: true });
+const C_TOKENS = tokens(`${C_OPS} ->* .* :: <=> ## <: :> <% %> %: %:%: [[ ]]`, { cpp: true });
+const R_TOKENS = tokens('[[ ]]', { plain: true });
+
 const SQL: Scan = {
   line: '--',
   lineAt: sqlLineAt,
@@ -936,7 +981,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
     scan: {
       line: '#',
       string: pyString,
-      squeeze: 'plain',
+      squeeze: PY_TOKENS,
       // a shebang, the coding line (PEP 263)
       kept: (t, s, at) => (at === 0 && t.startsWith('#!')) || (/coding[=:]\s*[-\w.]+/.test(t) && (s.slice(0, at).match(/\n/g)?.length ?? 0) < 2),
     },
@@ -947,7 +992,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       line: '//',
       block: ['/*', '*/'],
       string: goString,
-      squeeze: 'plain',
+      squeeze: GO_TOKENS,
       kept: (t) => /^\/\/(?:go:|line |export |extern |\s*\+build)|^\/\*line /.test(t),
       opaque: (s) => /^\s*(?:import\s+)?"C"\s*$/m.test(s),
       // an example's body, to its closing brace at the start of a line: its // Output: is compared
@@ -964,7 +1009,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       block: ['/*', '*/'],
       nested: true,
       string: rustString,
-      squeeze: 'plain',
+      squeeze: RS_TOKENS,
     },
   },
   {
@@ -973,7 +1018,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.mli?$/,
-    scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true, squeeze: 'plain' },
+    scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true, squeeze: ML_TOKENS },
   },
   {
     ext: /\.css$/i,
@@ -1008,18 +1053,18 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.java$/,
     // jbang's //DEPS and the like; a file with a \u escape of a line break, a quote, a / or * or a backslash has no comments here (javac reads them first)
-    scan: { line: '//', block: ['/*', '*/'], string: javaString, squeeze: 'plain', kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
+    scan: { line: '//', block: ['/*', '*/'], string: javaString, squeeze: JAVA_TOKENS, kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
   },
-  { ext: /\.kts?$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: ktString, squeeze: 'plain' } },
+  { ext: /\.kts?$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: ktString, squeeze: KT_TOKENS } },
   // scala-cli's //> using
   { ext: /\.(?:scala|sc)$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
   // SwiftPM's swift-tools-version line
   { ext: /\.swift$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
-  { ext: /\.cs$/, scan: { line: '//', block: ['/*', '*/'], string: csString, squeeze: 'cpp' } },
+  { ext: /\.cs$/, scan: { line: '//', block: ['/*', '*/'], string: csString, squeeze: CS_TOKENS } },
   {
     ext: /\.[rR]$/,
     // a hashbang, roxygen's tags that write the NAMESPACE
-    scan: { line: '#', string: rString, squeeze: 'plain', kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#'\s*@(?:export|import|importFrom|useDynLib|include|exportS3Method|rawNamespace)\b/.test(t) },
+    scan: { line: '#', string: rString, squeeze: R_TOKENS, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#'\s*@(?:export|import|importFrom|useDynLib|include|exportS3Method|rawNamespace)\b/.test(t) },
   },
   {
     ext: /\.(?:rb|rake|gemspec|ru)$|(?:^|\/)(?:Rakefile|Gemfile|Guardfile|Vagrantfile)$/,
@@ -1029,7 +1074,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
     // a // comment goes on over a line that ends with a backslash; a fallthrough comment GCC reads
-    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\'), block: ['/*', '*/'], string: cString, squeeze: 'cpp', kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
+    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\'), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
   },
   {
     ext: /(?:^|\/)(?:GNU)?[Mm]akefile$|\.(?:mk|make)$/,
@@ -1160,9 +1205,14 @@ function walkJs(program: unknown, text: string, ts: boolean): { strings: Comment
     }
     if (ts && !typed && typeof o.start === 'number') {
       if (typeOnly(o)) {
-        // a type annotation with its `?` or `!` (x?: T, y!: T), which go with it
+        // a type annotation with its `?` or `!` (x?: T, y!: T, a comment between them too), which go with it
         let s = o.start;
-        if (o.type === 'TSTypeAnnotation') for (let j = s - 1; j >= 0 && /[\s?!]/.test(text[j]); j--) if (text[j] === '?' || text[j] === '!') s = j;
+        if (o.type === 'TSTypeAnnotation')
+          for (let j = s - 1; j >= 0; j--) {
+            if (text.startsWith('*/', j - 1)) j = text.lastIndexOf('/*', j - 2);
+            else if (!/[\s?!]/.test(text[j])) break;
+            else if (text[j] === '?' || text[j] === '!') s = j;
+          }
         types.push([s, o.end!, o.type === 'TSTypeAnnotation' ? meta : 0]);
         typed = true;
       } else {
@@ -1362,7 +1412,7 @@ export function lexOf(file: string, text: string): Lexed | undefined {
       const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
       const ts = /\.[cm]?tsx?$/.test(file);
       const w = walkJs(p.program, text, ts);
-      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: w.strings, modules: moduleSpans(p.program), routines: routineSpans(p.program), statements: (p.program as unknown as { body: TsNode[] }).body.map((n): CommentSpan => [n.start!, n.end!]), squeeze: { keep: union(w.texts) }, own: w.own, ...(ts ? { types: w.types, constEnums: w.constEnums } : {}) };
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: w.strings, modules: moduleSpans(p.program), routines: routineSpans(p.program), statements: (p.program as unknown as { body: TsNode[] }).body.map((n): CommentSpan => [n.start!, n.end!]), squeeze: { keep: union(w.texts), tokens: JS_TOKENS }, own: w.own, ...(ts ? { types: w.types, constEnums: w.constEnums } : {}) };
     }
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];
@@ -1370,7 +1420,7 @@ export function lexOf(file: string, text: string): Lexed | undefined {
     if (comments) {
       r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
       // (Go's examples whole: their comments are code, and their // Output: lines compared)
-      if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? [])]), ...(L!.squeeze === 'cpp' ? { cpp: true } : {}) };
+      if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? [])]), tokens: L!.squeeze };
     }
   }
   m.set(text, r);
@@ -1484,35 +1534,77 @@ export const blankOut = (text: string, cs: CommentSpan[]): string => cutOut(text
 
 /**
  * Where cutOut squeezes the blanks between tokens: all but those in keep (strings, regular
- * expressions, JSX text, a comment a tool reads: spans of the text, sorted, apart) and, cpp, those
- * in a preprocessor's lines (`#define f (x)` is no `#define f(x)`), and those that start a line.
+ * expressions, JSX text, a comment a tool reads: spans of the text, sorted, apart), and those that
+ * start a line; where two tokens of its language meet as tokens says (Tokens).
  */
 export interface Squeeze {
   keep: CommentSpan[];
-  cpp?: boolean;
+  tokens: Tokens;
 }
 
 /** brackets and separators: no token goes on through one */
 const SEP = '()[]{},;';
 const tokenChar = (c: string) => c > '\x7f' || /[\w$"'`]/.test(c);
+const QUOTE = `"'\``;
+/** the word that ends at j (its characters as tokenChar's, but a quote's) */
+function wordBefore(out: string, j: number): string {
+  let i = j;
+  while (i > 0 && tokenChar(out[i - 1]) && !QUOTE.includes(out[i - 1])) i--;
+  return out.slice(i, j);
+}
 /**
- * Whether the blanks between two characters of code can go: between a bracket or a separator and a
- * bracket, a separator, a word or a quote (`f (x)`, `[ 1, 2 ]`, `"a" )`), but `[ [`, `] ]` and
- * `; ;` (R's `[[`, C++'s attributes, OCaml's `;;`); never next to an operator (`a - -b`, `( * )`,
- * Kotlin's `a ?.b`), between two words (`r "x"`) or two quotes.
+ * Whether the blanks between two characters of code (out's at j - 1 and e) can go, as t's tokens
+ * meet: between a bracket or a separator and a bracket, a separator, a word or a quote (`f (x)`,
+ * `[ 1, 2 ]`, `"a" )`), but where they make one token (R's `[[`, C++'s attributes, OCaml's `;;`);
+ * next to a mark but where the two make one token (`a - -b`, `( * )`, `a / *p`), or a number goes
+ * on (number); between a word and a quote where they are two (`from 'a'`, not Python's `r "x"`);
+ * never between two words or two quotes (`"" "x"` is no `"""x"`), or next to a backslash or a bare
+ * quote (Tokens).
  */
-function meets(l: string, r: string): boolean {
+function meets(out: string, j: number, e: number, t: Tokens, bare: boolean): boolean {
+  if (bare) return false;
+  const l = out[j - 1];
+  const r = out[e];
   const a = SEP.includes(l);
   const b = SEP.includes(r);
-  if (a && b) return l !== r || !'[];'.includes(l);
-  return a ? tokenChar(r) : b && tokenChar(l);
+  if (a && b) return !t.pairs.has(l + r);
+  const wl = tokenChar(l) && !t.marks.includes(l);
+  const wr = tokenChar(r) && !t.marks.includes(r);
+  if (wl && wr) return !!t.quote && QUOTE.includes(l) !== QUOTE.includes(r) && !(QUOTE.includes(r) && t.quote.test(wordBefore(out, j)));
+  if (t.plain) return a ? wr : b && wl;
+  if (l === '\\' || r === '\\' || t.stay.includes(l) || t.stay.includes(r) || t.pairs.has(l + r)) return false;
+  if (wl || wr) return !t.word.includes(wl ? r : l) && !number(out, j, l, r);
+  return !(t.marks.includes(l) && t.marks.includes(r));
+}
+
+/**
+ * Whether a blank between l and r (out's at j - 1 and j's run's end) is in a number's way: a number
+ * goes on through a . (`1 .5`, `1 .x`: `1.x` is no member), a . before a digit (`a. 0`), a number's
+ * . before a word (Rust's and C's `0. x` is the number `0.`, `0.x` no number), and through a sign
+ * after its exponent (`1e +5`, `1e+ 5`; C's `0xe+1` is one).
+ */
+function number(out: string, j: number, l: string, r: string): boolean {
+  if (l === '.') {
+    let i = j - 1;
+    while (i > 0 && /\w/.test(out[i - 1])) i--;
+    return /\d/.test(r) || /^\d/.test(out.slice(i, j - 1));
+  }
+  const sign = l === '+' || l === '-';
+  if (!sign && !'.+-'.includes(r)) return false;
+  const end = sign ? j - 1 : j;
+  let i = end;
+  while (i > 0 && /[\w.]/.test(out[i - 1])) i--;
+  const run = out.slice(i, end);
+  return /(?:^|\.)\d/.test(run) && (r === '.' || /[eEpP]$/.test(run));
 }
 
 /** out with its blanks squeezed (Squeeze): a run of them that can go goes, another one space; a line's indent and its trailing blanks stay */
-function squeezed(out: string, keep: CommentSpan[], cpp: boolean): string {
+function squeezed(out: string, keep: CommentSpan[], t: Tokens): string {
   const blank = (c: string | undefined) => c === ' ' || c === '\t';
   let r = '';
   let k = 0;
+  // where the last kept piece ends (a quote there closes a string)
+  let ke = -1;
   let continued = false;
   for (let ls = 0; ; ) {
     let le = out.indexOf('\n', ls);
@@ -1522,7 +1614,7 @@ function squeezed(out: string, keep: CommentSpan[], cpp: boolean): string {
     while (k < keep.length && keep[k][1] <= j) k++;
     const kept = (i: number) => k < keep.length && keep[k][0] <= i;
     // a preprocessor's line (#, or %:), and the lines a backslash at its end goes on to: as they are
-    if (cpp && (continued || ((out[j] === '#' || out.startsWith('%:', j)) && !kept(j)))) {
+    if (t.cpp && (continued || ((out[j] === '#' || out.startsWith('%:', j)) && !kept(j)))) {
       r += out.slice(ls, le);
       continued = /\\[ \t]*$/.test(out.slice(ls, le));
     } else {
@@ -1533,7 +1625,7 @@ function squeezed(out: string, keep: CommentSpan[], cpp: boolean): string {
         if (kept(j)) {
           const e = Math.min(keep[k][1], le);
           r += out.slice(j, e);
-          j = e;
+          j = ke = e;
           continue;
         }
         let e = j;
@@ -1545,7 +1637,7 @@ function squeezed(out: string, keep: CommentSpan[], cpp: boolean): string {
         }
         while (e < le && blank(out[e]) && !kept(e)) e++;
         if (e === le) r += out.slice(j, e);
-        else r += meets(out[j - 1], out[e]) ? '' : ' ';
+        else r += meets(out, j, e, t, !!t.bare && ((QUOTE.includes(out[j - 1]) && ke !== j && !/\w/.test(out[j - 2] ?? '')) || (QUOTE.includes(out[e]) && !kept(e)))) ? '' : ' ';
         j = e;
       }
     }
@@ -1565,7 +1657,8 @@ const word = (c: string | undefined) => c !== undefined && /[\w$]/.test(c);
  * `f(): void {`, `x = 1` and `private x = 1` are the same code. A span in one before it is in it.
  * Spans as lexOf gives them, sorted by start. A comment first on its line goes with the blanks after
  * it, its indent kept. sq: and the blanks between tokens squeezed where they are no code (Squeeze):
- * `let x;`, `let x ;` and `let x` with a comment before its `;` are the same code.
+ * `let x;`, `let x ;` and `let x` with a comment before its `;` are the same code, as `a+b` and
+ * `a + b` with a comment before its `+` are (but `a - -b` and `a --b` are not).
  */
 export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = [], sq?: Squeeze): string {
   const spans: TypeSpan[] = ts.length ? [...cs.map(([a, b]): TypeSpan => [a, b, -1]), ...ts].sort((x, y) => x[0] - y[0] || y[1] - x[1]) : cs.map(([a, b]): TypeSpan => [a, b, -1]);
@@ -1629,5 +1722,5 @@ export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = [], sq?
       if (Math.max(x, u) < Math.min(y, v)) keep.push([o + Math.max(x, u) - u, o + Math.min(y, v) - u]);
     }
   }
-  return squeezed(out, keep, !!sq.cpp);
+  return squeezed(out, keep, sq.tokens);
 }
