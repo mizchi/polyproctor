@@ -60,8 +60,9 @@ test('a block is a statement at the top of the file: comments, continuations and
       ["test 'b'", 30, 30, true],
     ],
   );
-  // its text: without comments (a trailing one too, not the // in a string), blank lines and indent
-  assert.equal(bs[2].text, 'export function total(items) {\nreturn items.reduce((s, i) => s + i.price, 0);\n}');
+  // its text: without comments (a trailing one too, not the // in a string), blank lines and indent, the
+  // blanks between tokens that are no code squeezed (§110)
+  assert.equal(bs[2].text, 'export function total(items){\nreturn items.reduce((s,i) => s + i.price,0);\n}');
   assert.equal(bs[4].text, "const url = 'http://example.com';");
   assert.equal(bs[6].text.split('\n')[0], '@sealed');
   // the blocks a test ran: those that hold a line its coverage ran
@@ -373,7 +374,7 @@ mod tests {
     ['mod tests', 29, 33],
     ['mod tests > fn adds', 31, 32],
   ]);
-  assert.equal(blocksOf(rs, 'src/lib.rs')[5].text, 'pub fn restock(n: u32) -> u32 {\nn + RESTOCK\n}');
+  assert.equal(blocksOf(rs, 'src/lib.rs')[5].text, 'pub fn restock(n: u32) -> u32{\nn + RESTOCK\n}');
   const tests = '#[test]\nfn takes() {}\n\n#[test]\nfn survives() {\n    race(|| {});\n}\n';
   assert.deepEqual(ids(tests, 'tests/stock.rs'), [
     ['fn takes', 1, 2],
@@ -535,7 +536,7 @@ describe('other', () => {
     ["describe 'other' > test 'adds'", 24, 24],
   ]);
   // a container's text is its header and closer
-  assert.equal(blocksOf(js, 'cart.test.mjs')[1].text, 'class Cart {\n}');
+  assert.equal(blocksOf(js, 'cart.test.mjs')[1].text, 'class Cart{\n}');
   assert.deepEqual(ranBlocks(js, 'cart.test.mjs', [2, 8, 13, 17]), ['class Cart', 'class Cart > total', "describe 'cart' > test 'adds'"]);
   // a new method runs nothing until called; a new field runs on construction, a new test on load
   const more = js.replace('  get size() {', '  clear() {\n    this.items = [];\n  }\n  x = make();\n  get size() {').replace("  beforeEach(() => {});\n", "  beforeEach(() => {});\n  test('removes', () => {});\n");
@@ -921,10 +922,10 @@ test("TS: a block's text is without the types type stripping erases; the ids and
     bs.map((b) => [b.id, b.text]),
     [
       ['export interface Item', ''],
-      ['export class Cart implements Totals', 'export class Cart {\n}'],
+      ['export class Cart implements Totals', 'export class Cart{\n}'],
       ['export class Cart implements Totals > private readonly lines', 'lines = [];'],
-      ['export class Cart implements Totals > total', 'total() {\nreturn this.lines.reduce((s, l) => s + l.qty, 0);\n}'],
-      ['export function sum', 'export function sum(a, b) {\nreturn a + (b ?? 0);\n}'],
+      ['export class Cart implements Totals > total', 'total(){\nreturn this.lines.reduce((s,l) => s + l.qty,0);\n}'],
+      ['export function sum', 'export function sum(a,b){\nreturn a + (b ?? 0);\n}'],
     ],
   );
   assert.equal(bs[1].head, 'export class Cart<T extends Item> implements Totals {');
@@ -988,4 +989,24 @@ test("a generator method is a member of its own, not the method before it going 
       ['export function make > class Box > *gen', 19, 21],
     ],
   );
+});
+
+test("blocks: a string's blanks at a line's ends and its blank lines are in a block's text (an inline snapshot's); the code's are not (§110)", () => {
+  const t = ["test('renders', () => {", '  expect(render()).toMatchInlineSnapshot(`', '    <ul>', '      <li>a</li>', '    </ul>', '  `);', '});', ''].join('\n');
+  const same = (a: string, f = 'r.test.js', b = t) => codeDigest(a, f) === codeDigest(b, f);
+  assert.equal(blocksOf(t, 'r.test.js')[0].text, "test('renders',() => {\nexpect(render()).toMatchInlineSnapshot(`\n    <ul>\n      <li>a</li>\n    </ul>\n  `);\n});");
+  assert.ok(!same(t.replace('<ul>\n', '<ul>  \n')));
+  assert.ok(!same(t.replace('<ul>\n', '<ul>\n\n')));
+  assert.ok(!same(t.replace('<ul>\n\n', '<ul>\n'), 'r.test.js', t.replace('<ul>\n', '<ul>\n\n')));
+  assert.ok(!same(t.replace('<ul>\n', '<ul>\n  \n'), 'r.test.js', t.replace('<ul>\n', '<ul>\n\n')));
+  assert.ok(!same(t.replace('      <li>', '        <li>')));
+  assert.ok(!same(t.replace('  `);', '`);')));
+  // the code's blank lines, blanks and indent: no change, as before
+  assert.ok(same(t.replace("() => {\n", '() => {\n\n  ')));
+  assert.ok(same(t.replace('`);\n', '`);   \n')));
+  assert.ok(same(t.replace('  expect(', '    expect(')));
+  // Python's indent is code; its string's blank line a change; a docstring's no code of a block, as before
+  const py = 'def f():\n    """Doc\n    more"""\n    return """a\n    b"""\n';
+  assert.ok(!same(py.replace('a\n', 'a\n\n'), 'p.py', py));
+  assert.ok(same(py.replace('Doc\n', 'Doc\n\n'), 'p.py', py));
 });

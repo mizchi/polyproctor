@@ -49,7 +49,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, matchesGlob, relative } from 'node:path';
 import { BLOCKS_VERSION, blocksOf, codeDigest, declaredNames, declaresTest, freshFunctions, innerFunctions, isBlockFile, langOf, newFunctions, otherTests, ranBlocks, testOnlyBlocks, titledBlocks, topIds, wordsOf } from './blocks.ts';
 import type { Coverage, Span } from './coverage.ts';
-import { codeByLine, lexes, lexOf } from './comments.ts';
+import { codeByLine, lexes, lexOf, stringTails } from './comments.ts';
 import { codeLines } from './coverage.ts';
 import type { SuiteSpec } from './model.ts';
 import type { RiskHistory, RiskKind, Touch } from './risk.ts';
@@ -572,8 +572,9 @@ const TYPE_TEST = /\.(?:test|spec)-d\.[cm]?tsx?$/;
  * line), and with types (the default) TS's types out: what type stripping erases, which runs nothing
  * (a return type, an annotation, `as T`, `private`), but those decorators may emit (TYPE_META) and
  * a type test's. A line the diff keeps whose code changed (a comment opened in one hunk and closed in
- * another, around it) is a hunk of its own, the line for itself. All the diff's hunks where the
- * comments are not known.
+ * another, around it) is a hunk of its own, the line for itself. A blank line in a string is the
+ * string's (stringEdges): a hunk of those only begins at the line of the string before them, which a
+ * test ran. All the diff's hunks where the comments are not known.
  */
 export function codeHunks(file: string, oldText: string, newText: string, types = true): Hunk[] {
   const hunks = diffLines(oldText, newText);
@@ -582,14 +583,29 @@ export function codeHunks(file: string, oldText: string, newText: string, types 
   const oc = codeByLine(file, oldText, false, t);
   const nc = oc && codeByLine(file, newText, false, t);
   if (!oc || !nc) return hunks;
-  const code = (ls: string[], from: number, to: number) => ls.slice(from, to).filter((l) => l.trim()).join('\n');
+  const os = stringTails(lexOf(file, oldText)!, oldText, t);
+  const ns = stringTails(lexOf(file, newText)!, newText, t);
+  // (an array: one blank line of a string is no line)
+  const code = (ls: string[], from: number, to: number, ss: Set<number>) => ls.slice(from, to).filter((l, k) => l.trim() || ss.has(from + k));
+  const same = (x: string[], y: string[]) => x.length === y.length && x.every((l, k) => l === y[k]);
+  const blank = (ls: string[], from: number, to: number) => ls.slice(from, to).every((l) => !l.trim());
   const out: Hunk[] = [];
   let i = 0;
   let j = 0;
   for (const h of [...hunks, undefined]) {
     for (; i < (h ? h.a : oc.length); i++, j++) if (oc[i] !== nc[j]) out.push({ a: i, b: i + 1, c: j, d: j + 1 });
     if (!h) break;
-    if (code(oc, h.a, h.b) !== code(nc, h.c, h.d)) out.push(h);
+    if (!same(code(oc, h.a, h.b, os), code(nc, h.c, h.d, ns))) {
+      // blank lines of a string only: from the line of it they follow (the lines before a hunk are the same in both)
+      let [a, c] = [h.a, h.c];
+      if (blank(oc, h.a, h.b) && blank(nc, h.c, h.d))
+        while (a > 0 && c > 0) {
+          a--;
+          c--;
+          if (oc[a].trim()) break;
+        }
+      out.push(a === h.a ? h : { a, b: h.b, c, d: h.d });
+    }
     i = h.b;
     j = h.d;
   }

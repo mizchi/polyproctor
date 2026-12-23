@@ -42,7 +42,7 @@
 // runs them all and cannot say so.
 
 import { createHash } from 'node:crypto';
-import { blankOut, type CommentSpan, cutOut, lexOf, TYPE_META, type TypeSpan } from './comments.ts';
+import { blankOut, type CommentSpan, cutOut, lexOf, squeezeOf, stringEdges, stringTails, TYPE_META, type TypeSpan } from './comments.ts';
 import { codeLines } from './coverage.ts';
 
 export interface Lang {
@@ -338,8 +338,12 @@ export interface Block {
 /** The scheme of the ids, for a map's unrun (src/affected.ts): 2, members of containers are blocks. */
 export const BLOCKS_VERSION = 2;
 
-/** text: the line without comments; code: and without TS's types (but those decorators may emit), the block's text */
-type Stripped = { text: string; indent?: number; code?: string }[];
+/**
+ * text: the line without comments; code: and without TS's types (but those decorators may emit), the
+ * block's text; raw: code keeps a string's blanks at its ends, and the blank lines of the string after
+ * it (stringEdges), untrimmed
+ */
+type Stripped = { text: string; indent?: number; code?: string; raw?: boolean }[];
 
 /**
  * Each line without comments, trimmed (or with its indent), and the column its code starts at, when
@@ -356,10 +360,17 @@ function strip(src: string, L: Lang, file: string): Stripped {
   const ss = lex.strings;
   // TS: what type stripping erases, out of a block's text: a change to a type only changes no block
   const ts = (lex.types ?? []).filter((t) => !(t[2] & TYPE_META));
+  // and the blanks between tokens squeezed where they are no code (cutOut): a re-spaced line changes no block
+  const qs = squeezeOf(lex)?.keep;
+  // and a string's blanks at a line's ends, its blank lines, in (an inline snapshot's)
+  const edge = stringEdges(lex, src);
+  const tails = stringTails(lex, src, true);
+  let li = 0;
+  let anchor: number | undefined; // the last line of code: a blank line of a string goes with it
   const out: Stripped = [];
   const docs: CommentSpan[] = [];
   let last: string | undefined; // the last line of code (Python: a docstring follows a header, or opens the module)
-  let [ci, si, di, ki, ti] = [0, 0, 0, 0, 0];
+  let [ci, si, di, ki, ti, qi] = [0, 0, 0, 0, 0, 0];
   let s = 0;
   for (const line of src.split('\n')) {
     const e = s + line.length;
@@ -370,6 +381,7 @@ function strip(src: string, L: Lang, file: string): Stripped {
     while (di < docs.length && docs[di][1] <= s) di++;
     while (ki < ks.length && ks[ki][1] <= s) ki++;
     while (ti < ts.length && ts[ti][1] <= s) ti++;
+    while (qs && qi < qs.length && qs[qi][1] <= s) qi++;
     const inComment = ci < cs.length && cs[ci][0] <= p && p < cs[ci][1];
     const inString = (si < ss.length && ss[si][0] < p && p < ss[si][1]) || (di < docs.length && docs[di][0] < p);
     // a docstring: a triple-quoted string that opens a statement
@@ -387,12 +399,28 @@ function strip(src: string, L: Lang, file: string): Stripped {
     const text = L.indent ? code.trimEnd() : code.trim();
     const tcut: TypeSpan[] = [];
     for (let k = ti; k < ts.length && ts[k][0] < e; k++) if (ts[k][1] > s) tcut.push([Math.max(ts[k][0], s) - s, Math.min(ts[k][1], e) - s, ts[k][2]]);
-    const typed = tcut.length ? cutOut(line, cut, tcut).trim() : undefined;
+    const qcut: CommentSpan[] = [];
+    for (let k = qi; qs && k < qs.length && qs[k][0] < e; k++) qcut.push([Math.max(qs[k][0], s) - s, Math.min(qs[k][1], e) - s]);
+    const cut2 = tcut.length || qs ? cutOut(line, cut, tcut, qs && { keep: qcut }) : undefined;
+    const [tail, head] = [tails.has(li), edge.head.has(li)];
+    const raw = (tail || head) && !!text.trim();
+    const edged = (t: string) => {
+      const v = !tail ? t.trimEnd() : t.endsWith('\r') ? t.slice(0, -1) : t;
+      return head || L.indent ? v : v.trimStart();
+    };
+    const typed = raw ? edged(cut2 ?? code) : cut2 === undefined ? undefined : L.indent ? cut2.trimEnd() : cut2.trim();
     // a line that is a comment a tool reads only (#!, a coding line) is no code a docstring follows
     if (text.trim() && !(ki < ks.length && ks[ki][0] <= p && ks[ki][1] >= e)) last = text.trim();
     const lead = t0 < line.length && !inComment && !inString && !doc;
-    out.push(text.trim() ? { text, ...(lead ? { indent: t0 } : {}), ...(typed !== undefined ? { code: typed } : {}) } : { text: '' });
+    if (tail && !line.trim() && anchor !== undefined) {
+      // a blank line of a string: with the line it follows
+      const o = out[anchor];
+      o.code = `${o.code ?? o.text}\n${line.endsWith('\r') ? line.slice(0, -1) : line}`;
+      o.raw = true;
+    } else anchor = text.trim() ? out.length : undefined;
+    out.push(text.trim() ? { text, ...(lead ? { indent: t0 } : {}), ...(typed !== undefined ? { code: typed } : {}), ...(raw ? { raw } : {}) } : { text: '' });
     s = e + 1;
+    li++;
   }
   return out;
 }
@@ -599,12 +627,16 @@ function readBlocks(src: string, L: Lang, file: string): Read {
     }
     const inMember = new Set(members.flat());
     const own = ls.filter((l) => !inMember.has(l));
-    const texts = own.map((l) => lines[l - 1].code ?? lines[l - 1].text).filter((t) => t.trim());
+    const texts = own.flatMap((l) => {
+      const x = lines[l - 1];
+      const t = x.code ?? x.text;
+      return !t.trim() ? [] : [L.indent || x.raw ? t : t.trim()];
+    });
     const b: Block = {
       id: parent ? `${parent.id} > ${local}` : local,
       from: ls[0],
       to: ls[ls.length - 1],
-      text: (L.indent ? texts : texts.map((t) => t.trim())).join('\n'),
+      text: texts.join('\n'),
       head,
       code: !code || own.some((l) => code.has(l)),
       ...(parent ? { parent: parent.id } : {}),

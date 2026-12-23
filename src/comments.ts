@@ -53,6 +53,10 @@ interface Scan {
   opaque?: (s: string) => boolean;
   /** spans of the file where comments are code (Go's examples) */
   code?: (s: string) => CommentSpan[];
+  /** the blanks between its tokens are no code but where two tokens would meet (Squeeze); cpp: but in a preprocessor's lines */
+  squeeze?: 'plain' | 'cpp';
+  /** a text's scan begins: string's state back to its start (YAML's flow depth) */
+  start?: () => void;
 }
 
 const IDENT = /[\w$]/;
@@ -179,7 +183,8 @@ function mlString(s: string, i: number): number | undefined {
   const c = s[i];
   if (c === '"') return quoted(s, i, 1, '"', { esc: true, multiline: true });
   if (c === '{') {
-    const m = /\{([a-z_]*)\|/y;
+    // {id|...|id}, an extension's too: {%ext|...|}, {%%ext id|...|id}
+    const m = /\{(?:%%?[A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)*(?:[ \t\f]+(?=[a-z_]*\|))?)?([a-z_]*)\|/y;
     m.lastIndex = i;
     const r = m.exec(s);
     if (r) return quoted(s, i, r[0].length, `|${r[1]}}`, { esc: false, multiline: true });
@@ -259,9 +264,16 @@ function lineOf(s: string, i: number): { start: number; indent: number } {
  * its indicators, as a node's value) with its lines, those more indented than its own line and the
  * blank ones
  */
+/** how deep in flow collections ([...], {...}) a YAML text's scan is, at the code it has come to */
+let yamlFlow = 0;
+
 function yamlString(s: string, i: number): number | undefined {
   const c = s[i];
-  if (c !== '"' && c !== "'" && c !== '|' && c !== '>') return i;
+  if (c === ']' || c === '}') {
+    if (yamlFlow > 0) yamlFlow--;
+    return i;
+  }
+  if (c !== '"' && c !== "'" && c !== '|' && c !== '>' && c !== '[' && c !== '{') return i;
   const { start } = lineOf(s, i);
   let k = i - 1;
   while (k >= start && (s[k] === ' ' || s[k] === '\t')) k--;
@@ -273,8 +285,17 @@ function yamlString(s: string, i: number): number | undefined {
   const spaced = k < i - 1;
   // - ? : are indicators before a blank (-'a' is a plain scalar); a scalar right after : is the value of a
   // JSON-like key ("a":'b', in a flow collection; a block scalar wants the blank all the same, below)
-  const opens = before === '' || '[{,'.includes(before) || ((before === '-' || before === '?') && spaced) || (before === ':' && (spaced || /["'\]}]/.test(s[k - 1] ?? ''))) || (spaced && /^[!&]/.test(token)) || (spaced && token === '---');
-  if (!opens) return i;
+  const node = before === '' || ((before === '-' || before === '?' || before === ':') && spaced) || (spaced && /^[!&]/.test(token)) || (spaced && token === '---');
+  // a [ or { that starts a node opens a flow collection (in one, every one does; in a plain scalar, none)
+  if (c === '[' || c === '{') {
+    if (node || yamlFlow > 0) yamlFlow++;
+    return i;
+  }
+  // a JSON-like key's value without a blank after its : is a flow collection's; in a block one, an error
+  const adjacent = before === ':' && !spaced && /["'\]}]/.test(s[k - 1] ?? '');
+  if (adjacent && !yamlFlow) return undefined;
+  // (after a [ { or , out of one, a quote is in a plain scalar: `k: a, "b # c"` has a comment)
+  if (!node && !adjacent && !(yamlFlow && '[{,'.includes(before))) return i;
   if (c === '"') return quoted(s, i, 1, '"', { esc: true, multiline: true });
   if (c === "'") {
     for (let j = i + 1; j < s.length; j++) if (s[j] === "'") {
@@ -484,12 +505,13 @@ function javaString(s: string, i: number): number | undefined {
   return i;
 }
 
-/** Kotlin: raw """...""" and "..." with ${...} templates (a template's strings its own), 'x' */
+/** Kotlin: raw """...""" and "..." with ${...} templates (a template's strings its own), 'x', a `name` (a test's: `adds (two) items`) */
 function ktString(s: string, i: number): number | undefined {
   const interp = (t: string, j: number) => (t[j] === '$' && t[j + 1] === '{' ? expression(t, j + 2, ktString) : j);
   if (s.startsWith('"""', i)) return quoted(s, i, 3, '"""', { esc: false, multiline: true, interp });
   if (s[i] === '"') return quoted(s, i, 1, '"', { esc: true, multiline: false, interp });
   if (s[i] === "'") return quoted(s, i, 1, "'", { esc: true, multiline: false });
+  if (s[i] === '`') return quoted(s, i, 1, '`', { esc: false, multiline: false });
   return i;
 }
 
@@ -640,12 +662,16 @@ function rubyString(s: string, i: number): number | undefined {
   const before = s.slice(Math.max(0, b - 15), b + 1);
   const value = b >= 0 && /[\w)\]}]/.test(s[b]) && !RUBY_KEYWORD.test(before) && !(s[b] === '?' || s[b] === '!');
   if (c === '?' && !value && /[^\s\\]/.test(s[i + 1] ?? '') && !/\w/.test(s[i + 2] ?? '')) return i + 2;
-  // ?\ and its escape: \C-x, \M-x, \cx (and \M-\C-x), \u{...}, \uXXXX, \xHH, \NNN, or one character (a
-  // line break too); one the text ends in does not close
+  // ?\ and its escape, as Ruby takes them: \C-x, \M-x, \cx (a meta and a control once each: \M-\C-x;
+  // x an ASCII character that is no control but a blank's, or an escape but \u), \u{...} (one code
+  // point, or none), \uXXXX (no surrogate), \xH or \xHH, \NNN, or one character but C M c u x (a line
+  // break too); another (\C at the end, \u without its digits, \M-é), or one the text ends in, is an error
   if (c === '?' && !value && s[i + 1] === '\\') {
-    const m = /\?\\(?:(?:[CM]-|c)(?:\\(?:[CM]-|c))*\\?[^]|u\{[^}\n]*\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{1,2}|[0-7]{1,3}|[^])/y;
+    const m = /\?\\(?:(?:M-(?:\\(?:C-|c))?|(?:C-|c)(?:\\M-)?)(?:\\(?:x[0-9a-fA-F]{1,2}|[0-7]{1,3}|[^CMcux\x80-\uffff])|[\t\n\v\f\r\x20-\x5b\x5d-\x7e])|u\{[ \t]*(?:([0-9a-fA-F]{1,6})[ \t]*)?\}|u([0-9a-fA-F]{4})|x[0-9a-fA-F]{1,2}|[0-7]{1,3}|[^CMcux])/y;
     m.lastIndex = i;
-    return m.exec(s) ? m.lastIndex : undefined;
+    const r = m.exec(s);
+    const cp = parseInt(r?.[1] ?? r?.[2] ?? '0', 16);
+    return r && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? m.lastIndex : undefined;
   }
   if (c === '<' && s[i + 1] === '<') {
     const m = /<<([~-]?)(?:(['"`])([^'"`\n]+)\2|([A-Za-z_]\w*))/y;
@@ -910,6 +936,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
     scan: {
       line: '#',
       string: pyString,
+      squeeze: 'plain',
       // a shebang, the coding line (PEP 263)
       kept: (t, s, at) => (at === 0 && t.startsWith('#!')) || (/coding[=:]\s*[-\w.]+/.test(t) && (s.slice(0, at).match(/\n/g)?.length ?? 0) < 2),
     },
@@ -920,6 +947,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       line: '//',
       block: ['/*', '*/'],
       string: goString,
+      squeeze: 'plain',
       kept: (t) => /^\/\/(?:go:|line |export |extern |\s*\+build)|^\/\*line /.test(t),
       opaque: (s) => /^\s*(?:import\s+)?"C"\s*$/m.test(s),
       // an example's body, to its closing brace at the start of a line: its // Output: is compared
@@ -936,6 +964,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       block: ['/*', '*/'],
       nested: true,
       string: rustString,
+      squeeze: 'plain',
     },
   },
   {
@@ -944,7 +973,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.mli?$/,
-    scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true },
+    scan: { block: ['(*', '*)'], nested: true, string: mlString, stringsInComments: true, squeeze: 'plain' },
   },
   {
     ext: /\.css$/i,
@@ -963,7 +992,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.ya?ml$/i,
     // a schema a tool reads, cloud-init's first line
-    scan: { line: '#', lineAt: wordStart(''), string: yamlString, kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
+    scan: { line: '#', lineAt: wordStart(''), string: yamlString, start: () => (yamlFlow = 0), kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
   },
   {
     ext: /\.toml$/i,
@@ -979,18 +1008,18 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.java$/,
     // jbang's //DEPS and the like; a file with a \u escape of a line break, a quote, a / or * or a backslash has no comments here (javac reads them first)
-    scan: { line: '//', block: ['/*', '*/'], string: javaString, kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
+    scan: { line: '//', block: ['/*', '*/'], string: javaString, squeeze: 'plain', kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
   },
-  { ext: /\.kts?$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: ktString } },
+  { ext: /\.kts?$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: ktString, squeeze: 'plain' } },
   // scala-cli's //> using
   { ext: /\.(?:scala|sc)$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
   // SwiftPM's swift-tools-version line
   { ext: /\.swift$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
-  { ext: /\.cs$/, scan: { line: '//', block: ['/*', '*/'], string: csString } },
+  { ext: /\.cs$/, scan: { line: '//', block: ['/*', '*/'], string: csString, squeeze: 'cpp' } },
   {
     ext: /\.[rR]$/,
     // a hashbang, roxygen's tags that write the NAMESPACE
-    scan: { line: '#', string: rString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#'\s*@(?:export|import|importFrom|useDynLib|include|exportS3Method|rawNamespace)\b/.test(t) },
+    scan: { line: '#', string: rString, squeeze: 'plain', kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#'\s*@(?:export|import|importFrom|useDynLib|include|exportS3Method|rawNamespace)\b/.test(t) },
   },
   {
     ext: /\.(?:rb|rake|gemspec|ru)$|(?:^|\/)(?:Rakefile|Gemfile|Guardfile|Vagrantfile)$/,
@@ -1000,7 +1029,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
     // a // comment goes on over a line that ends with a backslash; a fallthrough comment GCC reads
-    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\'), block: ['/*', '*/'], string: cString, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
+    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\'), block: ['/*', '*/'], string: cString, squeeze: 'cpp', kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
   },
   {
     ext: /(?:^|\/)(?:GNU)?[Mm]akefile$|\.(?:mk|make)$/,
@@ -1081,12 +1110,15 @@ const decorated = (n: TsNode) => !!(n.decorators as unknown[] | undefined)?.leng
  *   moduleLines), not a type.
  * Each sorted by start (types the longest first: one may hold another).
  */
-function walkJs(program: unknown, text: string, ts: boolean): { strings: CommentSpan[]; types: TypeSpan[]; constEnums: CommentSpan[] } {
+function walkJs(program: unknown, text: string, ts: boolean): { strings: CommentSpan[]; types: TypeSpan[]; constEnums: CommentSpan[]; texts: CommentSpan[]; own: CommentSpan[] } {
   const strings: CommentSpan[] = [];
+  // the strings' own text, which can hold a line's break: a template's but its ${}, a string's
+  const own: CommentSpan[] = [];
   const types: TypeSpan[] = [];
   const constEnums: CommentSpan[] = [];
+  // where blanks are text: strings, a template's (not its ${}, code), regular expressions, JSX text
+  const texts: CommentSpan[] = [];
   const multi = /`|\\\r?\n/.test(text);
-  if (!multi && !ts) return { strings, types, constEnums };
   const typeOnly = (n: TsNode | undefined | null): boolean => {
     if (!n || typeof n.type !== 'string') return false;
     if (TS_TYPE.test(n.type) || n.declare === true) return true;
@@ -1115,7 +1147,13 @@ function walkJs(program: unknown, text: string, ts: boolean): { strings: Comment
     }
     if (!n || typeof n !== 'object') return;
     const o = n as TsNode;
-    if (multi && (o.type === 'TemplateLiteral' || (o.type === 'Literal' && typeof o.value === 'string')) && typeof o.start === 'number') strings.push([o.start, o.end!]);
+    if (typeof o.start === 'number' && (o.type === 'TemplateLiteral' || o.type === 'TSTemplateLiteralType' || o.type === 'JSXText' || (o.type === 'Literal' && (typeof o.value === 'string' || !!o.regex)))) {
+      if (o.type === 'TemplateLiteral' || o.type === 'TSTemplateLiteralType') for (const q of o.quasis as TsNode[]) texts.push([q.start!, q.end!]);
+      else texts.push([o.start, o.end!]);
+      if (multi && (o.type === 'TemplateLiteral' || (o.type === 'Literal' && typeof o.value === 'string'))) strings.push([o.start, o.end!]);
+      if (multi && o.type === 'TemplateLiteral') for (const q of o.quasis as TsNode[]) own.push([q.start!, q.end!]);
+      else if (multi && o.type === 'Literal' && typeof o.value === 'string') own.push([o.start, o.end!]);
+    }
     if (ts && !inEnum && (constEnum(o) || (o.type === 'ExportNamedDeclaration' && constEnum(o.declaration as TsNode)))) {
       constEnums.push([o.start!, o.end!]);
       inEnum = true;
@@ -1155,7 +1193,7 @@ function walkJs(program: unknown, text: string, ts: boolean): { strings: Comment
     }
   };
   walk(program, 0, false, false);
-  return { strings: strings.sort((a, b) => a[0] - b[0]), types: types.sort((a, b) => a[0] - b[0] || b[1] - a[1]), constEnums: constEnums.sort((a, b) => a[0] - b[0]) };
+  return { strings: strings.sort((a, b) => a[0] - b[0]), types: types.sort((a, b) => a[0] - b[0] || b[1] - a[1]), constEnums: constEnums.sort((a, b) => a[0] - b[0]), texts, own: own.sort((a, b) => a[0] - b[0]) };
 }
 
 /** JS/TS: the import and re-export statements (`export … from`), which V8 counts no code in */
@@ -1207,6 +1245,7 @@ function routineSpans(program: unknown): CommentSpan[] {
 let inner: CommentSpan[] = [];
 
 function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undefined {
+  L.start?.();
   const out: CommentSpan[] = [];
   const lines = L.line === undefined ? [] : [L.line].flat();
   let i = 0;
@@ -1276,6 +1315,10 @@ export interface Lexed {
   routines?: CommentSpan[];
   /** JS/TS: the top-level statements */
   statements?: CommentSpan[];
+  /** where the blanks between tokens are no code (JS/TS, a language SCANS squeezes): its texts, which cutOut keeps */
+  squeeze?: Squeeze;
+  /** JS/TS: the strings' own text, where it differs from strings (a template's without its ${}): stringEdges */
+  own?: CommentSpan[];
 }
 const memo = new Map<string, Map<string, Lexed | undefined>>();
 
@@ -1319,12 +1362,16 @@ export function lexOf(file: string, text: string): Lexed | undefined {
       const comments = p.comments.map((c): CommentSpan => [c.start, c.end]);
       const ts = /\.[cm]?tsx?$/.test(file);
       const w = walkJs(p.program, text, ts);
-      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: w.strings, modules: moduleSpans(p.program), routines: routineSpans(p.program), statements: (p.program as unknown as { body: TsNode[] }).body.map((n): CommentSpan => [n.start!, n.end!]), ...(ts ? { types: w.types, constEnums: w.constEnums } : {}) };
+      r = { comments, kept: comments.map(([a, b]) => jsKept(text.slice(a, b))), strings: w.strings, modules: moduleSpans(p.program), routines: routineSpans(p.program), statements: (p.program as unknown as { body: TsNode[] }).body.map((n): CommentSpan => [n.start!, n.end!]), squeeze: { keep: union(w.texts) }, own: w.own, ...(ts ? { types: w.types, constEnums: w.constEnums } : {}) };
     }
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];
     const comments = scan(text, L!, strings);
-    if (comments) r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
+    if (comments) {
+      r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
+      // (Go's examples whole: their comments are code, and their // Output: lines compared)
+      if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? [])]), ...(L!.squeeze === 'cpp' ? { cpp: true } : {}) };
+    }
   }
   m.set(text, r);
   return r;
@@ -1342,19 +1389,171 @@ export function commentSpans(file: string, text: string, all = false): CommentSp
 
 /**
  * Each line of a source with its comments out (each, or a run of them, with the blanks around, one
- * space; its line breaks kept) and no trailing blanks; all: the ones a tool reads too; types: and in
- * TS what type stripping erases (cutOut), but the types decorators may emit (TYPE_META); undefined
- * where its comments are not known (commentSpans).
+ * space; its line breaks kept), the blanks between its tokens squeezed where they are no code
+ * (Squeeze), and no trailing blanks; all: the ones a tool reads too; types: and in TS what type
+ * stripping erases (cutOut), but the types decorators may emit (TYPE_META); undefined where its
+ * comments are not known (commentSpans).
  */
 export function codeByLine(file: string, text: string, all = false, types = false): string[] | undefined {
   const cs = commentSpans(file, text, all);
   if (!cs) return undefined;
-  const ts = types ? (lexOf(file, text)?.types ?? []).filter((t) => !(t[2] & TYPE_META)) : [];
-  return cutOut(text, cs, ts).split('\n').map((l) => l.trimEnd());
+  const lex = lexOf(file, text)!;
+  const ts = types ? (lex.types ?? []).filter((t) => !(t[2] & TYPE_META)) : [];
+  // (but a string's blanks at a line's end, and its blank lines: stringEdges)
+  const tail = stringTails(lex, text, types);
+  return cutOut(text, cs, ts, squeezeOf(lex, all))
+    .split('\n')
+    .map((l, i) => (!tail.has(i) ? l.trimEnd() : l.endsWith('\r') ? l.slice(0, -1) : l));
+}
+
+/** a source's lines (from 0) that a string's own text holds at their ends (stringEdges) */
+export interface Edges {
+  /** a line whose break is a string's with the blanks before it (a blank line in a string: all of it), to its break's offset (the text's length at its end) */
+  tail: Map<number, number>;
+  /** a line that starts in a string with blanks, the string's */
+  head: Set<number>;
+}
+const edgeMemo = new WeakMap<Lexed, Edges>();
+
+/**
+ * Where a string's own text (a template's, a raw string's, a docstring's, a block scalar's, a
+ * here-document's) holds a line's blanks: at its end, before a break in the string or the break (or
+ * the text's end) the string ends at, as a line string does (MoonBit's #|, a block scalar's last line;
+ * a blank line in one is all its blanks), or at its start, after a break in it. Those are the string's
+ * value, no code's layout: a trailing blank, a blank line or an indent in an inline snapshot is a
+ * change to what it holds. A line's \r is its break's (a template's value has none).
+ */
+export function stringEdges(lex: Lexed, text: string): Edges {
+  const known = edgeMemo.get(lex);
+  if (known) return known;
+  const r: Edges = { tail: new Map(), head: new Set() };
+  const blank = (c: string | undefined) => c !== undefined && c !== '\n' && /\s/.test(c);
+  let line = 0;
+  let at = 0;
+  // the next break from i, the text's end when none comes (its last line, when it has one with no break)
+  const last = text.endsWith('\n') ? -1 : text.length;
+  const brk = (i: number) => {
+    const n = text.indexOf('\n', i);
+    return n >= 0 || i > text.length ? n : last;
+  };
+  for (const [a, b] of lex.own ?? lex.strings) {
+    // its breaks, and the one (or the text's end) it ends at: a line string (MoonBit's #|) or a block scalar's last line runs to it
+    for (let n = brk(Math.max(a, at)); n >= 0 && n <= b; n = brk(n + 1)) {
+      for (let m = text.indexOf('\n', at); m >= 0 && m < n; m = text.indexOf('\n', m + 1)) line++;
+      const s = text.lastIndexOf('\n', n - 1) + 1;
+      let x = n > s && text[n - 1] === '\r' ? n - 1 : n;
+      const end = x;
+      while (x > s && blank(text[x - 1])) x--;
+      if ((x < end || x === s) && a <= x) r.tail.set(line, n);
+      let p = n + 1;
+      while (p < b && blank(text[p]) && text[p] !== '\r') p++;
+      if (p > n + 1) r.head.add(line + 1);
+      at = n + 1;
+      line++;
+    }
+  }
+  edgeMemo.set(lex, r);
+  return r;
+}
+
+/** stringEdges' tail lines, but with types those whose break is in what type stripping erases (a template literal type's) */
+export function stringTails(lex: Lexed, text: string, types: boolean): Set<number> {
+  const ts = types ? (lex.types ?? []).filter((t) => !(t[2] & TYPE_META)) : [];
+  const out = new Set<number>();
+  for (const [l, n] of stringEdges(lex, text).tail) if (!ts.some(([a, b]) => a <= n && n < b)) out.add(l);
+  return out;
+}
+
+/** a source's Squeeze, its comments a tool reads kept as they are too (but all: then they go) */
+export function squeezeOf(lex: Lexed, all = false): Squeeze | undefined {
+  if (!lex.squeeze || all || !lex.kept.some(Boolean)) return lex.squeeze;
+  return { ...lex.squeeze, keep: union([...lex.squeeze.keep, ...lex.comments.filter((_, i) => lex.kept[i])]) };
+}
+
+/** spans as one sorted list, those that overlap or meet merged */
+export function union(spans: CommentSpan[]): CommentSpan[] {
+  const out: CommentSpan[] = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0]))
+    if (out.length && a <= out[out.length - 1][1]) out[out.length - 1][1] = Math.max(out[out.length - 1][1], b);
+    else out.push([a, b]);
+  return out;
 }
 
 /** a text with these spans out, each (or a run of them) with the blanks around one space, its line breaks kept */
 export const blankOut = (text: string, cs: CommentSpan[]): string => cutOut(text, cs);
+
+/**
+ * Where cutOut squeezes the blanks between tokens: all but those in keep (strings, regular
+ * expressions, JSX text, a comment a tool reads: spans of the text, sorted, apart) and, cpp, those
+ * in a preprocessor's lines (`#define f (x)` is no `#define f(x)`), and those that start a line.
+ */
+export interface Squeeze {
+  keep: CommentSpan[];
+  cpp?: boolean;
+}
+
+/** brackets and separators: no token goes on through one */
+const SEP = '()[]{},;';
+const tokenChar = (c: string) => c > '\x7f' || /[\w$"'`]/.test(c);
+/**
+ * Whether the blanks between two characters of code can go: between a bracket or a separator and a
+ * bracket, a separator, a word or a quote (`f (x)`, `[ 1, 2 ]`, `"a" )`), but `[ [`, `] ]` and
+ * `; ;` (R's `[[`, C++'s attributes, OCaml's `;;`); never next to an operator (`a - -b`, `( * )`,
+ * Kotlin's `a ?.b`), between two words (`r "x"`) or two quotes.
+ */
+function meets(l: string, r: string): boolean {
+  const a = SEP.includes(l);
+  const b = SEP.includes(r);
+  if (a && b) return l !== r || !'[];'.includes(l);
+  return a ? tokenChar(r) : b && tokenChar(l);
+}
+
+/** out with its blanks squeezed (Squeeze): a run of them that can go goes, another one space; a line's indent and its trailing blanks stay */
+function squeezed(out: string, keep: CommentSpan[], cpp: boolean): string {
+  const blank = (c: string | undefined) => c === ' ' || c === '\t';
+  let r = '';
+  let k = 0;
+  let continued = false;
+  for (let ls = 0; ; ) {
+    let le = out.indexOf('\n', ls);
+    if (le < 0) le = out.length;
+    let j = ls;
+    while (j < le && blank(out[j])) j++;
+    while (k < keep.length && keep[k][1] <= j) k++;
+    const kept = (i: number) => k < keep.length && keep[k][0] <= i;
+    // a preprocessor's line (#, or %:), and the lines a backslash at its end goes on to: as they are
+    if (cpp && (continued || ((out[j] === '#' || out.startsWith('%:', j)) && !kept(j)))) {
+      r += out.slice(ls, le);
+      continued = /\\[ \t]*$/.test(out.slice(ls, le));
+    } else {
+      continued = false;
+      r += out.slice(ls, j);
+      while (j < le) {
+        while (k < keep.length && keep[k][1] <= j) k++;
+        if (kept(j)) {
+          const e = Math.min(keep[k][1], le);
+          r += out.slice(j, e);
+          j = e;
+          continue;
+        }
+        let e = j;
+        while (e < le && !blank(out[e]) && !kept(e)) e++;
+        if (e > j) {
+          r += out.slice(j, e);
+          j = e;
+          continue;
+        }
+        while (e < le && blank(out[e]) && !kept(e)) e++;
+        if (e === le) r += out.slice(j, e);
+        else r += meets(out[j - 1], out[e]) ? '' : ' ';
+        j = e;
+      }
+    }
+    if (le === out.length) return r;
+    r += '\n';
+    ls = le + 1;
+  }
+}
 
 const word = (c: string | undefined) => c !== undefined && /[\w$]/.test(c);
 
@@ -1364,40 +1563,71 @@ const word = (c: string | undefined) => c !== undefined && /[\w$]/.test(c);
  * a comment there one of those blanks (`x`, a comment, `: T` as `x: T`), nothing in its place but a
  * blank between two words, its line breaks kept. So `f(a)` and `f(a: string)`, `f() {` and
  * `f(): void {`, `x = 1` and `private x = 1` are the same code. A span in one before it is in it.
- * Spans as lexOf gives them, sorted by start.
+ * Spans as lexOf gives them, sorted by start. A comment first on its line goes with the blanks after
+ * it, its indent kept. sq: and the blanks between tokens squeezed where they are no code (Squeeze):
+ * `let x;`, `let x ;` and `let x` with a comment before its `;` are the same code.
  */
-export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = []): string {
+export function cutOut(text: string, cs: CommentSpan[], ts: TypeSpan[] = [], sq?: Squeeze): string {
   const spans: TypeSpan[] = ts.length ? [...cs.map(([a, b]): TypeSpan => [a, b, -1]), ...ts].sort((x, y) => x[0] - y[0] || y[1] - x[1]) : cs.map(([a, b]): TypeSpan => [a, b, -1]);
   const blank = (i: number) => text[i] === ' ' || text[i] === '\t';
   let out = '';
   let at = 0;
   // the span before ends at at and has taken the blanks after it (a comment, a TYPE_PRE type)
   let took = false;
+  // where the one blank a comment left ends (out's end, while nothing came after it)
+  let pad = -1;
+  // the text's pieces in out (from, to, where in out), for sq's spans
+  const pieces: [number, number, number][] = [];
+  const copy = (to: number) => {
+    if (sq && to > at) pieces.push([at, to, out.length]);
+    out += text.slice(at, to);
+  };
   for (const [a0, b0, f] of spans) {
     if (b0 <= at) continue;
     let [a, b] = [Math.max(a0, at), b0];
     const nl = '\n'.repeat(text.slice(a, b).split('\n').length - 1);
     if (f < 0) {
       // a comment: the blanks around it too, as one: a comment put between two tokens, or taken out, is the same code
-      while (a > at && blank(a - 1)) a--;
+      let c = a;
+      while (c > at && blank(c - 1)) c--;
       while (b < text.length && blank(b)) b++;
-      // right after a comment or a type that took the blanks, it is one of those blanks (two words do not
-      // meet: a modifier follows a blank or a mark, a type assertion's span runs to its expression)
-      const one = took && a === at ? '' : ' ';
-      out += `${text.slice(at, a)}${one}${nl}`;
+      if (c === 0 || text[c - 1] === '\n') {
+        // first on its line: the indent stays, and the comment goes with the blanks after it
+        copy(a);
+        out += nl;
+      } else {
+        // right after a comment or a type that took the blanks, it is one of those blanks (two words do not
+        // meet: a modifier follows a blank or a mark, a type assertion's span runs to its expression)
+        copy(c);
+        const one = took && c === at ? '' : ' ';
+        out += `${one}${nl}`;
+        if (one && !nl) pad = out.length;
+      }
       took = true;
     } else {
       if (f & TYPE_PRE) while (b < text.length && blank(b)) b++;
       else {
         while (a > at && blank(a - 1)) a--;
         // a comment just before it is one of the blanks before it: `x /* c */: T` as `x : T`
-        if (a === at && out.endsWith(' ')) out = out.slice(0, -1);
+        if (a === at && pad === out.length) out = out.slice(0, -1);
       }
-      out += text.slice(at, a);
+      copy(a);
       out += nl || (word(out[out.length - 1]) && word(text[b]) ? ' ' : '');
       took = !!(f & TYPE_PRE);
     }
     at = b;
   }
-  return out + text.slice(at);
+  copy(text.length);
+  if (!sq) return out;
+  // sq's spans, in out
+  const keep: CommentSpan[] = [];
+  let p = 0;
+  for (const [x, y] of sq.keep) {
+    while (p < pieces.length && pieces[p][1] <= x) p++;
+    for (let q = p; q < pieces.length && pieces[q][0] < y; q++) {
+      const [u, v, o] = pieces[q];
+      if (Math.max(x, u) < Math.min(y, v)) keep.push([o + Math.max(x, u) - u, o + Math.min(y, v) - u]);
+    }
+  }
+  return squeezed(out, keep, !!sq.cpp);
 }

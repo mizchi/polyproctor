@@ -810,3 +810,37 @@ test('testParents: a subtest of a test() runs when its parent is named too; a de
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("touches: a trailing blank, a blank line, an indent in a string (an inline snapshot) touch the test that ran its line; the code's none (§110)", () => {
+  const src = ['export function render() {', '  return `<ul>', '  <li>a</li>', '</ul>`;', '}', ''].join('\n');
+  const ed = (a: string, b: string) => {
+    assert.ok(src.includes(a), a);
+    return src.replace(a, b);
+  };
+  const ran: MapFile = { hash: '', lines: [1, 2, 3, 4, 5] };
+  for (const f of [ran, { ...ran, spans: [[0, src.length]] as Span[] }]) {
+    assert.deepEqual(touches('r.js', f, src, ed('<ul>', '<ul>  ')), [2]);
+    assert.deepEqual(touches('r.js', f, src, ed('<ul>\n', '<ul>\n\n')), [2]);
+    assert.deepEqual(touches('r.js', f, src, ed('<ul>\n', '<ul>\n   \n')), [2]);
+    assert.deepEqual(touches('r.js', f, src, ed('  <li>', '    <li>')), [3]);
+    // the code's: a blank line, blanks at a line's end
+    assert.equal(touches('r.js', f, src, ed('{\n', '{\n\n')), undefined);
+    assert.equal(touches('r.js', f, src, ed('{\n', '{  \n')), undefined);
+    assert.equal(touches('r.js', f, src, ed('`;\n', '`;  \n')), undefined);
+  }
+  // a blank line out of a string, and back: the hunk begins at the line it followed
+  const two = ed('<ul>\n', '<ul>\n\n\n');
+  assert.deepEqual(codeHunks('r.js', two, src), [{ a: 1, b: 4, c: 1, d: 2 }]);
+  assert.deepEqual(codeHunks('r.js', two, ed('<ul>\n', '<ul>\n\n')), [{ a: 1, b: 4, c: 1, d: 3 }]);
+  assert.deepEqual(codeHunks('r.js', two, ed('<ul>\n', '<ul>\n \n')), [{ a: 1, b: 4, c: 1, d: 3 }]);
+  // Python's, Go's
+  const py = 'def f():\n    return """a\n    b\n"""\n';
+  assert.deepEqual(touches('p.py', { hash: '', lines: [1, 2, 3, 4] }, py, py.replace('a\n', 'a\n\n')), [2]);
+  assert.equal(touches('p.py', { hash: '', lines: [1, 2, 3, 4] }, py, py.replace('f():\n', 'f():\n\n')), undefined);
+  const go = 'package p\n\nfunc F() string {\n\treturn `a\nb`\n}\n';
+  assert.deepEqual(touches('p.go', { hash: '', lines: [3, 4, 5, 6] }, go, go.replace('`a', '`a\t')), [4]);
+  // TS: a template literal type's, which type stripping erases, change no code
+  const tt = 'type A = `a\nb`;\nexport const x = 1;\n';
+  assert.equal(codeHunks('t.ts', tt, tt.replace('a\n', 'a  \n\n')).length, 0);
+  assert.equal(codeHunks('t.ts', tt, tt.replace('a\n', 'a  \n\n'), false).length, 1);
+});
