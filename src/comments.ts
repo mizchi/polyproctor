@@ -41,6 +41,8 @@ interface Scan {
   lineEnd?: (s: string, i: number) => number;
   /** a block comment's open and close */
   block?: [string, string];
+  /** where a block comment can open (C#: not on a directive's line); anywhere when absent */
+  blockAt?: (s: string, i: number) => boolean;
   /** block comments nest (Rust, OCaml) */
   nested?: boolean;
   /** a string, a char literal or a raw text opening at i: the index after it; i: none opens there; undefined: it does not close */
@@ -609,9 +611,18 @@ function csString(s: string, i: number): number | undefined {
   return undefined;
 }
 
-/** R: "..." and '...' (over lines; a backslash escapes), `names`, raw r"(...)" (R'[...]', r"-{...}-") */
+/**
+ * R: "..." and '...' (over lines; a backslash escapes), `names`, raw r"(...)" (R'[...]', r"-{...}-"),
+ * and an operator %...% (to the next % on its line; a # in it is no comment, a blank in it is code;
+ * with no % after it on its line, not known, as an unclosed string: R's parser takes none)
+ */
 function rString(s: string, i: number): number | undefined {
   const c = s[i];
+  if (c === '%') {
+    const e = s.indexOf('%', i + 1);
+    const nl = s.indexOf('\n', i + 1);
+    return e < 0 || (nl >= 0 && nl < e) ? undefined : e + 1;
+  }
   if ((c === 'r' || c === 'R') && !isIdent(s[i - 1])) {
     const m = /[rR](["'])(-*)([([{])/y;
     m.lastIndex = i;
@@ -736,6 +747,22 @@ function rubyString(s: string, i: number): number | undefined {
 }
 
 /** whether only blanks come before i on its line */
+/** whether the line a /* at i is on starts with a # (after blanks): a directive's (C#); the / at i is no blank */
+function directiveLine(s: string, i: number): boolean {
+  let k = i;
+  while (k > 0 && !CS_EOL.includes(s[k - 1])) k--;
+  while (/\s/.test(s[k])) k++;
+  return s[k] === '#';
+}
+/** where a line ends to Roslyn: \r too (a CRLF's, a CR's), U+0085, U+2028, U+2029 */
+const CS_EOL = '\n\r\u0085\u2028\u2029';
+/** where a C# line comment from i ends: where Roslyn's line does (CS_EOL); a CRLF's \r stays in the comment, as a \n's line's end */
+function csLineEnd(s: string, i: number): number {
+  CS_LINE_END.lastIndex = i;
+  return CS_LINE_END.exec(s)?.index ?? -1;
+}
+const CS_LINE_END = /[\n\u0085\u2028\u2029]|\r(?!\n)/g;
+
 function atLineStart(s: string, i: number): boolean {
   for (let k = i - 1; k >= 0 && s[k] !== '\n'; k--) if (s[k] !== ' ' && s[k] !== '\t' && s[k] !== '\r') return false;
   return true;
@@ -926,13 +953,15 @@ const wordStart = (ops: string) => (s: string, i: number) => i === 0 || s[i - 1]
  * How a language's tokens meet, for the blanks between them (Squeeze). pairs: two marks side by
  * side in a token of its of two or more marks, or in a comment's opening (`--`, `=>`, `/*`): a
  * blank between them is code (`a - -b`, `a / *p`); marks: any two of which make one token (OCaml's
- * operators: `=-` is one, its `$` one of them); word: marks that make one token with a word or a
- * quote next to them (Rust's `r#x`, OCaml's `~x:`, C#'s `@x`); stay: marks a blank next to which
- * is code (Kotlin's `a ?.b`, `return @l`); quote: a word and a quote next to it are two tokens
- * but where the word is one of these (a string's prefix: Python's `r "x"` is no `r"x"`; absent: they
- * may be one, as Rust's `r"x"`, C++'s `L"x"` and `"x"_s`, OCaml's `x'a'`); plain: a blank next to a
- * mark is code (R: `%in%` and `is.na` are names); cpp: a preprocessor's lines as they are
- * (`#define f (x)` is no `#define f(x)`); bare: a quote may open or close no string (Rust's
+ * operators: `=-` is one, its `$` one of them; R's `$`: no name's); word: marks that make one
+ * token with a word or a quote next to them (Rust's `r#x`, OCaml's `~x:`, C#'s `@x`); name: marks
+ * that a name has (R's `.`: `is.na`, `...`); stay: marks a blank next to which is code (Kotlin's
+ * `a ?.b`, `return @l`); quote: a word and a quote next to it are two tokens but where the word is
+ * one of these (a string's prefix: Python's `r "x"` is no `r"x"`, C#'s `$ "x"` no `$"x"`; absent:
+ * they may be one, as Rust's `r"x"`, C++'s `L"x"` and `"x"_s`, OCaml's `x'a'`), or the word after a
+ * string's close starts with suffix (C#'s `"x" u8` is no `"x"u8`, `"x"u8x` is `"x"u8 x`); cpp: a preprocessor's lines as
+ * they are (`#define f (x)` is no `#define f(x)`), asIs: and those that start with one of these
+ * (C#'s `#:package` and `#!`, a tool's); bare: a quote may open or close no string (Rust's
  * lifetime, OCaml's type variable), and a blank next to such a quote is code (a char's quote an
  * edit broke: `'>'` with a comment in it is no `'>'`), but for a name's (OCaml's `x'`).
  */
@@ -940,10 +969,12 @@ export interface Tokens {
   pairs: Set<string>;
   marks: string;
   word: string;
+  name: string;
   stay: string;
   quote?: RegExp;
-  plain?: boolean;
+  suffix?: RegExp;
   cpp?: boolean;
+  asIs?: RegExp;
   bare?: boolean;
 }
 
@@ -951,7 +982,7 @@ export interface Tokens {
 function tokens(glue: string, o: Partial<Omit<Tokens, 'pairs'>> = {}): Tokens {
   const pairs = new Set<string>();
   for (const t of glue.split(' ')) for (let i = 1; i < t.length; i++) pairs.add(t.slice(i - 1, i + 1));
-  return { pairs, marks: '', word: '', stay: '', ...o };
+  return { pairs, marks: '', word: '', name: '', stay: '', ...o };
 }
 
 const C_OPS = '++ -- && || == != <= >= += -= *= /= %= &= |= ^= <<= >>= << >> -> ... // /* */';
@@ -963,9 +994,11 @@ const RS_TOKENS = tokens(`${C_OPS} :: => ..= #! #[ <-`, { word: '#', bare: true 
 const ML_TOKENS = tokens('[| |] {| |} (* *) [@ [@@ [% [%% {< >} [< [> .( .[ .{ ;; ::', { marks: '!$%&*+-./:<=>?@^|~#', word: '~?:#', bare: true });
 const JAVA_TOKENS = tokens(`${C_OPS} >>> >>>= ::`, { quote: /$^/ });
 const KT_TOKENS = tokens(`${C_OPS} === !== :: .. ..< ?. ?: !!`, { stay: '?!@', quote: /$^/ });
-const CS_TOKENS = tokens(`${C_OPS} >>> >>>= => :: ?. ?[ ?? ??= ..`, { word: '@', cpp: true });
+/** C#: as Roslyn reads it (`a? .b` is `a?.b`), a directive's line too (`# if X` is `#if X`), but #: and #! */
+const CS_TOKENS = tokens(`${C_OPS} >>> >>>= => :: ?? ??= ..`, { word: '@', quote: /\$$/, suffix: /^[uU]8/, asIs: /^#[!:]$/ });
 const C_TOKENS = tokens(`${C_OPS} ->* .* :: <=> ## <: :> <% %> %: %:%: [[ ]]`, { cpp: true });
-const R_TOKENS = tokens('[[ ]]', { plain: true });
+/** R: as its parser reads it (`a[[1] ]` is `a[[1]]`, `a $ b` is `a$b`, but `a[ [1]]` no `a[[1]]`) */
+const R_TOKENS = tokens('** <= >= == != && || <- <<- -> ->> := |> :: => [[', { name: '.', marks: '$', quote: /^[rR]$/ });
 
 const SQL: Scan = {
   line: '--',
@@ -1060,7 +1093,8 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   { ext: /\.(?:scala|sc)$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
   // SwiftPM's swift-tools-version line
   { ext: /\.swift$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
-  { ext: /\.cs$/, scan: { line: '//', block: ['/*', '*/'], string: csString, squeeze: CS_TOKENS } },
+  // a /* on a directive's line opens no comment (Roslyn reads no delimited comment there)
+  { ext: /\.cs$/, scan: { line: '//', lineEnd: csLineEnd, block: ['/*', '*/'], blockAt: (s, i) => !directiveLine(s, i), string: csString, squeeze: CS_TOKENS } },
   {
     ext: /\.[rR]$/,
     // a hashbang, roxygen's tags that write the NAMESPACE
@@ -1307,7 +1341,7 @@ function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undef
       i = e;
       continue;
     }
-    if (L.block && s.startsWith(L.block[0], i)) {
+    if (L.block && s.startsWith(L.block[0], i) && (!L.blockAt || L.blockAt(s, i))) {
       const [open, close] = L.block;
       let depth = 1;
       let j = i + open.length;
@@ -1542,36 +1576,41 @@ export interface Squeeze {
   tokens: Tokens;
 }
 
-/** brackets and separators: no token goes on through one */
-const SEP = '()[]{},;';
 const tokenChar = (c: string) => c > '\x7f' || /[\w$"'`]/.test(c);
 const QUOTE = `"'\``;
-/** the word that ends at j (its characters as tokenChar's, but a quote's) */
-function wordBefore(out: string, j: number): string {
+/** a character of a word of t's language: tokenChar's or a name's (Tokens), but a mark's */
+const wordChar = (c: string, t: Tokens) => (tokenChar(c) || t.name.includes(c)) && !t.marks.includes(c);
+/** the word that ends at j (its characters as wordChar's, but a quote's) */
+function wordBefore(out: string, j: number, t: Tokens): string {
   let i = j;
-  while (i > 0 && tokenChar(out[i - 1]) && !QUOTE.includes(out[i - 1])) i--;
+  while (i > 0 && wordChar(out[i - 1], t) && !QUOTE.includes(out[i - 1])) i--;
   return out.slice(i, j);
+}
+/** the word that starts at e (as wordBefore's) */
+function wordAfter(out: string, e: number, t: Tokens): string {
+  let i = e;
+  while (i < out.length && wordChar(out[i], t) && !QUOTE.includes(out[i])) i++;
+  return out.slice(e, i);
 }
 /**
  * Whether the blanks between two characters of code (out's at j - 1 and e) can go, as t's tokens
  * meet: between a bracket or a separator and a bracket, a separator, a word or a quote (`f (x)`,
  * `[ 1, 2 ]`, `"a" )`), but where they make one token (R's `[[`, C++'s attributes, OCaml's `;;`);
  * next to a mark but where the two make one token (`a - -b`, `( * )`, `a / *p`), or a number goes
- * on (number); between a word and a quote where they are two (`from 'a'`, not Python's `r "x"`);
- * never between two words or two quotes (`"" "x"` is no `"""x"`), or next to a backslash or a bare
- * quote (Tokens).
+ * on (number); between a word and a quote where they are two (`from 'a'`, not Python's `r "x"` nor
+ * C#'s `"x" u8`); never between two words or two quotes (`"" "x"` is no `"""x"`), or next to a
+ * backslash or a bare quote (Tokens).
  */
 function meets(out: string, j: number, e: number, t: Tokens, bare: boolean): boolean {
   if (bare) return false;
   const l = out[j - 1];
   const r = out[e];
-  const a = SEP.includes(l);
-  const b = SEP.includes(r);
-  if (a && b) return !t.pairs.has(l + r);
-  const wl = tokenChar(l) && !t.marks.includes(l);
-  const wr = tokenChar(r) && !t.marks.includes(r);
-  if (wl && wr) return !!t.quote && QUOTE.includes(l) !== QUOTE.includes(r) && !(QUOTE.includes(r) && t.quote.test(wordBefore(out, j)));
-  if (t.plain) return a ? wr : b && wl;
+  const wl = wordChar(l, t);
+  const wr = wordChar(r, t);
+  if (wl && wr) {
+    if (!t.quote || QUOTE.includes(l) === QUOTE.includes(r)) return false;
+    return QUOTE.includes(r) ? !t.quote.test(wordBefore(out, j, t)) : !t.suffix?.test(wordAfter(out, e, t));
+  }
   if (l === '\\' || r === '\\' || t.stay.includes(l) || t.stay.includes(r) || t.pairs.has(l + r)) return false;
   if (wl || wr) return !t.word.includes(wl ? r : l) && !number(out, j, l, r);
   return !(t.marks.includes(l) && t.marks.includes(r));
@@ -1627,7 +1666,7 @@ function cppArgumentSpaces(out: string, keep: CommentSpan[]): Set<number> {
       if (c === '(') {
         if (depth) depth++;
         // A previous call can itself expand to the macro name.
-        else if (out[end - 1] === ')' || (end && tokenChar(out[end - 1]) && !/^(if|for|while|switch)$/.test(wordBefore(out, end)))) {
+        else if (out[end - 1] === ')' || (end && tokenChar(out[end - 1]) && !/^(if|for|while|switch)$/.test(wordBefore(out, end, C_TOKENS)))) {
           depth = 1;
           open = i + 1;
         }
@@ -1655,10 +1694,10 @@ function squeezed(out: string, keep: CommentSpan[], t: Tokens): string {
     while (j < le && blank(out[j])) j++;
     while (k < keep.length && keep[k][1] <= j) k++;
     const kept = (i: number) => k < keep.length && keep[k][0] <= i;
-    // a preprocessor's line (#, or %:), and the lines a backslash at its end goes on to: as they are
-    if (t.cpp && (continued || ((out[j] === '#' || out.startsWith('%:', j)) && !kept(j)))) {
+    // a preprocessor's line (#, or %:), and the lines a backslash at its end goes on to: as they are; a line asIs says too
+    if ((t.cpp && (continued || ((out[j] === '#' || out.startsWith('%:', j)) && !kept(j)))) || (t.asIs?.test(out.slice(j, j + 2)) && !kept(j))) {
       r += out.slice(ls, le);
-      continued = /\\[ \t]*$/.test(out.slice(ls, le));
+      continued = !!t.cpp && /\\[ \t]*$/.test(out.slice(ls, le));
     } else {
       continued = false;
       r += out.slice(ls, j);

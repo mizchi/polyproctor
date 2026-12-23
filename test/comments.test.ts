@@ -171,7 +171,7 @@ test('comments: Java, Kotlin, Scala, Swift, C#, R and Ruby, their strings and wh
   // a raw interpolated string's holes are code: a string in one may hold the quotes that close it; $$ holes open with {{ ({ is text)
   assert.deepEqual(code('a.cs', 'var h = $"""a {f(""" // no """)} b // no"""; // c\nvar d = $$"""{ "x" {{g("}")}} // no """; /* d */\nvar m = $"""\n  {x}\n  // no\n  """;'), ['var h=$"""a {f(""" // no """)} b // no""";', 'var d=$$"""{ "x" {{g("}")}} // no """;', 'var m=$"""', '  {x}', '  // no', '  """;']);
   // R: a raw string, a string over lines, a `name`; roxygen's @export kept, its prose not
-  assert.deepEqual(code('a.R', "x <- r\"(# no)\" # c\n#' @export\n#' doc\ny <- 'a # no\nb' # d\n`a # no` <- 1"), ['x <- r"(# no)"', "#' @export", '', "y <- 'a # no", "b'", '`a # no` <- 1']);
+  assert.deepEqual(code('a.R', "x <- r\"(# no)\" # c\n#' @export\n#' doc\ny <- 'a # no\nb' # d\n`a # no` <- 1"), ['x<-r"(# no)"', "#' @export", '', "y<-'a # no", "b'", '`a # no`<-1']);
   // Ruby: #{...}, %w(), a here-document, =begin, ?#, a division, a regex, a remainder; magic comments kept
   const rb = ['# frozen_string_literal: true', 'a = %w(# no) # c', 'b = <<~EOS', '  # no', '  EOS', '=begin', 'x = 1', '=end', 'c = ?# # d', 'd = a / b # e', 'puts "ok" if line =~ /^#/ # f', 'e = x % 3 # g', 'f = %q[a [b] # no] # h', 'g = "#{h["# no"]}" # i', 'v = y ? 1 : 2 # j', 'w = :"s # no" # k'].join('\n');
   assert.deepEqual(code('a.rb', rb), ['# frozen_string_literal: true', 'a = %w(# no)', 'b = <<~EOS', '  # no', '  EOS', '', '', '', 'c = ?#', 'd = a / b', 'puts "ok" if line =~ /^#/', 'e = x % 3', 'f = %q[a [b] # no]', 'g = "#{h["# no"]}"', 'v = y ? 1 : 2', 'w = :"s # no"']);
@@ -725,8 +725,8 @@ test("comments: blanks between tokens that are no code, a comment's too; Ruby's 
   assert.deepEqual(code('a.js', 'x  =\t a ?.[ 0 ]  ? [ 1 ] : 2;'), ['x=a?.[0]?[1]:2;']);
   assert.deepEqual(code('a.js', 'x = "a" ;'), ['x="a";']);
   assert.deepEqual(code('a.py', 'x = "a" "b"'), ['x="a" "b"']);
-  // [ [, ] ] and ; ; stay apart where they are one token (R's [[, C and C++'s attributes, OCaml's ;;), not elsewhere (§115)
-  assert.deepEqual(code('a.R', 'x[[ 1 ]] ; y[ [1] ]'), ['x[[1]];y[ [1] ]']);
+  // [ [, ] ] and ; ; stay apart where they are one token (R's [[, C and C++'s attributes, OCaml's ;;), not elsewhere (§115); R's ]] is two ] to its parser (§120)
+  assert.deepEqual(code('a.R', 'x[[ 1 ]] ; y[ x[1] ]'), ['x[[1]];y[x[1]]']);
   assert.deepEqual(code('a.cpp', '[[nodiscard]] int f ( ) ; for (; ;) {} int a[ [] { return 0; }() ];'), ['[[nodiscard]]int f();for(;;){}int a[ []{return 0;}()];']);
   assert.deepEqual(code('a.js', 'x = [ [1] ]; for (; ;) {}'), ['x=[[1]];for(;;){}']);
   assert.deepEqual(code('a.ml', 'let x = ( * ) ;; let y = [| 1 |] ; ;'), ['let x=( * );;let y=[|1|]; ;']);
@@ -737,10 +737,10 @@ test("comments: blanks between tokens that are no code, a comment's too; Ruby's 
   assert.deepEqual(code('a.js', '#!/usr/bin/env -S node ( a )\n//# sourceMappingURL=a( b ).map'), ['#!/usr/bin/env -S node ( a )', '//# sourceMappingURL=a( b ).map']);
   assert.deepEqual(code('a.go', '//go:build ( linux )\npackage a'), ['//go:build ( linux )', 'package a']);
   assert.deepEqual(code('a.py', 'print ( f"{ x = }" , r"a ( b" )'), ['print(f"{ x = }",r"a ( b")']);
-  // a Go example's body (its output is compared), a C or C# preprocessor's lines (`#define f (x)` is no `#define f(x)`)
+  // a Go example's body (its output is compared), a C preprocessor's lines (`#define f (x)` is no `#define f(x)`); C#'s are tokens to Roslyn (§120)
   assert.deepEqual(code('a_test.go', 'func ExampleF() {\n\tf( 1 )\n\t// Output: a ( b )\n}\nfunc g ( ) { }'), ['func ExampleF() {', '\tf( 1 )', '\t// Output: a ( b )', '}', 'func g(){}']);
   assert.deepEqual(code('a.c', '#define f (x) x\n#define g( x ) \\\n  ( x )\n %: define h ( x )\nint y = f ( 1 );'), ['#define f (x) x', '#define g( x ) \\', '  ( x )', ' %: define h ( x )', 'int y=f(1);']);
-  assert.deepEqual(code('a.cs', '/* c */ #region a ( b )\nvoid F ( ) { }'), ['#region a ( b )', 'void F(){}']);
+  assert.deepEqual(code('a.cs', '# if ( A || B ) // c\n#define C\n#endif\nvoid F ( ) { }'), ['#if(A||B)', '#define C', '#endif', 'void F(){}']);
   // (a # in a string over lines is no directive)
   assert.deepEqual(code('a.cpp', 'auto s = R"(\n#x ( y )\n)" ;'), ['auto s=R"(', '#x ( y )', ')";']);
   // Kotlin's `names` (a test's), OCaml's quoted extensions are texts, and no comment opens in them
@@ -955,7 +955,7 @@ test('comments: blanks and comments next to a mark, as each language makes its t
     // Kotlin: a ? or ! or @ by its blanks (a label's return@l, as?, !!)
     ['a.kt', 'return @l x; val y = a ?. b !! .c; x as ? T; val z = a - -b', 'return @l x;val y=a ?.b !! .c;x as ? T;val z=a- -b'],
     // C#: a verbatim string's or name's @
-    ['a.cs', 'var x = @ "a" + @ if + (a ? .5 : 1);', 'var x=@ "a"+@ if+(a? .5:1);'],
+    ['a.cs', 'var x = @ "a" + @ if + (a ? .5 : 1);', 'var x=@ "a"+@ if+(a?.5:1);'],
     // C: /* after a /, a pp-number's exponent (a text's first too), ->, a digraph's <:, a universal character name's \\u; but != and ! as any mark
     ['a.c', 'x = a / *p + 0xe +1 + a - > b; int *p = & x;', 'x=a/ *p+0xe +1+a- >b;int*p=&x;'],
     ['a.c', '1e +5 + 1e- 5;', '1e +5+1e- 5;'],
@@ -968,8 +968,8 @@ test('comments: blanks and comments next to a mark, as each language makes its t
     ['a.ml', "' @' = c", "' @' =c"],
     ['a.c', 'if (a != b) x = !y; y = 0x1e *2 + (\\ u00e9);', 'if(a!=b)x=!y;y=0x1e*2+(\\ u00e9);'],
     ['a.cpp', 'std :: vector < std :: vector < int > > v = a < :: b;', 'std::vector<std::vector<int> >v=a< ::b;'],
-    // R: %in% is one token and is.na one name, and a blank next to a mark stays (after a bracket too)
-    ['a.R', 'x <- a % in % b; y <- is.na (x); z <- f( -1)', 'x <- a % in % b;y <- is.na(x);z <- f( -1)'],
+    // R: % in % is one token (its blanks too: no %in%) and is.na one name, as its parser reads them (§120)
+    ['a.R', 'x <- a % in % b; y <- is.na (x); z <- f( -1)', 'x<-a% in %b;y<-is.na(x);z<-f(-1)'],
     // a language whose blanks stay (Swift): a comment is one blank, after a bracket too
     ['a.swift', 'f(/* c */ x)', 'f( x)'],
     // a word and a quote: two tokens but for a string's prefix (Python's), or where a word and a quote may be one (Rust, C++, OCaml); two quotes stay apart
@@ -982,4 +982,94 @@ test('comments: blanks and comments next to a mark, as each language makes its t
     ['a.ml', "let y = x 'a'", "let y=x 'a'"],
   ];
   for (const [f, t, want] of apart) assert.equal(codeByLine(f, t, false)?.join('\n'), want, `${f}: ${t}`);
+});
+
+test('comments: C# and R as Roslyn and R\'s parser read their tokens (§120)', () => {
+  // each pair is the same code to the language's own reader (Roslyn 5.13, R 4.3.3) or not, and so it is here
+  const rows: [string, string, string, boolean][] = [
+    // C#: ?. and ?[ are two tokens Roslyn joins (a? .b is a?.b), a directive's line is tokens (# if X is #if X), a word and a quote two
+    ['a.cs', 'x = a?.b + c?[0];', 'x = a? .b + c? [0];', true],
+    ['a.cs', '#if X\n#endif', '# if X\n# endif', true],
+    ['a.cs', '#pragma warning disable CS1, CS2', '#pragma  warning disable CS1,CS2', true],
+    ['a.cs', '#define X // c\nclass A{}', '#define X\nclass A{}', true],
+    ['a.cs', 'var x = F<T> () + (a is "a" or "b" ? 1 : 2);', 'var x=F<T>()+(a is"a"or"b"?1:2);', true],
+    // but no /* */ opens on a directive's line, $ "x" is no $"x", "x" u8 no "x"u8, ?? = no ??=, and #: keeps its line
+    ['a.cs', '#pragma warning disable', '#pragma/* c */warning disable', false],
+    ['a.cs', '#if X\n#endif', '#if X /* c */\n#endif', false],
+    ['a.cs', '#nullable enable', '#nullable enable /* c */', false],
+    ['a.cs', 'var x = $"a" + @$"b";', 'var x = $ "a" + @$"b";', false],
+    ['a.cs', 'var x = "a"u8;', 'var x = "a" u8;', false],
+    ['a.cs', 'a ??= b;', 'a ?? = b;', false],
+    ['a.cs', '#:package A@1', '#:package A @1', false],
+    ['a.cs', '#:package A  B\nclass C{}', '#:package A B\nclass C{}', false],
+    ['a.cs', 'var s = @"\n#: a";', 'var s = @"\n#: a" ;', true],
+    ['a.cs', 'var y = "a"u8x;', 'var y = "a" u8x;', false],
+    ['a.cs', 'var y = "a"xu8 + $x"b";', 'var y = "a" xu8 + $x "b";', true],
+    ['a.cs', 'var x = "a"u8', 'var x = "a" u8', false],
+    // a line ends where Roslyn's does: a /* */ after a CR, U+2028 or U+0085 is on the next line, a NBSP is a blank
+    ['a.cs', '#nullable enable\r\nclass A{}', '#nullable enable\r/* c */\nclass A{}', true],
+    ['a.cs', 'class A{}\r#if X\r#endif', 'class A{}\r#if X /* c */\r#endif', false],
+    ['a.cs', 'class A{}\u2028#if X\u2028#endif', 'class A{}\u2028#if X /* c */\u2028#endif', false],
+    ['a.cs', 'class A{}\u0085#if X\u0085#endif', 'class A{}\u0085#if X /* c */\u0085#endif', false],
+    ['a.cs', '#if X\n#endif\nclass A{}', '#if X\n#endif\n/* c */class A{}', true],
+    ['a.cs', '\u00a0#if X\n#endif', '\u00a0#if X /* c */\n#endif', false],
+    // a // comment ends there too (a CRLF's \r in it)
+    ['a.cs', 'x = 1; // c\ry = 2;', 'x = 1; // c\ry = 3;', false],
+    ['a.cs', 'x = 1; // c\u2028y = 2;', 'x = 1; // c\u2028y = 3;', false],
+    ['a.cs', 'x = 1; // c\u0085y = 2;', 'x = 1; // c\u0085y = 3;', false],
+    ['a.cs', 'x = 1; // c\u2029y = 2;', 'x = 1; // c\u2029y = 3;', false],
+    ['a.cs', 'x = 1; // c\r\ny = 2;', 'x = 1; // d\r\ny = 2;', true],
+    // R: a blank by <- [[ ] $ @ ! is no code (its ]] is two ] tokens), nor a comment after an operator %...%
+    ['a.R', 'x <- a + b', 'x<-a+b', true],
+    ['a.R', 'y <- a[[1] ] + a $ b + a @ b', 'y<-a[[1]]+a$b+a@b', true],
+    ['a.R', 'z <- ! !a; f <- function (a) a', 'z<-!!a;f<-function(a)a', true],
+    ['a.R', 'y <- a %#% b # c', 'y <- a %#% b', true],
+    // but a # in %...% opens no comment, <-, %in%, [[, ::, |>, -> are one token each, is.na and ..1 one name, r"(...)" one string, 1e-3 one number
+    ['a.R', 'y <- a %#% b', 'y <- a %#% c', false],
+    ['a.R', 'x<-1', 'x< -1', false],
+    ['a.R', 'is.na(x)', 'is .na(x)', false],
+    ['a.R', 'a%in%b', 'a% in%b', false],
+    ['a.R', 'a[[1]]', 'a[ [1]]', false],
+    ['a.R', 'r"(a)"', 'r "(a)"', false],
+    ['a.R', '1e-3', '1e -3', false],
+    ['a.R', 'a::b', 'a: :b', false],
+    ['a.R', 'a|>f()', 'a| >f()', false],
+    ['a.R', 'a->b', 'a- >b', false],
+    ['a.R', '..1', '. .1', false],
+    ['a.R', '(a\n%#% b)', '(a\n%#% c)', false],
+  ];
+  for (const [f, a, b, same] of rows) assert.equal(JSON.stringify(code(f, a)) === JSON.stringify(code(f, b)), same, `${f}: ${a} | ${b}`);
+  // texts R's parser takes not: a % with no % after it on its line is not known (an unclosed string's way), a word before a string is two tokens
+  assert.equal(code('a.R', 'x <- 5 % 2'), undefined);
+  assert.equal(code('a.R', 'x <- 5 % 2 # c\ny <- a %% b'), undefined);
+  // its % stops at its line's end, a % after it (in a comment) no closer; a %...% is so with a line after it
+  assert.equal(code('a.R', 'x <- 5 % 2\ny # 100%'), undefined);
+  assert.deepEqual(code('a.R', 'x <- a %in% b\ny <- 1'), ['x<-a%in%b', 'y<-1']);
+  assert.deepEqual(code('a.R', 'xr "a"; rx "b"; r "c"'), ['xr"a";rx"b";r "c"']);
+  assert.deepEqual(code('a.cs', 'x = 1; // c\r\ny = 2;\r\n'), ['x=1;', 'y=2;', '']);
+});
+
+test("comments: C's blanks in a macro call's arguments, which a macro's #x reads (§117), as the squeeze keeps them (§120's mutants)", () => {
+  // [file, a, b, the same code]: in a call that may be a macro's (a name, or a call's `)`, before its `(`), a blank between tokens stays one blank, but at the outer parentheses' edges
+  const rows: [string, string, string, boolean][] = [
+    ['a.c', 'puts(SHOW(a + b)); s = "x";', 'puts(SHOW(a+b)); s = "x";', false],
+    ['a.c', 'SHOW (a + b);', 'SHOW (a+b);', false],
+    ['a.c', 'factory()(a + b);', 'factory()(a+b);', false],
+    ['a.c', 'show\\\n(a + b);', 'show\\\n(a+b);', false],
+    ['a.c', 'show\\\r\n(a + b);', 'show\\\r\n(a+b);', false],
+    ['a.c', 'show(")", a+b);', 'show(")", a +b);', false],
+    ['a.c', 'SHOW(f(a ) + b);', 'SHOW(f(a) + b);', false],
+    ['a.c', 'SHOW(f(a) + b);', 'SHOW(f(a)+b);', false],
+    ['a.c', 'notif(a + b);', 'notif(a+b);', false],
+    ['a.c', 'iffy(a + b);', 'iffy(a+b);', false],
+    // a stray \ is a token to the preprocessor, and a macro's #x reads it (clang: "\(a + b)"); only a line break after one goes on
+    ['a.c', 'puts(S(\\(a + b)));', 'puts(S(\\(a+ b)));', false],
+    ['a.c', 'SHOW( a + b );', 'SHOW(a + b);', true],
+    ['a.c', 'SHOW(a  +  b);', 'SHOW(a + b);', true],
+    // no call's: after if and while, or a mark
+    ['a.c', 'if (a + b) x = 1; while (a + b) f( x );', 'if (a+b) x=1; while (a+b) f(x);', true],
+    ['a.c', 'y =(a + b)*2;', 'y=(a+b)*2;', true],
+    ['a.c', 'x = (a + b);', 'x=(a+b);', true],
+  ];
+  for (const [f, a, b, same] of rows) assert.equal(JSON.stringify(code(f, a)) === JSON.stringify(code(f, b)), same, `${f}: ${a} | ${b}`);
 });
