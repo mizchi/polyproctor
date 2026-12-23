@@ -3,6 +3,10 @@
     "reason": "equivalent: end is never past i; where they are equal, end is a token's own place, never a run of blanks' start, the only place squeezed asks argumentSpaces about",
     "where": "src/comments.ts:1662:34 end < i -> end <= i"
   },
+  "12vftff739t": {
+    "reason": "equivalent: a line comment ends after its mark, so its end is never 0 (it is -1 when no line break follows)",
+    "where": "src/comments.ts:1381:11 e < 0 -> e <= 0"
+  },
   "13ljobhhdr0": {
     "reason": "equivalent: open is read only where depth is not 0, and depth leaves 0 only where open is set",
     "where": "src/comments.ts:1648:14 -1 -> +1"
@@ -311,10 +315,6 @@
     "reason": "equivalent: out[le] is a line break or past out's end, never a blank, so the run of blanks stops at le all the same",
     "where": "src/comments.ts:1694:12 j < le -> true"
   },
-  "3r1dba9f83": {
-    "reason": "equivalent: a line comment ends after its mark, so its end is never 0 (it is -1 when no line break follows)",
-    "where": "src/comments.ts:1255:11 e < 0 -> e <= 0"
-  },
   "3v4cqd2arr": {
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
     "where": "src/comments.ts:1281:54 '.' -> ''"
@@ -335,6 +335,10 @@
     "reason": "equivalent: oxc always gives these fields (body, decorators, declarations, a type), so the ?? default is never read",
     "where": "src/comments.ts:1174:124 '' -> 'Stryker was here!'"
   },
+  "6slry9zrj5": {
+    "reason": "equivalent: the first break is found from the comment's mark at i, which is no break, and each next one after the last, so e is never 0",
+    "where": "src/comments.ts:815:10 e >= 0 -> e > 0"
+  },
   "9c0q85mrxi": {
     "reason": "equivalent: when no string opens at i (k is i), the string's reader met no comment, so inner is empty and nothing is pushed",
     "where": "src/comments.ts:1285:9 k > i -> k >= i"
@@ -346,6 +350,10 @@
   "a41p1ngrce": {
     "reason": "equivalent: /^\\d/ reads the word's first character only, and the slice starts at i either way; the word is empty only when i = j - 1, and then out[j - 1] is the . itself, no digit",
     "where": "src/comments.ts:1590:52 j - 1 -> j + 1"
+  },
+  "cfva3821zm": {
+    "reason": "equivalent: e is the index of the \\n after a line comment's mark at i, so it is -1 or above i, never 0",
+    "where": "src/comments.ts:788:18 e < 0 -> e <= 0"
   },
   "chtyfdy1ui": {
     "reason": "equivalent: the loop visits only pieces with u < y and v > x, so a nonempty keep span overlaps each (and min/max of the two ends agree on it); an empty span (an empty template quasi) sits between two marks, no blank, so splitting a run there changes nothing",
@@ -403,6 +411,10 @@
     "reason": "equivalent: pieces are read only with sq, and an empty piece overlaps no keep span (Math.max(x, u) < Math.min(y, v) fails on it)",
     "where": "src/comments.ts:1582:9 sq && to > at -> (sq || to > at)"
   },
+  "lngrwxy051": {
+    "reason": "equivalent: b is at a \\r, U+0085, U+2028 or U+2029 and e at a \\n, so they are never at one index",
+    "where": "src/comments.ts:788:27 b.index < e -> b.index <= e"
+  },
   "n6hdc2ruhx": {
     "reason": "equivalent: an array walked as an object walks its elements by index and is no node itself (no type, no start); oxc puts no primitives in arrays, and one would return at once",
     "where": "src/comments.ts:1106:15 typeof n !== 'object' -> false"
@@ -430,6 +442,10 @@
   "rw5lnj2hap": {
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
     "where": "src/comments.ts:1288:3 commentMemo.set(key, cs); -> ;"
+  },
+  "sr6djfxvza": {
+    "reason": "equivalent: with no line break left (e is -1), continued reads s[-2] (C: no backslash; make: no backslashes before -1), which is no continuation, so the loop ends as with e >= 0",
+    "where": "src/comments.ts:815:10 e >= 0 -> true"
   },
   "t08n78mf5z": {
     "reason": "equivalent: end is never past i; where they are equal, end is a token's own place, never a run of blanks' start, the only place squeezed asks argumentSpaces about",

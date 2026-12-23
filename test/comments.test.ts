@@ -533,6 +533,7 @@ test('comments: which files a scan reads, by their names (§105)', () => {
   const files: [string, boolean][] = [
     ['A.CSs', true],
     ['A.SCSS', true],
+    ['A.LESS', true],
     ['A.SVG', true],
     ['B.SQL', true],
     ['Containerfile', true],
@@ -550,6 +551,7 @@ test('comments: which files a scan reads, by their names (§105)', () => {
     ['a.pys', false],
     ['a.rb.bak', false],
     ['a.scssi', false],
+    ['a.lessc', false],
     ['a.sh.bak', false],
     ['a.sqls', false],
     ['A.YMLC', false],
@@ -1072,4 +1074,80 @@ test("comments: C's blanks in a macro call's arguments, which a macro's #x reads
     ['a.c', 'x = (a + b);', 'x=(a+b);', true],
   ];
   for (const [f, a, b, same] of rows) assert.equal(JSON.stringify(code(f, a)) === JSON.stringify(code(f, b)), same, `${f}: ${a} | ${b}`);
+});
+
+test("comments: a line comment ends where the language's own reader ends its line (§121)", () => {
+  const breaks: Record<string, string> = { CR: '\r', NEL: '\u0085', LS: '\u2028', PS: '\u2029', FF: '\f' };
+  // [file, a line with a comment, the line after a break, the breaks that end the comment]: the next line is code after those, the comment's after another (the same code if it changes)
+  const rows: [string, string, string, string[]][] = [
+    // CPython, javac, kotlinc (its loader reads \r\n? as \n), scalac, swiftc, clang and gcc, less: a \r ends one, U+0085, U+2028, U+2029 and a form feed not
+    ['a.py', 'x = 1 # c', 'y = 2', ['CR']],
+    ['a.java', 'x = 1; // c', 'y = 2;', ['CR']],
+    ['a.kt', 'val x = 1 // c', 'val y = 2', ['CR']],
+    ['a.scala', 'val x = 1 // c', 'val y = 2', ['CR']],
+    ['a.swift', 'let x = 1 // c', 'let y = 2', ['CR']],
+    ['a.c', 'int x = 1; // c', 'int y = 2;', ['CR']],
+    ['a.cpp', 'int x = 1; // c', 'int y = 2;', ['CR']],
+    ['a.less', '@x: 1; // c', '@y: 2;', ['CR']],
+    // dart-sass: a form feed too
+    ['a.scss', '$x: 1; // c', '$y: 2;', ['CR', 'FF']],
+    // Roslyn: a \r, U+0085, U+2028 and U+2029 (§120)
+    ['a.cs', 'x = 1; // c', 'y = 2;', ['CR', 'NEL', 'LS', 'PS']],
+    // go, rustc, Ruby, bash and dash, GNU make, BuildKit's Dockerfile parser and R: a \n alone
+    ['a.go', 'x := 1 // c', 'y := 2', []],
+    ['a.rs', 'let x = 1; // c', 'let y = 2;', []],
+    ['a.rb', 'x = 1 # c', 'y = 2', []],
+    ['a.sh', 'x=1 # c', 'y=2', []],
+    ['Makefile', 'x = 1# c', 'y = 2', []],
+    ['Dockerfile', '# c', 'RUN a 2', []],
+    ['a.R', 'x <- 1 # c', 'y <- 2', []],
+  ];
+  for (const [f, line, next, ends] of rows) {
+    for (const [k, t] of Object.entries(breaks)) {
+      const a = code(f, line + t + next);
+      assert.notEqual(a, undefined, `${f} ${k}`);
+      assert.equal(JSON.stringify(a) === JSON.stringify(code(f, line + t + next.replace(/\d/, '9'))), !ends.includes(k), `${f} ${k}`);
+    }
+    // a CRLF ends it in each
+    assert.notDeepEqual(code(f, `${line}\r\n${next}`), code(f, `${line}\r\n${next.replace(/\d/, '9')}`), `${f} CRLF`);
+  }
+  // [file, a line with a comment, the line after a break, the breaks after which the text is not known]: its readers differ there, or reject it; the comment goes on over another
+  const unknown: [string, string, string, string[]][] = [
+    // libyaml, go-yaml and PyYAML end it at a \r, U+0085, U+2028 and U+2029, js-yaml at a \r, the yaml package at none
+    ['a.yaml', 'a: 1 # c', 'b: 2', ['CR', 'NEL', 'LS', 'PS']],
+    // tomllib rejects a \r in a comment; PostgreSQL ends a -- comment there, SQLite not; configparser's read() an INI line, git config not
+    ['a.toml', 'a = 1 # c', 'b = 2', ['CR']],
+    ['a.sql', 'select 1; -- c', 'select 2;', ['CR']],
+    ['a.ini', '; c', 'a = 2', ['CR']],
+    // python-dotenv ends a line at a \r, dotenv at a \r, U+2028 and U+2029, godotenv and util.parseEnv at none; moonc rejects all three
+    ['a.env', '# c', 'B=2', ['CR', 'LS', 'PS']],
+    ['a.mbt', 'let x = 1 // c', 'let y = 2', ['CR', 'LS', 'PS']],
+  ];
+  for (const [f, line, next, at] of unknown) {
+    for (const [k, t] of Object.entries(breaks)) {
+      const a = code(f, line + t + next);
+      if (at.includes(k)) assert.equal(a, undefined, `${f} ${k}`);
+      else assert.deepEqual(a, code(f, line + t + next.replace(/\d/, '9')), `${f} ${k}`);
+    }
+    assert.notDeepEqual(code(f, `${line}\r\n${next}`), code(f, `${line}\r\n${next.replace(/\d/, '9')}`), `${f} CRLF`);
+    // a break on a line before it or after it is none of the comment's
+    assert.notEqual(code(f, `${line}\n${next}\r${next}`), undefined, `${f} later`);
+    assert.notEqual(code(f, `${next}\r${next}\n${line}\n`), undefined, `${f} earlier`);
+  }
+  // a YAML block scalar's header comment so, the line its \r ends code to CPython (a lone \r is no blank), and C's backslash before a \r goes on to the next line, a second \r not
+  assert.equal(code('a.yaml', 'a: |  # c\u2028x\n  b\n'), undefined);
+  assert.equal(code('a.yaml', 'a: |  # c\rx\n  b\n'), undefined);
+  assert.deepEqual(code('a.yaml', 'a: |  # c\r\n  b\n'), ['a: |', '  b', '']);
+  assert.deepEqual(code('a.py', 'x = 1 # c\ry = 2\n'), ['x=1\ry=2', '']);
+  assert.deepEqual(code('a.py', 'x = 1 # c\r\ny = 2\r\n'), ['x=1', 'y=2', '']);
+  assert.deepEqual(code('a.c', 'int x; // c \\\rint y = 2;'), ['int x;']);
+  assert.deepEqual(code('a.c', 'int x; // c \\\r\rint y = 2;'), ['int x;\rint y=2;']);
+  assert.deepEqual(code('a.c', 'int x; // c \\\r\nint y = 2;'), ['int x;', '']);
+  assert.deepEqual(code('a.c', 'int x; // c \\\r\\\rint y = 2;\nint z;'), ['int x;', 'int z;']);
+  assert.deepEqual(code('Makefile', '# c \\\r\ny = 2'), ['', '']);
+  // SCSS and LESS apart: each line's // comment to its own end, a /* */ comment, a /*! licence kept, not a /*! inside a comment (CSS's too)
+  assert.deepEqual(code('a.scss', '$a: 1; // a\n$b: 2; // b\n'), ['$a: 1;', '$b: 2;', '']);
+  assert.deepEqual(code('a.less', '@a: 1; // a\n@b: 2; // b\n'), ['@a: 1;', '@b: 2;', '']);
+  assert.deepEqual(code('a.less', '/*! keep */\n@x: 1; /* c */ @y: 2;\n'), ['/*! keep */', '@x: 1; @y: 2;', '']);
+  for (const f of ['a.css', 'a.scss', 'a.less']) assert.deepEqual(code(f, 'a { b: 1; } /* a /*! b */'), ['a { b: 1; }'], f);
 });

@@ -37,8 +37,12 @@ interface Scan {
   line?: string | string[];
   /** where a line comment can open (YAML, shell: where a word starts); anywhere when absent */
   lineAt?: (s: string, i: number) => boolean;
-  /** where a line comment from i ends (C's and make's go on over a line that ends with a backslash); its line's end when absent */
-  lineEnd?: (s: string, i: number) => number;
+  /**
+   * where a line comment from i ends, as the language's reader ends its line (C's and make's go on over a line that ends
+   * with a backslash): -1 for the text's end; undefined where it is not known (readers differ on a line break in it, or
+   * reject it); its \n when absent
+   */
+  lineEnd?: (s: string, i: number) => number | undefined;
   /** a block comment's open and close */
   block?: [string, string];
   /** where a block comment can open (C#: not on a directive's line); anywhere when absent */
@@ -312,7 +316,11 @@ function yamlString(s: string, i: number): number | undefined {
   const r = m.exec(s);
   if (!r || !(spaced || before === '')) return i;
   // a comment after the indicators (after a space) is a comment, not the scalar's
-  if (r[2] && r[1]) inner.push([r.index + r[0].length - r[2].length, r.index + r[0].length]);
+  if (r[2] && r[1]) {
+    const at = r.index + r[0].length - r[2].length;
+    if (yamlLineEnd(s, at) === undefined) return undefined;
+    inner.push([at, r.index + r[0].length]);
+  }
   const { indent } = lineOf(s, i);
   let e = s.indexOf('\n', i);
   if (e < 0) return s.length;
@@ -756,12 +764,36 @@ function directiveLine(s: string, i: number): boolean {
 }
 /** where a line ends to Roslyn: \r too (a CRLF's, a CR's), U+0085, U+2028, U+2029 */
 const CS_EOL = '\n\r\u0085\u2028\u2029';
-/** where a C# line comment from i ends: where Roslyn's line does (CS_EOL); a CRLF's \r stays in the comment, as a \n's line's end */
-function csLineEnd(s: string, i: number): number {
-  CS_LINE_END.lastIndex = i;
-  return CS_LINE_END.exec(s)?.index ?? -1;
+/** where a C# line comment from i ends: where Roslyn's line does (CS_EOL) */
+const csLineEnd = endAt(/[\n\u0085\u2028\u2029]|\r(?!\n)/g);
+
+/** where a line comment from i ends: at the first of breaks (a /g pattern), -1 if none; a CRLF's \r stays in it, as its \n's line's end */
+function endAt(breaks: RegExp): (s: string, i: number) => number {
+  return (s, i) => {
+    breaks.lastIndex = i;
+    return breaks.exec(s)?.index ?? -1;
+  };
 }
-const CS_LINE_END = /[\n\u0085\u2028\u2029]|\r(?!\n)/g;
+/** a \n, or a \r no \n follows: a line's end to CPython, javac, kotlinc, scalac, swiftc, clang and gcc, less (§121) */
+const CR = /\n|\r(?!\n)/g;
+/**
+ * where a line comment from i ends where its readers differ on these breaks, or reject them (§121): at its \n, or
+ * undefined (not known) where one of them comes first
+ */
+function unknownAt(breaks: RegExp): (s: string, i: number) => number | undefined {
+  return (s, i) => {
+    const e = s.indexOf('\n', i);
+    breaks.lastIndex = i;
+    const b = breaks.exec(s);
+    return b && (e < 0 || b.index < e) ? undefined : e;
+  };
+}
+/** YAML: libyaml, go-yaml and PyYAML end a comment's line at a \r, U+0085, U+2028 and U+2029, js-yaml at a \r, the yaml package at none */
+const yamlLineEnd = unknownAt(/[\u0085\u2028\u2029]|\r(?!\n)/g);
+/** a \r no \n follows: PostgreSQL ends a -- comment there, SQLite not; configparser's read() an INI line, git not; TOML rejects one */
+const loneCr = unknownAt(/\r(?!\n)/g);
+/** .env: python-dotenv ends a line at a \r, dotenv at a \r, U+2028 and U+2029, godotenv and util.parseEnv at none; moonc rejects all three */
+const crOrSeparators = unknownAt(/[\u2028\u2029]|\r(?!\n)/g);
 
 function atLineStart(s: string, i: number): boolean {
   for (let k = i - 1; k >= 0 && s[k] !== '\n'; k--) if (s[k] !== ' ' && s[k] !== '\t' && s[k] !== '\r') return false;
@@ -776,9 +808,11 @@ function backslashes(s: string, i: number): number {
 }
 
 /** the end of the line from i, over the lines that end as continued does (a backslash before the line break) */
-const continuedEnd = (continued: (s: string, e: number) => boolean) => (s: string, i: number): number => {
-  let e = s.indexOf('\n', i);
-  while (e >= 0 && continued(s, s[e - 1] === '\r' ? e - 1 : e)) e = s.indexOf('\n', e + 1);
+const continuedEnd = (continued: (s: string, e: number) => boolean, breaks = /\n/g) => (s: string, i: number): number => {
+  const next = endAt(breaks);
+  let e = next(s, i);
+  // a CRLF's break is at its \r
+  while (e >= 0 && continued(s, s[e] === '\n' && s[e - 1] === '\r' ? e - 1 : e)) e = next(s, e + 1);
   return e < 0 ? s.length : e;
 };
 
@@ -1003,6 +1037,7 @@ const R_TOKENS = tokens('** <= >= == != && || <- <<- -> ->> := |> :: => [[', { n
 const SQL: Scan = {
   line: '--',
   lineAt: sqlLineAt,
+  lineEnd: loneCr,
   block: ['/*', '*/'],
   string: sqlString,
   kept: (t) => /^\/\*[!+]|^--\s*(?:\+|name:|:name\b|migrate:|liquibase\b|changeset\b|rollback\b|precondition|validCheckSum\b|ignoreLines\b|comment:)/i.test(t),
@@ -1013,6 +1048,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
     ext: /\.pyi?$/,
     scan: {
       line: '#',
+      lineEnd: endAt(CR),
       string: pyString,
       squeeze: PY_TOKENS,
       // a shebang, the coding line (PEP 263)
@@ -1047,7 +1083,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.mbt$/,
-    scan: { line: '//', string: mbtString },
+    scan: { line: '//', lineEnd: crOrSeparators, string: mbtString },
   },
   {
     ext: /\.mli?$/,
@@ -1059,8 +1095,13 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
     scan: { block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
   },
   {
-    ext: /\.(?:scss|less)$/i,
-    scan: { line: '//', block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
+    ext: /\.scss$/i,
+    // dart-sass ends a // comment at a form feed too
+    scan: { line: '//', lineEnd: endAt(/[\n\f]|\r(?!\n)/g), block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
+  },
+  {
+    ext: /\.less$/i,
+    scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
   },
   {
     ext: /\.(?:html?|xml|svg)$/i,
@@ -1070,12 +1111,12 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.ya?ml$/i,
     // a schema a tool reads, cloud-init's first line
-    scan: { line: '#', lineAt: wordStart(''), string: yamlString, start: () => (yamlFlow = 0), kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
+    scan: { line: '#', lineAt: wordStart(''), lineEnd: yamlLineEnd, string: yamlString, start: () => (yamlFlow = 0), kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
   },
   {
     ext: /\.toml$/i,
     // taplo's schema
-    scan: { line: '#', string: tomlString, kept: (t) => t.startsWith('#:schema') },
+    scan: { line: '#', lineEnd: loneCr, string: tomlString, kept: (t) => t.startsWith('#:schema') },
   },
   {
     ext: /\.(?:sh|bash)$/i,
@@ -1086,13 +1127,13 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.java$/,
     // jbang's //DEPS and the like; a file with a \u escape of a line break, a quote, a / or * or a backslash has no comments here (javac reads them first)
-    scan: { line: '//', block: ['/*', '*/'], string: javaString, squeeze: JAVA_TOKENS, kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
+    scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], string: javaString, squeeze: JAVA_TOKENS, kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
   },
-  { ext: /\.kts?$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: ktString, squeeze: KT_TOKENS } },
+  { ext: /\.kts?$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: ktString, squeeze: KT_TOKENS } },
   // scala-cli's //> using
-  { ext: /\.(?:scala|sc)$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
+  { ext: /\.(?:scala|sc)$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
   // SwiftPM's swift-tools-version line
-  { ext: /\.swift$/, scan: { line: '//', block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
+  { ext: /\.swift$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
   // a /* on a directive's line opens no comment (Roslyn reads no delimited comment there)
   { ext: /\.cs$/, scan: { line: '//', lineEnd: csLineEnd, block: ['/*', '*/'], blockAt: (s, i) => !directiveLine(s, i), string: csString, squeeze: CS_TOKENS } },
   {
@@ -1107,8 +1148,8 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
-    // a // comment goes on over a line that ends with a backslash; a fallthrough comment GCC reads
-    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\'), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
+    // a // comment goes on over a line that ends with a backslash (a \r ends one too); a fallthrough comment GCC reads
+    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\', CR), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
   },
   {
     ext: /(?:^|\/)(?:GNU)?[Mm]akefile$|\.(?:mk|make)$/,
@@ -1130,12 +1171,12 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.(?:ini|cfg)$|(?:^|\/)\.(?:editorconfig|flake8|pylintrc|coveragerc|gitconfig|npmrc)$/i,
     // a # or ; at a line's start: one after a value is the value's (configparser's, by default)
-    scan: { line: ['#', ';'], lineAt: atLineStart, string: (_, i) => i },
+    scan: { line: ['#', ';'], lineAt: atLineStart, lineEnd: loneCr, string: (_, i) => i },
   },
   {
     ext: /(?:^|\/)\.env(?:\.[\w.-]+)?$|\.env$/i,
     // a # at a line's start or after a blank, out of a quoted value (KEY=a#b keeps its #: some readers do)
-    scan: { line: '#', lineAt: (s, i) => atLineStart(s, i) || s[i - 1] === ' ' || s[i - 1] === '\t', string: envString },
+    scan: { line: '#', lineAt: (s, i) => atLineStart(s, i) || s[i - 1] === ' ' || s[i - 1] === '\t', lineEnd: crOrSeparators, string: envString },
   },
 ];
 
@@ -1336,6 +1377,7 @@ function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undef
   while (i < s.length) {
     if (lines.some((x) => s.startsWith(x, i)) && (!L.lineAt || L.lineAt(s, i))) {
       let e = L.lineEnd ? L.lineEnd(s, i) : s.indexOf('\n', i);
+      if (e === undefined) return undefined;
       if (e < 0) e = s.length;
       out.push([i, e]);
       i = e;
