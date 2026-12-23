@@ -276,7 +276,7 @@ proctor.*.json    configs: config (4 cores, 5 suites), generic (command adapter 
 
 ## Findings
 
-The experiment record is [docs/results.md](docs/results.md) (§1–§115). The main points:
+The experiment record is [docs/results.md](docs/results.md) (§1–§116). The main points:
 
 - **On one machine bound by CPU, starting everything at once and leaving it to the OS is a strong baseline** (§1, §12).
   - The scheduler helps in three ways:
@@ -437,7 +437,7 @@ The experiment record is [docs/results.md](docs/results.md) (§1–§115). The m
 | [docs/model.md](docs/model.md) | The planner's and simulator's model: batch time, demand, history, congestion correction, the end when failing (E[T]), drivers |
 | [docs/watch.md](docs/watch.md) | The statistics of the watch over quarantined tests, and their guarantees |
 | [docs/kpi.md](docs/kpi.md) | The KPIs: time to red and green (queue, setup, ppr's start, the verdict), estimate errors, the predicted impact's misses and precision; their values as of §86 and targets |
-| [docs/results.md](docs/results.md) | The experiment record (§1–§115), in the order done: numbers, tables, paths to raw data |
+| [docs/results.md](docs/results.md) | The experiment record (§1–§116), in the order done: numbers, tables, paths to raw data |
 | [docs/limits.md](docs/limits.md) | The limits that remain as of §115 |
 | [docs/commands.md](docs/commands.md) | The commands |
 | [docs/files.md](docs/files.md) | The map of files |
