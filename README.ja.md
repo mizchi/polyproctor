@@ -170,7 +170,7 @@ npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
   npx ppr run --affected --mutator-selection js=.proctor/mutator.json
 ```
 
-`plan` と `run` の fail-first で同点のとき、変異を検出したファイルを先にする。テストの選択と失敗確率は変えない。フラグは suite ごとに 1 つ渡せる。JSON の場所はコマンドを打つディレクトリから、JSON 内のテストの場所は suite の `cwd` からの相対パス。
+`plan` と `run` の fail-first では、バッチを決めてから検出履歴を使う。同じバッチ内で同点なら、変異を検出したファイルを先にする。バッチの所要時間の見積もりが増えるときは元の順序を保つ。テストの選択、失敗確率、バッチの構成は変えない。フラグは suite ごとに 1 つ渡せる。JSON の場所はコマンドを打つディレクトリから、JSON 内のテストの場所は suite の `cwd` からの相対パス。
 
 `schemaVersion: 1` では検出数が正の `detections[].file` を読む。静的解析だけの場合と検出が空の場合は順序を変えない。バージョンのない旧形式は `killers` を読む。未対応のバージョンはテスト実行前に終了コード 2 で止まる。
 

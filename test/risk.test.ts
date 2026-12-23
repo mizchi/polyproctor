@@ -384,6 +384,35 @@ test('fail-first: a previous mutation detector breaks ties only, with the same u
   assert.deepEqual(us, before);
 });
 
+test('mutation detectors break ties inside the chosen probe and remainder, never across them', () => {
+  const ctx = ctxOf(4, Array.from({ length: 6 }, () => ({ ms: 100, risk: 0.2 })), { retries: 1 });
+  const hinted = { ...ctx, detectedMutation: (u: Unit) => ['f1', 'f5'].includes(u.path) };
+  const fixed = { s: { m: 1, k: 2, probe: 3 } };
+  const plain = planOptimized(ctx, { fixed });
+  const plan = planOptimized(hinted, { fixed });
+  const files = (p: typeof plan) => Object.fromEntries(p.batches.map((b) => [b.id, b.units.map((u) => u.path)]));
+  assert.deepEqual(files(plain), { 's#probe': ['f0', 'f1', 'f2'], 's#1': ['f3', 'f4', 'f5'] });
+  assert.deepEqual(files(plan), { 's#probe': ['f1', 'f0', 'f2'], 's#1': ['f5', 'f3', 'f4'] });
+  assert.deepEqual(plan.search, plain.search);
+  assert.deepEqual(mutationStats(hinted, plan.batches), { matchedUnits: 2, mixedTies: 2 });
+  for (const { batch } of plan.schedule) assert.equal(batch, plan.batches.find((b) => b.id === batch.id));
+});
+
+test('mutation detectors cannot change the shape search even when equal p/t hides unequal durations', () => {
+  const ctx = ctxOf(2, [200, 400, 100, 200].map((ms) => ({ ms, risk: ms / 1000 })), { retries: 1, live: true, overhead: 60 });
+  const plain = planOptimized(ctx);
+  const hinted = planOptimized({ ...ctx, detectedMutation: (u) => u.path === 'f3' });
+  assert.deepEqual(hinted.search, plain.search);
+  assert.deepEqual(hinted.batches.map((b) => b.units.map((u) => u.path)), [['f3', 'f0'], ['f1', 'f2']]);
+});
+
+test('a detector tie cannot postpone a long file past the estimated end of its batch', () => {
+  const ctx = ctxOf(2, [400, 100, 100].map((ms) => ({ ms, risk: ms / 1000 })), { retries: 1 });
+  const plan = planOptimized({ ...ctx, detectedMutation: (u) => u.path !== 'f0' }, { fixed: { s: { m: 1, k: 2 } } });
+  assert.equal(plan.estMakespanMs, 400);
+  assert.deepEqual(plan.schedule[0].batch.units.map((u) => u.path), ['f0', 'f1', 'f2']);
+});
+
 test('mutation stats count each mixed score once per final batch, even for partial units', () => {
   const ctx = ctxOf(1, [
     { ms: 100, risk: 0.2 }, { ms: 200, risk: 0.4 }, { ms: 100, risk: 0.2 },

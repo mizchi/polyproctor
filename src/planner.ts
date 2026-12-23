@@ -142,25 +142,56 @@ function orderScore(ctx: PlanContext, u: Unit, k: number): number {
   return isRisky(u) ? riskOfUnit(u) / t : t;
 }
 
+/** Positions with the same fail-first score in the same risk class, even after inTime or LPT. */
+function tieGroups(ctx: PlanContext, { units, workers }: Batch): number[][] {
+  const risky = new Map<number, number[]>();
+  const other = new Map<number, number[]>();
+  units.forEach((u, i) => {
+    const group = isRisky(u) ? risky : other;
+    const score = orderScore(ctx, u, workers);
+    const positions = group.get(score);
+    if (positions) positions.push(i);
+    else group.set(score, [i]);
+  });
+  return [...risky.values(), ...other.values()];
+}
+
 /** Count a mixed tie once per score and risk class in a final batch, never per sort comparison. */
 export function mutationStats(ctx: PlanContext, batches: Batch[]): Plan['mutation'] {
   const detected = ctx.detectedMutation;
   if (!detected || ctx.order !== 'fail-first') return undefined;
   let matchedUnits = 0;
   let mixedTies = 0;
-  for (const { units, workers } of batches) {
-    const risky = new Map<number, Set<boolean>>();
-    const other = new Map<number, Set<boolean>>();
-    for (const u of units) {
-      const hit = detected(u);
-      if (hit) matchedUnits++;
-      const group = isRisky(u) ? risky : other;
-      const score = orderScore(ctx, u, workers);
-      group.set(score, (group.get(score) ?? new Set()).add(hit));
+  for (const batch of batches) {
+    for (const positions of tieGroups(ctx, batch)) {
+      const hits = positions.filter((i) => detected(batch.units[i])).length;
+      matchedUnits += hits;
+      if (hits && hits < positions.length) mixedTies++;
     }
-    for (const hits of [...risky.values(), ...other.values()]) if (hits.size === 2) mixedTies++;
   }
   return { matchedUnits, mixedTies };
+}
+
+/** Only after choosing batches: a different probe or shape also changes when retries can start. */
+export function orderWithinBatches(ctx: PlanContext, batches: Batch[]): Batch[] {
+  const detected = ctx.detectedMutation;
+  if (!detected || ctx.order !== 'fail-first') return batches;
+  let changed = false;
+  const result = batches.map((b) => {
+    const units = [...b.units];
+    for (const positions of tieGroups(ctx, b)) {
+      if (positions.length < 2) continue;
+      const tied = failFirstOrder(ctx, positions.map((i) => units[i]), b.workers);
+      positions.forEach((i, j) => { units[i] = tied[j]; });
+    }
+    if (units.every((u, i) => u === b.units[i])) return b;
+    // Equal p/t need not mean equal durations. Don't undo inTime's early start of a long unit.
+    const reordered = batchOf(ctx, suiteOf(ctx, b.suite), units, b.workers, b.id);
+    if (reordered.estMs > b.estMs) return b;
+    changed = true;
+    return reordered;
+  });
+  return changed ? result : batches;
 }
 
 /** fail-first: risky units by p/t, then the rest longest first */
@@ -289,6 +320,8 @@ export function shapesFor(ctx: PlanContext, suite: SuiteSpec): Shape[] {
 }
 
 export function makeBatches(ctx: PlanContext, suite: SuiteSpec, shape: Shape): Batch[] {
+  // No detector input to probe membership, partitioning or the score of a candidate shape.
+  if (ctx.detectedMutation) ctx = { ...ctx, detectedMutation: undefined };
   let units = ctx.units.get(suite.name) ?? [];
   const failFirst = ctx.order === 'fail-first';
   const out: Batch[] = [];
@@ -891,21 +924,22 @@ export function planSequential(ctx: PlanContext): Plan {
   let batches = ctx.config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: defaultWorkers(ctx, s) }));
   // fail-first: one after the other by P(fails) / time (the sequential search rule)
   if (ctx.order === 'fail-first') batches = [...batches].sort((a, b) => priorityKey('risk', b, () => 0) - priorityKey('risk', a, () => 0));
+  batches = orderWithinBatches(ctx, batches);
   const schedule = sequentialSchedule(ctx, batches);
   return { strategy: 'sequential', cores: ctx.config.cores, admitCores: ctx.config.cores, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule, (bs) => sequentialSchedule(ctx, bs)), lowerBound: lowerBound(ctx) };
 }
 
 const hasRisk = (ctx: PlanContext) => [...ctx.units.values()].some((us) => us.some((u) => riskOfUnit(u) > 0));
 const failingVerdictOf = (ctx: PlanContext, schedule: ScheduledBatch[]) => ((ms) => (ms === undefined ? {} : { estFailingVerdictMs: ms }))(expectedFailingVerdictMs(ctx, schedule));
-const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[], resim: (bs: Batch[]) => ScheduledBatch[]) => ({
-  ...(ctx.order === 'fail-first' ? { estVerdictMs: expectedVerdictMs(ctx, schedule) } : {}),
+const verdictOf = (ctx: PlanContext, schedule: ScheduledBatch[], resim: (bs: Batch[]) => ScheduledBatch[], cached?: { verdict: number; end: number }) => ({
+  ...(ctx.order === 'fail-first' ? { estVerdictMs: cached?.verdict ?? expectedVerdictMs(ctx, schedule) } : {}),
   ...(hasRisk(ctx) ? failingVerdictOf(ctx, schedule) : {}),
-  ...(hasRisk(ctx) && ctx.est.failCase ? { estEndMs: expectedEndMs(ctx, schedule, resim) } : {}),
+  ...(hasRisk(ctx) && ctx.est.failCase ? { estEndMs: cached?.end ?? expectedEndMs(ctx, schedule, resim) } : {}),
 });
 
 /** Every runner at once with its own default parallelism, the OS shares the cores. */
 export function planParallel(ctx: PlanContext): Plan {
-  const batches = ctx.config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: defaultWorkers(ctx, s) }));
+  const batches = orderWithinBatches(ctx, ctx.config.suites.flatMap((s) => makeBatches(ctx, s, { m: 1, k: defaultWorkers(ctx, s) })));
   const schedule = processorSharing(ctx, batches);
   return { strategy: 'parallel', cores: ctx.config.cores, admitCores: Infinity, batches, schedule, estMakespanMs: makespan(schedule), ...verdictOf(ctx, schedule, (bs) => simulateGiven(ctx, bs, Infinity)), lowerBound: lowerBound(ctx) };
 }
@@ -981,17 +1015,19 @@ export function planOptimized(ctx: PlanContext, opts: OptimizeOptions = {}): Pla
     }
     if (!improved) break;
   }
-  const order = [...current.schedule].sort((a, b) => a.startMs - b.startMs).map((s) => s.batch);
+  const chosen = [...current.schedule].sort((a, b) => a.startMs - b.startMs).map((s) => s.batch);
+  const order = orderWithinBatches(ctx, chosen);
+  const admitCores = ctx.config.cores * current.admitFactor;
+  const resim = (bs: Batch[]) => simulateGiven(ctx, bs, admitCores);
+  const schedule = order === chosen ? current.schedule : resim(order);
   return {
     strategy: 'optimized',
     cores: ctx.config.cores,
-    admitCores: ctx.config.cores * current.admitFactor,
+    admitCores,
     batches: order,
-    schedule: current.schedule,
-    estMakespanMs: current.ms,
-    ...(failFirst ? { estVerdictMs: current.verdict } : {}),
-    ...(risky ? failingVerdictOf(ctx, current.schedule) : {}),
-    ...(risky && ctx.est.failCase ? { estEndMs: current.end } : {}),
+    schedule,
+    estMakespanMs: makespan(schedule),
+    ...verdictOf(ctx, schedule, resim, order === chosen ? current : undefined),
     lowerBound: lowerBound(ctx),
     search: { shapes: Object.fromEntries(shapes), priority: current.priority, admitFactor: current.admitFactor, evaluations },
   };
