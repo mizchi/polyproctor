@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BIAS_RUNS, type BudgetCandidate, type BudgetSuite, bestPart, budgetPick, estimateBias, parseDuration, partMs, quickEndMs } from '../src/budget.ts';
+import { History } from '../src/history.ts';
 import type { KpiRecord } from '../src/kpi.ts';
 import { tempDir } from './tmp.ts';
 
@@ -169,19 +170,28 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   writeFileSync(join(dir, 'src', 'a.mjs'), 'export const add = (a, b) => a + b;\n');
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b;\n');
   const head = "import { test } from 'node:test';\nconst wait = (ms) => new Promise((r) => setTimeout(r, ms));\n";
-  for (const i of [1, 2, 3]) writeFileSync(join(dir, 'test', `s${i}.test.mjs`), `${head}import { add } from '../src/a.mjs';\ntest('slow ${i}', async () => { await wait(Number(process.env.WAIT ?? 2500)); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
+  // Keep the real deadlines. Learning a busy first launch can price even z out of 3.5s.
+  const history = new History(join(dir, '.proctor', 'cfg', 'history.json'));
+  const slowMs = 2500;
+  for (const i of [1, 2, 3]) {
+    const path = `test/s${i}.test.mjs`;
+    history.observeUnit({ suite: 'u', path }, slowMs, false);
+    writeFileSync(join(dir, path), `${head}import { add } from '../src/a.mjs';\ntest('slow ${i}', async () => { await wait(Number(process.env.WAIT)); if (add(1, 1) !== 2) throw new Error('add'); });\n`);
+  }
+  history.observeUnit({ suite: 'u', path: 'test/z.test.mjs' }, 200, false);
+  history.observeOverhead('u', 130, 4, 2, 50); // node-each: 30 ms to launch, 50 ms per file (§112)
   writeFileSync(join(dir, 'test', 'z.test.mjs'), `${head}import { mul } from '../src/m.mjs';\ntest('mul', async () => { await wait(200); if (mul(2, 3) !== 6) throw new Error('mul'); });\n`);
   const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '.');
   git('add', '-A');
   git('commit', '-qm', 'init');
-  assert.equal(ppr(dir).status, 0, 'a first run records the times and the coverage');
+  history.save();
+  const run = (wait: number, ...args: string[]) => pprIn(dir, { WAIT: String(wait) }, '--no-learn', ...args);
+  assert.equal(run(0).status, 0, 'a first run records the coverage');
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b + 1;\n');
-  // 3.5s: less than all four take (two workers for 7.7s of tests: they do not fit even when the first
-  // run's times are read a third short, as a CI machine read them with 1.2s tests), more than the
-  // change's test
+  // After the 1.2s startup allowance, z fits and no 2.5s test does.
   const t0 = performance.now();
-  const r = ppr(dir, '--budget', '3.5s');
+  const r = run(slowMs, '--budget', '3.5s');
   const took = performance.now() - t0;
   assert.equal(r.status, 1, r.stdout + r.stderr);
   const m = /^budget: 3\.5s from ppr's start \([\d.]+s gone\): (\d) of 4 units, estimated to take [\d.]+s; the chance one fails: \d+% of these, \d+% of all; left out (\d) \([\d.]+s of their time\): (.*)$/m.exec(r.stderr);
@@ -190,7 +200,7 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   assert.ok(kept >= 1 && left >= 1 && kept + left === 4, m[0]);
   assert.doesNotMatch(m[3], /z\.test/, 'the change\'s test is not left out');
   assert.match(m[3], /^u:test\/s\d\.test\.mjs p=0\.\d\d [\d.]+s/);
-  assert.ok(planned(dir).includes('test/z.test.mjs'));
+  assert.deepEqual(planned(dir), ['test/z.test.mjs']);
   assert.equal(planned(dir).length, kept);
   const res = lastRun(dir);
   assert.ok(res.firstFailureMs < 1000, `the change's test ran first: ${res.firstFailureMs}ms`);
@@ -199,15 +209,16 @@ test('--budget: the change\'s test first, as many others as fit; it says what it
   // (and ppr, its records after the tests too, not much past it)
   assert.ok(took < 3500 + 2000, `${took}ms`);
   // --affected: of the units the change reaches
-  const a = ppr(dir, '--affected', '--budget', '3.5s');
+  const a = run(slowMs, '--affected', '--budget', '3.5s');
   assert.equal(a.status, 1, a.stdout + a.stderr);
   assert.match(a.stderr, /^budget: 3\.5s from ppr's start \([\d.]+s gone\): 1 of 1 units, estimated to take [\d.]+s; the chance one fails: \d+% of these, \d+% of all$/m);
   assert.match(a.stdout.trim().split('\n').at(-1)!, /^budget: 3\.5s: 1 of 1 units planned, 0 left out; the tests ended at [\d.]+s from ppr's start$/);
   // the change undone, the slow tests now 8s: node-each killed in a test when the time is up, no failure of it.
-  // 6s: a slow test (2.5s when it was learned) fits beside the change's, on a busy machine too
+  // 6s: a slow test (estimated at 2.5s) fits beside the change's.
   writeFileSync(join(dir, 'src', 'm.mjs'), 'export const mul = (a, b) => a * b;\n');
-  const c = pprIn(dir, { WAIT: '8000' }, '--budget', '6s');
+  const c = run(8000, '--budget', '6s');
   assert.equal(c.status, 0, c.stdout + c.stderr);
+  assert.ok(planned(dir).some((file) => file.startsWith('test/s')), c.stderr);
   assert.match(c.stdout, /^verdicts: [1-9]\d* passed, 0 failed/m);
   assert.match(c.stdout.trim().split('\n').at(-1)!, /^budget: 6\.0s: \d of 4 units planned, \d left out; its time was up at 6\.\ds from ppr's start: [1-9]\d* batches killed \(\d+ units, \d+ tests reported before\), \d+ never started \(\d+ units\); the run is no verdict on what was left out or cut$/);
   assert.doesNotMatch(c.stderr, /^!! /m);
