@@ -24,7 +24,7 @@
 import type { Batch, Plan } from './model.ts';
 import { coresOf } from './model.ts';
 import type { PlanContext, Shape } from './planner.ts';
-import { lowerBound, makeBatches, makespan, maxWorkers, planGraph, planRates, releaseMs, scheduleOf, shapesFor } from './planner.ts';
+import { lowerBound, makeBatches, makespan, maxWorkers, orderWithinBatches, planGraph, planRates, releaseMs, scheduleOf, shapesFor } from './planner.ts';
 import { simulateGraph } from './graph.ts';
 
 export interface Score {
@@ -289,14 +289,15 @@ export function planSearch(ctx: PlanContext, opts: SearchOptions = {}): Plan & {
     kept = { otherMs: b.ms, otherGenerator: b.generator, margin };
     b = incumbent;
   }
-  const schedule = scheduleOf(b.order, simulateGraph(planGraph(ctx, b.order, { order: 'given' }), { rates: planRates(ctx), admitCap: () => ctx.config.cores * b.admitFactor }));
+  const order = orderWithinBatches(ctx, b.order);
+  const schedule = scheduleOf(order, simulateGraph(planGraph(ctx, order, { order: 'given' }), { rates: planRates(ctx), admitCap: () => ctx.config.cores * b.admitFactor }));
   return {
     strategy: 'optimized',
     cores: ctx.config.cores,
     admitCores: ctx.config.cores * b.admitFactor,
-    batches: b.order,
+    batches: order,
     schedule,
-    estMakespanMs: b.ms,
+    estMakespanMs: order === b.order ? b.ms : score(ctx, order, ctx.config.cores * b.admitFactor).ms,
     lowerBound: lowerBound(ctx),
     search: { shapes: b.shapes, priority: 'given', admitFactor: b.admitFactor, evaluations, generator: b.generator, best: bestBy, ...(kept ? { kept } : {}) },
   };
