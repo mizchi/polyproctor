@@ -108,7 +108,8 @@
 //          cwd only if a fail-first tie could start a queued file sooner. One source per suite.
 // --bail: stop at the first test that fails for good (after its retries; an exonerated one does not):
 //          the batches running are killed, no other starts, and the run learns no times; the last line
-//          says what did not run (src/executor.ts, ExecOptions.bail)
+//          says what did not run (src/executor.ts, ExecOptions.bail). In plan and run the default
+//          optimizer can split a serial batch at a mutator tie for an earlier retry (§111).
 // --budget D: the run has D (60, 60s, 1m, 1m30s, 500ms; a bare number is seconds) from ppr's start
 //          to its tests' end (src/budget.ts): the units most likely to fail for their time, as many
 //          as the estimates fit, in fail-first order (the default with it); at D the running batches
@@ -1652,7 +1653,9 @@ function selectionSummary(sel: SuiteChoice[], st: Setup): string {
 function planWith(ctx: PlanContext, strategy: Strategy, admitFactors: number[], search: Search): Plan {
   if (!SEARCHES.includes(search)) throw new UsageError(`--search must be one of ${SEARCHES.join(', ')}`);
   const fixed = parseShapes(flags.shapes);
-  const plan = strategy === 'optimized' && search === 'full' ? planSearch(ctx, { admitFactors, fixed, margin: Number(flags['search-margin']) }) : makePlan(ctx, strategy, { admitFactors, fixed });
+  const plan = strategy === 'optimized' && search === 'full'
+    ? planSearch(ctx, { admitFactors, fixed, margin: Number(flags['search-margin']) })
+    : makePlan(ctx, strategy, { admitFactors, fixed, bail: flags.bail && flags.budget === undefined });
   const mutation = mutationStats(ctx, plan.batches);
   if (mutation) plan.mutation = mutation;
   return plan;

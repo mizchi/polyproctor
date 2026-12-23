@@ -22,6 +22,7 @@ node src/cli.ts plan --strategy optimized       # 計画と下界、ガントチ
 node src/cli.ts plan --order fail-first --mutator-selection js=.proctor/mutator.json  # plan と run。mutator select-tests --since HEAD --format json の出力を suite ごとに 1 つ。同じバッチで同点なら、見積もりが延びない範囲で変異を検出したファイルを先にする（103、108）
 node src/cli.ts plan --affected --json --mutator-selection js=.proctor/mutator.json  # 選んだテスト、失敗確率、開始順と mutation の集計。対象がなければ null。--only、--scope も指定できる
 node src/cli.ts run --affected --mutator-since js=HEAD  # plan と run。同点のファイルを繰り上げられる場合だけ、js の cwd で mutator select-tests --since HEAD --format json を呼ぶ。suite ごとに --mutator-selection とどちらか一方（109）
+node src/cli.ts plan --affected --bail --mutator-since js=HEAD --json  # run にも同じ指定。先頭の検出ファイルを分けると判定が早まる場合、search.shapes.js.detectorProbe が先行バッチの unit 数（111）
 node src/cli.ts run --strategy optimized        # 実行して履歴を更新。.proctor/runs/<id>/trace.json を出す
 node src/cli.ts analyze                         # suite ごとの a, b とオーバーヘッドの割合、学んだ f(n)
 node src/cli.ts calibrate                       # 全 suite を既定の k で、次に k = 1〜C で単独に走らせて学ぶ（--ks 1,2,4 で k を選ぶ）

@@ -178,7 +178,9 @@ npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
   npx ppr run --affected --mutator-selection js=.proctor/mutator.json
 ```
 
-`plan` と `run` の fail-first では、バッチを決めてから検出履歴を使う。同じバッチ内で同点なら、変異を検出したファイルを先にする。バッチの所要時間の見積もりが増えるときは元の順序を保つ。テストの選択、失敗確率、バッチの構成は変えない。フラグは suite ごとに 1 つ渡せる。JSON の場所はコマンドを打つディレクトリから、JSON 内のテストの場所は suite の `cwd` からの相対パス。
+`plan` と `run` の fail-first では、バッチを決めてから検出履歴を使う。同じバッチ内で同点なら、変異を検出したファイルを先にする。バッチの所要時間の見積もりが増えるときは元の順序を保つ。テストの選択と失敗確率は変えない。フラグは suite ごとに 1 つ渡せる。JSON の場所はコマンドを打つディレクトリから、JSON 内のテストの場所は suite の `cwd` からの相対パス。
+
+リトライを待って最初の失敗で止めるには `npx ppr run --affected --bail --mutator-since js=HEAD` を使う。`--bail` を付けると、既定の探索は 1 バッチ・1 ワーカーの suite で、先頭の検出ファイルだけを別バッチにする案も比べる。残りを待たずにリトライでき、全件成功時の追加起動も含めて判定が早まる見込みなら分ける。`plan` にも同じ指定を渡せる。[実測と適用条件は §111](docs/results.md#111-先頭の検出ファイルを分けてリトライを早める2026-12-23)。
 
 `schemaVersion: 1` では検出数が正の `detections[].file` を読む。静的解析だけの場合と検出が空の場合は順序を変えない。バージョンのない旧形式は `killers` を読む。未対応のバージョンはテスト実行前に終了コード 2 で止まる。
 

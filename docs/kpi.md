@@ -20,6 +20,7 @@ run created ─ queue ─ job starts ─ setup ─ ppr starts ─ startup ─ ru
 | 準備 | ジョブが始まってから、ppr が始まるまで（checkout、ツール、パッケージ、状態のキャッシュ） | `startedAt − ci.jobStartedAt` |
 | ppr の起動 | ppr のプロセスが始まってから、最初の batch が始まるまで（node、構成、unit、カバレッジの map、予測、計画） | `startupMs` |
 | 最初の失敗の確定 | 実行の始まりから、リトライを含めて落ちたと決まった最初のテストまで | `verdictMs`（最初に落ちた試行は `firstFailureMs`） |
+| 最初の失敗からリトライまで | 最初に失敗を報告したバッチが最初のリトライを開始するまでの時間。再試行で通った場合も含む。そのバッチが再試行しなかった場合は集計に入れない | `firstRetryWaitMs`。集計は `firstRetryWait` の中央値と p90（§111） |
 | 実行の時間 | 実行の始まりから終わりまで（`--bail` で止めた実行は除く） | `wallMs` |
 | 見積もりの誤差 | （実測 − 見積もり）/ 見積もり。終わりは通った実行で計画の終わりと、確定は落ちた実行で「落ちたときの確定の期待値」E[V \| 失敗] と比べる。fail-first の E[V] は、落ちない実行の終わりも含むので、落ちた実行とは比べない | `estWallMs`、`estFailingVerdictMs`（E[V] は `estVerdictMs`、期待終了時間は `estEndMs`） |
 | 影響範囲の予測: 見落とし | 確定した失敗のうち、予測した unit の外にあったテスト（予測した実行だけで数える） | `escaped`。`impact: recall` |

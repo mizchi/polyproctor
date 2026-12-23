@@ -180,7 +180,9 @@ npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
   npx ppr run --affected --mutator-selection js=.proctor/mutator.json
 ```
 
-In `plan` and `run`, fail-first chooses the batches before using the report. Within each batch, detecting files win ties unless the new order would increase the batch's estimated duration. Selection, failure probabilities and batch membership stay the same. Use one flag per suite. The JSON path is relative to the invocation directory and the test paths inside it are relative to the suite's `cwd`.
+In `plan` and `run`, fail-first chooses the batches before using the report. Within each batch, detecting files win ties unless the new order would increase the batch's estimated duration. Selection and failure probabilities stay the same. Use one flag per suite. The JSON path is relative to the invocation directory and the test paths inside it are relative to the suite's `cwd`.
+
+To stop at the first confirmed failure, run `npx ppr run --affected --bail --mutator-since js=HEAD`. With `--bail`, the default optimizer also considers splitting a single batch on one worker. It puts the leading detectors in their own batch so they can retry sooner, but only if the expected verdict improves including the extra launch on passing runs. Pass the same flags to `plan` to preview the split. See [§111 for measurements and limits](docs/results.md#111-先頭の検出ファイルを分けてリトライを早める2026-12-23).
 
 For `schemaVersion: 1`, ppr reads `detections[].file` for positive kill counts. Static selections and empty detections leave the order alone. Older, unversioned reports use `killers`. An unsupported version exits with code 2 before tests run.
 

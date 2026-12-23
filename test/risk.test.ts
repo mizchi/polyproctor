@@ -406,6 +406,31 @@ test('mutation detectors cannot change the shape search even when equal p/t hide
   assert.deepEqual(hinted.batches.map((b) => b.units.map((u) => u.path)), [['f3', 'f0'], ['f1', 'f2']]);
 });
 
+test('bail: isolate a serial detector prefix only when it reduces the expected wait including green runs', () => {
+  const scenario = (overhead: number) => {
+    const ctx = ctxOf(1, Array.from({ length: 6 }, () => ({ ms: 550, risk: 0.2 })), { retries: 1, overhead });
+    ctx.est.failCase = () => ({ tests: 1, failing: 1, testMs: 500, fixedMs: 50 });
+    return { ...ctx, detectedMutation: (u: Unit) => u.path === 'f4' || u.path === 'f5' };
+  };
+  const ctx = scenario(1000);
+  const original = planOptimized(ctx);
+  assert.equal(original.batches.length, 1);
+  const faster = planOptimized(ctx, { bail: true });
+  assert.deepEqual(faster.batches.map((b) => b.units.map((u) => u.path)), [['f4', 'f5'], ['f0', 'f1', 'f2', 'f3']]);
+  assert.deepEqual(faster.batches.flatMap((b) => b.units), original.batches[0].units);
+  assert.ok(faster.estVerdictMs! < original.estVerdictMs!);
+  assert.ok(faster.estFailingVerdictMs! < original.estFailingVerdictMs!);
+  assert.equal(faster.estMakespanMs, original.estMakespanMs + 1000);
+  near(faster.estVerdictMs!, expectedVerdictMs(ctx, faster.schedule));
+  assert.deepEqual(makeBatches(ctx, ctx.config.suites[0], faster.search.shapes.s), faster.batches);
+  assert.equal(planOptimized(scenario(5000), { bail: true }).batches.length, 1);
+  assert.equal(planOptimized(ctx, { bail: true, fixed: { s: { m: 1, k: 1 } } }).batches.length, 1);
+  assert.equal(planOptimized({ ...ctx, retriesWhenBroken: () => 0 }, { bail: true }).batches.length, 1);
+  assert.equal(planOptimized({ ...ctx, detectedMutation: () => true }, { bail: true }).batches.length, 1);
+  ctx.config.suites[0].splittable = false;
+  assert.equal(planOptimized(ctx, { bail: true }).batches.length, 1);
+});
+
 test('a detector tie cannot postpone a long file past the estimated end of its batch', () => {
   const ctx = ctxOf(2, [400, 100, 100].map((ms) => ({ ms, risk: ms / 1000 })), { retries: 1 });
   const plan = planOptimized({ ...ctx, detectedMutation: (u) => u.path !== 'f0' }, { fixed: { s: { m: 1, k: 2 } } });

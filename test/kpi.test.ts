@@ -73,6 +73,26 @@ test('kpiOfRun: the times from ppr start and from the run start, the estimates b
   assert.equal(r.bailed, false);
 });
 
+test('firstRetryWaitMs follows the batch that failed first, even if a different batch retries first', () => {
+  const attempt = (file: string, startMs: number, endMs: number) => ({
+    batch: batch(file, [file]), startMs, endMs, code: 1, units: [], residualMs: 0,
+  });
+  const later = { ...attempt('b', 0, 55), firstFailureMs: 50, retries: [attempt('b', 60, 90)] };
+  const first = { ...attempt('a', 0, 95), firstFailureMs: 10 };
+  const record = (retries: ReturnType<typeof attempt>[]) => kpiOfRun({
+    startedAt: 0, endedAt: 200, plan: plan(), verdicts: [], predicted: undefined,
+    result: result({ firstFailureMs: 10, batches: [later, { ...first, retries }] }),
+    order: 'fail-first', bail: false, affected: false, env: {},
+  });
+  assert.equal(record([]).firstRetryWaitMs, undefined);
+  const kpi = record([attempt('a', 100, 130), attempt('a', 135, 155)]);
+  assert.equal(kpi.firstRetryWaitMs, 90);
+  assert.match(kpiLine(kpi), /first retry waited 90 ms/);
+  const groups = kpiGroups([record([]), kpi]);
+  assert.deepEqual(groups[0].firstRetryWait, [90, 90]);
+  assert.match(kpiText(groups), /first failure → retry/);
+});
+
 test('firstFailRank: units the plan starts together share a place, whatever the order of its batches (§85)', () => {
   const xy = { ...batch('s#1', ['x.t', 'y.t']), workers: 2 };
   const z = batch('s#probe1', ['z.t']);
@@ -283,6 +303,35 @@ function nodeProject() {
   }
   return dir;
 }
+
+test('a detector probe retries a failure before the tail and runs the tail on green', () => {
+  const dir = nodeProject();
+  for (const file of ['d', 'e', 'f']) {
+    writeFileSync(join(dir, 'test', file + '.test.js'), `import { test } from 'node:test'; test('${file}', () => {});`);
+  }
+  const args = ['--cores', '1', '--retries', '1', '--no-learn'];
+  const baseline = ppr(dir, ['run', ...args]);
+  assert.equal(baseline.status, 0, baseline.stderr);
+  writeFileSync(join(dir, 'src', 'input.json'), '{}');
+  const files = ['test/c.test.js', 'test/f.test.js'];
+  writeFileSync(join(dir, 'hints.json'), JSON.stringify({ schemaVersion: 1, basis: 'snapshot', detections: files.map((file) => ({ file, kills: 1 })) }));
+  args.push('--affected', '--mutator-selection', 'unit=hints.json', '--bail', '--no-record');
+  const plan = JSON.parse(ppr(dir, ['plan', ...args, '--json']).stdout);
+  assert.deepEqual(plan.batches[0].units.map((u: Unit) => u.path), files);
+  assert.equal(plan.search.shapes.unit.detectorProbe, 2);
+  const last = () => readKpis(join(dir, '.proctor', 'cfg', 'kpi.jsonl')).at(-1)!;
+  const red = ppr(dir, ['run', ...args], { KPI_BREAK: '1' });
+  assert.equal(red.status, 1, red.stderr);
+  assert.equal(last().bailed, true);
+  assert.deepEqual(last().failedUnits, ['unit:test/c.test.js']);
+  assert.equal(last().tests, 2);
+  assert.ok((last().firstRetryWaitMs ?? -1) >= 0);
+  assert.match(red.stdout, /mutation probe: unit.*2/);
+  const green = ppr(dir, ['run', ...args]);
+  assert.equal(green.status, 0, green.stderr);
+  assert.equal(last().tests, 6);
+  assert.equal(last().firstRetryWaitMs, undefined);
+});
 
 test('a symlinked project joins V8 paths and mutator files in the affected plan and run', () => {
   const dir = join(tempDir('proctor-alias-'), 'alias');

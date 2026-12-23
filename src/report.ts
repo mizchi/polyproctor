@@ -7,6 +7,7 @@ import type { ChainLink, Cleared } from './diagnose.ts';
 import type { RunResult } from './executor.ts';
 import type { Plan, ScheduledBatch } from './model.ts';
 import { coresOf } from './model.ts';
+import type { Shape } from './planner.ts';
 
 const s1 = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
@@ -128,7 +129,7 @@ export function chromeTrace(r: RunResult, epochMs: number, diag?: TraceDiagnosti
   return { traceEvents: ev, displayTimeUnit: 'ms' };
 }
 
-export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, { m: number; k: number }>; priority: string; admitFactor: number } }): string {
+export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, Shape>; priority: string; admitFactor: number } }): string {
   const lb = plan.lowerBound;
   const lines = [
     `strategy ${plan.strategy}: estimated ${s1(plan.estMakespanMs)} on ${plan.cores} cores`,
@@ -148,6 +149,9 @@ export function summarizePlan(plan: Plan & { search?: { shapes: Record<string, {
     lines.push(`cores asked (per busy worker): ${plan.batches.map((b) => `${b.id}=${coresOf(b).toFixed(1)}/${b.workers} (${(b.weight ?? 1).toFixed(2)})`).join(' ')}`);
   if (plan.search) {
     const f = plan.search.admitFactor;
+    for (const [name, shape] of Object.entries(plan.search.shapes)) {
+      if (shape.detectorProbe) lines.push(`mutation probe: ${name} starts ${shape.detectorProbe} unit${shape.detectorProbe === 1 ? '' : 's'} in a separate batch`);
+    }
     lines.push(`shapes: ${Object.entries(plan.search.shapes).map(([s, sh]) => `${s}=${sh.m}x${sh.k}`).join(' ')} (batches x workers), priority=${plan.search.priority}, admit=${Number.isFinite(f) ? `${f}xC` : 'unbounded'}`);
   }
   return lines.join('\n');

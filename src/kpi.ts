@@ -45,6 +45,8 @@ export interface KpiRecord {
   /** from the run's start: its end, the first failure seen, the first failure for good (after its retries) */
   wallMs: number;
   firstFailureMs?: number;
+  /** Time from the first observed failure to that batch's first retry, if it retried. */
+  firstRetryWaitMs?: number;
   verdictMs?: number;
   // ---- what the plan expected
   estWallMs: number;
@@ -138,6 +140,8 @@ export function kpiOfRun(o: {
   const named = new Set(predicted ?? []);
   // the first of them by when the plan starts it: units started together share a place
   const rank = firstPlace(starts, failedUnits);
+  const first = o.result.firstFailureMs;
+  const retry = first === undefined ? undefined : o.result.batches.find((b) => b.firstFailureMs === first)?.retries?.[0];
   const runAt = o.result.epochMs ?? o.endedAt - o.result.wallMs;
   return {
     v: 1,
@@ -153,7 +157,8 @@ export function kpiOfRun(o: {
     tests: o.verdicts.filter((v) => v.verdict !== 'skipped').length,
     startupMs: Math.max(0, Math.round(runAt - o.startedAt)),
     wallMs: Math.round(o.result.wallMs),
-    ...(o.result.firstFailureMs !== undefined ? { firstFailureMs: Math.round(o.result.firstFailureMs) } : {}),
+    ...(first !== undefined ? { firstFailureMs: Math.round(first) } : {}),
+    ...(first !== undefined && retry ? { firstRetryWaitMs: Math.round(retry.startMs - first) } : {}),
     ...(o.result.verdictMs !== undefined ? { verdictMs: Math.round(o.result.verdictMs) } : {}),
     estWallMs: Math.round(o.plan.estMakespanMs),
     ...(o.plan.estVerdictMs !== undefined ? { estVerdictMs: Math.round(o.plan.estVerdictMs) } : {}),
@@ -175,6 +180,7 @@ const sec = (ms: number | undefined) => (ms === undefined ? '-' : `${(ms / 1000)
 /** the run's KPIs on one line (the run's summary) */
 export function kpiLine(r: KpiRecord): string {
   const parts = [`startup ${sec(r.startupMs)}`];
+  if (r.firstRetryWaitMs !== undefined) parts.push(`first retry waited ${r.firstRetryWaitMs} ms`);
   if (r.failed.length) parts.push(`first failure for good ${sec(r.verdictMs)} (expected ${sec(r.estFailingVerdictMs)} when one fails)`);
   parts.push(`${r.bailed ? 'bailed' : r.budget?.cut ? 'cut at the budget' : 'ran'} ${sec(r.wallMs)} (estimated ${sec(r.estWallMs)})${r.carried ? `, resumed: ${r.carried} units passed before` : ''}${r.budget ? `, budget ${sec(r.budget.ms)}: ${r.budget.left} units left out` : ''}`);
   if (r.predicted) parts.push(`predicted ${r.predicted.units.length} of ${r.units} units`);
@@ -227,6 +233,8 @@ export interface KpiGroup {
   wall: [number | undefined, number | undefined];
   /** the runs that failed: the first failure for good, from the first batch's start */
   verdict: [number | undefined, number | undefined];
+  /** Runs where the batch reporting the first failure retried, even if the retry passed. */
+  firstRetryWait: [number | undefined, number | undefined];
   /** from the CI's run created to ppr's verdict (a failing run) or end (a passing one), where scripts/ci-kpi.mjs said when it was created */
   ciToVerdict: [number | undefined, number | undefined];
   ciToEnd: [number | undefined, number | undefined];
@@ -280,6 +288,7 @@ export function kpiGroups(rs: KpiRecord[]): KpiGroup[] {
       startup: both(g.map((r) => r.startupMs)),
       wall: both(ended.map((r) => r.wallMs)),
       verdict: both(failing.map((r) => r.verdictMs).filter(isNum)),
+      firstRetryWait: both(g.map((r) => r.firstRetryWaitMs).filter(isNum)),
       ciToVerdict: both(failing.map((r) => (r.verdictMs !== undefined ? ci(r, runAt(r) + r.verdictMs) : undefined)).filter(isNum)),
       ciToEnd: both(g.filter((r) => !r.failed.length).map((r) => ci(r, r.endedAt)).filter(isNum)),
       ciSetup: both(g.map((r) => (r.ci?.jobStartedAt !== undefined ? r.startedAt - r.ci.jobStartedAt : undefined)).filter(isNum)),
@@ -317,6 +326,7 @@ export function kpiText(gs: KpiGroup[], markdown = false): string {
     ['CI: run created → ppr ends (passing)', (g) => pair(g.ciToEnd)],
     ['ppr: start → run starts', (g) => pair(g.startup)],
     ['ppr: first failure for good (failing runs)', (g) => pair(g.verdict)],
+    ['ppr: first failure → retry (same batch)', (g) => pair(g.firstRetryWait)],
     ['ppr: run (to the end)', (g) => pair(g.wall)],
     ['estimate: run (median; median of the absolute)', (g) => (g.wallErr[0] === undefined ? '-' : `${pct(g.wallErr[0], true)}, ${pct(g.wallErr[1])}`)],
     ['estimate: verdict when one fails (median; median of the absolute)', (g) => (g.verdictErr[0] === undefined ? '-' : `${pct(g.verdictErr[0], true)}, ${pct(g.verdictErr[1])}`)],
