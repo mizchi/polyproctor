@@ -534,6 +534,7 @@ test('comments: which files a scan reads, by their names (§105)', () => {
     ['A.CSs', true],
     ['A.SCSS', true],
     ['A.LESS', true],
+    ['A.HTML', true],
     ['A.SVG', true],
     ['B.SQL', true],
     ['Containerfile', true],
@@ -552,6 +553,7 @@ test('comments: which files a scan reads, by their names (§105)', () => {
     ['a.rb.bak', false],
     ['a.scssi', false],
     ['a.lessc', false],
+    ['a.svgz', false],
     ['a.sh.bak', false],
     ['a.sqls', false],
     ['A.YMLC', false],
@@ -1150,4 +1152,85 @@ test("comments: a line comment ends where the language's own reader ends its lin
   assert.deepEqual(code('a.less', '@a: 1; // a\n@b: 2; // b\n'), ['@a: 1;', '@b: 2;', '']);
   assert.deepEqual(code('a.less', '/*! keep */\n@x: 1; /* c */ @y: 2;\n'), ['/*! keep */', '@x: 1; @y: 2;', '']);
   for (const f of ['a.css', 'a.scss', 'a.less']) assert.deepEqual(code(f, 'a { b: 1; } /* a /*! b */'), ['a { b: 1; }'], f);
+});
+
+test('comments: a comment that a reader of its language rejects leaves the file unknown (§122)', () => {
+  // [file, a text whose comment holds @ (each place one), what a reader rejects there, what each reads]: U+FFFD stands for a byte that is no UTF-8
+  const rows: [string, string, string[], string[]][] = [
+    // CPython rejects a NUL, python a.py a byte that is no UTF-8
+    ['a.py', 'x = 1 # a@b\ny = 2\n', ['\0', '\uFFFD'], ['\x01', '\x7F', '\u202E', '\uFEFF', '\x1A']],
+    // gc and gofmt: a NUL, a BOM, a byte that is no UTF-8
+    ['a.go', 'package p\n// a@b\nvar x = 1 /* c@d */\n', ['\0', '\uFEFF', '\uFFFD'], ['\x01', '\u202E', '\x1A']],
+    // rustc: a bidi control, a byte that is no UTF-8 (a \r in a doc comment: below)
+    ['a.rs', '// a@b\nfn f() {} /* c@d */\n', ['\u202A', '\u202E', '\u2066', '\u2069', '\uFFFD'], ['\0', '\x01', '\r', '\u200E', '\u200F', '\u061C', '\u2028']],
+    ['a.mbt', 'let x = 1 // a@b\n', ['\uFFFD'], ['\0', '\x01', '\u202E']],
+    ['a.ml', 'let x = 1 (* a@b *)\n', [], ['\0', '\x01', '\uFFFD', '\u202E']],
+    // dart-sass rejects a U+FFFD; postcss, lightningcss and less read it
+    ['a.css', 'a { b: 1; } /* a@b */\n', ['\uFFFD'], ['\0', '\x01']],
+    ['a.scss', '$a: 1; // a@b\n$b: 2; /* c@d */\n', ['\uFFFD'], ['\0', '\x01']],
+    ['a.less', '@a: 1; // a@b\n@b: 2; /* c@d */\n', [], ['\0', '\x01', '\uFFFD']],
+    ['a.html', '<p>a</p> <!-- a@b -->\n', [], ['\0', '\x01', '\uFFFD', '\uFFFF']],
+    // xmllint and expat: a control but a tab or a break, U+FFFE, U+FFFF, a byte that is no UTF-8
+    ['a.xml', '<a>b</a> <!-- a@b -->\n', ['\0', '\x01', '\x08', '\x0B', '\x0C', '\x0E', '\x1F', '\uFFFE', '\uFFFF', '\uFFFD'], ['\t', '\x7F', '\x80', '\u202E']],
+    ['a.svg', '<svg/> <!-- a@b -->\n', ['\x01', '\uFFFE'], ['\t', '\x7F']],
+    // libyaml (PyYAML, Psych) and go-yaml: what YAML does not print, a byte that is no UTF-8; in a block scalar's header comment too
+    ['a.yaml', 'a: 1 # a@b\nc: |  # c@d\n  x\n', ['\0', '\x01', '\x08', '\x0B', '\x0C', '\x0E', '\x1F', '\x7F', '\x80', '\x84', '\x86', '\x9F', '\uFFFE', '\uFFFF', '\uFFFD'], ['\t', '\xA0', '\u202E', '\uFEFF', '\u{1F600}']],
+    // tomllib and cargo: a control but a tab, a byte that is no UTF-8
+    ['a.toml', 'a = 1 # a@b\n', ['\0', '\x01', '\x08', '\x0B', '\x0C', '\x0E', '\x1F', '\x7F', '\uFFFD'], ['\t', '\x80', '\x85', '\u202E']],
+    // bash: a NUL on the first line (here: in any comment, in a $(...) too)
+    ['a.sh', 'x=$(echo 1 # a@b\n)\n# c@d\n', ['\0'], ['\x01', '\uFFFD']],
+    // PostgreSQL: a NUL; its server a byte that is no UTF-8
+    ['a.sql', 'select 1; -- a@b\nselect 2; /* c@d */\n', ['\0', '\uFFFD'], ['\x01', '\u202E']],
+    ['a.java', 'class A { // a@b\n  int x; /* c@d */ }\n', ['\uFFFD'], ['\0', '\x01', '\u202E']],
+    ['a.kt', 'val x = 1 // a@b\nval y = 2 /* c@d */\n', [], ['\0', '\x1A', '\uFFFD', '\u202E']],
+    // scalac ends the file at U+001A; 2.13's rejects a bidi control and a byte that is no UTF-8
+    ['a.scala', 'val x = 1 // a@b\nval y = 2 /* c@d */\n', ['\x1A', '\u202A', '\u202E', '\u2066', '\u2069', '\uFFFD'], ['\0', '\x01', '\u200E']],
+    ['a.swift', 'let x = 1 // a@b\nlet y = 2 /* c@d */\n', ['\uFFFD'], ['\0', '\x01', '\u202E']],
+    ['a.cs', 'x = 1; // a@b\ny = 2; /* c@d */\n', [], ['\0', '\x01', '\uFFFD', '\u202E']],
+    ['a.R', 'x <- 1 # a@b\n', [], ['\0', '\x01', '\uFFFD', '\u202E']],
+    ['a.rb', 'x = 1 # a@b\n=begin\nc@d\n=end\n', [], ['\0', '\x01', '\uFFFD', '\u202E']],
+    ['a.c', 'int x; // a@b\nint y; /* c@d */\n', [], ['\0', '\x01', '\uFFFD', '\u202E']],
+    ['Makefile', 'X = 1\n# a@b\n', ['\0'], ['\x01', '\uFFFD']],
+    ['Dockerfile', 'FROM a\n# a@b\nRUN x\n', [], ['\0', '\x01', '\uFFFD']],
+    // configparser's read() and python-dotenv: a byte that is no UTF-8
+    ['a.ini', '[s]\n# a@b\n; c@d\n', ['\uFFFD'], ['\0', '\x01']],
+    ['.env', 'A=1 # a@b\n# c@d\n', ['\uFFFD'], ['\0', '\x01']],
+    ['a.ts', 'let x = 1; // a@b\nx = 2; /* c@d */\n', [], ['\0', '\x01', '\uFFFD', '\u202E']],
+  ];
+  for (const [f, text, bad, good] of rows) {
+    const at = [...text.matchAll(/@/g)].map((m) => m.index);
+    assert.notEqual(code(f, text.replaceAll('@', '')), undefined, f);
+    for (const i of at) {
+      const t = (c: string) => text.slice(0, i).replaceAll('@', '') + c + text.slice(i + 1).replaceAll('@', '');
+      for (const c of bad) assert.equal(code(f, t(c)), undefined, `${f} ${JSON.stringify(c)} at ${i}`);
+      for (const c of good) assert.notEqual(code(f, t(c)), undefined, `${f} ${JSON.stringify(c)} at ${i}`);
+    }
+  }
+  // what is no comment is code: a change there counts all the same
+  assert.notEqual(code('a.go', 'package p\nvar x = "\0"\n'), undefined);
+  assert.notEqual(code('a.toml', 'a = "\x01" # b\n'), undefined);
+  // rustc: a \r no \n follows in a doc comment (///, //!, /**, /*!, a comment nested in one), not in ////, /***, an empty /**/ or a plain one
+  for (const t of ['/// a\rb\n', '//! a\r \n', '///\r/\n', '/** a\rb */', '/*! a\r */', '/** a /* b\r */ c */']) assert.equal(code('a.rs', `${t}\nfn g() {}\n`), undefined, JSON.stringify(t));
+  assert.equal(code('a.rs', 'fn f() {}\n/// a\r'), undefined);
+  for (const t of ['//// a\rb\n', '/*** a\rb */', '/**/\r\n', '/* /// a\r */', '// a\rb\n', '/// a\r\n', '/** a\r\nb */', '/// a\n\r\n']) assert.notEqual(code('a.rs', `${t}\nfn g() {}\n`), undefined, JSON.stringify(t));
+  // javac: a \u that an even run of backslashes is before, without four hex digits (one or more u: \uuuu0041 is A)
+  for (const t of ['// C:\\users', '/* \\u12 */', '/* \\uu12 */', '// \\u004g', '// C:\\\\\\users', '/** C:\\util */']) assert.equal(code('a.java', `class A {\n  ${t}\n}\n`), undefined, t);
+  assert.equal(code('a.java', 'class A {}\n// \\u'), undefined);
+  for (const t of ['// C:\\\\users', '/* \\uuuu0041 */', '// \\u0041', '// \\U0041']) assert.notEqual(code('a.java', `class A {\n  ${t}\n}\n`), undefined, t);
+  // XML: a -- in a comment, a - before its --> (an empty comment, a lone -, a leading - it reads)
+  for (const t of ['<!-- a -- b -->', '<!-- a --->', '<!-- a --!> -->']) assert.equal(code('a.xml', `<a/>\n${t}\n`), undefined, t);
+  for (const t of ['<!---->', '<!-- - -->', '<!---a -->', '<!-->x-->', '<!--->x-->']) assert.notEqual(code('a.xml', `<a/>\n${t}\n`), undefined, t);
+  // HTML: a browser (Chromium) ends a comment at --> or --!>, and <!--> and <!---> are whole ones; XML's goes on to a -->
+  assert.deepEqual(code('a.html', '<p>a</p><!-- c --!><p>b</p> -->'), ['<p>a</p> <p>b</p> -->']);
+  assert.deepEqual(code('a.html', '<p>a</p><!--><p>b</p> -->'), ['<p>a</p> <p>b</p> -->']);
+  assert.deepEqual(code('a.html', '<p>a</p><!---><p>b</p> -->'), ['<p>a</p> <p>b</p> -->']);
+  assert.deepEqual(code('a.html', '<p>a</p><!----><p>b</p>'), ['<p>a</p> <p>b</p>']);
+  assert.deepEqual(code('a.html', '<p>a</p><!-- c ---><p>b</p>'), ['<p>a</p> <p>b</p>']);
+  assert.deepEqual(code('a.html', '<p>a</p><!-- c --! ><p>b</p> -->'), ['<p>a</p>']);
+  assert.deepEqual(code('a.html', '<p>a</p><!-- c -!><p>b</p> -->'), ['<p>a</p>']);
+  assert.deepEqual(code('a.html', '<!--[if IE]><p>old</p><![endif]--><p>b</p>'), ['<!--[if IE]><p>old</p><![endif]--><p>b</p>']);
+  assert.equal(code('a.html', '<p>a</p><!-- c'), undefined);
+  assert.deepEqual(code('a.xml', '<p>a</p><!--><p>b</p> -->'), ['<p>a</p>']);
+  // a quote in a block comment opens no string (but in OCaml's): the comment ends at its first close
+  assert.deepEqual(code('a.c', 'int x; /* "*/ int y; /* " */\n'), ['int x;int y;', '']);
 });

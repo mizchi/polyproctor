@@ -25,7 +25,9 @@
 // hashbang. Doc comments are comments: ppr runs no doc tests (cargo test --lib/--bin/--test, moon test
 // a test at a time). A Go example's comments are no comments at all: its // Output: is what the test
 // compares. A cgo file (its preamble is C) has no comments here: every change counts. So does a file
-// that does not parse, or whose strings do not close.
+// that does not parse, or whose strings do not close, or with a comment that a reader of its language
+// rejects (a NUL, a control character, a bidi control, a byte that is no UTF-8: rejects), so a change
+// that makes the file unreadable counts.
 
 import { createRequire } from 'node:module';
 
@@ -47,6 +49,8 @@ interface Scan {
   block?: [string, string];
   /** where a block comment can open (C#: not on a directive's line); anywhere when absent */
   blockAt?: (s: string, i: number) => boolean;
+  /** where a block comment from i ends, as the language's reader ends it (HTML's): the index after it; undefined where it does not close; its first close's when absent */
+  blockEnd?: (s: string, i: number) => number | undefined;
   /** block comments nest (Rust, OCaml) */
   nested?: boolean;
   /** a string, a char literal or a raw text opening at i: the index after it; i: none opens there; undefined: it does not close */
@@ -55,6 +59,11 @@ interface Scan {
   stringsInComments?: boolean;
   /** a comment that a tool reads: code */
   kept?: (text: string, s: string, start: number) => boolean;
+  /**
+   * a comment that a reader of the language rejects (§122): the file's comments are not known, so a change that makes it
+   * unreadable counts (a U+FFFD there may be a byte that is no UTF-8, which the file's text has one for)
+   */
+  rejects?: (text: string, s: string, start: number) => boolean;
   /** the file has no comments here (every change counts) */
   opaque?: (s: string) => boolean;
   /** spans of the file where comments are code (Go's examples) */
@@ -795,6 +804,24 @@ const loneCr = unknownAt(/\r(?!\n)/g);
 /** .env: python-dotenv ends a line at a \r, dotenv at a \r, U+2028 and U+2029, godotenv and util.parseEnv at none; moonc rejects all three */
 const crOrSeparators = unknownAt(/[\u2028\u2029]|\r(?!\n)/g);
 
+/** a comment that holds one of these, which a reader of its language rejects (§122); U+FFFD: a byte that is no UTF-8 */
+const holds = (re: RegExp) => (t: string) => re.test(t);
+// Rust's doc comments: ///, //!, /** and /*! (not ////, /*** nor an empty /**/)
+const RS_DOC = /^\/(?:\/(?:\/(?!\/)|!)|\*(?:\*(?![*/])|!))/;
+/** rustc rejects a byte that is no UTF-8, a bidi control (a lint that denies by default: a crate may allow it), and a \r no \n follows in a doc comment */
+const rsRejects = (t: string, s: string, at: number) => /[\u202A-\u202E\u2066-\u2069\uFFFD]/.test(t) || (RS_DOC.test(t) && /\r(?!\n)/.test(t + (s[at + t.length] ?? '')));
+/** XML (xmllint, expat): a character it is not made of (a control but a tab or a break, U+FFFE, U+FFFF), a -- in a comment, a - before its --> */
+// oxlint-disable-next-line no-control-regex
+const xmlRejects = (t: string) => /[\0-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\uFFFD]/.test(t) || /--|-$/.test(t.slice(4, -3));
+const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?--!?>)/y;
+/** HTML: where a comment from i ends, as a browser ends it: at --> or --!>, an empty one at <!--> or <!---> (XML's goes on to a -->) */
+function htmlCommentEnd(s: string, i: number): number | undefined {
+  HTML_COMMENT.lastIndex = i;
+  const m = HTML_COMMENT.exec(s);
+  return m ? i + m[0].length : undefined;
+}
+const htmlKept = (t: string) => /^<!--(?:\[|#|\?|\s*\/?ko\b)/.test(t);
+
 function atLineStart(s: string, i: number): boolean {
   for (let k = i - 1; k >= 0 && s[k] !== '\n'; k--) if (s[k] !== ' ' && s[k] !== '\t' && s[k] !== '\r') return false;
   return true;
@@ -1040,6 +1067,8 @@ const SQL: Scan = {
   lineEnd: loneCr,
   block: ['/*', '*/'],
   string: sqlString,
+  // PostgreSQL rejects a NUL (libpg-query too), its server a byte that is no UTF-8 (psql -f drops a -- comment before it sends)
+  rejects: holds(/[\0\uFFFD]/),
   kept: (t) => /^\/\*[!+]|^--\s*(?:\+|name:|:name\b|migrate:|liquibase\b|changeset\b|rollback\b|precondition|validCheckSum\b|ignoreLines\b|comment:)/i.test(t),
 };
 
@@ -1051,6 +1080,8 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       lineEnd: endAt(CR),
       string: pyString,
       squeeze: PY_TOKENS,
+      // CPython rejects a NUL; python a.py a byte that is no UTF-8 (an import reads it)
+      rejects: holds(/[\0\uFFFD]/),
       // a shebang, the coding line (PEP 263)
       kept: (t, s, at) => (at === 0 && t.startsWith('#!')) || (/coding[=:]\s*[-\w.]+/.test(t) && (s.slice(0, at).match(/\n/g)?.length ?? 0) < 2),
     },
@@ -1063,6 +1094,8 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       string: goString,
       squeeze: GO_TOKENS,
       kept: (t) => /^\/\/(?:go:|line |export |extern |\s*\+build)|^\/\*line /.test(t),
+      // gc and gofmt reject a NUL, a BOM but the file's first, a byte that is no UTF-8
+      rejects: holds(/[\0\uFEFF\uFFFD]/),
       opaque: (s) => /^\s*(?:import\s+)?"C"\s*$/m.test(s),
       // an example's body, to its closing brace at the start of a line: its // Output: is compared
       code: (s) => [...s.matchAll(/^func\s+Example\w*\s*\(/gm)].map((m): CommentSpan => {
@@ -1079,11 +1112,13 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       nested: true,
       string: rustString,
       squeeze: RS_TOKENS,
+      rejects: rsRejects,
     },
   },
   {
     ext: /\.mbt$/,
-    scan: { line: '//', lineEnd: crOrSeparators, string: mbtString },
+    // moonc reads no file with a byte that is no UTF-8
+    scan: { line: '//', lineEnd: crOrSeparators, string: mbtString, rejects: holds(/\uFFFD/) },
   },
   {
     ext: /\.mli?$/,
@@ -1091,49 +1126,64 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.css$/i,
-    // a comment minifiers keep (/*! a licence), a source map's
-    scan: { block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
+    // a comment minifiers keep (/*! a licence), a source map's; dart-sass rejects a U+FFFD (a byte that is no UTF-8 is one to it), postcss, lightningcss and less read it
+    scan: { block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t), rejects: holds(/\uFFFD/) },
   },
   {
     ext: /\.scss$/i,
     // dart-sass ends a // comment at a form feed too
-    scan: { line: '//', lineEnd: endAt(/[\n\f]|\r(?!\n)/g), block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
+    scan: { line: '//', lineEnd: endAt(/[\n\f]|\r(?!\n)/g), block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t), rejects: holds(/\uFFFD/) },
   },
   {
     ext: /\.less$/i,
     scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], string: cssString, kept: (t) => /^\/\*[!#]/.test(t) },
   },
   {
-    ext: /\.(?:html?|xml|svg)$/i,
+    ext: /\.html?$/i,
     // a conditional comment, a server-side include, a template's (Knockout's), a marker one writes
-    scan: { block: ['<!--', '-->'], string: htmlString, kept: (t) => /^<!--(?:\[|#|\?|\s*\/?ko\b)/.test(t) },
+    scan: { block: ['<!--', '-->'], blockEnd: htmlCommentEnd, string: htmlString, kept: htmlKept },
   },
+  { ext: /\.(?:xml|svg)$/i, scan: { block: ['<!--', '-->'], string: htmlString, kept: htmlKept, rejects: xmlRejects } },
   {
     ext: /\.ya?ml$/i,
     // a schema a tool reads, cloud-init's first line
-    scan: { line: '#', lineAt: wordStart(''), lineEnd: yamlLineEnd, string: yamlString, start: () => (yamlFlow = 0), kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
+    // libyaml (PyYAML, Psych) and go-yaml reject what YAML does not print, js-yaml a NUL, the yaml package none
+    // oxlint-disable-next-line no-control-regex
+    scan: { line: '#', lineAt: wordStart(''), lineEnd: yamlLineEnd, string: yamlString, rejects: holds(/[\0-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF\uFFFD]/), start: () => (yamlFlow = 0), kept: (t, _, at) => /^#\s*yaml-language-server:/.test(t) || (at === 0 && /^#cloud-config\b/.test(t)) },
   },
   {
     ext: /\.toml$/i,
-    // taplo's schema
-    scan: { line: '#', lineEnd: loneCr, string: tomlString, kept: (t) => t.startsWith('#:schema') },
+    // taplo's schema; tomllib and cargo reject a control character but a tab
+    // oxlint-disable-next-line no-control-regex
+    scan: { line: '#', lineEnd: loneCr, string: tomlString, kept: (t) => t.startsWith('#:schema'), rejects: holds(/[\0-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/) },
   },
   {
     ext: /\.(?:sh|bash)$/i,
-    // a hashbang, shellcheck's directives
-    scan: { line: '#', lineAt: wordStart(';&|()'), string: shString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#\s*shellcheck\s/.test(t) },
+    // a hashbang, shellcheck's directives; bash reads a file with a NUL on its first line as no script (dash reads it)
+    scan: { line: '#', lineAt: wordStart(';&|()'), string: shString, kept: (t, _, at) => (at === 0 && t.startsWith('#!')) || /^#\s*shellcheck\s/.test(t), rejects: holds(/\0/) },
   },
   { ext: /\.sql$/i, scan: SQL },
   {
     ext: /\.java$/,
-    // jbang's //DEPS and the like; a file with a \u escape of a line break, a quote, a / or * or a backslash has no comments here (javac reads them first)
-    scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], string: javaString, squeeze: JAVA_TOKENS, kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t), opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t) },
+    // jbang's //DEPS and the like; a file with a \u escape of a line break, a quote, a / or * or a backslash has no comments here (javac reads them first);
+    // javac rejects a byte that is no UTF-8, and a \u that an even run of backslashes is before without four hex digits (C:\users)
+    scan: {
+      line: '//',
+      lineEnd: endAt(CR),
+      block: ['/*', '*/'],
+      string: javaString,
+      squeeze: JAVA_TOKENS,
+      kept: (t) => /^\/\/[A-Z_]{3,}\b/.test(t),
+      opaque: (t) => /\\u+00(?:0[ad]|2[27af]|5c)/i.test(t),
+      rejects: holds(/\uFFFD|(?<!\\)(?:\\\\)*\\u+(?!u|[\dA-Fa-f]{4})/),
+    },
   },
   { ext: /\.kts?$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: ktString, squeeze: KT_TOKENS } },
-  // scala-cli's //> using
-  { ext: /\.(?:scala|sc)$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t) } },
-  // SwiftPM's swift-tools-version line
-  { ext: /\.swift$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t) } },
+  // scala-cli's //> using; scalac ends the file at U+001A, 2.13's rejects a bidi control and a byte that is no UTF-8
+  // oxlint-disable-next-line no-control-regex
+  { ext: /\.(?:scala|sc)$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: scalaString, kept: (t) => /^\/\/>\s*using\b/.test(t), rejects: holds(/[\x1A\u202A-\u202E\u2066-\u2069\uFFFD]/) } },
+  // SwiftPM's swift-tools-version line; swiftc rejects a byte that is no UTF-8
+  { ext: /\.swift$/, scan: { line: '//', lineEnd: endAt(CR), block: ['/*', '*/'], nested: true, string: swiftString, kept: (t) => /^\/\/\s*swift-tools-version\s*:/.test(t), rejects: holds(/\uFFFD/) } },
   // a /* on a directive's line opens no comment (Roslyn reads no delimited comment there)
   { ext: /\.cs$/, scan: { line: '//', lineEnd: csLineEnd, block: ['/*', '*/'], blockAt: (s, i) => !directiveLine(s, i), string: csString, squeeze: CS_TOKENS } },
   {
@@ -1161,6 +1211,8 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
       kept: (_, s, at) => (s[at - 1] === ' ' || s[at - 1] === '\t') && makeLine(s, at).includes('='),
       // another recipe prefix: its lines are not known
       opaque: (s) => /^[ \t]*\.RECIPEPREFIX\b/m.test(s),
+      // GNU make rejects a NUL in a comment
+      rejects: holds(/\0/),
     },
   },
   {
@@ -1170,13 +1222,13 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.(?:ini|cfg)$|(?:^|\/)\.(?:editorconfig|flake8|pylintrc|coveragerc|gitconfig|npmrc)$/i,
-    // a # or ; at a line's start: one after a value is the value's (configparser's, by default)
-    scan: { line: ['#', ';'], lineAt: atLineStart, lineEnd: loneCr, string: (_, i) => i },
+    // a # or ; at a line's start: one after a value is the value's (configparser's, by default); configparser's read() rejects a byte that is no UTF-8, git config not
+    scan: { line: ['#', ';'], lineAt: atLineStart, lineEnd: loneCr, string: (_, i) => i, rejects: holds(/\uFFFD/) },
   },
   {
     ext: /(?:^|\/)\.env(?:\.[\w.-]+)?$|\.env$/i,
-    // a # at a line's start or after a blank, out of a quoted value (KEY=a#b keeps its #: some readers do)
-    scan: { line: '#', lineAt: (s, i) => atLineStart(s, i) || s[i - 1] === ' ' || s[i - 1] === '\t', lineEnd: crOrSeparators, string: envString },
+    // a # at a line's start or after a blank, out of a quoted value (KEY=a#b keeps its #: some readers do); python-dotenv rejects a byte that is no UTF-8
+    scan: { line: '#', lineAt: (s, i) => atLineStart(s, i) || s[i - 1] === ' ' || s[i - 1] === '\t', lineEnd: crOrSeparators, string: envString, rejects: holds(/\uFFFD/) },
   },
 ];
 
@@ -1384,6 +1436,13 @@ function scan(s: string, L: Scan, strings: CommentSpan[]): CommentSpan[] | undef
       continue;
     }
     if (L.block && s.startsWith(L.block[0], i) && (!L.blockAt || L.blockAt(s, i))) {
+      if (L.blockEnd) {
+        const e = L.blockEnd(s, i);
+        if (e === undefined) return undefined;
+        out.push([i, e]);
+        i = e;
+        continue;
+      }
       const [open, close] = L.block;
       let depth = 1;
       let j = i + open.length;
@@ -1493,7 +1552,8 @@ export function lexOf(file: string, text: string): Lexed | undefined {
   } else if (!L!.opaque?.(text)) {
     const strings: CommentSpan[] = [];
     const comments = scan(text, L!, strings);
-    if (comments) {
+    // (none a reader rejects)
+    if (comments && !comments.some(([a, b]) => L!.rejects?.(text.slice(a, b), text, a))) {
       r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
       // (Go's examples whole: their comments are code, and their // Output: lines compared)
       if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? [])]), tokens: L!.squeeze };

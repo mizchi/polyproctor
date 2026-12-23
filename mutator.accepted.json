@@ -183,6 +183,10 @@
     "reason": "equivalent: oxc's tree has no parent keys, and null, undefined and primitives return at once in walk",
     "where": "src/comments.ts:1144:11 k !== 'parent' && v -> true"
   },
+  "1ua0n1ya9iz": {
+    "reason": "equivalent: at the text's end (s.length) no line mark, block mark or string starts, so one more turn of the loop adds nothing and an open block comment is still undefined",
+    "where": "src/comments.ts:1449:14 j < s.length -> j <= s.length"
+  },
   "1ulx36xqfzx": {
     "reason": "equivalent: pieces are read only with sq, and an empty piece overlaps no keep span (Math.max(x, u) < Math.min(y, v) fails on it)",
     "where": "src/comments.ts:1582:15 to > at -> true"
@@ -303,10 +307,6 @@
     "reason": "equivalent: no other oxc node type contains these names (the regex without one anchor matches the same types)",
     "where": "src/comments.ts:1174:67 /^(PropertyDefinition|AccessorProperty)$/ -> /(PropertyDefinition|AccessorProperty)$/"
   },
-  "2dldkekieo4": {
-    "reason": "equivalent: at the text's end (s.length) no line mark, block mark or string starts, so one more turn of the loop adds nothing and an open block comment is still undefined",
-    "where": "src/comments.ts:1264:14 j < s.length -> j <= s.length"
-  },
   "2dzpyj0pwgv": {
     "reason": "equivalent: oxc always gives these fields (body, decorators, declarations, a type), so the ?? default is never read",
     "where": "src/comments.ts:1185:42 '' -> 'Stryker was here!'"
@@ -338,6 +338,10 @@
   "6slry9zrj5": {
     "reason": "equivalent: the first break is found from the comment's mark at i, which is no break, and each next one after the last, so e is never 0",
     "where": "src/comments.ts:815:10 e >= 0 -> e > 0"
+  },
+  "8eakxm020s": {
+    "reason": "equivalent: HTML's scan has blockEnd, so scan ends its block comments there and reads only the block's open mark; the close mark is read nowhere else",
+    "where": "src/comments.ts:1144:29 '-->' -> ''"
   },
   "9c0q85mrxi": {
     "reason": "equivalent: when no string opens at i (k is i), the string's reader met no comment, so inner is empty and nothing is pushed",
@@ -466,6 +470,10 @@
   "va6ntz5jqk": {
     "reason": "equivalent: a piece that starts at or after the keep span's end overlaps nothing, so going on over it pushes nothing",
     "where": "src/comments.ts:1627:42 pieces[q][0] < y -> true"
+  },
+  "wnt1y30nxg": {
+    "reason": "equivalent: the text after the comment is read for its first character only, to see whether a \\r at the comment's end has a \\n after it; at the text's end any other text than one that starts with \\n reads the same as ''",
+    "where": "src/comments.ts:812:165 '' -> 'Stryker was here!'"
   },
   "wvtl1etksf": {
     "reason": "equivalent: a memo; without the hit (no store, another key, a clear at another size) the same value is computed again",
