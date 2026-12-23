@@ -42,7 +42,7 @@ src/
   verdict.ts    試行をまとめた判定（ResultDB v2: passed / failed / flaky / skipped / exonerated）（17）。reporter のない実行の最後に並べる、最後まで落ちたテスト（`failedText`、77）。名前で流すはずで結果のないテスト（`lostTests`、87）
   runs.ts       `--keep-runs N`: 実行のディレクトリのうち新しい N 個を残し、古いものを消す（77）
   retry.ts      流し直す価値: 落ちた試行のあとで flake である確率と、赤の費用と、次の試行の時間で、流し直すかを決める（42）。壊れた unit が何回流し直されるかを、計画のために数える（44）
-  shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）
+  shard.ts      シャードの分け方（件数、学習した時間の LPT、下界での局所探索）と、その digest（17）。保存した割り当てを現在の unit 一覧と照合する（117）
   statemerge.ts シャードの各機械の状態（履歴、カバレッジ map）を、出発点の状態に 3-way でまとめる（`ppr state merge`。examples/large）。失うコア（`machine`）は 1 つの記録として取る（72）。`state import`: ほかの状態を取り込む。両方にある記録は新しいほう（ここで落ちた記録は残す）、履歴は観測の多いほう（`importMap`、`importHistory`、87）。変わった行の落ちる率（`changed`）も足し合わせる（99）。名前を挙げるテストと挙げないテストの数（`named`、`plain`）も足し合わせる。`state import` も、それらを観測の多いほうから取る（§99 では落としていた、100）
   pytest_proctor.py pytest の plugin。テストごとに、場所を付けた TAP 14 を書く（17）。PROCTOR_COVERAGE で、テストごとの LCOV も書く（29）。行は sys.monitoring で取り、テストが読んだファイルも書く（42）。`--proctor-files` で pytest が集めるファイルを出す。集められないファイルは落ちた点にする（58）。pytest と同じにそこで止め、流れなかったテストは skip の点にする（59）。`pytest_gate` を読み込む（60）。`__import__` と `importlib.import_module` を包んで読み込みをたどり、import のときの行と読みを、読み込むテストにだけ渡す（`_imported`、66）。テストの開始時刻（`started_at`）を書く（67）
   moon-tap.mjs  moon test を 1 件ずつ流し、TAP 14 とテストごとの coveralls を書く（29）。名前の `\` と `#` を逃がす（95）

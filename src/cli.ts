@@ -49,7 +49,8 @@
 //          suite's retries always
 // --shard-by count|work|bound: an equal count per suite, LPT on learned work, or that refined on the shards' lower bounds (default)
 // --shard i/n: run only shard i of n, split by learned cost (src/shard.ts); every machine with the same history
-//          splits the same way (the run prints the split's digest), or give --shard-plan FILE from `shards`
+//          splits the same way (the run prints the split's digest), or give --shard-plan FILE from `shards`.
+//          --shard-plan requires --shard i/n. Regenerate the file when units change. A stale or invalid split exits with code 2.
 // --db FILE: the results database (default .proctor/<config>/results.db, src/resultdb.ts): every run that records
 //          (no --no-record) adds its attempts, verdicts and exonerations, and the quarantine is worked out again
 // --no-quarantine: a quarantined test's failure fails the run (by default it is exonerated: src/flaky.ts)
@@ -176,7 +177,7 @@ import { readDetections } from './detections.ts';
 import { attemptsOf, execute } from './executor.ts';
 import type { ShardSplit } from './shard.ts';
 import { pruneRuns } from './runs.ts';
-import { digestOf, parseShard, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
+import { digestOf, parseShard, parseShardPlan, refineShards, splitByCount, splitShards, workOf } from './shard.ts';
 import type { TestVerdict, Triage } from './verdict.ts';
 import { caseKey, failedText, lostTests, verdictCounts, verdictsOf } from './verdict.ts';
 import type { RetryRule } from './retry.ts';
@@ -678,9 +679,14 @@ async function discover(config: Config, adapters: Map<string, Adapter>, refresh:
   // a suite's cached units stand while what its discovery reads is the same (a test file added in a
   // commit is discovered, in a CI that keeps .proctor between runs too); the others are discovered
   const cached = !refresh && existsSync(cache) ? (JSON.parse(readFileSync(cache, 'utf8')) as Record<string, Unit[]>) : {};
-  const keys0 = !refresh && existsSync(keysFile) ? (JSON.parse(readFileSync(keysFile, 'utf8')) as Record<string, string>) : {};
-  const keys = Object.fromEntries(config.suites.map((s) => [s.name, adapters.get(s.name)!.discoveryKey?.(join(root, s.cwd)) ?? treeKey(join(root, s.cwd))]));
-  const fresh = (s: SuiteSpec) => cached[s.name] && keys0[s.name] === keys[s.name];
+  const keys0 = !refresh && existsSync(keysFile) ? (JSON.parse(readFileSync(keysFile, 'utf8')) as Record<string, string | null>) : {};
+  const keys = Object.fromEntries(config.suites.map((s) => {
+    // A discovery command may read arbitrary file contents or the environment.
+    if (s.adapter === 'command' && Array.isArray(s.command?.discover)) return [s.name, null] as const;
+    const cwd = join(root, s.cwd);
+    return [s.name, adapters.get(s.name)!.discoveryKey?.(cwd) ?? treeKey(cwd)] as const;
+  }));
+  const fresh = (s: SuiteSpec) => keys[s.name] !== null && cached[s.name] && keys0[s.name] === keys[s.name];
   if (config.suites.every(fresh)) return new Map(config.suites.map((s) => [s.name, cached[s.name]]));
   const entries = await Promise.all(
     config.suites.map(async (s) => {
@@ -1992,6 +1998,18 @@ async function main() {
         `fix the suite's discovery in ${flags.config}, or pass --pass-with-no-tests`,
       );
     if (none.length) console.error(`no tests: ${none.map((s) => `suite ${s.name}`).join(', ')} found none (--pass-with-no-tests)`);
+    // Validate the full assignment before --affected or --scope can return an empty selection.
+    const shard = flags.shard ? parseShard(flags.shard) : undefined;
+    const file = flags['shard-plan'];
+    let saved: ShardSplit | undefined;
+    if (file !== undefined) {
+      if (!shard) throw new UsageError('--shard-plan requires --shard i/n');
+      try {
+        saved = parseShardPlan(JSON.parse(readFileSync(file, 'utf8')), shard.n, st.units);
+      } catch (e) {
+        throw new UsageError(`--shard-plan ${file}: ${(e as Error).message}`, `regenerate the split with ppr shards ${shard.n} --out ${file} using the same config`);
+      }
+    }
     let chosen: Chosen | undefined;
     if (flags.affected || scope) {
       const selected = selectedSuites(st, scope, config);
@@ -2008,15 +2026,20 @@ async function main() {
         return;
       }
     } else if (planOrder() === 'fail-first' || budgetMs !== undefined) chosen = riskChoice(st);
-    if (flags.shard) {
-      const { i, n } = parseShard(flags.shard);
-      const pool = chosen?.units ?? new Map([...st.units].filter(([s]) => config.suites.some((x) => x.name === s)));
-      const split: ShardSplit = flags['shard-plan'] ? JSON.parse(readFileSync(flags['shard-plan'], 'utf8')) : shardSplit(st, n, pool, shardBy());
-      if (split.n !== n) throw new UsageError(`--shard-plan has ${split.n} shards, --shard says ${n}`);
-      const mine = new Map(Object.entries(split.shards[i - 1]));
+    if (shard) {
+      const { i, n } = shard;
+      const pool = new Map([...(chosen?.units ?? st.units)].filter(([s]) => config.suites.some((x) => x.name === s)));
+      const split = saved ?? shardSplit(st, n, pool, shardBy());
+      // A saved plan assigns files. The current run supplies the selected tests and risks.
+      const mine = new Map<string, Unit[]>();
+      for (const [suite, us] of Object.entries(split.shards[i - 1])) {
+        const paths = new Set(us.map((u) => u.path));
+        const selected = pool.get(suite)?.filter((u) => paths.has(u.path));
+        if (selected?.length) mine.set(suite, selected);
+      }
       if (!flags.affected && !scope) shardShare = mine;
       console.error(`shard ${i}/${n} of split ${split.digest}: ${[...mine].map(([s, us]) => `${s} ${us.length}`).join(', ') || 'nothing'} (estimated work ${(split.workMs[i - 1] / 1000).toFixed(1)}s)`);
-      config = { ...st.config, suites: st.config.suites.filter((s) => mine.get(s.name)?.length) };
+      config = { ...config, suites: config.suites.filter((s) => mine.has(s.name)) };
       if (!config.suites.length) {
         console.error('nothing to run in this shard');
         reporters?.end({ wallMs: 0 });

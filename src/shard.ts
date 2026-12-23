@@ -54,6 +54,35 @@ export const digestOf = (shards: Record<string, Unit[]>[]) =>
     .digest('hex')
     .slice(0, 12);
 
+/** A saved split must assign every currently discovered unit exactly once, across all machines. */
+export function parseShardPlan(value: unknown, n: number, units: ReadonlyMap<string, Unit[]>): ShardSplit {
+  const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!record(value) || !Array.isArray(value.shards) || !Array.isArray(value.workMs)) throw new Error('expected a split from shards');
+  if (value.n !== n) throw new Error(`has ${value.n} shards, --shard says ${n}`);
+  if (value.shards.length !== n || value.workMs.length !== n || !value.workMs.every((w) => Number.isFinite(w) && w >= 0))
+    throw new Error('invalid shard count or work estimates');
+
+  const missing = new Map([...units].map(([s, us]) => [s, new Set(us.map((u) => u.path))]));
+  const shards = value.shards.map((sh: unknown) => {
+    if (!record(sh)) throw new Error('invalid shard');
+    return Object.fromEntries(Object.entries(sh).map(([suite, us]) => {
+      const paths = missing.get(suite);
+      if (!paths || !Array.isArray(us)) throw new Error(`invalid suite ${suite}`);
+      const assigned = us.map((u: unknown) => {
+        if (!record(u) || u.suite !== suite || typeof u.path !== 'string' || u.tests !== undefined)
+          throw new Error(`invalid unit in ${suite}`);
+        if (!paths.delete(u.path)) throw new Error(`unknown or repeated unit ${suite}:${u.path}`);
+        return { suite, path: u.path };
+      });
+      return [suite, assigned];
+    }));
+  });
+  for (const [suite, paths] of missing) if (paths.size) throw new Error(`missing unit ${suite}:${paths.values().next().value}`);
+  const digest = digestOf(shards);
+  if (value.digest !== digest) throw new Error('assignment digest mismatch');
+  return { n, shards, workMs: value.workMs, digest };
+}
+
 const byPath = (a: Unit, b: Unit) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
 /**

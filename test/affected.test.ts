@@ -71,6 +71,25 @@ test('touches: lines a test ran, not comments, nor lines it did not run', () => 
   assert.equal(touches('f.mjs', pos, SRC, edit("  return 'neg';", "  // why\n\n  return 'neg';")), undefined);
 });
 
+test('touches: stringifying a C macro argument observes spaces between tokens', () => {
+  const src = '#define SHOW(x) #x\nint main(void) { puts(SHOW(a + b)); }\n';
+  const ran = { hash: '', lines: [2] };
+  assert.deepEqual(touches('m.c', ran, src, src.replace('a + b', 'a+b')), [2]);
+  // A definition can also come from a header. Skip parentheses in strings and comments.
+  const header = '#include "show.h"\nshow /* ( */ (\n  nested(")", a+b)\n);\n';
+  const withSpace = header.replace('a+b', 'a +b');
+  const withComment = header.replace('a+b', 'a/* ) */+b');
+  assert.deepEqual(codeHunks('m.cpp', header, withSpace), [{ a: 2, b: 3, c: 2, d: 3 }]);
+  assert.deepEqual(codeHunks('m.cpp', header, withComment), [{ a: 2, b: 3, c: 2, d: 3 }]);
+  assert.deepEqual(codeHunks('m.cpp', withSpace, withComment), []);
+  assert.deepEqual(codeHunks('m.c', src, src.replace('a + b', 'a  +  b')), []);
+  assert.deepEqual(codeHunks('m.c', 'int x = a + b;', 'int x=a+b;'), []);
+  for (const call of ['factory()', 'show\\\n']) {
+    const code = `#define show(x) #x\n#define factory() show\nconst char *s = ${call}(a + b);\n`;
+    assert.equal(codeHunks('m.h', code, code.replace('a + b', 'a+b')).length, 1, call);
+  }
+});
+
 test('touches: a new statement at the top of a module runs as it loads, for every test that loaded it, though the code around it did not run', () => {
   const ran: MapFile = { hash: '', lines: [] };
   // after the last function, which the test did not call

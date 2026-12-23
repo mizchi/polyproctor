@@ -17,7 +17,7 @@ npx ppr --version                               # パッケージの版（-v も
 ```
 
 ```bash
-node src/cli.ts discover                        # unit を列挙して .proctor/units.json に保存
+node src/cli.ts discover                        # unit を列挙して .proctor/units.json に保存。command.discover がコマンドなら plan と run でも毎回探索する（117）
 node src/cli.ts plan --strategy optimized       # 計画と下界、ガントチャート（実行しない）
 node src/cli.ts plan --order fail-first --mutator-selection js=.proctor/mutator.json  # plan と run。mutator select-tests --since HEAD --format json の出力を suite ごとに 1 つ。同じバッチで同点なら、見積もりが延びない範囲で変異を検出したファイルを先にする（103、108）
 node src/cli.ts plan --affected --json --mutator-selection js=.proctor/mutator.json  # 選んだテスト、失敗確率、開始順と mutation の集計。対象がなければ null。--only、--scope も指定できる
@@ -67,6 +67,8 @@ PROCTOR_PROFILE=1 node bin/ppr.mjs run --config proctor.bench.json --only node-t
 node bin/ppr.mjs run ...                        # src/cli.ts と同じ CLI を、JS にした dist/ から速く起動する（16）
 node bin/ppr.mjs run --config proctor.generic.json --retries 2  # 落ちたテストだけを、2 回まで新しいプロセスで流し直す（17）
 node bin/ppr.mjs shards 3 --config proctor.generic.json      # 3 台への分け方を、件数、LPT、下界の局所探索で比べる（--out で書く）
+node bin/ppr.mjs shards 3 --config proctor.generic.json --out split.json  # unit 一覧が変わったら全台で同じ計画を作り直して共有する（117）
+node bin/ppr.mjs run --config proctor.generic.json --shard 2/3 --shard-plan split.json  # 全 unit がちょうど 1 回ずつ割り当てられていないと終了コード 2
 node bin/ppr.mjs run --config proctor.generic.json --shard 2/3  # 2 台目のぶんだけ流す（--shard-by count|work|bound、--shard-plan FILE）
 node bin/ppr.mjs merge .proctor/proctor.generic/runs/<id> ...    # シャードの実行を 1 つにまとめ、判定、reporter、終了コードを出す
 node probes/shard-compare.ts                             # 3 通りの分け方を実際に流して比べる（17。--learn 8 --reps 3 --state DIR --label L: シャードごとの実行の時計と見積もりも、72）

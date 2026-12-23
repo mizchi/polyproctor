@@ -199,6 +199,7 @@ npx mutator select-tests --since HEAD --format json > .proctor/mutator.json &&
 - ランナーは npm scripts と同じように探す: suite の `cwd` から上へ `node_modules/.bin`、最後に ppr 自身のもの。
 - コマンドの中の `{root}` はプロジェクト、`{ppr}` は ppr のパッケージ（その reporter や plugin）。
 - `.proctor/` は CI の実行の間で残す（actions/cache）。`--shard` なら、あとで各機械の状態を `ppr state merge` でまとめる。
+- `command.discover` にコマンドを指定した場合は探索のたびに実行する。テストの追加、削除、改名で unit 一覧が変わったら、保存した分割計画を作り直す（2 分割なら `ppr shards 2 --out split.json`）。古い `--shard-plan` はテスト実行前に終了コード 2 で止まる。
 
 ## 例
 

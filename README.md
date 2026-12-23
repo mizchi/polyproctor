@@ -201,6 +201,7 @@ Use `ppr plan --affected --json --mutator-selection js=.proctor/mutator.json` to
 - Runners are found the way npm scripts find them: `node_modules/.bin` from the suite's `cwd` upward, then ppr's own.
 - In a command, `{root}` is the project and `{ppr}` is ppr's package (its reporters and plugins).
 - Keep `.proctor/` between CI runs (actions/cache). With `--shard`, merge the machines' states afterwards with `ppr state merge`.
+- If `command.discover` is a command, ppr runs it on each discovery. After adding, removing or renaming tests that change the unit list, regenerate any saved split with `ppr shards 2 --out split.json` (use your shard count). A stale `--shard-plan` exits with code 2 before tests start.
 
 ## Examples
 

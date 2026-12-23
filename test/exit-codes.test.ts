@@ -39,6 +39,84 @@ test('exit 0 when the tests pass, 1 when one fails', () => {
   assert.equal(ppr(dir, 'run', '--config', 'cfg.json').status, 1);
 });
 
+test('discovery command: changing the contents of its list picks up an existing failing test', () => {
+  const dir = project();
+  const cfg = join(dir, 'cfg.json');
+  const config = JSON.parse(readFileSync(cfg, 'utf8'));
+  config.suites[0].command.discover = ['node', 'list.mjs'];
+  writeFileSync(cfg, JSON.stringify(config));
+  writeFileSync(join(dir, 'list.mjs'), "import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync('list.txt'));");
+  writeFileSync(join(dir, 'tests/a.t'), 'ok 1 - a\n');
+  writeFileSync(join(dir, 'tests/b.t'), 'not ok 2 - b\n');
+  writeFileSync(join(dir, 'list.txt'), 'tests/a.t\n');
+  const run = () => ppr(dir, 'run', '--config', 'cfg.json');
+  const before = run();
+  assert.equal(before.status, 0, before.stderr);
+  writeFileSync(join(dir, 'list.txt'), 'tests/a.t\ntests/b.t\n');
+  const after = run();
+  assert.equal(after.status, 1, after.stdout + after.stderr);
+  assert.match(after.stdout, /verdicts: 1 passed, 1 failed/);
+});
+
+test('--shard-plan: every shard rejects a stale assignment before executing anything', () => {
+  const dir = project();
+  for (const name of ['a', 'b']) writeFileSync(join(dir, 'tests', name + '.t'), 'ok 1 - ' + name + '\n');
+  const save = () => {
+    const r = ppr(dir, 'shards', '2', '--config', 'cfg.json', '--out', 'split.json');
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const run = (i: number) => ppr(dir, 'run', '--config', 'cfg.json', '--shard', i + '/2', '--shard-plan', 'split.json');
+  save();
+  writeFileSync(join(dir, 'tests/new.t'), 'not ok 1 - new\n');
+  for (const i of [1, 2]) {
+    const r = run(i);
+    usage(r, /--shard-plan.*new\.t/);
+    assert.match(r.stderr, /fix: .*shards 2/);
+  }
+  assert.equal(existsSync(join(dir, '.proctor/cfg/runs')), false);
+  save();
+  assert.deepEqual([run(1).status, run(2).status].sort(), [0, 1]);
+});
+
+test('--shard-plan: reject duplicate, unknown or corrupt assignments and malformed input', () => {
+  const dir = project();
+  for (const name of ['a', 'b']) writeFileSync(join(dir, 'tests', name + '.t'), 'ok 1 - ' + name + '\n');
+  const path = join(dir, 'split.json');
+  assert.equal(ppr(dir, 'shards', '2', '--config', 'cfg.json', '--out', path).status, 0);
+  const plan = JSON.parse(readFileSync(path, 'utf8'));
+  usage(ppr(dir, 'run', '--config', 'cfg.json', '--shard-plan', path), /--shard-plan requires --shard/);
+  const [a, b] = plan.shards;
+  const check = (text: string) => {
+    writeFileSync(path, text);
+    usage(ppr(dir, 'run', '--config', 'cfg.json', '--shard', '1/2', '--shard-plan', path), /--shard-plan/);
+  };
+  check(JSON.stringify({ ...plan, shards: [a, a] }));
+  check(JSON.stringify({ ...plan, shards: [a, { s: [...b.s, { suite: 's', path: 'tests/old.t' }] }] }));
+  check(JSON.stringify({ ...plan, shards: [b, a] }));
+  check(JSON.stringify({ ...plan, shards: [a] }));
+  check('{');
+});
+
+test('--shard-plan: a full assignment cannot add units outside the run selection', () => {
+  const dir = project();
+  const cfg = join(dir, 'cfg.json');
+  const config = JSON.parse(readFileSync(cfg, 'utf8'));
+  const other = structuredClone(config.suites[0]);
+  other.name = 'other';
+  other.command.discover.glob = 'others/*.t';
+  config.suites.push(other);
+  writeFileSync(cfg, JSON.stringify(config));
+  mkdirSync(join(dir, 'others'));
+  writeFileSync(join(dir, 'tests/a.t'), 'ok 1 - selected\n');
+  writeFileSync(join(dir, 'others/b.t'), 'not ok 1 - excluded\n');
+  assert.equal(ppr(dir, 'shards', '1', '--config', cfg, '--out', 'split.json').status, 0);
+  for (const args of [['--shard-plan', 'split.json'], []]) {
+    const r = ppr(dir, 'run', '--config', cfg, '--only', 's', '--affected', '--shard', '1/1', ...args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /verdicts: 1 passed, 0 failed/);
+  }
+});
+
 test('--mutator-selection: only the named suite breaks ties, including with --affected', () => {
   const dir = project();
   const suites = ['a', 'b'].map((name) => ({

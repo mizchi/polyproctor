@@ -769,6 +769,29 @@ function nodeProject(): string {
   return dir;
 }
 
+test('--shard-plan keeps the named tests in scope and checks the assignment even when nothing is affected', () => {
+  const dir = nodeProject();
+  const plan = ppr(dir, ['shards', '1', '--out', 'split.json']);
+  assert.equal(plan.status, 0, plan.stderr);
+  const args = ['run', '--shard', '1/1', '--shard-plan', 'split.json'];
+  const baseline = ppr(dir, ['run']);
+  assert.equal(baseline.status, 0, baseline.stderr);
+  const scoped = ppr(dir, [...args, '--scope', 'auth', '--no-record']);
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.match(scoped.stdout, /verdicts: 2 passed, 0 failed/);
+  const empty = ppr(dir, [...args, '--affected']);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.match(empty.stderr, /nothing to run/);
+
+  // A full run has already recorded a newly added unit. The assignment still lacks it.
+  writeFileSync(join(dir, 'test/new.test.mjs'), readFileSync(join(dir, 'test/auth.test.mjs')));
+  const updated = ppr(dir, ['run']);
+  assert.equal(updated.status, 0, updated.stderr);
+  const stale = ppr(dir, [...args, '--affected']);
+  assert.equal(stale.status, 2, stale.stderr);
+  assert.match(stale.stderr, /^error: --shard-plan .*new\.test\.mjs/m);
+});
+
 test('a test that ran with no coverage of its own is recorded so, and --affected and --scope keep it until one is (§95)', () => {
   const dir = nodeProject();
   // a title with a line break: TAP writes it with a space, its coverage has it as it is, so no coverage

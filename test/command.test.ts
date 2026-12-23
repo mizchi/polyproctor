@@ -104,7 +104,7 @@ test('discovery keys: a glob by its files, a tree by its paths, manifests and Go
   assert.equal(treeKey(dir), tree3);
   writeFileSync(join(dir, 'tests/b_test.go'), '//go:build integration\n\npackage t\n\nfunc TestB() {}\n');
   assert.notEqual(treeKey(dir), tree3);
-  // a discovery command has no key of its own (the tree's)
+  // a discovery command has no cache key: the CLI runs it on every discovery
   assert.equal(commandAdapter({ run: ['r'], discover: ['ls'], format: 'tap' }, root).discoveryKey, undefined);
 });
 

@@ -1598,9 +1598,51 @@ function number(out: string, j: number, l: string, r: string): boolean {
   return /(?:^|\.)\d/.test(run) && (r === '.' || /[eEpP]$/.test(run));
 }
 
+/**
+ * A C/C++ macro can stringify its arguments, including through a wrapper or a header.
+ * In a possible call keep one space between separated tokens, including the space a
+ * comment left. Only the outer parentheses trim their argument's edges.
+ */
+function cppArgumentSpaces(out: string, keep: CommentSpan[]): Set<number> {
+  const spaces = new Set<number>();
+  let depth = 0;
+  let open = -1;
+  let end = 0;
+  let k = 0;
+  for (let i = 0; i < out.length; ) {
+    while (k < keep.length && keep[k][1] <= i) k++;
+    const c = out[i];
+    if (c === '\\' && (out[i + 1] === '\n' || out.startsWith('\r\n', i + 1))) {
+      i += out[i + 1] === '\n' ? 2 : 3;
+      continue;
+    }
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (depth && end !== open && end < i && !(depth === 1 && c === ')')) spaces.add(end);
+    if (k < keep.length && keep[k][0] <= i) {
+      i = keep[k][1]; // parentheses in a string or retained comment
+    } else {
+      if (c === '(') {
+        if (depth) depth++;
+        // A previous call can itself expand to the macro name.
+        else if (out[end - 1] === ')' || (end && tokenChar(out[end - 1]) && !/^(if|for|while|switch)$/.test(wordBefore(out, end)))) {
+          depth = 1;
+          open = i + 1;
+        }
+      } else if (c === ')' && depth) depth--;
+      i++;
+    }
+    end = i;
+  }
+  return spaces;
+}
+
 /** out with its blanks squeezed (Squeeze): a run of them that can go goes, another one space; a line's indent and its trailing blanks stay */
 function squeezed(out: string, keep: CommentSpan[], t: Tokens): string {
   const blank = (c: string | undefined) => c === ' ' || c === '\t';
+  const argumentSpaces = t === C_TOKENS ? cppArgumentSpaces(out, keep) : undefined;
   let r = '';
   let k = 0;
   // where the last kept piece ends (a quote there closes a string)
@@ -1637,7 +1679,7 @@ function squeezed(out: string, keep: CommentSpan[], t: Tokens): string {
         }
         while (e < le && blank(out[e]) && !kept(e)) e++;
         if (e === le) r += out.slice(j, e);
-        else r += meets(out, j, e, t, !!t.bare && ((QUOTE.includes(out[j - 1]) && ke !== j && !/\w/.test(out[j - 2] ?? '')) || (QUOTE.includes(out[e]) && !kept(e)))) ? '' : ' ';
+        else r += !argumentSpaces?.has(j) && meets(out, j, e, t, !!t.bare && ((QUOTE.includes(out[j - 1]) && ke !== j && !/\w/.test(out[j - 2] ?? '')) || (QUOTE.includes(out[e]) && !kept(e)))) ? '' : ' ';
         j = e;
       }
     }
