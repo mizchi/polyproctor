@@ -201,8 +201,11 @@ test("a reaper, as it starts, kills what is left of ppr processes gone with thei
   const dead = Number(gone.stdout);
   assert.ok(dead > 0 && !running(dead));
   const boot = linux ? readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() : undefined;
+  // a temp root of its own, which its reaper alone sweeps: the reaper of another file's ppr, sweeping
+  // the shared one between a directory made and its process started, would remove it
+  const tmp = tempDir('proctor-reaper-sweep-');
   const make = (owner?: object) => {
-    const d = mkdtempSync(join(tmpdir(), 'ppr-tmp-'));
+    const d = mkdtempSync(join(tmp, 'ppr-tmp-'));
     mkdirSync(join(d, 'work'));
     if (owner) writeFileSync(join(d, '.ppr-owner.json'), JSON.stringify(owner));
     return d;
@@ -228,7 +231,7 @@ test("a reaper, as it starts, kills what is left of ppr processes gone with thei
   try {
     await until(() => running(holder.pid!) && running(other.pid!));
     // no socket on its fd 3: no ppr to wait for
-    const r = spawnSync(process.execPath, [REAPER], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 10000 });
+    const r = spawnSync(process.execPath, [REAPER], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 10000, env: { ...process.env, TMPDIR: tmp } });
     assert.equal(r.status, 0, String(r.stderr));
     assert.equal(existsSync(stale), false, 'stale');
     assert.equal(existsSync(held), false, 'held');
@@ -285,7 +288,9 @@ test("a reaper told of directories and their processes: at the pipe's end, those
 });
 
 test('a reaper sweeps every minute while it waits: the directory of a ppr gone with its reaper, made after it started, is removed', { skip: process.platform === 'win32' && 'no signals' }, async () => {
-  const r = spawn(process.execPath, [REAPER], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'], env: { ...process.env, PROCTOR_REAPER_SWEEP_MS: '100' } });
+  // a temp root of its own: removed by this reaper, not by the reaper of another file's ppr
+  const tmp = tempDir('proctor-reaper-sweep-');
+  const r = spawn(process.execPath, [REAPER], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'], env: { ...process.env, PROCTOR_REAPER_SWEEP_MS: '100', TMPDIR: tmp } });
   const io = r.stdio[3] as Writable;
   const done = new Promise<number | null>((res) => r.on('close', res));
   let d: string | undefined;
@@ -294,7 +299,7 @@ test('a reaper sweeps every minute while it waits: the directory of a ppr gone w
     // after its sweep as it starts: node runs it, and some time more
     if (linux) assert.ok(await until(() => proc(r.pid!, 'cmdline').includes(REAPER) || comm(r.pid!) === 'ppr-reaper'), 'it runs');
     await wait(linux ? 300 : 1000);
-    d = mkdtempSync(join(tmpdir(), 'ppr-tmp-'));
+    d = mkdtempSync(join(tmp, 'ppr-tmp-'));
     writeFileSync(join(d, '.ppr-owner.json'), JSON.stringify({ host: hostname(), pid: Number(gone.stdout) }));
     assert.ok(await until(() => !existsSync(d!), 5000), 'removed while it waits');
     assert.equal(r.exitCode, null, 'still waiting');
