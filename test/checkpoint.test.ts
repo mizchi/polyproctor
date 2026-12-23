@@ -209,8 +209,8 @@ test('run --resume: a run cut short (a cancel, a time out) leaves what its batch
   const run = spawn(process.execPath, [cli, 'run', '--resume', '--config', join(dir, 'cfg.json')], { cwd: dir, stdio: 'ignore', env: { ...process.env, ...NO_CI, PPR_RESUME_KEY: 'run-cut', RESUME_HANG: '1' } });
   const exited = new Promise((r) => run.on('close', r));
   try {
-    // unit's batch ended while slow's runs: its units are in the checkpoint already
-    assert.ok(await until(() => existsSync(join(dir, 'hang.pid')) && !!cp()?.suites.unit, 30000), 'unit ended, slow runs');
+    // A suite can span several batches. Stop only once all three files are recorded while slow runs.
+    assert.ok(await until(() => existsSync(join(dir, 'hang.pid')) && cp()?.suites.unit?.passed.length === 3, 30000), 'unit ended, slow runs');
     run.kill('SIGKILL');
     await exited;
     assert.deepEqual(passed(), { unit: ['test/a.test.js', 'test/b.test.js', 'test/c.test.js'] });
