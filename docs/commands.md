@@ -19,7 +19,7 @@ npx ppr --version                               # パッケージの版（-v も
 ```bash
 node src/cli.ts discover                        # unit を列挙して .proctor/units.json に保存
 node src/cli.ts plan --strategy optimized       # 計画と下界、ガントチャート（実行しない）
-node src/cli.ts plan --order fail-first --mutator-selection js=.proctor/mutator.json  # plan と run。mutator select-tests --since HEAD --format json の出力を suite ごとに 1 つ。fail-first で同点なら、変異を検出したファイルを先にする（103）
+node src/cli.ts plan --order fail-first --mutator-selection js=.proctor/mutator.json  # plan と run。mutator select-tests --since HEAD --format json の出力を suite ごとに 1 つ。同じバッチで同点なら、見積もりが延びない範囲で変異を検出したファイルを先にする（103、108）
 node src/cli.ts plan --affected --json --mutator-selection js=.proctor/mutator.json  # 選んだテスト、失敗確率、開始順と mutation の集計。対象がなければ null。--only、--scope も指定できる
 node src/cli.ts run --strategy optimized        # 実行して履歴を更新。.proctor/runs/<id>/trace.json を出す
 node src/cli.ts analyze                         # suite ごとの a, b とオーバーヘッドの割合、学んだ f(n)
