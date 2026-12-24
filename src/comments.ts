@@ -1307,6 +1307,437 @@ function docParse(s: string, ts: DocTok[], mark: (a: number, b: number) => void)
   }
 }
 
+// C and C++ words by what they are in a declaration (§126): a type's, another specifier's (struct and the like name a
+// type after them), one that only a function's has, one a ( group follows (a type's: decltype), one that no
+// declaration holds (a statement's, an expression's: its words are no declaration's), a function's after its )
+const C_TYPE = new Set('void char short int long float double signed unsigned bool _Bool wchar_t char8_t char16_t char32_t _Complex _Imaginary auto __int128 __int64 __int32 __int16 __int8 __signed __signed__'.split(' '));
+const C_SPEC = new Set('const volatile static extern inline constexpr constinit mutable register thread_local _Thread_local __thread __restrict __restrict__ restrict __inline __inline__ __forceinline __extension__ __cdecl __stdcall __fastcall __vectorcall __thiscall __unaligned __const __volatile __volatile__ _Noreturn _Atomic typename struct union class enum'.split(' '));
+const C_FN = new Set('virtual explicit friend consteval'.split(' '));
+const C_GROUP = new Set('__attribute__ __attribute __declspec alignas _Alignas decltype __decltype typeof __typeof __typeof__ _Atomic explicit'.split(' '));
+const C_TYPE_GROUP = new Set('decltype __decltype typeof __typeof __typeof__ _Atomic'.split(' '));
+const C_STOP = new Set('return if else while for do switch case default goto break continue new delete sizeof alignof _Alignof __alignof __alignof__ typeid this true false nullptr throw noexcept co_await co_yield co_return static_assert _Static_assert namespace try catch concept requires asm __asm __asm__ const_cast static_cast dynamic_cast reinterpret_cast and or not xor bitand bitor compl and_eq or_eq not_eq xor_eq export import module public private protected operator template typedef using'.split(' '));
+const C_TAIL = new Set('const volatile noexcept throw override final __attribute__ __attribute'.split(' '));
+const C_AFTER = new Set('noexcept throw asm __asm __asm__'.split(' '));
+const C_REC = new Set('struct class union'.split(' '));
+const C_LABEL = new Set('public private protected signals slots Q_SIGNALS Q_SLOTS'.split(' '));
+const cWord = (v: string | undefined) => v !== undefined && (docLetter(v[0]) || v[0] === '_' || v[0] === '$' || v[0] >= '\x80');
+const cIdent = (c: string | undefined) => c !== undefined && (docAlnum(c) || c === '_' || c === '$' || c >= '\x80');
+
+/**
+ * What a C or C++ statement declares (§126), its tokens tv at ta, ended by term (;, {, } or none) in the body of a
+ * class named cls or not (undefined), after the } of a typedef's tag at td or not: k 0 where it is, a declaration that takes a trailing comment may be
+ * (a variable, a field, an enumerator: clang's own, from its first token to its last), 1 none, 2 its name (a function
+ * that may be a variable directly initialized: T t(a *b)); at, where its declaration is (one after it is in no other:
+ * a function's name, a template's template, a typedef's typedef); whether a { after it opens a class's body, and after
+ * its } the typedef it continues. A function's: specifiers (words, *, &, ::, <...> after a name,
+ * attributes, macros' ( groups) with a type before its name (or the class's own name: a constructor), then its parameters, then words after them (a macro's
+ * with a ( group), &, ->, = 0 / default / delete. It may be a variable (in C++, out of a class's body) unless a
+ * specifier, the void just before its name, a word after its ), its { or a parameter only a declaration is (a type's
+ * word, two names side by side, a * or & last, ...) says it is a function (an expression in one: a variable)
+ */
+function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string | undefined, td: number): { k: number; at: number; body: boolean; td: number } {
+  const m = tv.length;
+  let rec = false;
+  let en = false;
+  const bad = () => ({ k: 0, at: 0, body: rec && !en, td: -1 });
+  // the index after the group that opens at i: ( [ (both counted) or < (in no ( or [); -1: it does not close
+  const close = (i: number) => {
+    for (let k = i, d = 0, g = 0; k < m; k++) {
+      const v = tv[k];
+      if (v === '(' || v === '[') d++;
+      else if (v === ')' || v === ']') {
+        if (--d < 0) return -1;
+        if (!d && tv[i] !== '<') return k + 1;
+      } else if (!d && v === '<') g++;
+      else if (!d && v === '>' && !--g) return k + 1;
+    }
+    return -1;
+  };
+  if (td >= 0) return { k: term === ';' ? 1 : 0, at: td, body: false, td: -1 };
+  const ends = term === ';' || term === '{';
+  // a statement that declares nothing
+  if (/^(?:return|break|continue|goto|co_return|throw|static_assert|_Static_assert)$/.test(tv[0])) return { k: ends ? 1 : 0, at: ta[0], body: false, td: -1 };
+  let p = 0;
+  let at = -1;
+  // template heads (template<> specializes one: its declaration is by its name; template alone instantiates one)
+  while (tv[p] === 'template') {
+    if (tv[p + 1] !== '<') {
+      p++;
+      continue;
+    }
+    const q = close(p + 1);
+    if (q < 0) return bad();
+    if (at < 0 && q > p + 3) at = ta[p];
+    p = q;
+  }
+  if (at >= 0 && C_REC.has(tv[p])) return { k: ends ? 1 : 0, at, body: true, td: -1 };
+  if (tv[p] === 'using') return { k: term === ';' ? 1 : 0, at: ta[tv[p + 2] === '=' ? p + 1 : m - 1], body: false, td: -1 };
+  // the specifiers to the name: u its last word (-1: none pending, the one before a type's), ut a type before it, uk
+  // an operator's or a destructor's, on: the next word goes on with it (after :: or ~), vd: void just before it
+  // (ut, uk and vd are set with u, before any reads them)
+  let typed = false;
+  let u = -1;
+  let ut: boolean | undefined;
+  let uk: boolean | undefined;
+  let on = false;
+  let vd: boolean | undefined;
+  let cue = false;
+  let prev: string | undefined;
+  // (its names: a class's or an enum's head with one at most, or a : after them, is one; two may be a variable's, as
+  // struct S s{1} is. A macro's with a ( group after it, final last, none)
+  let names = 0;
+  const head = () => ({ k: 1, at: ta[u] ?? Infinity, body: !en, td: -1 });
+  const type = () => {
+    if (u >= 0) typed = true;
+    u = -1;
+  };
+  for (;;) {
+    if (p >= m) return (rec || en) && term === '{' && names < 2 ? head() : bad();
+    const v = tv[p];
+    if (v === 'typedef') {
+      for (let k = p; k < m; k++) {
+        if (tv[k] === 'enum') en = true;
+        if (C_REC.has(tv[k])) rec = true;
+      }
+      return { k: ends ? 1 : 0, at: term === ';' ? ta[p] : Infinity, body: rec && !en, td: ta[p] };
+    }
+    if (v === 'operator') {
+      let q = p + 1;
+      if (tv[q] === '(' && tv[q + 1] === ')') q += 2;
+      else while (q < m && tv[q] !== '(') q++;
+      if (q === p + 1 || tv[q] !== '(') return bad();
+      u = p;
+      uk = true;
+      p = q;
+      break;
+    }
+    if (v === '(') {
+      if (u >= 0 && (ut || uk)) break;
+      if (u < 0) return bad();
+      const q = close(p);
+      if (q < 0) return bad();
+      u = -1;
+      names--;
+      p = q;
+      continue;
+    }
+    p++;
+    if (C_GROUP.has(v) && tv[p] === '(') {
+      const q = close(p);
+      if (q < 0) return bad();
+      type();
+      if (C_TYPE_GROUP.has(v)) typed = true;
+      if (v === 'explicit') cue = true;
+      p = q;
+    } else if (C_TYPE.has(v)) {
+      type();
+      typed = true;
+    } else if (C_SPEC.has(v) || C_FN.has(v)) {
+      type();
+      if (C_FN.has(v)) cue = true;
+      if (v === 'enum') en = true;
+      else if (C_REC.has(v)) rec = true;
+      if (v === 'extern' && tv[p] === '"') p++;
+    } else if (cWord(v) && !C_STOP.has(v) && !C_GROUP.has(v)) {
+      if (u >= 0 && on) on = false;
+      else {
+        if (v !== 'final' || p < m) names++;
+        type();
+        ut = typed || cue || (v === cls && tv[p] === '(');
+        uk = false;
+        vd = prev === 'void';
+      }
+      u = p - 1;
+      if (tv[p] === '<') {
+        const q = close(p);
+        if (q < 0) return bad();
+        p = q;
+      }
+    } else if (v === '::' && u >= 0) on = true;
+    else if (v === '::' || v === '~') {
+      if (u < 0 || !on) {
+        type();
+        u = p - 1;
+        ut = typed;
+        uk = v === '~';
+        vd = prev === 'void';
+      } else uk = true;
+      on = true;
+    } else if (v === '*' || v === '&') {
+      type();
+      if (!typed) return bad();
+    } else if (v === '[' && tv[p] === '[') {
+      const q = close(p - 1);
+      if (q < 0) return bad();
+      p = q;
+    } else {
+      if (v === ':' && (rec || en) && term === '{') return head();
+      if (v === '=') rec = false;
+      return bad();
+    }
+    prev = v;
+  }
+  const name = ta[u];
+  // the parameters: any, one only a declaration is, one an expression is; a part's tokens before any =, a name in it (or
+  // ::), two names side by side, a specifier's word, a ... first, its last ('' none or ::, u a name, t its <...>, p * or
+  // &, g a declarator's or an array's group)
+  let parts = false;
+  let decl = false;
+  let expr = false;
+  let n = 0;
+  let unit = false;
+  let side = false;
+  let kw = false;
+  let dots = false;
+  let last = '';
+  let dflt = false;
+  let ex = false;
+  for (p++; ; ) {
+    if (p >= m) return bad();
+    const v = tv[p];
+    if (v === ',' || v === ')') {
+      if (n || dflt || v === ',' || parts) {
+        parts = true;
+        if (ex || !n) expr = true;
+        else if (kw || side || (last === 'p' && unit) || (dots && n === 1)) decl = true;
+      }
+      n = 0;
+      unit = false;
+      side = kw = dots = dflt = ex = false;
+      last = '';
+      p++;
+      if (v === ')') break;
+      continue;
+    }
+    if (v === '(' || v === '[') {
+      const q = close(p);
+      if (q < 0) return bad();
+      if (!dflt) {
+        if (v === '[') {
+          if (tv[p + 1] !== '[') last = 'g';
+        } else if (last === 'g' || ((last === 'u' || last === 't') && '*&^'.includes(tv[p + 1]))) last = 'g';
+        else ex = true;
+        n++;
+      }
+      p = q;
+      continue;
+    }
+    p++;
+    if (dflt) continue;
+    if (v === '=') {
+      dflt = true;
+      continue;
+    }
+    n++;
+    if (C_TYPE.has(v) || C_SPEC.has(v)) {
+      kw = true;
+      last = 'u';
+    } else if (cWord(v) && !C_STOP.has(v)) {
+      if (last === 'u') side = true;
+      unit = true;
+      last = 'u';
+      if (tv[p] === '<') {
+        const q = close(p);
+        if (q < 0) return bad();
+        p = q;
+        last = 't';
+      }
+    } else if (v === '::') {
+      unit = true;
+      last = '';
+    } else if (v === '*' || v === '&') {
+      if (n === 1) ex = true;
+      last = 'p';
+    } else if (v === '...') {
+      if (n === 1) dots = true;
+    } else ex = true;
+  }
+  // after them: words (a macro's with a ( group), &, ->, a type after it, = 0 / default / delete
+  let tail = false;
+  let arrow = false;
+  while (p < m) {
+    const v = tv[p];
+    if (v === '=') {
+      if (p + 2 !== m || !/^(?:0|default|delete)$/.test(tv[p + 1])) return bad();
+      tail = true;
+      break;
+    }
+    p++;
+    if (v === '&' || v === '->') {
+      tail = true;
+      if (v === '->') arrow = true;
+    } else if (v === '[' && tv[p] === '[') {
+      const q = close(p - 1);
+      if (q < 0) return bad();
+      p = q;
+    } else if (arrow && (v === '::' || v === '*')) {
+      // (the type after ->)
+    } else {
+      if (!cWord(v) || (C_STOP.has(v) && !C_AFTER.has(v)) || (C_TYPE.has(v) && !arrow)) return bad();
+      if (C_TAIL.has(v)) tail = true;
+      if (tv[p] === '(' || (arrow && tv[p] === '<')) {
+        const q = close(p);
+        if (q < 0) return bad();
+        p = q;
+      }
+    }
+  }
+  if (!ends) return bad();
+  if (at >= 0) return { k: 1, at, body: false, td: -1 };
+  return { k: cue || vd || uk || tail || cls !== undefined || term === '{' || !parts || (decl && !expr) ? 1 : 2, at: name, body: false, td: -1 };
+}
+
+/**
+ * Of each comment of a C or C++ text (cs, ls its lines' starts), as its declarations are (§126): quiet, no declaration
+ * that may take a trailing comment is on its line before it; within, it is in a declaration after where that is, as
+ * no other is to its end (a function's parameters, what follows them, a template's head, a typedef); after, where the
+ * ;, { or } that ends the statement before it is, no token after it (-1: none, or a statement goes on). A statement: the tokens to
+ * a ;, { or }; a directive, a line a \ continues or a ( group that does not close in it makes it one that may take
+ * any. A } after a typedef's tag goes on with its typedef; a { after a struct's, a class's or a union's specifiers
+ * opens a class's body, where none is a variable directly initialized and its name (the last word in its head before a
+ * : there, no ( after it) and a ( make a constructor
+ */
+function cDecls(s: string, cs: CommentSpan[], ls: number[]): { quiet: boolean[]; within: boolean[]; after: number[] } {
+  const within = cs.map(() => false);
+  const after = cs.map(() => -1);
+  // where a declaration that takes a trailing comment may be: [first, last] in order
+  const spans: number[] = [];
+  const stack: [number, string | undefined][] = [];
+  let tv: string[] = [];
+  let ta: number[] = [];
+  let pend: number[] = [];
+  let td = -1;
+  let tainted = false;
+  let end = -1;
+  const resolve = (term?: string) => {
+    let body = false;
+    let t = -1;
+    if (tv.length) {
+      const top = stack[stack.length - 1];
+      const r = tainted ? undefined : cDecl(tv, ta, term, top?.[1], td);
+      if (!r?.k) spans.push(ta[0], ta[ta.length - 1]);
+      else if (r.k === 2) spans.push(r.at, r.at);
+      if (r?.k) for (const i of pend) if (cs[i][0] > r.at) within[i] = true;
+      if (r) {
+        body = r.body;
+        t = r.td;
+      }
+    }
+    if (term === '{') {
+      // (a class's name: its head's last word with no ( after it, in no group, before a : there)
+      let nm = '';
+      for (let k = 0, d = 0; k < tv.length && (d || tv[k] !== ':'); k++) {
+        const v = tv[k];
+        if ('([<'.includes(v)) d++;
+        else if (')]>'.includes(v)) d--;
+        else if (!d && cWord(v) && tv[k + 1] !== '(' && !C_SPEC.has(v) && !C_STOP.has(v) && v !== 'final') nm = v;
+      }
+      stack.push([t, body ? nm : undefined]);
+    }
+    tv = [];
+    ta = [];
+    pend = [];
+    tainted = false;
+    td = -1;
+  };
+  let ci = 0;
+  let bol = true;
+  for (let p = 0; p < s.length; ) {
+    if (ci < cs.length && p >= cs[ci][0]) {
+      if (tv.length) pend.push(ci);
+      else after[ci] = end;
+      p = Math.max(p, cs[ci++][1]);
+      bol = false;
+      continue;
+    }
+    const c = s[p];
+    if (c === '\n' || c === '\r') {
+      bol = true;
+      p++;
+      continue;
+    }
+    if (docHBlank(c)) {
+      while (docHBlank(s[++p]));
+      continue;
+    }
+    if (bol && c === '#') {
+      // a directive: to the line's end that no \ continues (its comments in it). One that may take tokens out or put
+      // some in (#if, #include, ...) makes the statement one that may take any; #define and the like leave its tokens
+      let q = p + 1;
+      while (docHBlank(s[q])) q++;
+      const w = /^[A-Za-z_]*/.exec(s.slice(q, q + 8))![0];
+      if (tv.length && !(/^(?:define|undef|pragma|error|warning|line|ident|)$/.test(w) && !cIdent(s[q + w.length]) && (w || !/[/\\]/.test(s[q])))) tainted = true;
+      for (; p < s.length; p++) {
+        if (ci < cs.length && p >= cs[ci][0]) p = cs[ci++][1];
+        if ((s[p] === '\n' || s[p] === '\r') && s[p - 1] !== '\\' && !(s[p] === '\n' && s[p - 1] === '\r' && s[p - 2] === '\\')) break;
+      }
+      continue;
+    }
+    bol = false;
+    if (c === '\\' && (s[p + 1] === '\n' || s[p + 1] === '\r')) {
+      if (tv.length) tainted = true;
+      p += s[p + 1] === '\r' && s[p + 2] === '\n' ? 3 : 2;
+      continue;
+    }
+    let q = p + 1;
+    let v = c;
+    if (cIdent(c) && !docDigit(c)) {
+      while (cIdent(s[q])) q++;
+      v = s.slice(p, q);
+      // (a raw string: cString reads one from its prefix's R, as the lexer did, and leaves any other word; one that
+      // does not close leaves the lexer no text)
+      const e = cString(s, q - 1) ?? q;
+      if (e > q) {
+        q = e;
+        v = '"';
+      }
+    } else if (docDigit(c)) {
+      while (cIdent(s[q]) || s[q] === '.' || (s[q] === "'" && cIdent(s[q + 1])) || ((s[q] === '+' || s[q] === '-') && /[eEpP]/.test(s[q - 1]))) q++;
+      v = s.slice(p, q);
+    } else if (c === '"' || c === "'") {
+      const e = cString(s, p);
+      const lim = ci < cs.length ? cs[ci][0] : s.length;
+      // (none that the lexer read runs past a comment)
+      if (e === undefined || e <= p) {
+        tainted = true;
+        const nl = s.indexOf('\n', p);
+        q = Math.min(lim, nl < 0 ? s.length : nl);
+      } else q = e;
+      v = '"';
+    } else if (c === '.' && s[p + 1] === '.' && s[p + 2] === '.') {
+      q = p + 3;
+      v = '...';
+    } else if ((c === ':' || c === '-') && s[p + 1] === (c === '-' ? '>' : c)) {
+      q = p + 2;
+      v = s.slice(p, q);
+    }
+    if (v === ';' || v === '{' || v === '}') {
+      resolve(v);
+      if (v === '}') td = stack.pop()?.[0] ?? -1;
+      end = p;
+    } else if (v === ':' && C_LABEL.has(tv[tv.length - 1])) {
+      // a label (public:), the statement before it ends there (what is before the label in it may be a macro's)
+      if (!tv.every((w) => C_LABEL.has(w))) spans.push(ta[0], ta[ta.length - 1]);
+      tv = [];
+      ta = [];
+      pend = [];
+      tainted = false;
+    } else {
+      tv.push(v);
+      ta.push(p);
+    }
+    p = q;
+  }
+  resolve();
+  // (past the spans: undefined, before no comment)
+  let k = 0;
+  const quiet = cs.map(([a], i) => {
+    while (spans[k + 1] < ls[i]) k += 2;
+    return !(spans[k] < a);
+  });
+  return { quiet, within, after };
+}
+
 /**
  * The spans of a C or C++ text's comments (cs: all of them, sorted) that are code to clang's -Wdocumentation (§124), by
  * comment, as clang reads them and as it does with -fparse-all-comments (§125: a build may pass it or not, so both are
@@ -1349,6 +1780,9 @@ function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan
   }
   // (a comment before it on its line is a character; the first comment has none before it, ls[-1])
   const on = (i: number) => ls[i - 1] === ls[i];
+  // what the text declares (§126), once, where a trailing group needs it
+  let dl: ReturnType<typeof cDecls> | undefined;
+  const decls = () => (dl ??= cDecls(s, cs, ls));
   const before = cs.map(([a], i) => on(i) || !docBlankText(s.slice(ls[i], a)));
   // whether its line is a directive's (# first on it, its start in no comment): no declaration is on it (a comment
   // after another on its line: as that one). A # after a \ that ends the line before is one's too, as clang starts the
@@ -1404,32 +1838,32 @@ function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan
     // may keep those where this one does not, so what decides whether this one reads it is code where it would have any)
     const rs = gs.map(([g0, g1, trailing]) => {
       const [a, b] = [cs[g0][0], cs[g1][1]];
-      let p = b;
-      let k = g1 + 1;
-      let may = false;
-      let stopped = 0;
+      // (where the code after it starts, the comment after that, whether that code is no ;{}#, the comment not listed
+      // with one of ;{}#@ that stops it)
+      const follow = (): [number, number, boolean, number] => {
+        for (let p = b, k = g1 + 1; ; ) {
+          const stop = k < cs.length ? cs[k][0] : s.length;
+          while (docBlank(s[p])) p++;
+          if (p < stop) return [p, k, !';{}#'.includes(s[p]), 0];
+          if (k === cs.length || listed[k]) return [p, k, false, 0];
+          if (breaks(cs[k][0], cs[k][1])) return [p, k, false, k];
+          p = cs[k++][1];
+        }
+      };
+      // (a trailing group's p and k are not read; follows is read with quiet only)
+      let [p, k, may, stopped] = [0, 0, false, 0];
+      let quiet = false;
+      let follows: boolean | undefined;
       if (trailing) {
-        // (after a listed comment there; not on a directive's line)
+        // (after a listed comment there; not on a directive's line. Quiet: none on its line before it takes a trailing
+        // comment, as on a function's line; follows: one after it would take it, not trailing)
         for (let hi = a, j = g0 - 1; !hash[g0]; hi = cs[j--][0]) {
           const lo = j >= 0 ? Math.max(cs[j][1], ls[g0]) : ls[g0];
           for (let q = lo; q < hi && !may; q++) may = !docBlank(s[q]);
           if (may || lo === ls[g0] || listed[j]) break;
         }
-      } else
-        for (;;) {
-          const stop = k < cs.length ? cs[k][0] : s.length;
-          while (docBlank(s[p])) p++;
-          if (p < stop) {
-            may = !';{}#'.includes(s[p]);
-            break;
-          }
-          if (k === cs.length || listed[k]) break;
-          if (breaks(cs[k][0], cs[k][1])) {
-            stopped = k;
-            break;
-          }
-          p = cs[k++][1];
-        }
+        if (may && decls().quiet[g0]) [may, quiet, follows] = [false, true, follow()[2]];
+      } else [p, k, may, stopped] = follow();
       // (a group both read the same is parsed once)
       let ms = parsed.get(a * s.length + b);
       if (!ms) {
@@ -1437,7 +1871,7 @@ function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan
         if (/[\\@<&]/.test(s.slice(a, b))) docParse(s, docLex(s, a, b), (x, y) => m.push([x, y]));
         parsed.set(a * s.length + b, (ms = m));
       }
-      return { p, k, may, stopped, ms };
+      return { p, k, may, stopped, ms, quiet, follows };
     });
     // a comment whole: whether it is an empty // (it shows no more so than its opening; a doc comment or a /* has a
     // character but a blank after its first two)
@@ -1459,12 +1893,26 @@ function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan
     gs.forEach(([g0, g1, trailing], n) => {
       const [a, b] = [cs[g0][0], cs[g1][1]];
       let { p, k } = rs[n];
-      const { may, stopped, ms } = rs[n];
+      const { stopped, ms, quiet, follows } = rs[n];
+      // (in a declaration after where that is, nothing takes it, whatever it is; a trailing one quiet too: §126)
+      let ins: boolean | undefined;
+      const inside = () => (ins ??= decls().within[g0] && (!trailing || decls().quiet[g0]));
+      const may = rs[n].may && !(ms.length && inside());
       // the opening where the group before would have any and none of ;{}#@ comes between (to its line's start, a
       // trailing one); with -fparse-all-comments, a group it takes that clang would merge with the one before but for
-      // a line break (blanks only between): its first comment whole (one it merged would show none but its spans)
+      // a line break (blanks only between): its first comment whole (one it merged would show none but its spans).
+      // None where the group before is a trailing one nothing takes, this one is inside, or quiet after a ;, { or }
+      // after that group: what it is makes nothing take that group or not (§126)
       const pg = gs[n - 1];
-      if (pg && rs[n - 1].ms.length && !(trailing && hash[g0]) && !breaks(cs[pg[1]][1], trailing ? ls[g0] : a)) {
+      if (
+        pg &&
+        rs[n - 1].ms.length &&
+        !(trailing && hash[g0]) &&
+        !breaks(cs[pg[1]][1], trailing ? ls[g0] : a) &&
+        !(pg[2] && !rs[n - 1].may) &&
+        !(quiet && decls().after[g0] >= cs[pg[1]][1]) &&
+        !inside()
+      ) {
         if (all && may && (pg[2] === trailing || (pg[2] && !doc[g0])) && docBlankText(s.slice(cs[pg[1]][1], a))) {
           // (and while that is an empty //, the comment after it; all of them empty, the group before's last ones so: one
           // of it is not, as it has spans)
@@ -1474,19 +1922,23 @@ function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan
         } else open(g0);
       }
       if (!ms.length) return;
-      if (stopped) marks(stopped);
+      if (stopped && !inside()) marks(stopped);
       // (a group of more with an ordinary first comment: its fourth character, < makes it trailing (a doc comment's
       // opening has its <); a /* one with code before it, the last one's last two: its text ends with */ or is of no kind)
-      if (all && g1 > g0 && !doc[g0]) {
+      if (all && g1 > g0 && !doc[g0] && !inside()) {
         put(g0, a + 3, Math.min(a + 4, cs[g0][1]));
         if (s[a + 1] === '*' && before[g0]) put(g1, b - 2, b);
       }
       // (but those a group after another on its line opened)
       if (trailing) {
-        for (let j = g0 - 1; j >= opened && cs[j][0] >= ls[g0]; j--) if (listed[j]) open(j);
+        if (!quiet) for (let j = g0 - 1; j >= opened && cs[j][0] >= ls[g0]; j--) if (listed[j]) open(j);
         opened = g0;
       }
-      if (!may) return;
+      if (!may) {
+        // (a quiet one: its comments' openings, as a declaration after it would take it, made one not trailing)
+        if (quiet && follows && !inside()) for (let i = g0; i <= g1; i++) open(i);
+        return;
+      }
       // by comment: the spans merged and in order, swept once (a group may hold many comments, docParse many spans);
       // each comment's opening (one of another kind is none of the group)
       const us = union(ms);
@@ -1506,7 +1958,7 @@ function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan
     // (a group's first comment once: it may merge many by the column)
     let last = -1;
     for (const [t, c] of cols) {
-      if (!hold[run[t]]) continue;
+      if (!hold[run[t]] || (decls().quiet[t] && decls().within[t])) continue;
       if (t !== last && before[t]) {
         keep.push([ls[t], cs[t][0]]);
         for (let j = t - 1; j >= 0 && cs[j][0] >= ls[t]; j--) put(j, cs[j][0], cs[j][1]);

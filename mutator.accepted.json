@@ -535,13 +535,13 @@
     "reason": "equivalent: only text tokens have a text (t): for any other docBlankText(undefined) is false, as /^[ \\t\\n\\r\\f\\v]*$/ fails on 'undefined'",
     "where": "src/comments.ts:1240:13 kind() === 'x' -> true"
   },
-  "30tkapaofz": {
+  "27sbv7v3txf": {
     "reason": "equivalent: each span docParse marks lies in one comment's text, past its // or /*, so none ends at the start x of a later comment",
-    "where": "src/comments.ts:1495:33 us[j][1] <= x -> us[j][1] < x"
+    "where": "src/comments.ts:1947:33 us[j][1] <= x -> us[j][1] < x"
   },
-  "2fujnbwwx8n": {
+  "289pc3tyq4y": {
     "reason": "equivalent: each span docParse marks lies in one comment's text, past its // or /*, so none starts at the end y of an earlier comment",
-    "where": "src/comments.ts:1496:42 us[q][0] < y -> us[q][0] <= y"
+    "where": "src/comments.ts:1948:42 us[q][0] < y -> us[q][0] <= y"
   },
   "1zq0btskkya": {
     "reason": "equivalent: no reader compares a token's kind with 'vt' (a verbatim line's text): the parser takes the token after a verbatim line's name whatever it is",
@@ -551,60 +551,204 @@
     "reason": "equivalent: the text tokens are added one at a time as the reading reaches the last, so at a token's end cur is rt.length, but where a [ word failed and went back: it read all the text there is, and add() adds none again",
     "where": "src/comments.ts:1176:11 cur === rt.length -> true"
   },
-  "10lkd8k16ao": {
+  "16yljyu2e6y": {
     "reason": "equivalent: for a group's first comment again (the column merges many into it) it keeps and puts the same spans again; where before[t] is false, the text before it on its line is blanks only (a line's indent, which codeByLine keeps anyway) and no comment is before it there",
-    "where": "src/comments.ts:1510:11 t !== last && before[t] -> true"
+    "where": "src/comments.ts:1962:11 t !== last && before[t] -> true"
   },
-  "136s8mcvkyy": {
+  "7pkpnnl8rx": {
     "reason": "equivalent: the whole text holds a \\, @, < or & wherever the group does; where only the rest does, docParse marks nothing in the group (as the mutant to true, accepted too)",
-    "where": "src/comments.ts:1437:28 s.slice(a, b) -> s"
+    "where": "src/comments.ts:1871:28 s.slice(a, b) -> s"
   },
-  "13zzxxi1fyl": {
+  "1g2rye2hg2j": {
     "reason": "equivalent: the memo only saves time: each group is parsed again, the same",
-    "where": "src/comments.ts:1435:11 !ms -> true"
+    "where": "src/comments.ts:1869:11 !ms -> true"
   },
   "1jh779fvq3b": {
     "reason": "equivalent: the character at a comment's start is its /, never a line break; the scan for the next comment goes on from one past it, through the same text of that comment",
     "where": "src/comments.ts:1347:12 q < cs[i][0] -> q <= cs[i][0]"
   },
-  "1kyawcb8ddw": {
+  "1ngkstmoy8p": {
     "reason": "equivalent: only the memo's get key changes (0 <= a < b <= L): a*L-b is the set key a'*L+b' of another group only for a' = a-1 or a' = a-2, and no group starts one or two characters before another (a comment is 2 characters at least, and one of 2 is a // that its line break ends); so the get misses and the group is parsed again, the same",
-    "where": "src/comments.ts:1434:27 a * s.length + b -> a * s.length - b"
+    "where": "src/comments.ts:1868:27 a * s.length + b -> a * s.length - b"
   },
-  "1osymz7rbsf": {
+  "uguia87wrs": {
     "reason": "equivalent: only the memo's set key changes (0 <= a < b <= L): a*L-b is the get key a'*L+b' of another group only for a' = a-1 or a' = a-2, and no group starts one or two characters before another (a comment is 2 characters at least, and one of 2 is a // that its line break ends); so the gets miss and each group is parsed again, the same",
-    "where": "src/comments.ts:1438:20 a * s.length + b -> a * s.length - b"
+    "where": "src/comments.ts:1872:20 a * s.length + b -> a * s.length - b"
   },
-  "1qryvrbe2dp": {
+  "15cvb61raop": {
     "reason": "equivalent: for a group's first comment again (the column merges many into it) it keeps and puts the same spans again; where before[t] is false, the text before it on its line is blanks only (a line's indent, which codeByLine keeps anyway) and no comment is before it there",
-    "where": "src/comments.ts:1510:11 t !== last && before[t] -> (t !== last || before[t])"
+    "where": "src/comments.ts:1962:11 t !== last && before[t] -> (t !== last || before[t])"
   },
   "1ue56t80y73": {
     "reason": "equivalent: no comment ends at a line's start: a // comment ends before its line break, a /* one after its */ (a comment on the same line as the one before is taken by on(i) first)",
     "where": "src/comments.ts:1360:18 cs[i - 1][1] > p -> cs[i - 1][1] >= p"
   },
-  "239hq8avjgh": {
+  "24xbk5k79id": {
     "reason": "equivalent: a group's text starts with // or /*, so [^\\\\@<&] always matches it, as the mutant to true (accepted too)",
-    "where": "src/comments.ts:1437:13 /[\\\\@<&]/ -> /[^\\\\@<&]/"
+    "where": "src/comments.ts:1871:13 /[\\\\@<&]/ -> /[^\\\\@<&]/"
   },
-  "25h4d7ytol8": {
+  "4odyylyw5h": {
     "reason": "equivalent: only the memo's get key changes (0 <= a < b <= L): a/L+b is the set key a'*L+b' of a group only for a = a' = 0 and b = b', the same group; elsewhere the get misses and the group is parsed again, the same",
-    "where": "src/comments.ts:1434:27 a * s.length -> a / s.length"
+    "where": "src/comments.ts:1868:27 a * s.length -> a / s.length"
   },
-  "2dgk4zlp067": {
+  "2dddutaj5xz": {
     "reason": "equivalent: for a group's first comment again (the column merges many into it) it keeps and puts the same spans again",
-    "where": "src/comments.ts:1510:11 t !== last -> true"
+    "where": "src/comments.ts:1962:11 t !== last -> true"
   },
-  "9g99amgbp3": {
+  "ho9881z9bh": {
     "reason": "equivalent: a prefilter: docParse marks nothing in a group with no \\, @, < or &: what it marks is a command (\\ or @) with its arguments and paragraph, a tag (<) or a character reference (&)",
-    "where": "src/comments.ts:1437:13 /[\\\\@<&]/.test(s.slice(a, b)) -> true"
+    "where": "src/comments.ts:1871:13 /[\\\\@<&]/.test(s.slice(a, b)) -> true"
   },
-  "zqo284oal8": {
+  "2cu3kcbxuwk": {
     "reason": "equivalent: only the memo's set key changes (0 <= a < b <= L): a/L+b is the get key a'*L+b' of a group only for a = a' = 0 and b = b', the same group; elsewhere the gets miss and each group is parsed again, the same",
-    "where": "src/comments.ts:1438:20 a * s.length -> a / s.length"
+    "where": "src/comments.ts:1872:20 a * s.length -> a / s.length"
   },
-  "zwpjtswuhg": {
+  "41a9q608hb": {
     "reason": "equivalent: for a group's first comment again (the column merges many into it) it puts the same // or /* again",
-    "where": "src/comments.ts:1514:11 t !== last -> true"
+    "where": "src/comments.ts:1966:11 t !== last -> true"
+  },
+  "11wkl4uuirg": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1571:11 q < 0 -> q <= 0"
+  },
+  "11xvppgeq99": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1418:11 q < 0 -> false"
+  },
+  "14tmf7yi1ck": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1580:13 q < 0 -> q <= 0"
+  },
+  "14u2wbej6li": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1369:9 q < 0 -> q <= 0"
+  },
+  "15l0s1ty0va": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1580:13 q < 0 -> false"
+  },
+  "161ntvolqaf": {
+    "reason": "equivalent: at k = tv.length, v is undefined: no bracket ('([<'.includes(undefined) is false), no word; the loop ends the step after",
+    "where": "src/comments.ts:1629:30 k < tv.length -> k <= tv.length"
+  },
+  "16qmglm3vac": {
+    "reason": "equivalent: after is read only as after[g0] >= cs[pg[1]][1], a comment's end, 2 or more; -1 and 1 are both below it",
+    "where": "src/comments.ts:1602:30 -1 -> +1"
+  },
+  "19g81wsb30k": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1541:13 q < 0 -> q <= 0"
+  },
+  "1fkg935d5i0": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1427:11 q < 0 -> false"
+  },
+  "1g2jfxuup4w": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1453:13 q < 0 -> false"
+  },
+  "1h74jy9xjez": {
+    "reason": "equivalent: at p = m, v = tv[m] is undefined: no , or ), no group; it is skipped after an = or makes the part an expression's, and the next step, past m, gives bad() as at m",
+    "where": "src/comments.ts:1496:9 p >= m -> p > m"
+  },
+  "1jqym0nx3s8": {
+    "reason": "equivalent: at q = m, tv[m] is undefined, not a (: q goes to m + 1, where tv[q] is undefined too, and the test after the loop (tv[q] !== '(') gives bad() as at m",
+    "where": "src/comments.ts:1407:19 q < m -> q <= m"
+  },
+  "1r9mbaqilfu": {
+    "reason": "equivalent: in this branch type() sets typed only for a ~ after a name with no :: before it (a :: there goes on with the name). From that ~ on, u is 0 or more until a type() sets typed, and each read of typed comes after one; ut is read with uk, true from the ~ until a word sets both again",
+    "where": "src/comments.ts:1459:9 type(); -> ;"
+  },
+  "1we5j0pk6ef": {
+    "reason": "equivalent: at k = m, tv[m] is undefined, neither enum nor a class key; the loop ends the step after",
+    "where": "src/comments.ts:1398:23 k < m -> k <= m"
+  },
+  "1xcj6qbglpl": {
+    "reason": "equivalent: exec gives the leftmost match, and [A-Za-z_]* matches at 0 (empty if no letter is there), as with ^",
+    "where": "src/comments.ts:1668:17 /^[A-Za-z_]*/ -> /[A-Za-z_]*/"
+  },
+  "1z1xuk4ily4": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1514:11 q < 0 -> q <= 0"
+  },
+  "211vd9yt9a9": {
+    "reason": "equivalent: r.at is a token's start or Infinity (or undefined: never, a head with no name gives Infinity); no comment starts where a token does",
+    "where": "src/comments.ts:1620:43 cs[i][0] > r.at -> cs[i][0] >= r.at"
+  },
+  "24t1lu1ubgv": {
+    "reason": "equivalent: cString gives q - 1 at a word's last character that starts no raw string, the raw string's end (more than q) at an R that does; undefined, which ?? makes q, the lexer has no text for (a raw string that does not close)",
+    "where": "src/comments.ts:1690:11 e > q -> e >= q"
+  },
+  "269ndeai9ab": {
+    "reason": "equivalent: at k = m, v = tv[m] is undefined, which no branch takes (no bracket, and < and > are read as v === '<' and v === '>'); the loop ends the step after",
+    "where": "src/comments.ts:1345:35 k < m -> k <= m"
+  },
+  "27824s0ah7c": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1427:11 q < 0 -> q <= 0"
+  },
+  "28dh66t7awy": {
+    "reason": "equivalent: at p = s.length, no comment is ahead (the loop jumps over each one it reaches, so ci is cs.length) and s[p] is undefined, no line end; the loop ends the step after",
+    "where": "src/comments.ts:1670:14 p < s.length -> p <= s.length"
+  },
+  "6g8rxlm1bk": {
+    "reason": "equivalent: last is only compared with 'u', 't', 'p' and 'g'; neither '' nor the mutant's string is one of them",
+    "where": "src/comments.ts:1507:14 '' -> 'Stryker was here!'"
+  },
+  "8imna6mmer": {
+    "reason": "equivalent: end only goes into after, which is read only as after[g0] >= cs[pg[1]][1], a comment's end, 2 or more; -1 and 1 are both below it",
+    "where": "src/comments.ts:1611:13 -1 -> +1"
+  },
+  "9rwewns6em": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1418:11 q < 0 -> q <= 0"
+  },
+  "e4vq7pyw7y": {
+    "reason": "equivalent: last is only compared with 'u', 't', 'p' and 'g'; neither '' nor the mutant's string is one of them",
+    "where": "src/comments.ts:1492:14 '' -> 'Stryker was here!'"
+  },
+  "hn5x1dwgkq": {
+    "reason": "equivalent: dots is read with n === 1 only, at the part's end; after a ... that is not the part's first token, n is 2 or more there",
+    "where": "src/comments.ts:1552:11 n === 1 -> true"
+  },
+  "i5jl5daz1l": {
+    "reason": "equivalent: nl is the first line break at p or after it, and s[p] is a quote: nl is never 0",
+    "where": "src/comments.ts:1704:27 nl < 0 -> nl <= 0"
+  },
+  "il26d02pkw": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1471:11 q < 0 -> q <= 0"
+  },
+  "kkmzc5c8pl": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1471:11 q < 0 -> false"
+  },
+  "pbak1fmdm8": {
+    "reason": "equivalent: spans holds tokens' starts (a statement's first and last, or a name); no comment starts where a token does",
+    "where": "src/comments.ts:1736:14 spans[k] < a -> spans[k] <= a"
+  },
+  "pye0d9muz0": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1369:9 q < 0 -> false"
+  },
+  "qdldb1bih3": {
+    "reason": "equivalent: close never gives 0 (it gives the index after a group, 1 at least, or -1)",
+    "where": "src/comments.ts:1453:13 q < 0 -> q <= 0"
+  },
+  "tcv9lx07jj": {
+    "reason": "equivalent: last is only compared with 'u', 't', 'p' and 'g'; neither '' nor the mutant's string is one of them",
+    "where": "src/comments.ts:1547:14 '' -> 'Stryker was here!'"
+  },
+  "uo61rjboe7": {
+    "reason": "equivalent: close gives -1 for a group that does not close; with p = -1 the loop reads tv[-1], undefined, which goes to bad() as q < 0 did (in the specifiers, their last else; in the tail, !cWord; at a template head, the specifiers after it)",
+    "where": "src/comments.ts:1571:11 q < 0 -> false"
+  },
+  "x6rbwg6u5q": {
+    "reason": "equivalent: the class's name is compared with tokens (v === cls) and with undefined (cls !== undefined); neither '' nor the mutant's string, with blanks in it, is a token, and both are defined",
+    "where": "src/comments.ts:1628:16 '' -> 'Stryker was here!'"
+  },
+  "ypt62zsdhg": {
+    "reason": "equivalent: at a comment's start s[p] is /, no line end; the step after is past its start and jumps to its end the same",
+    "where": "src/comments.ts:1671:31 p >= cs[ci][0] -> p > cs[ci][0]"
   }
 }
