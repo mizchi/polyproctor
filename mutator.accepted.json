@@ -203,10 +203,6 @@
     "reason": "equivalent: no other oxc node type contains these names (the regex without one anchor matches the same types)",
     "where": "src/comments.ts:1174:67 /^(PropertyDefinition|AccessorProperty)$/ -> /^(PropertyDefinition|AccessorProperty)/"
   },
-  "1w73s11g97c": {
-    "reason": "equivalent: HTML's scan has blockEnd, so scan ends its block comments there and reads only the block's open mark; the close mark is read nowhere else",
-    "where": "src/comments.ts:1165:29 '-->' -> ''"
-  },
   "1wear6kx181": {
     "reason": "equivalent: p only skips pieces that end at or before the keep span's start; a piece left unskipped overlaps nothing, so the loop over it pushes nothing",
     "where": "src/comments.ts:1626:12 p < pieces.length && pieces[p][1] <= x -> false"
@@ -502,5 +498,57 @@
   "zur3auetdl": {
     "reason": "equivalent: n > s fails only when text[n - 1] is the break before the line or there is none (n = 0), never a \\r",
     "where": "src/comments.ts:1444:15 n > s -> true"
+  },
+  "1npg48nmyic": {
+    "reason": "equivalent: HTML's scan has blockEnd, so scan ends its block comments there and reads only the block's open mark; the close mark is read nowhere else",
+    "where": "src/comments.ts:1718:29 '-->' -> ''"
+  },
+  "1hs106a13g": {
+    "reason": "equivalent: no reader compares a command's kind with 'i': an inline command is any command whose kind is no block one (b, p, t) nor e, as this one's '' is not either",
+    "where": "src/comments.ts:887:7 'i' -> ''"
+  },
+  "495du1hwad": {
+    "reason": "equivalent: no reader compares a command's kind with 'i': an inline command is any command whose kind is no block one (b, p, t) nor e, as this one's '' is not either",
+    "where": "src/comments.ts:888:7 'i' -> ''"
+  },
+  "eec6b4wmtp": {
+    "reason": "equivalent: s[ce] is a line break, the * of a block comment's close or past the text, never a quote, and the loop goes at most one past ce (to that close's /), where no quote is either",
+    "where": "src/comments.ts:995:14 q < ce -> q <= ce"
+  },
+  "8aaarkj15b": {
+    "reason": "equivalent: no reader compares a token's kind with 've' (a verbatim block's close): a paragraph marks it whole as any token it reads no other way, which '' is too",
+    "where": "src/comments.ts:1005:11 've' -> ''"
+  },
+  "2a0t3jubf": {
+    "reason": "equivalent: in this branch p is never i, which the branch before takes",
+    "where": "src/comments.ts:1007:22 p < i -> p <= i"
+  },
+  "2k57ce1mgs": {
+    "reason": "equivalent: no reader compares a token's kind with 'u' (an unknown command): a paragraph marks it whole as any token it reads no other way, which '' is too",
+    "where": "src/comments.ts:1021:26 'u' -> ''"
+  },
+  "18gaqzk4jm6": {
+    "reason": "equivalent: no reader compares a token's kind with 'et' (an end tag): a paragraph marks it whole as any token it reads no other way, which '' is too",
+    "where": "src/comments.ts:1055:18 'et' -> ''"
+  },
+  "xniln1rl2o": {
+    "reason": "equivalent: only text tokens have a text (t): for any other docBlankText(undefined) is false, as /^[ \\t\\n\\r\\f\\v]*$/ fails on 'undefined'",
+    "where": "src/comments.ts:1240:13 kind() === 'x' -> true"
+  },
+  "1ysaxr43tr3": {
+    "reason": "equivalent: each span docParse marks lies in one comment's text, past its // or /*, so none ends at the start x of a later comment",
+    "where": "src/comments.ts:1383:31 us[j][1] <= x -> us[j][1] < x"
+  },
+  "s6f426fsml": {
+    "reason": "equivalent: each span docParse marks lies in one comment's text, past its // or /*, so none starts at the end y of an earlier comment",
+    "where": "src/comments.ts:1384:40 us[q][0] < y -> us[q][0] <= y"
+  },
+  "1zq0btskkya": {
+    "reason": "equivalent: no reader compares a token's kind with 'vt' (a verbatim line's text): the parser takes the token after a verbatim line's name whatever it is",
+    "where": "src/comments.ts:1113:11 'vt' -> ''"
+  },
+  "6dkrgr49ru": {
+    "reason": "equivalent: the text tokens are added one at a time as the reading reaches the last, so at a token's end cur is rt.length, but where a [ word failed and went back: it read all the text there is, and add() adds none again",
+    "where": "src/comments.ts:1176:11 cur === rt.length -> true"
   }
 }

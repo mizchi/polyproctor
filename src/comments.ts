@@ -68,6 +68,8 @@ interface Scan {
   opaque?: (s: string) => boolean;
   /** spans of the file where comments are code (Go's examples) */
   code?: (s: string) => CommentSpan[];
+  /** the spans in its comments (cs: all of them) that are code, by comment (C's doc comments, §124) */
+  pieces?: (s: string, cs: CommentSpan[]) => Map<number, CommentSpan[]>;
   /** the blanks between its tokens are no code but where two tokens would meet (Squeeze), as its tokens meet */
   squeeze?: Tokens;
   /** a text's scan begins: string's state back to its start (YAML's flow depth) */
@@ -865,6 +867,557 @@ function cWarned(t: string): boolean {
 }
 
 /**
+ * clang's -Wdocumentation (§124), a warning that is an error under -Werror: clang reads a doc comment (///, //!, /**, /*!,
+ * a < after them for a trailing one) that a declaration takes, with its commands (\ or @ and a name), their arguments,
+ * its HTML tags and its paragraphs, as clang 18's comment lexer and parser do (CommentLexer.cpp, CommentParser.cpp).
+ * DOC_CMDS: its commands, by kind: i inline (n its arguments), b block (n its arguments; empty: its paragraph may be
+ * empty), p \param, t \tparam, v a verbatim block's open (end its close), e a verbatim block's close, l a verbatim line
+ */
+interface DocCmd {
+  k: string;
+  n?: number;
+  end?: string;
+  empty?: boolean;
+}
+const DOC_CMDS = new Map<string, DocCmd>();
+{
+  const add = (k: string, names: string, x: Partial<DocCmd> = {}) => {
+    for (const n of names.split(' ')) DOC_CMDS.set(n, { k, ...x });
+  };
+  add('i', 'b c p a e em emoji anchor ref refitem cite copybrief copydetails copydoc extends implements memberof', { n: 1 });
+  add('i', 'n callgraph hidecallgraph callergraph hidecallergraph showinitializer hideinitializer showrefby hiderefby showrefs hiderefs private protected public pure static nosubgrouping privatesection protectedsection publicsection');
+  add('b', 'brief short details returns return result throws throw exception headerfile arg attention author authors bug copyright date invariant li note par post pre remark remarks sa see since test todo version warning abstract classdesign coclass dependency discussion helper helperclass helps instancesize ownership performance security seealso superclass');
+  add('b', 'retval', { n: 1 });
+  add('b', 'xrefitem', { n: 3 });
+  add('b', 'deprecated', { empty: true });
+  add('p', 'param');
+  add('t', 'tparam templatefield');
+  const vs = 'code endcode verbatim endverbatim docbookonly enddocbookonly htmlonly endhtmlonly latexonly endlatexonly xmlonly endxmlonly manonly endmanonly rtfonly endrtfonly dot enddot msc endmsc startuml enduml internal endinternal parblock endparblock secreflist endsecreflist f$ f$ f( f) f[ f] f{ f} textblock /textblock link /link'.split(' ');
+  // (f$ closes itself: its v, set after its e, stays)
+  for (let k = 0; k < vs.length; k += 2) {
+    add('e', vs[k + 1]);
+    add('v', vs[k], { end: vs[k + 1] });
+  }
+  add('l', 'defgroup ingroup addtogroup weakgroup name dir file section subsection subsubsection paragraph tableofcontents page mainpage subpage relates related relatesalso relatedalso addindex docbookinclude dontinclude example htmlinclude include maninclude latexinclude rtfinclude snippet verbinclude xmlinclude image dotfile mscfile diafile line skip skipline until noop if ifnot else elseif endif cond endcond concept def fn idlexcept namespace overload property typedef var class interface protocol struct union category template function functiongroup method methodgroup callback const constant enum');
+}
+/** the HTML tags clang reads in a doc comment (CommentHTMLTags.td) */
+const DOC_TAGS = new Set('em strong tt i b big small strike s u font a hr div span h1 h2 h3 h4 h5 h6 code blockquote sub sup img p br pre ins del ul ol li dl dt dd table caption thead tfoot tbody colgroup col tr th td'.split(' '));
+/**
+ * an unknown command's name clang corrects: to the one command one edit from it, when one only is (clang corrects no
+ * name of one letter: each is one edit from b, c and more)
+ */
+function docTypo(name: string): DocCmd | undefined {
+  let found: DocCmd | undefined;
+  let n = 0;
+  for (const [m, c] of DOC_CMDS) if (oneEdit(name, m)) [found, n] = [c, n + 1];
+  return n === 1 ? found : undefined;
+}
+/** a and b (not alike) one insertion, deletion or replacement apart: past where they first differ, the rest alike */
+function oneEdit(a: string, b: string): boolean {
+  const d = a.length - b.length;
+  let i = 0;
+  while (a[i] === b[i]) i++;
+  return a.slice(d >= 0 ? i + 1 : i) === b.slice(d <= 0 ? i + 1 : i);
+}
+const docBlank = (c: string | undefined) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v';
+const docHBlank = (c: string | undefined) => c === ' ' || c === '\t' || c === '\f' || c === '\v';
+const docLetter = (c: string | undefined) => c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+const docDigit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9';
+const docHex = (c: string | undefined) => docDigit(c) || (c !== undefined && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')));
+const docAlnum = (c: string | undefined) => docLetter(c) || docDigit(c);
+const docBlankText = (t: string) => /^[ \t\n\r\f\v]*$/.test(t);
+
+/**
+ * a token of a doc comment: x text (t its text, plain where that is the source's), n a line break, c a command (its
+ * kind), u an unknown command, vb vl ve a verbatim block's open, line and close, vn vt a verbatim line's command and
+ * text, tg id eq q gt sg an HTML start tag's open, attribute name, =, quoted value, > and />, et an end tag (its > too),
+ * eof
+ */
+interface DocTok {
+  k: string;
+  a: number;
+  b: number;
+  t?: string;
+  plain?: boolean;
+  c?: DocCmd;
+}
+
+/**
+ * clang's comment lexer over the doc comments s[start, end) merge (the blanks between them too). Where a comment's text
+ * ends (ce), s has a line break, the * that closes a /* one (its / after) or nothing (the text's end): a test of s[p]
+ * that none of those passes needs no p < ce
+ */
+function docLex(s: string, start: number, end: number): DocTok[] {
+  const out: DocTok[] = [];
+  let i = start;
+  // the comment's text's end; where the lexer is: 0 before a comment, 1 in a // one, 2 in a /* one, 3 after one
+  let ce = start;
+  let at = 0;
+  // its state: v in a verbatim block, l before a verbatim line's text, h in an HTML start tag
+  let st = '';
+  let close = '';
+  const tok = (k: string, b: number, x?: Partial<DocTok>) => {
+    out.push({ k, a: i, b, ...x });
+    i = b;
+  };
+  const text = (b: number) => tok('x', b, { t: s.slice(i, b), plain: true });
+  const blanks = (p: number) => {
+    while (p < ce && docBlank(s[p])) p++;
+    return p;
+  };
+  const lineEnd = (p: number) => {
+    while (p < ce && s[p] !== '\n' && s[p] !== '\r') p++;
+    return p;
+  };
+  const pastBreak = (p: number, e: number) => (p === e ? p : s[p] === '\r' && s[p + 1] === '\n' ? p + 2 : p + 1);
+  // a /* comment's line: its blanks and a * at its start
+  const decoration = () => {
+    let p = i;
+    while (docHBlank(s[p])) p++;
+    if (p < ce && s[p] === '*') i = p + 1;
+  };
+  // a // comment's end: its first line break after no backslash (blanks between)
+  const lineCommentEnd = (p: number) => {
+    for (;;) {
+      while (p < end && s[p] !== '\n' && s[p] !== '\r') p++;
+      let q = p - 1;
+      while (docHBlank(s[q])) q--;
+      if (p === end || s[q] !== '\\') return p;
+      p = pastBreak(p, end);
+    }
+  };
+  // a text token's end: at a line break, a \, @, &, < or a " (but a "..." on one line is text)
+  const textEnd = (p: number) => {
+    for (;;) {
+      while (p < ce && !'\n\r\\@"&<'.includes(s[p])) p++;
+      if (s[p] !== '"') return p;
+      let q = ++p;
+      while (q < ce && s[q] !== '\n' && s[q] !== '\r' && s[q] !== '"') q++;
+      if (s[q] === '"') p = q + 1;
+    }
+  };
+  // a verbatim block's line, to its close or over its line break; its close (a /* one's decoration is so a line's text:
+  // no line is marked)
+  const verbatimLine = () => {
+    const n = lineEnd(i);
+    const p = i + s.slice(i, n).indexOf(close);
+    if (p === i) {
+      tok('ve', i + close.length);
+      st = '';
+    } else tok('vl', p < i ? pastBreak(n, ce) : p);
+  };
+  const command = (c: string) => {
+    let p = i + 1;
+    const d = s[p];
+    if ('\\@&$#<>%".:'.includes(d)) {
+      p += d === ':' && s[p + 1] === ':' ? 2 : 1;
+      return tok('x', p, { t: s.slice(i + 1, p) });
+    }
+    if (!docLetter(d)) return text(p);
+    while (docAlnum(s[p])) p++;
+    if (p === i + 2 && d === 'f' && '$()[]{}'.includes(s[p])) p++;
+    const name = s.slice(i + 1, p);
+    const cmd = DOC_CMDS.get(name) ?? docTypo(name);
+    if (!cmd) return tok('u', p);
+    if (cmd.k === 'v') {
+      close = c + cmd.end;
+      tok('vb', p);
+      st = 'v';
+    } else if (cmd.k === 'l') {
+      tok('vn', p);
+      st = 'l';
+    } else tok('c', p, { c: cmd });
+  };
+  // &name; &#digits; &#xdigits;: text, a blank where the code point is one (a code point wraps at 2^32, as clang's does)
+  const reference = () => {
+    let p = i + 1;
+    let base = 0;
+    if (s[p] === '#') {
+      base = s[++p] === 'x' || s[p] === 'X' ? 16 : 10;
+      if (base === 16) p++;
+    }
+    const from = p;
+    while (base === 16 ? docHex(s[p]) : base ? docDigit(s[p]) : docLetter(s[p])) p++;
+    if (p === from || s[p] !== ';') return text(p);
+    let cp = 0;
+    for (let k = from; k < p; k++) cp = (cp * base + parseInt(s[k], 16)) % 4294967296;
+    // (all that tells is whether it is a blank: a named one is none)
+    tok('x', p + 1, { t: base && [9, 10, 11, 12, 13, 32].includes(cp) ? ' ' : '&' });
+  };
+  const tag = () => {
+    const end = s[i + 1] === '/';
+    const from = end ? blanks(i + 2) : i + 1;
+    let p = from;
+    while (docAlnum(s[p])) p++;
+    if (!DOC_TAGS.has(s.slice(from, p))) return text(p);
+    if (end) {
+      const q = blanks(p);
+      return tok('et', s[q] === '>' ? q + 1 : q);
+    }
+    tok('tg', p);
+    i = blanks(i);
+    if (s[i] === '>' || s[i] === '/' || docLetter(s[i])) st = 'h';
+  };
+  const attribute = () => {
+    const c = s[i];
+    if (docAlnum(c)) {
+      let p = i;
+      while (docAlnum(s[p])) p++;
+      tok('id', p);
+    } else if (c === '=') tok('eq', i + 1);
+    else if (c === '"' || c === "'") {
+      let p = i + 1;
+      while (p < ce && (s[p] !== c || s[p - 1] === '\\')) p++;
+      tok('q', p < ce ? p + 1 : p);
+    } else {
+      if (c === '>') tok('gt', i + 1);
+      else if (s[i + 1] === '>') tok('sg', i + 2);
+      else text(i + 1);
+      st = '';
+      return;
+    }
+    i = blanks(i);
+    const d = s[i];
+    if (!(docLetter(d) || d === '=' || d === '"' || d === "'" || d === '>' || d === '/')) st = '';
+  };
+  for (;;) {
+    if (at === 0) {
+      if (i === end) {
+        tok('eof', i);
+        return out;
+      }
+      const line = s[i + 1] === '/';
+      i += 2;
+      // its third character (a doc comment's: / or ! of a //, * or ! of a /*), but the * of a /**/
+      if (line || s[i] === '!' || s[i + 1] !== '/') i++;
+      if (s[i] === '<') i++;
+      if (line) {
+        at = 1;
+        if (st !== 'v') st = '';
+        ce = lineCommentEnd(i);
+      } else {
+        at = 2;
+        st = '';
+        ce = s.indexOf('*/', i);
+      }
+    } else if (at === 3) {
+      let e = i;
+      while (e < end && s[e] !== '/') e++;
+      tok('n', e);
+      at = 0;
+    } else if (i === ce) {
+      if (at === 2) tok('n', i + 2);
+      at = 3;
+    } else if (st === 'v') verbatimLine();
+    else if (st === 'l') {
+      tok('vt', lineEnd(i));
+      st = '';
+    } else if (st === 'h') attribute();
+    else if (s[i] === '\\' || s[i] === '@') command(s[i]);
+    else if (s[i] === '&') reference();
+    else if (s[i] === '<') tag();
+    else if (s[i] === '\n' || s[i] === '\r') {
+      tok('n', pastBreak(i, ce));
+      if (at === 2) decoration();
+    } else text(textEnd(i));
+  }
+}
+
+/**
+ * clang's comment parser over a doc comment's tokens (docLex): mark each span that is code, each command, its
+ * arguments as clang's TextTokenRetokenizer reads them (a word, \param's [dir] first: over one line break to the text
+ * after it, that break lost), each HTML tag, and a block command's paragraph's first character that is no blank (where
+ * it is a reference or an escape, all of it): its paragraph empty or not. Where that first content is a command or a
+ * tag on a later line (marked itself), a character of that line that is no blank, before it (a decoration, the //)
+ * or else after it: a blank line put between empties the paragraph, which no span marked changes but this one
+ */
+function docParse(s: string, ts: DocTok[], mark: (a: number, b: number) => void): void {
+  let ti = 1;
+  let tok = ts[0];
+  const more: DocTok[] = [];
+  const next = () => {
+    // (never past the eof: each loop stops there)
+    tok = more.pop() ?? ts[ti++];
+  };
+  // (a call: tok changes under it)
+  const kind = (): string => tok.k;
+  const back = (t: DocTok) => {
+    more.push(tok);
+    tok = t;
+  };
+  const isBlock = () => kind() === 'c' && (tok.c!.k === 'b' || tok.c!.k === 'p' || tok.c!.k === 't');
+  const take = () => {
+    mark(tok.a, tok.b);
+    const c = tok.c!;
+    next();
+    return c;
+  };
+  // the text tokens from tok on, a character at a time
+  const retok = () => {
+    const rt: DocTok[] = [];
+    let cur = 0;
+    let off = 0;
+    // (once it adds none, it adds none again)
+    const add = () => {
+      if (kind() === 'n') {
+        const nl = tok;
+        next();
+        if (kind() !== 'x') back(nl);
+      }
+      if (kind() === 'x') {
+        rt.push(tok);
+        next();
+      }
+    };
+    const eat = () => {
+      if (++off < rt[cur].t!.length) return;
+      cur++;
+      off = 0;
+      if (cur === rt.length) add();
+    };
+    const here = () => {
+      const t = rt[cur];
+      return t.plain ? [t.a + off, t.a + off + 1] : [t.a, t.b];
+    };
+    const blank = () => docBlank(rt[cur].t![off]);
+    // a word (open: a [...] one), marked: its end; 0 for none
+    const word = (open?: string): number => {
+      const [c0, o0] = [cur, off];
+      while (cur < rt.length && blank()) eat();
+      // (none: what it passed is blank text, which no paragraph reads, so nothing to put back)
+      if (cur === rt.length || (open && rt[cur].t![off] !== open)) return 0;
+      const a = here()[0];
+      let b = a;
+      let c = '';
+      while (cur < rt.length && (open ? c !== ']' : !blank())) {
+        c = rt[cur].t![off];
+        b = here()[1];
+        eat();
+      }
+      if (open && c !== ']') {
+        [cur, off] = [c0, o0];
+        return 0;
+      }
+      mark(a, b);
+      return b;
+    };
+    add();
+    return {
+      word,
+      // what the words leave: the rest of the token they stop in (no word stops in an escape or a reference: none has a
+      // blank or a ]), the tokens after it
+      rest: () => {
+        const t = rt[cur];
+        if (!t) return;
+        more.push(tok, ...rt.slice(cur + 1).reverse());
+        tok = { ...t, a: t.a + off, t: t.t!.slice(off) };
+      },
+    };
+  };
+  const startTag = () => {
+    const a = tok.a;
+    let b = tok.b;
+    const eat = () => {
+      b = tok.b;
+      next();
+    };
+    // its attributes, malformed or not, and its > or />: clang's recovery takes them all
+    next();
+    while (kind() === 'id' || kind() === 'eq' || kind() === 'q') eat();
+    if (kind() === 'gt' || kind() === 'sg') eat();
+    mark(a, b);
+  };
+  // a paragraph, to a blank line (its second break left), a block command, a verbatim block or line or the end: its
+  // first content that is no blank text
+  const paragraph = (): DocTok | undefined => {
+    let first: DocTok | undefined;
+    for (;;) {
+      const k = kind();
+      if (k === 'vb' || k === 'vn' || k === 'eof' || isBlock()) return first;
+      if (k === 'n') {
+        next();
+        // (blank text: read by none)
+        if (kind() === 'x' && docBlankText(tok.t!)) next();
+        if (kind() === 'n') return first;
+        continue;
+      }
+      if (k === 'c' && tok.c!.k === 'e') {
+        take();
+        continue;
+      }
+      if (k === 'x') {
+        if (!docBlankText(tok.t!)) first ??= tok;
+        next();
+        continue;
+      }
+      first ??= tok;
+      if (k === 'tg') startTag();
+      else if (k === 'c') {
+        // (what its words leave is text: no mark, and first is this command)
+        const c = take();
+        const r = retok();
+        for (let m = 0; m < (c.n ?? 0) && r.word(); m++);
+      } else {
+        // an unknown command, an end tag, a verbatim block's close
+        mark(tok.a, tok.b);
+        next();
+      }
+    }
+  };
+  const block = () => {
+    let end = tok.b;
+    const c = take();
+    if (c.k !== 'b' || c.n) {
+      const r = retok();
+      if (c.k === 'p') end = r.word('[') || end;
+      for (let m = 0, w = 0; m < (c.k === 'b' ? c.n! : 1) && (w = r.word()); m++) end = w;
+      r.rest();
+    }
+    // (empty where a block command comes first)
+    const f = paragraph();
+    if (!f || c.empty) return;
+    if (f.k === 'x') {
+      const p = f.plain ? f.a + f.t!.search(/[^ \t\n\r\f\v]/) : f.a;
+      mark(p, f.plain ? p + 1 : f.b);
+    } else if (/[\n\r]/.test(s.slice(end, f.a))) {
+      // a command or a tag, marked, on a line after it: a character on its line too (a decoration, a //; else one after
+      // it), as a blank line between (no code) makes the paragraph empty
+      let q = f.a - 1;
+      while (docHBlank(s[q])) q--;
+      if (s[q] === '\n' || s[q] === '\r') {
+        q = f.b;
+        while (docHBlank(s[q])) q++;
+      }
+      if (s[q] !== '\n' && s[q] !== '\r') mark(q, q + 1);
+    }
+  };
+  // (a verbatim block's close, as any token no paragraph reads, is marked in the paragraph after it)
+  for (;;) {
+    const k = kind();
+    if (k === 'eof') return;
+    if (k === 'vb') {
+      take();
+      while (kind() === 'vl' || kind() === 'n') next();
+    } else if (k === 'vn') {
+      // and its text, or else the break there (a break at the top is nothing), as clang's parser takes either
+      take();
+      next();
+    } else if (isBlock()) block();
+    else paragraph();
+  }
+}
+
+/**
+ * The spans of a C or C++ text's comments (cs: all of them, sorted) that are code to clang's -Wdocumentation (§124), by
+ * comment. clang merges doc comments with blanks only between them (one line break at most) and alike in being
+ * trailing or not; a declaration takes the last group before it but where a ;, {, }, # or @ comes between (in a
+ * comment too), or a trailing one on its line after it (a field, a variable, an enumerator). In a group a
+ * declaration may take (code follows it before any of those, or a trailing one has code before it on its line), what
+ * docParse marks; and where it has any: the < of each comment of it (a trailing one), the mark of the group after it
+ * where none of ;{}#@ comes between (it may take the declaration, or have been one with it), each ;{}#@ in a comment
+ * after it to one in code or the next doc comment (clang no longer attaches it). And the < of a //< or /*< anywhere:
+ * clang warns it is no trailing doc comment. Each comment with any span marked has its // or /* marked too: a / put
+ * before a line of it that is all marked (/// <em) uncomments it, which no other span marked shows.
+ */
+function cDocPieces(s: string, cs: CommentSpan[]): Map<number, CommentSpan[]> {
+  const out = new Map<number, CommentSpan[]>();
+  const put = (i: number, a: number, b: number) => {
+    const l = out.get(i);
+    if (l) l.push([a, b]);
+    else out.set(i, [[a, b]]);
+  };
+  const breaks = (x: number, y: number) => /[;{}#@]/.test(s.slice(x, y));
+  // each comment: a doc comment, a trailing one
+  // (a comment of 2 or 3 characters, // or ///, has a line break or the end after it)
+  const doc = cs.map(([a]) => s[a + 2] === '!' || s[a + 2] === s[a + 1]);
+  const trail = cs.map(([a]) => s[a + 3] === '<');
+  // the groups, [first, last] comment
+  const gs: [number, number][] = [];
+  cs.forEach(([a], i) => {
+    if (s[a + 2] === '<') put(i, a + 2, a + 3);
+    if (!doc[i]) return;
+    const g = gs[gs.length - 1];
+    if (g && trail[g[0]] === trail[i] && oneBreak(s, cs[g[1]][1], a)) g[1] = i;
+    else gs.push([i, i]);
+  });
+  let last = false;
+  let lastEnd = 0;
+  for (const [g0, g1] of gs) {
+    const [a, b] = [cs[g0][0], cs[g1][1]];
+    if (last && !breaks(lastEnd, a)) put(g0, a, a + (trail[g0] ? 4 : 3));
+    // where the code after it starts, and the comment after that
+    let p = b;
+    let k = g1 + 1;
+    let may = false;
+    if (trail[g0]) {
+      // code before it on its line (after a doc comment there)
+      let ls = a;
+      while (ls > 0 && s[ls - 1] !== '\n' && s[ls - 1] !== '\r') ls--;
+      for (let hi = a, j = g0 - 1; ; hi = cs[j--][0]) {
+        const lo = j >= 0 ? Math.max(cs[j][1], ls) : ls;
+        for (let q = lo; q < hi && !may; q++) may = !docBlank(s[q]);
+        if (may || lo === ls || doc[j]) break;
+      }
+    } else
+      for (;;) {
+        const stop = k < cs.length ? cs[k][0] : s.length;
+        while (docBlank(s[p])) p++;
+        if (p < stop) {
+          may = !';{}#'.includes(s[p]);
+          break;
+        }
+        if (k === cs.length || doc[k] || breaks(cs[k][0], cs[k][1])) {
+          break;
+        }
+        p = cs[k++][1];
+      }
+    const ms: CommentSpan[] = [];
+    if (may) docParse(s, docLex(s, a, b), (x, y) => ms.push([x, y]));
+    last = ms.length > 0;
+    lastEnd = b;
+    if (!last) continue;
+    // by comment: the spans merged and in order, swept once (a group may hold many comments, docParse many spans)
+    const us = union(ms);
+    for (let i = g0, j = 0; i <= g1; i++) {
+      const [x, y] = cs[i];
+      while (j < us.length && us[j][1] <= x) j++;
+      for (let q = j; q < us.length && us[q][0] < y; q++) put(i, Math.max(us[q][0], x), Math.min(us[q][1], y));
+      if (trail[i]) put(i, x + 3, x + 4);
+    }
+    if (trail[g0]) continue;
+    for (;;) {
+      const stop = k < cs.length ? cs[k][0] : s.length;
+      if (breaks(p, stop) || k === cs.length || doc[k]) break;
+      const [x, y] = cs[k];
+      let hit = false;
+      for (let q = x; q < y; q++)
+        if (';{}#@'.includes(s[q])) {
+          put(k, q, q + 1);
+          hit = true;
+        }
+      if (hit) break;
+      p = cs[k++][1];
+    }
+  }
+  // a comment with any: its mark too (no code is //, /*: its line is no line of code)
+  for (const [i, l] of out) l.push([cs[i][0], cs[i][0] + 2]);
+  return out;
+}
+
+/** blanks only from x to y, with one line break at most (\r\n and \n\r one), as clang merges doc comments */
+function oneBreak(s: string, x: number, y: number): boolean {
+  let n = 0;
+  for (let k = x; k < y; k++) {
+    const c = s[k];
+    if (c === '\n' || c === '\r') {
+      if (++n > 1) return false;
+      if ((s[k + 1] === '\n' || s[k + 1] === '\r') && s[k + 1] !== c) k++;
+    } else if (!docHBlank(c)) return false;
+  }
+  return true;
+}
+
+/**
  * SQL: '...' and "..." ('' and "" in them), `...` (MySQL's names), [...] on its line (SQL Server's), E'...' (a backslash
  * escapes), $tag$...$tag$ (PostgreSQL's; the body of a function or DO block in plpgsql or sql read as SQL, its
  * comments comments). undefined for a quote after an odd run of backslashes: a close in PostgreSQL, an escape in
@@ -1220,7 +1773,7 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   {
     ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
     // a // comment goes on over a line that ends with a backslash (a \r ends one too); a fallthrough comment GCC reads, one gcc or clang warns about
-    scan: { line: '//', lineEnd: continuedEnd(cContinued, CR), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) || cWarned(t), opaque: (s) => C_APART.test(s) },
+    scan: { line: '//', lineEnd: continuedEnd(cContinued, CR), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) || cWarned(t), opaque: (s) => C_APART.test(s), pieces: cDocPieces },
   },
   {
     ext: /(?:^|\/)(?:GNU)?[Mm]akefile$|\.(?:mk|make)$/,
@@ -1576,6 +2129,9 @@ export function lexOf(file: string, text: string): Lexed | undefined {
     // (none a reader rejects)
     if (comments && !comments.some(([a, b]) => L!.rejects?.(text.slice(a, b), text, a))) {
       r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
+      // (C's doc comments: what clang reads in them, apart from their prose)
+      const ps = L!.pieces?.(text, comments);
+      if (ps?.size) Object.assign(r, apart(comments, r.kept, ps));
       // (Go's examples whole: their comments are code, and their // Output: lines compared)
       if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? [])]), tokens: L!.squeeze };
     }
@@ -1675,6 +2231,27 @@ export function stringTails(lex: Lexed, text: string, types: boolean): Set<numbe
 export function squeezeOf(lex: Lexed, all = false): Squeeze | undefined {
   if (!lex.squeeze || all || !lex.kept.some(Boolean)) return lex.squeeze;
   return { ...lex.squeeze, keep: union([...lex.squeeze.keep, ...lex.comments.filter((_, i) => lex.kept[i])]) };
+}
+
+/** comments with the spans in them that are code (by comment) apart: those spans kept, the rest of the comment not (§124) */
+function apart(cs: CommentSpan[], kept: boolean[], ps: Map<number, CommentSpan[]>): Pick<Lexed, 'comments' | 'kept'> {
+  const r: Pick<Lexed, 'comments' | 'kept'> = { comments: [], kept: [] };
+  const add = (a: number, b: number, k: boolean) => {
+    r.comments.push([a, b]);
+    r.kept.push(k);
+  };
+  cs.forEach(([a, b], i) => {
+    const p = kept[i] ? undefined : ps.get(i);
+    if (!p) return add(a, b, kept[i]);
+    let at = a;
+    for (const [x, y] of union(p)) {
+      if (x > at) add(at, x, false);
+      add(x, y, true);
+      at = y;
+    }
+    if (at < b) add(at, b, false);
+  });
+  return r;
 }
 
 /** spans as one sorted list, those that overlap or meet merged */

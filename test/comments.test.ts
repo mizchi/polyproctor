@@ -1274,3 +1274,202 @@ test('comments: a C or C++ comment that gcc or clang warns about is code, and wh
   // what is no comment is code all the same: a bidi control in a string
   assert.deepEqual(code('a.c', 'const char *s = "\u202E";\n'), ['const char*s="\u202E";', '']);
 });
+test("comments: what clang's -Wdocumentation reads in a C or C++ doc comment is code, its prose not (§124)", () => {
+  for (const f of ['a.c', 'a.h', 'a.cc', 'a.hpp', 'a.cu']) {
+    // a command, its arguments, an HTML tag, and the first char of a block command's paragraph (empty, it warns); a
+    // verbatim block's text, an entity (no warning), the rest of a paragraph: prose. And each comment's // or /*
+    assert.equal(
+      marked(f, '/// \\brief Hi <b>x</b> &amp;\n/// \\param[in] x the \\c val\n/// \\code\n/// y\n/// \\endcode\nint f(int x);\n'),
+      '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪H⟫‹i ›⟪<b>⟫‹x›⟪</b>⟫‹ &amp;›\n⟪//⟫‹/ ›⟪\\param[in]⟫‹ ›⟪x⟫‹ ›⟪t⟫‹he ›⟪\\c⟫‹ ›⟪val⟫\n⟪//⟫‹/ ›⟪\\code⟫\n‹/// y›\n⟪//⟫‹/ ›⟪\\endcode⟫\nint f(int x);\n',
+      f,
+    );
+    assert.deepEqual(code(f, '/// \\param x the value\nint f(int x);\n'), ['// \\param x t', 'int f(int x);', '']);
+    // so a change to the prose is none to the code; one to a parameter's name (\param y: no such parameter) is
+    for (const t of ['/// \\param x the number\nint f(int x);\n', '/// \\param x   the value\nint f(int x);\n', '/// \\param x the  value.\nint f(int x);\n'])
+      assert.deepEqual(code(f, t), ['// \\param x t', 'int f(int x);', ''], JSON.stringify(t));
+    assert.deepEqual(code(f, '/// \\param y the value\nint f(int x);\n'), ['// \\param y t', 'int f(int x);', '']);
+    // //! and /*! too; a block comment's decorations prose
+    assert.equal(marked(f, '//! \\param x\nint f(int x);\n'), '⟪//⟫‹! ›⟪\\param⟫‹ ›⟪x⟫\nint f(int x);\n');
+    assert.equal(marked(f, '/*! \\param x */ int f(int x);\n'), '⟪/*⟫‹! ›⟪\\param⟫‹ ›⟪x⟫‹ */› int f(int x);\n');
+    assert.equal(marked(f, '/**\n * \\param a  first\n * \\returns  r\n */\nint f(int a);\n'), '⟪/*⟫‹*\n * ›⟪\\param⟫‹ ›⟪a⟫‹  ›⟪f⟫‹irst\n * ›⟪\\returns⟫‹  ›⟪r⟫‹\n */›\nint f(int a);\n');
+    // a paragraph that a blank line ends empty: no first char; one that goes on in the next line: its first char there
+    assert.equal(marked(f, '/// \\param x\n///\n/// text\nint f(int x);\n'), '⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫\n‹///›\n‹/// text›\nint f(int x);\n');
+    assert.equal(marked(f, '/// \\param x\n/// text\nint f(int x);\n'), '⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫\n⟪//⟫‹/ ›⟪t⟫‹ext›\nint f(int x);\n');
+    // a paragraph that starts with a command on a later line: a char on that line, the decoration before it (a blank
+    // line put between empties the paragraph)
+    assert.equal(marked(f, '/**\n * \\brief\n * \\c x\n */\nint f();\n'), '⟪/*⟫‹*\n * ›⟪\\brief⟫‹\n ›⟪*⟫‹ ›⟪\\c⟫‹ ›⟪x⟫‹\n */›\nint f();\n');
+    // an entity that is a blank (&#32;) is none, one that is not is the first char whole
+    assert.equal(marked(f, '/// \\param x &#32;\n/// \\param y &amp;\nint f(int x, int y);\n'), '⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫‹ &#32;›\n⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪y⟫‹ ›⟪&amp;⟫\nint f(int x, int y);\n');
+    // an attribute of a tag; a verbatim line's text (\fn: clang checks the kind of the declaration, not the text)
+    assert.equal(marked(f, '/// <a href="u">t</a>\nint f();\n'), '⟪//⟫‹/ ›⟪<a href="u">⟫‹t›⟪</a>⟫\nint f();\n');
+    assert.equal(marked(f, '/// \\fn void g()\n/// \\param x\nint f(int x);\n'), '⟪//⟫‹/ ›⟪\\fn⟫‹ void g()›\n⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫\nint f(int x);\n');
+    assert.equal(marked(f, '/// \\verbatim \\param x\n/// \\endverbatim\nint f(int x);\n'), '⟪//⟫‹/ ›⟪\\verbatim⟫‹ \\param x›\n⟪//⟫‹/ ›⟪\\endverbatim⟫\nint f(int x);\n');
+    // no command in a quoted string of one line, nor an escape; a tag that is no tag (<em with no >) is one to clang
+    assert.equal(marked(f, '/// "\\param q" \\\\ \\@ x\nint f();\n'), '‹/// "\\param q" \\\\ \\@ x›\nint f();\n');
+    assert.equal(marked(f, '/// <em\nint f();\n'), '⟪//⟫‹/ ›⟪<em⟫\nint f();\n');
+    // a name one edit from one command is that command (\Param: \param); from two (\parm: \param, \par), unknown
+    // (-Wdocumentation-unknown-command), and inline: the paragraph's first content, its line's char before it
+    assert.equal(marked(f, '/// \\Param a\n/// \\parm b c\nint f(int a);\n'), '⟪//⟫‹/ ›⟪\\Param⟫‹ ›⟪a⟫\n⟪///⟫‹ ›⟪\\parm⟫‹ b c›\nint f(int a);\n');
+    // no doc comment: //, /* (a doc comment's // and /* are no doc comment's either: a third / uncomments a line of it)
+    assert.equal(marked(f, '// \\param x\nint f(int x);\n'), '‹// \\param x›\nint f(int x);\n');
+    assert.equal(marked(f, '/* \\param x */\nint f(int x);\n'), '‹/* \\param x */›\nint f(int x);\n');
+    // a group that clang attaches to no declaration: before a #, a ;, a doc comment, or the end
+    for (const t of ['/** \\param x */\n#define X 1\nint f(int x);\n', '/// \\param x\n# define A 1\nint f(int x);\n', '/// \\param x\n;\n', '/// \\param x\n\n/// text\nint f(int x);\n', '/// \\param x\n'])
+      assert.equal(marked(f, t)?.replace(/[‹›]/g, ''), t, JSON.stringify(t));
+    // an ordinary comment between: none, unless it holds a ;{}#@ (clang's attachment stops there): those are code
+    assert.equal(marked(f, '/// \\param x\n/// t\nint /* a */ f(int x);\n'), '⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫\n⟪//⟫‹/ ›⟪t⟫\nint ‹/* a */› f(int x);\n');
+    assert.equal(marked(f, '/// \\param x\nint /* a;b */ f(int x); // c;d\n'), '⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫\nint ⟪/*⟫‹ a›⟪;⟫‹b */› f(int x); ‹// c;d›\n');
+    // a trailing comment's < (a < put after another's /// joins them); the next group's ///, and //< and /*< (clang
+    // warns: not a trailing comment)
+    assert.equal(marked(f, 'int v; ///< \\brief\n       ///< more\n'), 'int v; ⟪//⟫‹/›⟪<⟫‹ ›⟪\\brief⟫\n       ⟪//⟫‹/›⟪<⟫‹ ›⟪m⟫‹ore›\n');
+    assert.equal(marked(f, 'int v; ///< \\brief\n/// text\nint w;\n'), 'int v; ⟪//⟫‹/›⟪<⟫‹ ›⟪\\brief⟫\n⟪///⟫‹ text›\nint w;\n');
+    assert.equal(marked(f, '//< x\n/*< y */ int z;\n'), '⟪//<⟫‹ x›\n⟪/*<⟫‹ y */› int z;\n');
+    // two block comments with a blank between are one group to clang, its */ the end of a paragraph
+    assert.equal(marked(f, '/** \\param x */ /** y */ int f(int x);\n'), '⟪/*⟫‹* ›⟪\\param⟫‹ ›⟪x⟫‹ */› ‹/** y */› int f(int x);\n');
+    // \r\n
+    assert.equal(marked(f, '/// \\param x\r\n/// t\r\nint f(int x);\r\n'), '⟪//⟫‹/ ›⟪\\param⟫‹ ›⟪x⟫‹\r›\n⟪//⟫‹/ ›⟪t⟫‹\r›\nint f(int x);\r\n');
+    // a comment kept whole (§123: a fallthrough, a bidi control) is so still
+    assert.equal(marked(f, '/// fall through \\param x\nint f(int x);\n'), '⟪/// fall through \\param x⟫\nint f(int x);\n');
+    assert.equal(marked(f, '/// \\param x \u202E\u202C\nint f(int x);\n'), '⟪/// \\param x \u202E\u202C⟫\nint f(int x);\n');
+  }
+  // other languages read none of it
+  for (const [f, d] of [['a.js', 'function f(x) {}'], ['a.ts', 'function f(x: number) {}'], ['a.java', 'class A { int f(int x) { return x; } }'], ['a.rs', 'fn f(x: i32) {}'], ['a.cs', 'class A { int f(int x) => x; }'], ['a.go', 'func f(x int) {}']])
+    assert.deepEqual(lexOf(f, `/** \\param x @param y */\n${d}\n`)?.kept, [false], f);
+});
+
+test("comments: clang's -Wdocumentation reading at its edges: commands, typos, arguments, tags, references, verbatim, groups (§124)", () => {
+  // (a.cc: each tells apart a reading that is one step off: a command one edit from two is no typo, \A and \Z are letters,
+  // a reference is a blank or not, a hex one ends at a g, a trailing comment's line starts at a lone \r too, a * a
+  // backslash carries a // comment on to is text, no decoration)
+  const cases: [string, string, string | undefined][] = [
+    ['a.cc', '/** <img s\'\' a*/i', '⟪/*⟫‹* ›⟪<img s\'\' a⟫‹*/›i'],
+    ['a.cc', '/**\\paam"\n"*/i', '⟪/*⟫‹*›⟪\\paam"\n"⟫‹*/›i'],
+    ['a.cc', '/**@pam\\f}\\":*/*', '⟪/*⟫‹*›⟪@pam\\f}\\"⟫‹:*/›*'],
+    ['a.cc', '/*!\\aram &\v\n\t\r&*/t', '⟪/*⟫‹!›⟪\\aram⟫‹ ›⟪&⟫‹\v\n\t\r&*/›t'],
+    ['a.cc', '/** <b />*/i', '⟪/*⟫‹* ›⟪<b />⟫‹*/›i'],
+    ['a.cc', '/**\\resul\r\\a\f*/i', '⟪/*⟫‹*›⟪\\resul⟫‹\r›⟪\\a⟫‹\f›⟪*⟫‹/›i'],
+    ['a.cc', 't/*/*//*!<\\f$\\f$*/', 't‹/*/*/›⟪/*⟫‹!›⟪<\\f$\\f$⟫‹*/›'],
+    ['a.cc', '//!\\exceptio\r//!&#xD;\ri', '⟪//⟫‹!›⟪\\exceptio⟫\r‹//!&#xD;›\ri'],
+    ['a.cc', '/**\\e\n **/i', '⟪/*⟫‹*›⟪\\e⟫‹\n **/›i'],
+    ['a.cc', '///\t</em&\ni', '⟪//⟫‹/\t›⟪</em⟫‹&›\ni'],
+    ['a.cc', '/**\\enu}<b*/@', '⟪/*⟫‹*›⟪\\enu⟫‹}<b*/›@'],
+    ['a.cc', '""/**/ ///<<b', '«""»‹/**/› ‹///<<b›'],
+    ['a.cc', '/**/\n@', '‹/**/›\n@'],
+    ['a.cc', '//!\\retva\\\\ >\nx', '⟪//⟫‹!›⟪\\retva\\\\⟫‹ ›⟪>⟫\nx'],
+    ['a.cc', '/**\\templatefiel\n<b*/@', '⟪/*⟫‹*›⟪\\templatefiel⟫‹\n›⟪<b*⟫‹/›@'],
+    ['a.cc', '/// \\code &amp;\n/// \\retval &#x20;\n/// \\\\\n\nint v0;\n', '⟪//⟫‹/ ›⟪\\code⟫‹ &amp;›\n‹/// \\retval &#x20;›\n⟪/// \\\\\n⟫\nint v0;\n'],
+    ['a.cc', 'i/**<b*/', 'i‹/**<b*/›'],
+    ['a.cc', '////<a h\'\rx', '⟪//⟫‹//›⟪<a h\'⟫\rx'],
+    ['a.cc', '///\\a\n\r/**/x', '⟪//⟫‹/›⟪\\a⟫\n\r‹/**/›x'],
+    ['a.cc', '/**\\f$a\\f$*/i', '⟪/*⟫‹*›⟪\\f$⟫‹a›⟪\\f$⟫‹*/›i'],
+    ['a.cc', '/**\\xrefite a bc*/v', '⟪/*⟫‹*›⟪\\xrefite⟫‹ ›⟪a⟫‹ ›⟪bc⟫‹*/›v'],
+    ['a.cc', '///\\resul\n///\\::\r""', '⟪//⟫‹/›⟪\\resul⟫\n⟪//⟫‹/›⟪\\::⟫\r«""»'],
+    ['a.cc', '/**\\do\r\\t*/x', '⟪/*⟫‹*›⟪\\do⟫‹\r\\t*/›x'],
+    ['a.cc', '///\\par&#x;\ni', '⟪//⟫‹/›⟪\\par&⟫‹#x;›\ni'],
+    ['a.cc', 'v/**<\\pam\r\nz*/', 'v⟪/*⟫‹*›⟪<\\pam⟫‹\r\n›⟪z⟫‹*/›'],
+    ['a.cc', '/*!<*/\nx///<\\c', '‹/*!<*/›\nx⟪//⟫‹/›⟪<\\c⟫'],
+    ['a.cc', '//!$<a h""\\p \ni', '⟪//⟫‹!$›⟪<a h""\\p⟫‹ ›\ni'],
+    ['a.cc', '\n""/* *////<\\aram&#11;\\n', '\n«""»‹/* */›⟪//⟫‹/›⟪<\\aram⟫‹&#11;›⟪\\n⟫'],
+    ['a.cc', '//!<\t!&#11;\\.\t\r\n\r\n// #\r\n#define X 1 //!<\\li "unterminated\t<b ==\\note  \\1 {', '‹//!<\t!&#11;\\.\t\r›\n\r\n‹// #\r›\n#define X 1 ⟪//⟫‹!›⟪<\\li⟫‹ ›⟪"⟫‹unterminated\t›⟪<b⟫‹ ==›⟪\\note⟫‹  ›⟪\\⟫‹1 {›'],
+    ['a.cc', '///\\n/\nv', '⟪//⟫‹/›⟪\\n⟫‹/›\nv'],
+    ['a.cc', '/**//*!\\paam[\n </\r**/e', '‹/**/›⟪/*⟫‹!›⟪\\paam[⟫‹\n ›⟪<⟫‹/\r**/›e'],
+    ['a.cc', '/**<\\retval\v<a "x">\n\r*\f\f\n\r*\\tparam\t\\f}   \v \n */\nint k(int x) { return x; } /// \\pram\n///"\\param q"\\\\ \n/* ; \n\v//\v\\fn \\anchor\f//\n\n**/\n/* @ */\nstruct S { int m; };\n', '‹/**<\\retval\v<a "x">\n\r*\f\f\n\r*\\tparam\t\\f}   \v \n */›\nint k(int x) { return x; } ⟪//⟫‹/ ›⟪\\pram⟫\n⟪///"\\param q"\\\\ \n/* ; ⟫\n\v‹//\v\\fn \\anchor\f//›\n\n**/\n⟪/*⟫‹ ›⟪@⟫‹ */›\nstruct S { int m; };\n'],
+    ['a.cc', ';/*!<@\n*/', ';‹/*!<@\n*/›'],
+    ['a.cc', '//!\t<\\t\rx', '⟪//⟫‹!\t<›⟪\\t⟫\rx'],
+    ['a.cc', '/** <b >*/i', '⟪/*⟫‹* ›⟪<b >⟫‹*/›i'],
+    ['a.cc', '/*!f<a h =*/i', '⟪/*⟫‹!f›⟪<a h =⟫‹*/›i'],
+    ['a.cc', '/**\\pam\n\\c\r*/*', '⟪/*⟫‹*›⟪\\pam⟫‹\n›⟪\\c⟫‹\r*/›*'],
+    ['a.cc', '/**&#1114112;*/i', '‹/**&#1114112;*/›i'],
+    ['a.cc', '/! </td> \\todo\n//! *\\\\\n/! &#x20;\nint w20; ///< \\param q ///< <b>\n', '/! </td> \\todo\n⟪//! *\\\\\n/! &#x20;⟫\nint w20; ⟪//⟫‹/›⟪<⟫‹ ›⟪\\param⟫‹ ›⟪q⟫‹ ›⟪/⟫‹//< ›⟪<b>⟫\n'],
+    ['a.cc', 'f(); /*** <a href=u>\\throws  \n   text\v\r */\r\n/*!< /*\\docbookonly\f\r\n * <a href="u">\n\r\r\n * <a href=\'x-  text"a" \n<B>\n\r */\r\n// #\r\nint f(int x);\r\n//\t\\f\f\\fn&#9;\r\r//\\\\\f\\endcode \\class\r\r////  &#13; \\1  \\px  \r\n\t\r\n#define X 1//!<\t\\\\\f', 'f(); ‹/*** <a href=u>\\throws  \n   text\v\r */›\r\n⟪/*!< /*\\docbookonly\f\r\n * <a href="u">\n\r\r\n * <a href=\'x-  text"a" \n<B>\n\r */⟫\r\n‹// #\r›\nint f(int x);\r\n‹//\t\\f\f\\fn&#9;›\r\r‹//\\\\\f\\endcode \\class›\r\r‹////  &#13; \\1  \\px  \r›\n\t\r\n#define X 1‹//!<\t\\\\\f›'],
+    ['a.cc', '@//!<a', '@‹//!<a›'],
+    ['a.cc', '//!\\fn[\ni', '⟪//⟫‹!›⟪\\fn⟫‹[›\ni'],
+    ['a.cc', '////<b/ \rx', '⟪//⟫‹//›⟪<b⟫‹/ ›\rx'],
+    ['a.cc', '/**\\li\n\na*/i', '⟪/*⟫‹*›⟪\\li⟫‹\n\na*/›i'],
+    ['a.cc', '///\\f{\n///\\P\ni', '⟪//⟫‹/›⟪\\f{⟫\n‹///\\P›\ni'],
+    ['a.cc', '///\\sa g\\pam\ne', '⟪//⟫‹/›⟪\\sa⟫‹ ›⟪g\\pam⟫\ne'],
+    ['a.cc', '/** <a h"\\" */*', '⟪/*⟫‹* ›⟪<a h"\\" ⟫‹*/›*'],
+    ['a.cc', '/**\\f{*//** */*', '⟪/*⟫‹*›⟪\\f{⟫‹*/›‹/** */›*'],
+    ['a.cc', '//!\\pam\r//!\v<b\nv', '⟪//⟫‹!›⟪\\pam⟫\r⟪//!⟫‹\v›⟪<b⟫\nv'],
+    ['a.cc', '{/**<\\noe&#X2;*/', '{⟪/*⟫‹*›⟪<\\noe&#X2;⟫‹*/›'],
+    ['a.cc', '/*!/<em*/\r\n/**/f', '⟪/*⟫‹!/›⟪<em⟫‹*/›\r\n‹/**/›f'],
+    ['a.cc', '/**\\deprecate&*/f', '⟪/*⟫‹*›⟪\\deprecate⟫‹&*/›f'],
+    ['a.cc', '/*! <img s""/>*/""', '⟪/*⟫‹! ›⟪<img s""/>⟫‹*/›«""»'],
+    ['a.cc', '/*!\\manonl*///!@\ri', '⟪/*⟫‹!›⟪\\manonl⟫‹*/›‹//!@›\ri'],
+    ['a.cc', '/**//**\\detail\r \n&*/i', '‹/**/›⟪/*⟫‹*›⟪\\detail⟫‹\r \n&*/›i'],
+    ['a.cc', '//!\\z\ns', '⟪//⟫‹!›⟪\\z⟫\ns'],
+    ['a.cc', '@//!<\\:<a', '@⟪//⟫‹!›⟪<⟫‹\\:›⟪<a⟫'],
+    ['a.cc', 'i///<\\p]a', 'i⟪//⟫‹/›⟪<\\p]a⟫'],
+    ['a.cc', '//! <b/\n@', '⟪//⟫‹! ›⟪<b⟫‹/›\n@'],
+    ['a.cc', '/**\r\\e*/@', '⟪/*⟫‹*\r›⟪\\e⟫‹*/›@'],
+    ['a.cc', '/**\\e\n**/i', '⟪/*⟫‹*›⟪\\e⟫‹\n**/›i'],
+    ['a.cc', 'i///<\\p= q', 'i⟪//⟫‹/›⟪<\\p=⟫‹ q›'],
+    ['a.cc', '///\\aram\rx', '⟪//⟫‹/›⟪\\aram⟫\rx'],
+    ['a.cc', '//!\\f)/\r""', '⟪//⟫‹!›⟪\\f)⟫‹/›\r«""»'],
+    ['a.cc', '///\\b&#9;\rv', '⟪//⟫‹/›⟪\\b⟫‹&#9;›\rv'],
+    ['a.cc', '//! </em \nf', '⟪//⟫‹! ›⟪</em ⟫\nf'],
+    ['a.cc', '/**\\f[\n**/e', '⟪/*⟫‹*›⟪\\f[⟫‹\n**/›e'],
+    ['a.cc', '///\\p\r//#\ri', '‹///\\p›\r‹//#›\ri'],
+    ['a.cc', 'i///<\\p\n//;', 'i⟪//⟫‹/›⟪<\\p⟫\n‹//;›'],
+    ['a.cc', '/*!\\fn\n@c*/x', '⟪/*⟫‹!›⟪\\fn⟫‹\n›⟪@c⟫‹*/›x'],
+    ['a.cc', '/**\\li&t */i', '⟪/*⟫‹*›⟪\\li&⟫‹t */›i'],
+    ['a.cc', '/**\'</ em*/i', '⟪/*⟫‹*\'›⟪</ em⟫‹*/›i'],
+    ['a.cc', '/**\\b&#10;*/x', '⟪/*⟫‹*›⟪\\b⟫‹&#10;*/›x'],
+    ['a.cc', '#/* *//*!<b*/', '#‹/* */›‹/*!<b*/›'],
+    ['a.cc', '///\\paam[\t]\nv', '⟪//⟫‹/›⟪\\paam[\t]⟫\nv'],
+    ['a.cc', '/*!f<a h "*/i', '⟪/*⟫‹!f›⟪<a h "⟫‹*/›i'],
+    ['a.cc', '{//!<\\f\n\n//!<', '{⟪//⟫‹!›⟪<\\f⟫\n\n⟪//!<⟫'],
+    ['a.cc', '/**/""\n//!<\\d', '‹/**/›«""»\n‹//!<\\d›'],
+    ['a.cc', '/*!@@\\fn\r\\s*/v', '⟪/*⟫‹!@@›⟪\\fn⟫‹\r›⟪\\s⟫‹*/›v'],
+    ['a.cc', '///\\h\nx//{\r//#', '⟪//⟫‹/›⟪\\h⟫\nx⟪//{⟫\r‹//#›'],
+    ['a.cc', '/**\\@@""\r\\e"*/f', '⟪/*⟫‹*\\@@""\r›⟪\\e"⟫‹*/›f'],
+    ['a.cc', '///\\sa\n///\t<a\n""', '⟪//⟫‹/›⟪\\sa⟫\n⟪///⟫‹\t›⟪<a⟫\n«""»'],
+    ['a.cc', '/**\\p*/\\/* *///#', '⟪/*⟫‹*›⟪\\p⟫‹*/›\\‹/* */›⟪//#⟫'],
+    ['a.cc', '//!\\typede\n//!p\n@', '⟪//⟫‹!›⟪\\typede⟫\n‹//!p›\n@'],
+    ['a.cc', '//!\\pam\n//!\\deprecate\n/', '⟪//⟫‹!›⟪\\pam⟫\n⟪//⟫‹!›⟪\\deprecate⟫\n/'],
+    ['a.cc', ' \nint v;\n/**/\n# /** a\v&#*/\f */\r', ' \nint v;\n‹/**/›\n# ‹/** a\v&#*/›\f */\r'],
+    ['a.cc', '///\t"\\param q""a"  \t&#x1F600;  \n///\t>\\f{ \n\rf();\r\n', '‹///\t"\\param q""a"  \t&#x1F600;  ›\n⟪//⟫‹/\t>›⟪\\f{⟫‹ ›\n\rf();\r\n'],
+    ['a.cc', '/// \\pue x\nint f();\n', '⟪//⟫‹/ ›⟪\\pue⟫‹ x›\nint f();\n'],
+    ['a.cc', '/// \\A x\nint f();\n', '⟪//⟫‹/ ›⟪\\A⟫‹ x›\nint f();\n'],
+    ['a.cc', '/// \\Z x\nint f();\n', '⟪//⟫‹/ ›⟪\\Z⟫‹ x›\nint f();\n'],
+    ['a.cc', '/// \\tparam [x] Tx y\nint f();\n', '⟪//⟫‹/ ›⟪\\tparam⟫‹ ›⟪[x]⟫‹ ›⟪T⟫‹x y›\nint f();\n'],
+    ['a.cc', '/* x */ ///< \\brief y\n', '‹/* x */› ‹///< \\brief y›\n'],
+    ['a.cc', '/// \\brief x\nint /* a */;\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪x⟫\nint ‹/* a */›;\n'],
+    ['a.cc', '///< \\brief x\n', '‹///< \\brief x›\n'],
+    ['a.cc', '/// \\brief &a;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&a;⟫\nint f();\n'],
+    ['a.cc', '/// \\brief\n////\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫\n⟪//⟫‹/›⟪/⟫\nint f();\n'],
+    ['a.cc', '/// \\brief\n/*!/ x */\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫\n⟪/*⟫‹!›⟪/⟫‹ x */›\nint f();\n'],
+    ['a.cc', '/// \\brief\n/** x */\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫\n⟪/*⟫‹* ›⟪x⟫‹ */›\nint f();\n'],
+    ['a.cc', '/// \\brief x\n/**/\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪x⟫\n‹/**/›\nint f();\n'],
+    ['a.cc', '/// \\brief &#xa;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#xa;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#xA;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#xA;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#xf;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&#xf;⟫\nint f();\n'],
+    ['a.cc', '/// \\brief &#xF;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&#xF;⟫\nint f();\n'],
+    ['a.cc', '/// \\brief &#xd;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#xd;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#9;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#9;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#10;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#10;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#11;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#11;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#12;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#12;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#13;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#13;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#14;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&#14;⟫\nint f();\n'],
+    ['a.cc', '/// \\brief &#32;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#32;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#33;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&#33;⟫\nint f();\n'],
+    ['a.cc', '/// \\brief &#4294967328;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ &#4294967328;›\nint f();\n'],
+    ['a.cc', '/// \\brief "" \\c "\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪"⟫‹" ›⟪\\c⟫‹ ›⟪"⟫\nint f();\n'],
+    ['a.cc', 'int v;\r///< \\brief x\r', 'int v;\r‹///< \\brief x›\r'],
+    ['a.cc', '/// \\pure x\nint f();\n', '⟪//⟫‹/ ›⟪\\pure⟫‹ x›\nint f();\n'],
+    ['a.cc', '/// \\Param x\nint f(int x);\n', '⟪//⟫‹/ ›⟪\\Param⟫‹ ›⟪x⟫\nint f(int x);\n'],
+    ['a.cc', '/// \\pram x\nint f(int x);\n', '⟪//⟫‹/ ›⟪\\pram⟫‹ ›⟪x⟫\nint f(int x);\n'],
+    ['a.cc', '/// \\paramm x\nint f(int x);\n', '⟪//⟫‹/ ›⟪\\paramm⟫‹ ›⟪x⟫\nint f(int x);\n'],
+    ['a.cc', '/// \\fn int f()\nint f();\n', '⟪//⟫‹/ ›⟪\\fn⟫‹ int f()›\nint f();\n'],
+    ['a.cc', '/// \\code\n/// x\n/// \\endcode y\nint f();\n', '⟪//⟫‹/ ›⟪\\code⟫\n‹/// x›\n⟪//⟫‹/ ›⟪\\endcode⟫‹ y›\nint f();\n'],
+    ['a.cc', '/// \\brief </b >x\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪</b >⟫‹x›\nint f();\n'],
+    ['a.cc', '/// \\xrefitem a b c text\nint f();\n', '⟪//⟫‹/ ›⟪\\xrefitem⟫‹ ›⟪a⟫‹ ›⟪b⟫‹ ›⟪c⟫‹ ›⟪t⟫‹ext›\nint f();\n'],
+    ['a.cc', '/// \\parram x\nint f(int x);\n', '⟪//⟫‹/ ›⟪\\parram⟫‹ ›⟪x⟫\nint f(int x);\n'],
+    ['a.cc', '/// \\brief &#x2g;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&⟫‹#x2g;›\nint f();\n'],
+    ['a.cc', '/// \\brief &#x2G;\nint f();\n', '⟪//⟫‹/ ›⟪\\brief⟫‹ ›⟪&⟫‹#x2G;›\nint f();\n'],
+    ['a.cc', '/// \\param x\\\n * \n/// text\nint f(int x);\n', '⟪/// \\param x\\\n * ⟫\n‹/// text›\nint f(int x);\n'],
+    ['a.cc', '/** \\brief\n </b> \n */\nint f();\n', '⟪/*⟫‹* ›⟪\\brief⟫‹\n ›⟪</b>⟫‹ \n */›\nint f();\n'],
+  ];
+  for (const [f, t, m] of cases) assert.equal(marked(f, t), m, JSON.stringify(t));
+});
