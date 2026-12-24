@@ -535,13 +535,13 @@
     "reason": "equivalent: only text tokens have a text (t): for any other docBlankText(undefined) is false, as /^[ \\t\\n\\r\\f\\v]*$/ fails on 'undefined'",
     "where": "src/comments.ts:1240:13 kind() === 'x' -> true"
   },
-  "1ysaxr43tr3": {
+  "30tkapaofz": {
     "reason": "equivalent: each span docParse marks lies in one comment's text, past its // or /*, so none ends at the start x of a later comment",
-    "where": "src/comments.ts:1383:31 us[j][1] <= x -> us[j][1] < x"
+    "where": "src/comments.ts:1495:33 us[j][1] <= x -> us[j][1] < x"
   },
-  "s6f426fsml": {
+  "2fujnbwwx8n": {
     "reason": "equivalent: each span docParse marks lies in one comment's text, past its // or /*, so none starts at the end y of an earlier comment",
-    "where": "src/comments.ts:1384:40 us[q][0] < y -> us[q][0] <= y"
+    "where": "src/comments.ts:1496:42 us[q][0] < y -> us[q][0] <= y"
   },
   "1zq0btskkya": {
     "reason": "equivalent: no reader compares a token's kind with 'vt' (a verbatim line's text): the parser takes the token after a verbatim line's name whatever it is",
@@ -550,5 +550,61 @@
   "6dkrgr49ru": {
     "reason": "equivalent: the text tokens are added one at a time as the reading reaches the last, so at a token's end cur is rt.length, but where a [ word failed and went back: it read all the text there is, and add() adds none again",
     "where": "src/comments.ts:1176:11 cur === rt.length -> true"
+  },
+  "10lkd8k16ao": {
+    "reason": "equivalent: for a group's first comment again (the column merges many into it) it keeps and puts the same spans again; where before[t] is false, the text before it on its line is blanks only (a line's indent, which codeByLine keeps anyway) and no comment is before it there",
+    "where": "src/comments.ts:1510:11 t !== last && before[t] -> true"
+  },
+  "136s8mcvkyy": {
+    "reason": "equivalent: the whole text holds a \\, @, < or & wherever the group does; where only the rest does, docParse marks nothing in the group (as the mutant to true, accepted too)",
+    "where": "src/comments.ts:1437:28 s.slice(a, b) -> s"
+  },
+  "13zzxxi1fyl": {
+    "reason": "equivalent: the memo only saves time: each group is parsed again, the same",
+    "where": "src/comments.ts:1435:11 !ms -> true"
+  },
+  "1jh779fvq3b": {
+    "reason": "equivalent: the character at a comment's start is its /, never a line break; the scan for the next comment goes on from one past it, through the same text of that comment",
+    "where": "src/comments.ts:1347:12 q < cs[i][0] -> q <= cs[i][0]"
+  },
+  "1kyawcb8ddw": {
+    "reason": "equivalent: only the memo's get key changes (0 <= a < b <= L): a*L-b is the set key a'*L+b' of another group only for a' = a-1 or a' = a-2, and no group starts one or two characters before another (a comment is 2 characters at least, and one of 2 is a // that its line break ends); so the get misses and the group is parsed again, the same",
+    "where": "src/comments.ts:1434:27 a * s.length + b -> a * s.length - b"
+  },
+  "1osymz7rbsf": {
+    "reason": "equivalent: only the memo's set key changes (0 <= a < b <= L): a*L-b is the get key a'*L+b' of another group only for a' = a-1 or a' = a-2, and no group starts one or two characters before another (a comment is 2 characters at least, and one of 2 is a // that its line break ends); so the gets miss and each group is parsed again, the same",
+    "where": "src/comments.ts:1438:20 a * s.length + b -> a * s.length - b"
+  },
+  "1qryvrbe2dp": {
+    "reason": "equivalent: for a group's first comment again (the column merges many into it) it keeps and puts the same spans again; where before[t] is false, the text before it on its line is blanks only (a line's indent, which codeByLine keeps anyway) and no comment is before it there",
+    "where": "src/comments.ts:1510:11 t !== last && before[t] -> (t !== last || before[t])"
+  },
+  "1ue56t80y73": {
+    "reason": "equivalent: no comment ends at a line's start: a // comment ends before its line break, a /* one after its */ (a comment on the same line as the one before is taken by on(i) first)",
+    "where": "src/comments.ts:1360:18 cs[i - 1][1] > p -> cs[i - 1][1] >= p"
+  },
+  "239hq8avjgh": {
+    "reason": "equivalent: a group's text starts with // or /*, so [^\\\\@<&] always matches it, as the mutant to true (accepted too)",
+    "where": "src/comments.ts:1437:13 /[\\\\@<&]/ -> /[^\\\\@<&]/"
+  },
+  "25h4d7ytol8": {
+    "reason": "equivalent: only the memo's get key changes (0 <= a < b <= L): a/L+b is the set key a'*L+b' of a group only for a = a' = 0 and b = b', the same group; elsewhere the get misses and the group is parsed again, the same",
+    "where": "src/comments.ts:1434:27 a * s.length -> a / s.length"
+  },
+  "2dgk4zlp067": {
+    "reason": "equivalent: for a group's first comment again (the column merges many into it) it keeps and puts the same spans again",
+    "where": "src/comments.ts:1510:11 t !== last -> true"
+  },
+  "9g99amgbp3": {
+    "reason": "equivalent: a prefilter: docParse marks nothing in a group with no \\, @, < or &: what it marks is a command (\\ or @) with its arguments and paragraph, a tag (<) or a character reference (&)",
+    "where": "src/comments.ts:1437:13 /[\\\\@<&]/.test(s.slice(a, b)) -> true"
+  },
+  "zqo284oal8": {
+    "reason": "equivalent: only the memo's set key changes (0 <= a < b <= L): a/L+b is the get key a'*L+b' of a group only for a = a' = 0 and b = b', the same group; elsewhere the gets miss and each group is parsed again, the same",
+    "where": "src/comments.ts:1438:20 a * s.length -> a / s.length"
+  },
+  "zwpjtswuhg": {
+    "reason": "equivalent: for a group's first comment again (the column merges many into it) it puts the same // or /* again",
+    "where": "src/comments.ts:1514:11 t !== last -> true"
   }
 }

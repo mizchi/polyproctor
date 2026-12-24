@@ -68,8 +68,8 @@ interface Scan {
   opaque?: (s: string) => boolean;
   /** spans of the file where comments are code (Go's examples) */
   code?: (s: string) => CommentSpan[];
-  /** the spans in its comments (cs: all of them) that are code, by comment (C's doc comments, §124) */
-  pieces?: (s: string, cs: CommentSpan[]) => Map<number, CommentSpan[]>;
+  /** the spans in its comments (cs: all of them) that are code, by comment, and spans of the text whose blanks are code (C's doc comments, §124, §125) */
+  pieces?: (s: string, cs: CommentSpan[]) => { by: Map<number, CommentSpan[]>; keep: CommentSpan[] };
   /** the blanks between its tokens are no code but where two tokens would meet (Squeeze), as its tokens meet */
   squeeze?: Tokens;
   /** a text's scan begins: string's state back to its start (YAML's flow depth) */
@@ -1088,8 +1088,8 @@ function docLex(s: string, start: number, end: number): DocTok[] {
       }
       const line = s[i + 1] === '/';
       i += 2;
-      // its third character (a doc comment's: / or ! of a //, * or ! of a /*), but the * of a /**/
-      if (line || s[i] === '!' || s[i + 1] !== '/') i++;
+      // a doc comment's third character (/ or ! of a //, * or ! of a /*), but the * of a /**/
+      if (s[i] === '!' || (line ? s[i] === '/' : s[i] === '*' && s[i + 1] !== '/')) i++;
       if (s[i] === '<') i++;
       if (line) {
         at = 1;
@@ -1309,99 +1309,217 @@ function docParse(s: string, ts: DocTok[], mark: (a: number, b: number) => void)
 
 /**
  * The spans of a C or C++ text's comments (cs: all of them, sorted) that are code to clang's -Wdocumentation (§124), by
- * comment. clang merges doc comments with blanks only between them (one line break at most) and alike in being
- * trailing or not; a declaration takes the last group before it but where a ;, {, }, # or @ comes between (in a
- * comment too), or a trailing one on its line after it (a field, a variable, an enumerator). In a group a
- * declaration may take (code follows it before any of those, or a trailing one has code before it on its line), what
- * docParse marks; and where it has any: the < of each comment of it (a trailing one), the mark of the group after it
- * where none of ;{}#@ comes between (it may take the declaration, or have been one with it), each ;{}#@ in a comment
- * after it to one in code or the next doc comment (clang no longer attaches it). And the < of a //< or /*< anywhere:
- * clang warns it is no trailing doc comment. Each comment with any span marked has its // or /* marked too: a / put
- * before a line of it that is all marked (/// <em) uncomments it, which no other span marked shows.
+ * comment, as clang reads them and as it does with -fparse-all-comments (§125: a build may pass it or not, so both are
+ * code); and spans of the text whose blanks are code (keep). clang lists the doc comments (with -fparse-all-comments,
+ * all of them) and merges a listed one into the group before it with blanks only between (one line break at most) where
+ * both are trailing or not, or the group is and the comment is an ordinary one that starts at the column the group
+ * does. A doc comment is trailing by its < (///<); with -fparse-all-comments, an ordinary one by any character before
+ * it on its line, and a group by its first comment's (its text of an ordinary kind) or its fourth character, <. A
+ * declaration takes the last group before it but where a ;, {, }, # or @ comes between (in a comment not listed too),
+ * or a trailing one on its line after it (a field, a variable, an enumerator) that no listed comment comes before; none
+ * takes one on a directive's line. In a group a declaration may take (code follows it before any of those, or a
+ * trailing one has code before it on its line), what docParse marks; and where it has any: the < of each comment of it,
+ * the opening of the group after it where none of ;{}#@ comes between (to its line's start, a trailing one: it may take
+ * the declaration, or have been one with it), of each listed comment before it on its line (a trailing one), each ;{}#@
+ * in a comment after it to one in code or the next listed comment (clang no longer attaches it). Where clang merges by
+ * the column alone and the comments with blanks only between around hold any of \, @, < or & (all that docParse marks
+ * starts with one), the columns: the group's first comment's line before it as it is (its comments whole), its mark and
+ * the comment's. And the < of a //< or /*< anywhere: clang warns it is no trailing doc comment. Each comment with any
+ * span marked has its // or /* marked too: a / put before a line of it that is all marked (/// <em) uncomments it,
+ * which no other span marked shows.
  */
-function cDocPieces(s: string, cs: CommentSpan[]): Map<number, CommentSpan[]> {
-  const out = new Map<number, CommentSpan[]>();
+function cDocPieces(s: string, cs: CommentSpan[]): { by: Map<number, CommentSpan[]>; keep: CommentSpan[] } {
+  const by = new Map<number, CommentSpan[]>();
+  const keep: CommentSpan[] = [];
   const put = (i: number, a: number, b: number) => {
-    const l = out.get(i);
+    const l = by.get(i);
     if (l) l.push([a, b]);
-    else out.set(i, [[a, b]]);
+    else by.set(i, [[a, b]]);
   };
   const breaks = (x: number, y: number) => /[;{}#@]/.test(s.slice(x, y));
-  // each comment: a doc comment, a trailing one
-  // (a comment of 2 or 3 characters, // or ///, has a line break or the end after it)
+  // each comment: a doc comment (a comment of 2 or 3 characters, // or ///, has a line break or the end after it), one
+  // whose marker a < ends (///<), where its line starts, whether a character but a blank is before it there
   const doc = cs.map(([a]) => s[a + 2] === '!' || s[a + 2] === s[a + 1]);
-  const trail = cs.map(([a]) => s[a + 3] === '<');
-  // the groups, [first, last] comment
-  const gs: [number, number][] = [];
-  cs.forEach(([a], i) => {
-    if (s[a + 2] === '<') put(i, a + 2, a + 3);
-    if (!doc[i]) return;
-    const g = gs[gs.length - 1];
-    if (g && trail[g[0]] === trail[i] && oneBreak(s, cs[g[1]][1], a)) g[1] = i;
-    else gs.push([i, i]);
+  const lt = cs.map(([a], i) => doc[i] && s[a + 3] === '<');
+  // (once through the text: a line may hold many comments)
+  const ls: number[] = [];
+  for (let i = 0, q = 0, p = 0; i < cs.length; i++) {
+    for (; q < cs[i][0]; q++) if (s[q] === '\n' || s[q] === '\r') p = q + 1;
+    ls.push(p);
+  }
+  // (a comment before it on its line is a character; the first comment has none before it, ls[-1])
+  const on = (i: number) => ls[i - 1] === ls[i];
+  const before = cs.map(([a], i) => on(i) || !docBlankText(s.slice(ls[i], a)));
+  // whether its line is a directive's (# first on it, its start in no comment): no declaration is on it (a comment
+  // after another on its line: as that one). A # after a \ that ends the line before is one's too, as clang starts the
+  // # at that \: a directive's, or the # of one's macro (anywhere else it is an error)
+  const hash: boolean[] = [];
+  cs.forEach((_, i) => {
+    if (on(i)) return hash.push(hash[i - 1]);
+    let p = ls[i];
+    if (i > 0 && cs[i - 1][1] > p) return hash.push(false);
+    while (docHBlank(s[p])) p++;
+    hash.push(s[p] === '#');
   });
-  let last = false;
-  let lastEnd = 0;
-  for (const [g0, g1] of gs) {
-    const [a, b] = [cs[g0][0], cs[g1][1]];
-    if (last && !breaks(lastEnd, a)) put(g0, a, a + (trail[g0] ? 4 : 3));
-    // where the code after it starts, and the comment after that
-    let p = b;
-    let k = g1 + 1;
-    let may = false;
-    if (trail[g0]) {
-      // code before it on its line (after a doc comment there)
-      let ls = a;
-      while (ls > 0 && s[ls - 1] !== '\n' && s[ls - 1] !== '\r') ls--;
-      for (let hi = a, j = g0 - 1; ; hi = cs[j--][0]) {
-        const lo = j >= 0 ? Math.max(cs[j][1], ls) : ls;
-        for (let q = lo; q < hi && !may; q++) may = !docBlank(s[q]);
-        if (may || lo === ls || doc[j]) break;
-      }
-    } else
-      for (;;) {
-        const stop = k < cs.length ? cs[k][0] : s.length;
-        while (docBlank(s[p])) p++;
-        if (p < stop) {
-          may = !';{}#'.includes(s[p]);
-          break;
+  // its opening: the character after it that makes it a doc comment or not, a doc comment's < too (no further than its end: // is one)
+  const open = (i: number) => put(i, cs[i][0], Math.min(cs[i][1], cs[i][0] + (lt[i] ? 4 : 3)));
+  // the runs of comments with blanks only between them (one line break at most): whether one holds a \, @, < or &
+  const run: number[] = [];
+  const hold: boolean[] = [];
+  cs.forEach(([a, b], i) => {
+    if (i === 0 || !oneBreak(s, cs[i - 1][1], a)) hold.push(false);
+    run.push(hold.length - 1);
+    if (/[\\@<&]/.test(s.slice(a, b))) hold[hold.length - 1] = true;
+    if (s[a + 2] === '<') open(i);
+  });
+  const parsed = new Map<number, CommentSpan[]>();
+  for (const all of [false, true]) {
+    // the comments clang lists; each one's own trailing (a doc one's <; with -fparse-all-comments, an ordinary one's
+    // code before it)
+    const listed = all ? cs.map(() => true) : doc;
+    const own = cs.map((_, i) => lt[i] || (all && !doc[i] && before[i]));
+    // the groups, [first, last, trailing]; where clang merged or not by the column alone, [first, comment]
+    const gs: [number, number, boolean][] = [];
+    const cols: [number, number][] = [];
+    cs.forEach(([a, b], i) => {
+      if (!listed[i]) return;
+      const g = gs[gs.length - 1];
+      if (g && oneBreak(s, cs[g[1]][1], a)) {
+        const col = g[2] && !own[i] && !doc[i];
+        if (col) cols.push([g[0], i]);
+        if (g[2] === own[i] || (col && a - ls[i] === cs[g[0]][0] - ls[g[0]])) {
+          // (a /* first comment's text of an ordinary kind ends with */)
+          const a0 = cs[g[0]][0];
+          const ordinary = !doc[g[0]] && (s[a0 + 1] === '/' || s.startsWith('*/', b - 2));
+          g[1] = i;
+          g[2] = (all && ordinary && before[g[0]]) || s[a0 + 3] === '<';
+          return;
         }
-        if (k === cs.length || doc[k] || breaks(cs[k][0], cs[k][1])) {
-          break;
-        }
-        p = cs[k++][1];
       }
-    const ms: CommentSpan[] = [];
-    if (may) docParse(s, docLex(s, a, b), (x, y) => ms.push([x, y]));
-    last = ms.length > 0;
-    lastEnd = b;
-    if (!last) continue;
-    // by comment: the spans merged and in order, swept once (a group may hold many comments, docParse many spans)
-    const us = union(ms);
-    for (let i = g0, j = 0; i <= g1; i++) {
+      gs.push([i, i, own[i]]);
+    });
+    // each group: whether a declaration may take it (code follows it before any of ;{}#@, or a trailing one has code
+    // before it on its line), where the code after it starts and the comment after that, the comment not listed with a
+    // ;{}#@ that stops it (0: none, as it is after the group), what it would have (read or not: a reading that reads it
+    // may keep those where this one does not, so what decides whether this one reads it is code where it would have any)
+    const rs = gs.map(([g0, g1, trailing]) => {
+      const [a, b] = [cs[g0][0], cs[g1][1]];
+      let p = b;
+      let k = g1 + 1;
+      let may = false;
+      let stopped = 0;
+      if (trailing) {
+        // (after a listed comment there; not on a directive's line)
+        for (let hi = a, j = g0 - 1; !hash[g0]; hi = cs[j--][0]) {
+          const lo = j >= 0 ? Math.max(cs[j][1], ls[g0]) : ls[g0];
+          for (let q = lo; q < hi && !may; q++) may = !docBlank(s[q]);
+          if (may || lo === ls[g0] || listed[j]) break;
+        }
+      } else
+        for (;;) {
+          const stop = k < cs.length ? cs[k][0] : s.length;
+          while (docBlank(s[p])) p++;
+          if (p < stop) {
+            may = !';{}#'.includes(s[p]);
+            break;
+          }
+          if (k === cs.length || listed[k]) break;
+          if (breaks(cs[k][0], cs[k][1])) {
+            stopped = k;
+            break;
+          }
+          p = cs[k++][1];
+        }
+      // (a group both read the same is parsed once)
+      let ms = parsed.get(a * s.length + b);
+      if (!ms) {
+        const m: CommentSpan[] = [];
+        if (/[\\@<&]/.test(s.slice(a, b))) docParse(s, docLex(s, a, b), (x, y) => m.push([x, y]));
+        parsed.set(a * s.length + b, (ms = m));
+      }
+      return { p, k, may, stopped, ms };
+    });
+    // a comment whole: whether it is an empty // (it shows no more so than its opening; a doc comment or a /* has a
+    // character but a blank after its first two)
+    const whole = (i: number) => {
       const [x, y] = cs[i];
-      while (j < us.length && us[j][1] <= x) j++;
-      for (let q = j; q < us.length && us[q][0] < y; q++) put(i, Math.max(us[q][0], x), Math.min(us[q][1], y));
-      if (trail[i]) put(i, x + 3, x + 4);
-    }
-    if (trail[g0]) continue;
-    for (;;) {
-      const stop = k < cs.length ? cs[k][0] : s.length;
-      if (breaks(p, stop) || k === cs.length || doc[k]) break;
-      const [x, y] = cs[k];
+      put(i, x, y);
+      return docBlankText(s.slice(x + 2, y));
+    };
+    const marks = (k: number) => {
       let hit = false;
-      for (let q = x; q < y; q++)
+      for (let q = cs[k][0]; q < cs[k][1]; q++)
         if (';{}#@'.includes(s[q])) {
           put(k, q, q + 1);
           hit = true;
         }
-      if (hit) break;
-      p = cs[k++][1];
+      return hit;
+    };
+    let opened = 0;
+    gs.forEach(([g0, g1, trailing], n) => {
+      const [a, b] = [cs[g0][0], cs[g1][1]];
+      let { p, k } = rs[n];
+      const { may, stopped, ms } = rs[n];
+      // the opening where the group before would have any and none of ;{}#@ comes between (to its line's start, a
+      // trailing one); with -fparse-all-comments, a group it takes that clang would merge with the one before but for
+      // a line break (blanks only between): its first comment whole (one it merged would show none but its spans)
+      const pg = gs[n - 1];
+      if (pg && rs[n - 1].ms.length && !(trailing && hash[g0]) && !breaks(cs[pg[1]][1], trailing ? ls[g0] : a)) {
+        if (all && may && (pg[2] === trailing || (pg[2] && !doc[g0])) && docBlankText(s.slice(cs[pg[1]][1], a))) {
+          // (and while that is an empty //, the comment after it; all of them empty, the group before's last ones so: one
+          // of it is not, as it has spans)
+          let i = g0;
+          while (i <= g1 && whole(i)) i++;
+          if (i > g1) for (let j = pg[1]; whole(j); j--);
+        } else open(g0);
+      }
+      if (!ms.length) return;
+      if (stopped) marks(stopped);
+      // (a group of more with an ordinary first comment: its fourth character, < makes it trailing (a doc comment's
+      // opening has its <); a /* one with code before it, the last one's last two: its text ends with */ or is of no kind)
+      if (all && g1 > g0 && !doc[g0]) {
+        put(g0, a + 3, Math.min(a + 4, cs[g0][1]));
+        if (s[a + 1] === '*' && before[g0]) put(g1, b - 2, b);
+      }
+      // (but those a group after another on its line opened)
+      if (trailing) {
+        for (let j = g0 - 1; j >= opened && cs[j][0] >= ls[g0]; j--) if (listed[j]) open(j);
+        opened = g0;
+      }
+      if (!may) return;
+      // by comment: the spans merged and in order, swept once (a group may hold many comments, docParse many spans);
+      // each comment's opening (one of another kind is none of the group)
+      const us = union(ms);
+      for (let i = g0, j = 0; i <= g1; i++) {
+        const [x, y] = cs[i];
+        while (j < us.length && us[j][1] <= x) j++;
+        for (let q = j; q < us.length && us[q][0] < y; q++) put(i, Math.max(us[q][0], x), Math.min(us[q][1], y));
+        if (!doc[i] || lt[i]) open(i);
+      }
+      if (trailing) return;
+      for (;;) {
+        const stop = k < cs.length ? cs[k][0] : s.length;
+        if (breaks(p, stop) || k === cs.length || listed[k] || marks(k)) break;
+        p = cs[k++][1];
+      }
+    });
+    // (a group's first comment once: it may merge many by the column)
+    let last = -1;
+    for (const [t, c] of cols) {
+      if (!hold[run[t]]) continue;
+      if (t !== last && before[t]) {
+        keep.push([ls[t], cs[t][0]]);
+        for (let j = t - 1; j >= 0 && cs[j][0] >= ls[t]; j--) put(j, cs[j][0], cs[j][1]);
+      }
+      if (t !== last) put(t, cs[t][0], cs[t][0] + 2);
+      last = t;
+      put(c, cs[c][0], cs[c][0] + 2);
     }
   }
-  // a comment with any: its mark too (no code is //, /*: its line is no line of code)
-  for (const [i, l] of out) l.push([cs[i][0], cs[i][0] + 2]);
-  return out;
+  // a comment with any: its opening too (no code is //, /*: its line is no line of code; one reading may read it and the
+  // other not by the character after it)
+  for (const i of by.keys()) open(i);
+  return { by, keep };
 }
 
 /** blanks only from x to y, with one line break at most (\r\n and \n\r one), as clang merges doc comments */
@@ -2131,9 +2249,9 @@ export function lexOf(file: string, text: string): Lexed | undefined {
       r = { comments, kept: comments.map(([a, b]) => !!L!.kept?.(text.slice(a, b), text, a)), strings };
       // (C's doc comments: what clang reads in them, apart from their prose)
       const ps = L!.pieces?.(text, comments);
-      if (ps?.size) Object.assign(r, apart(comments, r.kept, ps));
+      if (ps?.by.size) Object.assign(r, apart(comments, r.kept, ps.by));
       // (Go's examples whole: their comments are code, and their // Output: lines compared)
-      if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? [])]), tokens: L!.squeeze };
+      if (L!.squeeze) r.squeeze = { keep: union([...strings, ...(L!.code?.(text) ?? []), ...(ps?.keep ?? [])]), tokens: L!.squeeze };
     }
   }
   m.set(text, r);
