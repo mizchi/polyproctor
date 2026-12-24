@@ -843,6 +843,27 @@ const continuedEnd = (continued: (s: string, e: number) => boolean, breaks = /\n
   return e < 0 ? s.length : e;
 };
 
+/** a C or C++ line goes on over its break where a backslash ends it, blanks after it too: gcc and clang splice both (§123) */
+function cContinued(s: string, e: number): boolean {
+  while (' \t\f\v'.includes(s[e - 1])) e--;
+  return s[e - 1] === '\\';
+}
+/**
+ * C and C++ (§123): where gcc and clang read a comment's marks or a string's end apart, or by the language mode: a ??/ or
+ * ??' (a trigraph, a backslash and a ^ to ISO C and C++14, none to GNU C and C++17), a NUL between a backslash and a line
+ * break (gcc splices the lines, clang not), a / or a * spliced to the / or * of a comment's open or close
+ */
+const C_APART = /\?\?[/']|\\[ \t\f\v\0]*\0[ \t\f\v\0]*[\r\n]|\/(?:\\[ \t\f\v]*(?:\r\n?|\n))+[/*]|\*(?:\\[ \t\f\v]*(?:\r\n?|\n))+\//;
+/**
+ * a C or C++ comment that gcc or clang warns about, an error under -Werror (§123): a bidi control or mark (gcc's
+ * -Wbidi-chars: an unpaired one by default, any of them with =any), a U+FFFD (a byte that is no UTF-8: clang's
+ * -Winvalid-utf8, in -Wpedantic), a /* in a block comment (-Wcomment: clang's by default, gcc's in -Wall), a line comment
+ * over a backslash's break (gcc's -Wcomment in -Wall; clang's -Wbackslash-newline-escape where blanks come between)
+ */
+function cWarned(t: string): boolean {
+  return /[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFFFD]/.test(t) || (t[1] === '*' ? t.slice(2, -2).includes('/*') : /\\[ \t\f\v]*[\r\n]/.test(t));
+}
+
 /**
  * SQL: '...' and "..." ('' and "" in them), `...` (MySQL's names), [...] on its line (SQL Server's), E'...' (a backslash
  * escapes), $tag$...$tag$ (PostgreSQL's; the body of a function or DO block in plpgsql or sql read as SQL, its
@@ -1198,8 +1219,8 @@ const SCANS: { ext: RegExp; scan: Scan }[] = [
   },
   {
     ext: /\.(?:c|h|cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ino|cu|cuh)$/i,
-    // a // comment goes on over a line that ends with a backslash (a \r ends one too); a fallthrough comment GCC reads
-    scan: { line: '//', lineEnd: continuedEnd((s, e) => s[e - 1] === '\\', CR), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) },
+    // a // comment goes on over a line that ends with a backslash (a \r ends one too); a fallthrough comment GCC reads, one gcc or clang warns about
+    scan: { line: '//', lineEnd: continuedEnd(cContinued, CR), block: ['/*', '*/'], string: cString, squeeze: C_TOKENS, kept: (t) => /\bfall(?:s|ing)?[ \t-]*thr(?:ough|u)\b/i.test(t) || cWarned(t), opaque: (s) => C_APART.test(s) },
   },
   {
     ext: /(?:^|\/)(?:GNU)?[Mm]akefile$|\.(?:mk|make)$/,

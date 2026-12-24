@@ -203,6 +203,10 @@
     "reason": "equivalent: no other oxc node type contains these names (the regex without one anchor matches the same types)",
     "where": "src/comments.ts:1174:67 /^(PropertyDefinition|AccessorProperty)$/ -> /^(PropertyDefinition|AccessorProperty)/"
   },
+  "1w73s11g97c": {
+    "reason": "equivalent: HTML's scan has blockEnd, so scan ends its block comments there and reads only the block's open mark; the close mark is read nowhere else",
+    "where": "src/comments.ts:1165:29 '-->' -> ''"
+  },
   "1wear6kx181": {
     "reason": "equivalent: p only skips pieces that end at or before the keep span's start; a piece left unskipped overlaps nothing, so the loop over it pushes nothing",
     "where": "src/comments.ts:1626:12 p < pieces.length && pieces[p][1] <= x -> false"
@@ -338,10 +342,6 @@
   "6slry9zrj5": {
     "reason": "equivalent: the first break is found from the comment's mark at i, which is no break, and each next one after the last, so e is never 0",
     "where": "src/comments.ts:815:10 e >= 0 -> e > 0"
-  },
-  "8eakxm020s": {
-    "reason": "equivalent: HTML's scan has blockEnd, so scan ends its block comments there and reads only the block's open mark; the close mark is read nowhere else",
-    "where": "src/comments.ts:1144:29 '-->' -> ''"
   },
   "9c0q85mrxi": {
     "reason": "equivalent: when no string opens at i (k is i), the string's reader met no comment, so inner is empty and nothing is pushed",

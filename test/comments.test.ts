@@ -133,9 +133,10 @@ test('comments: SQL, C, make, Dockerfile, INI and .env, and a language by its ow
   // a plpgsql body's comments are comments; a dollar-quoted string's, or another language's body, are not
   const fn = ['CREATE FUNCTION f() RETURNS int AS $$', 'BEGIN', '  -- c', '  RETURN 1; /* d */', 'END;', '$$ LANGUAGE plpgsql;', "SELECT $$it's -- no$$;", 'DO $x$ BEGIN -- e', ' PERFORM 1; END $x$;', 'CREATE FUNCTION g() RETURNS int AS $$', 'return 1 -- no', '$$ LANGUAGE plpython3u;'].join('\n');
   assert.deepEqual(code('a.sql', fn), ['CREATE FUNCTION f() RETURNS int AS $$', 'BEGIN', '', '  RETURN 1;', 'END;', '$$ LANGUAGE plpgsql;', "SELECT $$it's -- no$$;", 'DO $x$ BEGIN', ' PERFORM 1; END $x$;', 'CREATE FUNCTION g() RETURNS int AS $$', 'return 1 -- no', '$$ LANGUAGE plpython3u;']);
-  // C: a // a backslash continues; a digit separator, a char, a raw string; GCC's fallthrough kept
+  // C: a // a backslash continues (kept: gcc's -Wcomment warns about it, §123); a digit separator, a char, a raw string; GCC's fallthrough kept
   const c = ["int a = 1'000; // c \\", ' still c', "char q = '\"'; /* d */ const char *s = \"// no\"; // e", 'auto r = R"x(a // no', ')" )x"; // f', '/* fallthrough */'].join('\n');
-  assert.deepEqual(code('a.c', c), ["int a=1'000;", '', "char q='\"';const char*s=\"// no\";", 'auto r=R"x(a // no', ')" )x";', '/* fallthrough */']);
+  assert.deepEqual(code('a.c', c), ["int a=1'000;// c \\", ' still c', "char q='\"';const char*s=\"// no\";", 'auto r=R"x(a // no', ')" )x";', '/* fallthrough */']);
+  assert.equal(marked('a.c', c.split('\n').slice(0, 3).join('\n')), "int a = 1'000; ⟪// c \\\n still c⟫\nchar q = «'\"'»; ‹/* d */› const char *s = «\"// no\"»; ‹// e›");
   // make: a # out of a recipe, a define, a $(...), $#, \#; a comment after a blank in an assignment kept (the blank is the value's)
   const mk = ['X = a # kept', 'Y := $(info # no) $# x', '# d \\', '  still d', 'all: x # e', '\techo # no \\', '\t  # no', '\\# no \\\\# f', 'define T', '# no', 'endef # g'].join('\n');
   assert.deepEqual(code('Makefile', mk), ['X = a # kept', 'Y := $(info # no) $# x', '', '', 'all: x', '\techo # no \\', '\t  # no', '\\# no \\\\', 'define T', '# no', 'endef']);
@@ -1136,16 +1137,16 @@ test("comments: a line comment ends where the language's own reader ends its lin
     assert.notEqual(code(f, `${line}\n${next}\r${next}`), undefined, `${f} later`);
     assert.notEqual(code(f, `${next}\r${next}\n${line}\n`), undefined, `${f} earlier`);
   }
-  // a YAML block scalar's header comment so, the line its \r ends code to CPython (a lone \r is no blank), and C's backslash before a \r goes on to the next line, a second \r not
+  // a YAML block scalar's header comment so, the line its \r ends code to CPython (a lone \r is no blank), and C's backslash before a \r goes on to the next line, a second \r not (each kept: gcc's -Wcomment warns about it, §123)
   assert.equal(code('a.yaml', 'a: |  # c\u2028x\n  b\n'), undefined);
   assert.equal(code('a.yaml', 'a: |  # c\rx\n  b\n'), undefined);
   assert.deepEqual(code('a.yaml', 'a: |  # c\r\n  b\n'), ['a: |', '  b', '']);
   assert.deepEqual(code('a.py', 'x = 1 # c\ry = 2\n'), ['x=1\ry=2', '']);
   assert.deepEqual(code('a.py', 'x = 1 # c\r\ny = 2\r\n'), ['x=1', 'y=2', '']);
-  assert.deepEqual(code('a.c', 'int x; // c \\\rint y = 2;'), ['int x;']);
-  assert.deepEqual(code('a.c', 'int x; // c \\\r\rint y = 2;'), ['int x;\rint y=2;']);
-  assert.deepEqual(code('a.c', 'int x; // c \\\r\nint y = 2;'), ['int x;', '']);
-  assert.deepEqual(code('a.c', 'int x; // c \\\r\\\rint y = 2;\nint z;'), ['int x;', 'int z;']);
+  assert.equal(marked('a.c', 'int x; // c \\\rint y = 2;'), 'int x; ⟪// c \\\rint y = 2;⟫');
+  assert.equal(marked('a.c', 'int x; // c \\\r\rint y = 2;'), 'int x; ⟪// c \\\r⟫\rint y = 2;');
+  assert.equal(marked('a.c', 'int x; // c \\\r\nint y = 2;'), 'int x; ⟪// c \\\r\nint y = 2;⟫');
+  assert.equal(marked('a.c', 'int x; // c \\\r\\\rint y = 2;\nint z;'), 'int x; ⟪// c \\\r\\\rint y = 2;⟫\nint z;');
   assert.deepEqual(code('Makefile', '# c \\\r\ny = 2'), ['', '']);
   // SCSS and LESS apart: each line's // comment to its own end, a /* */ comment, a /*! licence kept, not a /*! inside a comment (CSS's too)
   assert.deepEqual(code('a.scss', '$a: 1; // a\n$b: 2; // b\n'), ['$a: 1;', '$b: 2;', '']);
@@ -1233,4 +1234,43 @@ test('comments: a comment that a reader of its language rejects leaves the file 
   assert.deepEqual(code('a.xml', '<p>a</p><!--><p>b</p> -->'), ['<p>a</p>']);
   // a quote in a block comment opens no string (but in OCaml's): the comment ends at its first close
   assert.deepEqual(code('a.c', 'int x; /* "*/ int y; /* " */\n'), ['int x;int y;', '']);
+});
+
+test('comments: a C or C++ comment that gcc or clang warns about is code, and where they or their modes read it apart the file is unknown (§123)', () => {
+  const kept = (f: string, t: string) => lexOf(f, t)?.kept;
+  for (const f of ['a.c', 'a.h', 'a.cc', 'a.hpp']) {
+    const text = 'int x; // a@b\nint y; /* c@d */\n';
+    const at = [...text.matchAll(/@/g)].map((m) => m.index);
+    for (const i of at) {
+      const t = (c: string) => text.slice(0, i).replaceAll('@', '') + c + text.slice(i + 1).replaceAll('@', '');
+      // gcc's -Wbidi-chars (an unpaired control by default, any control or mark with =any); a U+FFFD, a byte that is no UTF-8 (clang's -Winvalid-utf8)
+      for (const c of ['\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069', '\u200E', '\u200F', '\u202E\u202C', '\u2067\u2069', '\uFFFD']) assert.deepEqual(kept(f, t(c)), i === at[0] ? [true, false] : [false, true], `${f} ${JSON.stringify(c)} at ${i}`);
+      // an ALM, a zero width space, a BOM, a NUL, a control, a \u202E as its letters: none warns
+      for (const c of ['\u061C', '\u200B', '\uFEFF', '\0', '\x01', '\\u202E', '/', '*', '?', '\\']) assert.deepEqual(kept(f, t(c)), [false, false], `${f} ${JSON.stringify(c)} at ${i}`);
+    }
+    // -Wcomment: a /* in a block comment (clang's by default, gcc's in -Wall), not its /*/ before the close, nor one in a // comment
+    for (const t of ['/* a /* b */', '/*/**/', '/* a /**/', '/* a\n/* b */']) assert.deepEqual(kept(f, `int x; ${t}\n`), [true], t);
+    for (const t of ['/* a /*/', '/*/ a */', '/**/', '/***/', '/* a / * b */', '// a /* b', '// a */ b']) assert.deepEqual(kept(f, `int x; ${t}\n`), [false], t);
+    // a // comment over a backslash's line break (gcc's -Wcomment in -Wall; clang's -Wbackslash-newline-escape where blanks come between)
+    for (const t of ['// a \\\n b', '// a \\ \n b', '// a \\\t\n b', '// a \\\f\n b', '// a \\\v\n b', '// a \\\r\n b', '// a \\\r b', '// a \\\n']) assert.deepEqual(kept(f, `int x; ${t}\nint y;\n`), [true], JSON.stringify(t));
+    for (const t of ['// a \\ b', '/* a \\\n b */', '/* a \\ \n b */']) assert.deepEqual(kept(f, `int x; ${t}\nint y;\n`), [false], JSON.stringify(t));
+    assert.deepEqual(kept(f, 'int x; // a \\'), [false]);
+    // gcc and clang go on over blanks between the backslash and the break: the next line is the comment's, its /* opens none
+    assert.equal(marked(f, 'int x; // a \\ \n/* b\nint y;\n// */\n'), 'int x; ⟪// a \\ \n/* b⟫\nint y;\n‹// */›\n');
+    assert.equal(marked(f, 'int x; // a \\\t\r\n/* b\r\nint y;\r\n// */\r\n'), 'int x; ⟪// a \\\t\r\n/* b\r⟫\nint y;\r\n‹// */\r›\n');
+    // a fallthrough comment is kept as it was
+    assert.deepEqual(kept(f, 'case 1: x++; // fall through\ncase 2:\n'), [true]);
+  }
+  // unknown: a trigraph ??/ or ??' (a backslash and a ^ to ISO C and C++14, none to GNU C and C++17), wherever it is
+  for (const t of ['int x; // a ??/\nint y;\n', 'int x; /* a *??/\n/ int y; /* b */\n', 'int x; // a ??/ b\n', 'int x = 1; /* a??\' */\n', 'const char *s = "??/"; // "\n', "char c = '??''; /* ' */ int y; // '\n", 'x ??/\n= 1;\n']) assert.equal(code('a.c', t), undefined, JSON.stringify(t));
+  assert.equal(code('a.cc', 'int x; // a ??/\nint y;\n'), undefined);
+  for (const t of ['int x; // a ??= ??( ??) ??! ??< ??> ??-\n', 'int x; // a ?? /\n', "int x; // a ?' ?/\n"]) assert.notEqual(code('a.c', t), undefined, JSON.stringify(t));
+  // unknown: a NUL between a backslash and a break (gcc splices the lines, clang not)
+  for (const t of ['int x; // a \\\0\nint y;\n', 'int x; // a \\ \0 \r\nint y;\n', 'int x; /* a *\\\0\n/ int y; /* b */\n']) assert.equal(code('a.c', t), undefined, JSON.stringify(t));
+  for (const t of ['int x; // a \\\0 b\nint y;\n', 'int x; // a \0\nint y;\n']) assert.notEqual(code('a.c', t), undefined, JSON.stringify(t));
+  // unknown: a / or a * spliced to the / or * of a comment's open or close: gcc and clang read the comment there, where a scan of the text does not
+  for (const t of ['int x; /* a *\\\n/ int y = 1; /* b */\n', 'int x; /* a *\\ \r\n/ int y = 1; /* b */\n', 'int x; /* a *\\\r/ int y; /* b */\n', 'int x; /\\\n* a // b */ int y;\n', 'int x; /\\\n/ a\n', 'int x; /\\\n\\\n* a */\n', 'int x; // a /\\\n* b\nint y; // */\n', 'int x; /\\ \n* a // b */ int y;\n', 'int x; /\\\r* a */ int y;\n', 'int x; /* a *\\\n\\\n/ int y; /* b */\n']) assert.equal(code('a.c', t), undefined, JSON.stringify(t));
+  for (const t of ['int x; / \\\n* 2;\n', 'int x = 2 *\\\n* p;\n', 'int x; /* a * \\\n/ b */\n', 'int x; /* a \\\n */\n']) assert.notEqual(code('a.c', t), undefined, JSON.stringify(t));
+  // what is no comment is code all the same: a bidi control in a string
+  assert.deepEqual(code('a.c', 'const char *s = "\u202E";\n'), ['const char*s="\u202E";', '']);
 });
