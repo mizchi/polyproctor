@@ -1320,6 +1320,8 @@ const C_TAIL = new Set('const volatile noexcept throw override final __attribute
 const C_AFTER = new Set('noexcept throw asm __asm __asm__'.split(' '));
 const C_REC = new Set('struct class union'.split(' '));
 const C_LABEL = new Set('public private protected signals slots Q_SIGNALS Q_SLOTS'.split(' '));
+// (a #define's or an #undef's name after it, and the ( a function-like macro's has right after it: §127)
+const C_DEF = /[ \t]+([A-Za-z_$][\w$]*)(\()?/y;
 const cWord = (v: string | undefined) => v !== undefined && (docLetter(v[0]) || v[0] === '_' || v[0] === '$' || v[0] >= '\x80');
 const cIdent = (c: string | undefined) => c !== undefined && (docAlnum(c) || c === '_' || c === '$' || c >= '\x80');
 
@@ -1333,9 +1335,15 @@ const cIdent = (c: string | undefined) => c !== undefined && (docAlnum(c) || c =
  * attributes, macros' ( groups) with a type before its name (or the class's own name: a constructor), then its parameters, then words after them (a macro's
  * with a ( group), &, ->, = 0 / default / delete. It may be a variable (in C++, out of a class's body) unless a
  * specifier, the void just before its name, a word after its ), its { or a parameter only a declaration is (a type's
- * word, two names side by side, a * or & last, ...) says it is a function (an expression in one: a variable)
+ * word, two names side by side, a * or & last, a first word its specifiers have too: if that is no type's, the
+ * statement declares nothing, ...) says it is a function (an expression in one: a variable). §127: a macro's ( group
+ * among the specifiers may hold its type; a statement of one alone, M(...);, declares nothing that takes a comment
+ * where M is a function-like macro defined before it (in defs) or its ( ) holds no declarator (T(x); declares x): clang
+ * takes none for a declaration whose name a macro gives. ws: a function's words of its specifiers and of its
+ * parameters, types'; one that may be a variable, its parameters' first words, none where one is an expression (one a
+ * type's makes it a function); nm its name, not its class's own
  */
-function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string | undefined, td: number): { k: number; at: number; body: boolean; td: number } {
+function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string | undefined, td: number, defs: Set<string>): { k: number; at: number; body: boolean; td: number; ws?: string[]; nm?: string } {
   const m = tv.length;
   let rec = false;
   let en = false;
@@ -1382,13 +1390,22 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
   let on = false;
   let vd: boolean | undefined;
   let cue = false;
+  // (a macro's ( group before: a type may be in it; um, the name's type is in one only)
+  let mg = false;
+  let um = false;
   let prev: string | undefined;
   // (its names: a class's or an enum's head with one at most, or a : after them, is one; two may be a variable's, as
   // struct S s{1} is. A macro's with a ( group after it, final last, none)
   let names = 0;
   const head = () => ({ k: 1, at: ta[u] ?? Infinity, body: !en, td: -1 });
+  // (the words of its specifiers a type's may be: one with no :: before it. A template's, T<int>, is one too: T alone in its
+  // parameters is that template's type)
+  const sw = new Set<string>();
   const type = () => {
-    if (u >= 0) typed = true;
+    if (u >= 0) {
+      typed = true;
+      if (tv[u - 1] !== '::') sw.add(tv[u]);
+    }
     u = -1;
   };
   for (;;) {
@@ -1412,12 +1429,16 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
       break;
     }
     if (v === '(') {
-      if (u >= 0 && (ut || uk)) break;
-      if (u < 0) return bad();
       const q = close(p);
+      // (a name whose type a macro's group alone gives: one where its group ends the statement or a function's tail
+      // follows it, else another macro's, as RBIMPL_ATTR_COLD() RBIMPL_ATTR_NORETURN() void f(void); is)
+      if (u >= 0 && (ut || uk) && !(um && q < m && !C_TAIL.has(tv[q]) && !C_AFTER.has(tv[q]) && !/^(?:=|&|->|\[)$/.test(tv[q]))) break;
+      if (u < 0) return bad();
       if (q < 0) return bad();
+      if (u === 0 && q === m && term === ';' && (defs.has(tv[0]) || !cDeclarator(tv, p + 1, q - 1))) return { k: 1, at: ta[0], body: false, td: -1 };
       u = -1;
       names--;
+      mg = true;
       p = q;
       continue;
     }
@@ -1443,7 +1464,8 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
       else {
         if (v !== 'final' || p < m) names++;
         type();
-        ut = typed || cue || (v === cls && tv[p] === '(');
+        ut = typed || cue || mg || (v === cls && tv[p] === '(');
+        um = !typed && !cue && mg;
         uk = false;
         vd = prev === 'void';
       }
@@ -1465,7 +1487,7 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
       on = true;
     } else if (v === '*' || v === '&') {
       type();
-      if (!typed) return bad();
+      if (!typed && !mg) return bad();
     } else if (v === '[' && tv[p] === '[') {
       const q = close(p - 1);
       if (q < 0) return bad();
@@ -1492,6 +1514,9 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
   let last = '';
   let dflt = false;
   let ex = false;
+  // (a part's first word, a type's or not, and those of all parts but one an expression is)
+  let w0 = '';
+  const ws: string[] = [];
   for (p++; ; ) {
     if (p >= m) return bad();
     const v = tv[p];
@@ -1499,12 +1524,16 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
       if (n || dflt || v === ',' || parts) {
         parts = true;
         if (ex || !n) expr = true;
-        else if (kw || side || (last === 'p' && unit) || (dots && n === 1)) decl = true;
+        else {
+          if (kw || side || (last === 'p' && unit) || (dots && n === 1) || sw.has(w0)) decl = true;
+          if (w0) ws.push(w0);
+        }
       }
       n = 0;
       unit = false;
       side = kw = dots = dflt = ex = false;
       last = '';
+      w0 = '';
       p++;
       if (v === ')') break;
       continue;
@@ -1512,10 +1541,11 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
     if (v === '(' || v === '[') {
       const q = close(p);
       if (q < 0) return bad();
+      // (a declarator's ( group: after a type's word, its <...>, a * or & (T *(*f)(int): §127) or another group)
       if (!dflt) {
         if (v === '[') {
           if (tv[p + 1] !== '[') last = 'g';
-        } else if (last === 'g' || ((last === 'u' || last === 't') && '*&^'.includes(tv[p + 1]))) last = 'g';
+        } else if (last === 'g' || (last && '*&^'.includes(tv[p + 1]))) last = 'g';
         else ex = true;
         n++;
       }
@@ -1534,6 +1564,7 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
       last = 'u';
     } else if (cWord(v) && !C_STOP.has(v)) {
       if (last === 'u') side = true;
+      if (n === 1 && tv[p] !== '::' && !C_GROUP.has(v)) w0 = v;
       unit = true;
       last = 'u';
       if (tv[p] === '<') {
@@ -1584,7 +1615,65 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
   }
   if (!ends) return bad();
   if (at >= 0) return { k: 1, at, body: false, td: -1 };
-  return { k: cue || vd || uk || tail || cls !== undefined || term === '{' || !parts || (decl && !expr) ? 1 : 2, at: name, body: false, td: -1 };
+  const k = cue || vd || uk || tail || cls !== undefined || term === '{' || !parts || (decl && !expr) ? 1 : 2;
+  // (a function's: the words of its specifiers and of its parameters are types'; else those of its parameters may be,
+  // none where one is an expression. Its name, not its class's own)
+  return { k, at: name, body: false, td: -1, ws: k === 1 ? [...sw, ...ws] : expr ? undefined : ws, nm: uk || tv[u] === cls ? undefined : tv[u] };
+}
+
+/**
+ * Whether tokens tv from i to j (a ( group's, its parentheses out) may be a declarator (§127): words, specifiers' (const,
+ * struct, ...), *, &, ::, ~, [ ] groups and ( ) groups (a declarator's, as T((x)) is, or a function's parameters), a word
+ * that is no type's, a specifier's or a keyword's one, in a ( group or not
+ */
+function cDeclarator(tv: string[], i: number, j: number) {
+  let w = false;
+  for (let d = 0, b = 0; i < j; i++) {
+    const v = tv[i];
+    if (v === '[') b++;
+    else if (v === ']') b--;
+    else if (b) continue;
+    else if (v === '(') d++;
+    else if (v === ')') d--;
+    else if (C_SPEC.has(v)) continue;
+    else if (cWord(v) && !C_STOP.has(v) && !C_TYPE.has(v)) w = true;
+    else if (!d && !/^(?:\*|&|::|~)$/.test(v)) return false;
+  }
+  return w;
+}
+
+/**
+ * The names a C or C++ statement's tokens tv (a typedef's or not) declare as types (§127): a tag's, a typedef's (a word
+ * of its declarator before ; , [ ( ) or its end), an alias's (using X = ..., nothing else of it); and those it has as
+ * anything else (others): a word before ; , = [ : or its end, one in a group after a word, * or & before , ) = [ (a
+ * parameter's name)
+ */
+function cNames(tv: string[], typedef: boolean, types: Set<string>, others: Set<string>) {
+  // (an alias's: using X = ...; a using N::x; declares x as what N::x is)
+  if (tv[0] === 'using' && tv[2] === '=') {
+    types.add(tv[1]);
+    return;
+  }
+  for (let k = 0, d = 0, g = 0; k < tv.length; k++) {
+    const v = tv[k];
+    if (v === '(' || v === '[') {
+      d++;
+      if (v === '(' && g === d - 1 && '*&^'.includes(tv[k + 1])) g = d;
+      continue;
+    }
+    if (v === ')' || v === ']') {
+      if (g === d) g--;
+      d--;
+      continue;
+    }
+    // (any token: only a parameter's first word, a plain word, is asked of the sets)
+    const a = tv[k - 1];
+    const b = tv[k + 1] ?? ';';
+    if (C_REC.has(a) || a === 'enum') types.add(v);
+    else if (typedef) {
+      if (g === d && /^[;,[()]$/.test(b)) types.add(v);
+    } else if (!d ? /^[;,=[:]$/.test(b) : /^[,)=[]$/.test(b) && (a === '*' || a === '&' || (cWord(a) && !C_STOP.has(a)))) others.add(v);
+  }
 }
 
 /**
@@ -1595,13 +1684,14 @@ function cDecl(tv: string[], ta: number[], term: string | undefined, cls: string
  * a ;, { or }; a directive, a line a \ continues or a ( group that does not close in it makes it one that may take
  * any. A } after a typedef's tag goes on with its typedef; a { after a struct's, a class's or a union's specifiers
  * opens a class's body, where none is a variable directly initialized and its name (the last word in its head before a
- * : there, no ( after it) and a ( make a constructor
+ * : there, no ( after it) and a ( make a constructor. §127: one that may be a variable is a function where a first word
+ * of its parameters is a name the text declares as a type and as nothing else (cNames)
  */
 function cDecls(s: string, cs: CommentSpan[], ls: number[]): { quiet: boolean[]; within: boolean[]; after: number[] } {
   const within = cs.map(() => false);
   const after = cs.map(() => -1);
   // where a declaration that takes a trailing comment may be: [first, last] in order
-  const spans: number[] = [];
+  let spans: number[] = [];
   const stack: [number, string | undefined][] = [];
   let tv: string[] = [];
   let ta: number[] = [];
@@ -1609,18 +1699,30 @@ function cDecls(s: string, cs: CommentSpan[], ls: number[]): { quiet: boolean[];
   let td = -1;
   let tainted = false;
   let end = -1;
+  // (§127: the names the text declares as types and as anything else, the function-like macros defined to here, and
+  // the declarations that may be a variable with the words that make one a function: a type's in a parameter first)
+  const types = new Set<string>();
+  const others = new Set<string>();
+  const defs = new Set<string>();
+  const amb: [number, string[]][] = [];
   const resolve = (term?: string) => {
     let body = false;
     let t = -1;
     if (tv.length) {
       const top = stack[stack.length - 1];
-      const r = tainted ? undefined : cDecl(tv, ta, term, top?.[1], td);
+      const r = tainted ? undefined : cDecl(tv, ta, term, top?.[1], td, defs);
       if (!r?.k) spans.push(ta[0], ta[ta.length - 1]);
-      else if (r.k === 2) spans.push(r.at, r.at);
+      else if (r.k === 2) {
+        if (r.ws?.length) amb.push([spans.length, r.ws]);
+        spans.push(r.at, r.at);
+      }
       if (r?.k) for (const i of pend) if (cs[i][0] > r.at) within[i] = true;
+      cNames(tv, td >= 0 || tv.includes('typedef'), tainted ? new Set() : types, others);
       if (r) {
         body = r.body;
         t = r.td;
+        if (r.nm) others.add(r.nm);
+        if (r.k === 1 && r.ws) for (const w of r.ws) types.add(w);
       }
     }
     if (term === '{') {
@@ -1667,6 +1769,12 @@ function cDecls(s: string, cs: CommentSpan[], ls: number[]): { quiet: boolean[];
       while (docHBlank(s[q])) q++;
       const w = /^[A-Za-z_]*/.exec(s.slice(q, q + 8))![0];
       if (tv.length && !(/^(?:define|undef|pragma|error|warning|line|ident|)$/.test(w) && !cIdent(s[q + w.length]) && (w || !/[/\\]/.test(s[q])))) tainted = true;
+      if (w === 'define' || w === 'undef') {
+        C_DEF.lastIndex = q + w.length;
+        const d = C_DEF.exec(s);
+        if (d?.[2] && w === 'define') defs.add(d[1]);
+        else if (d) defs.delete(d[1]);
+      }
       for (; p < s.length; p++) {
         if (ci < cs.length && p >= cs[ci][0]) p = cs[ci++][1];
         if ((s[p] === '\n' || s[p] === '\r') && s[p - 1] !== '\\' && !(s[p] === '\n' && s[p - 1] === '\r' && s[p - 2] === '\\')) break;
@@ -1729,6 +1837,9 @@ function cDecls(s: string, cs: CommentSpan[], ls: number[]): { quiet: boolean[];
     p = q;
   }
   resolve();
+  // (a declaration of those that a type's word makes a function: none takes a trailing comment)
+  const dead = new Set(amb.filter(([, ws]) => ws.some((w) => types.has(w) && !others.has(w))).map(([i]) => i));
+  spans = spans.filter((_, j) => !dead.has(j - (j % 2)));
   // (past the spans: undefined, before no comment)
   let k = 0;
   const quiet = cs.map(([a], i) => {

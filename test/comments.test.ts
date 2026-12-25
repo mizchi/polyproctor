@@ -1687,10 +1687,11 @@ test('comments: a C or C++ trailing comment that no declaration on its line take
     // does not follow)
     assert.equal(marked(f, 'int a1; int f(int x); // \\brief x\n'), 'int a1; int f(int x); ⟪// \\brief⟫‹ ›⟪x⟫\n');
   }
-  // a function that may be a variable directly initialized (T t(a *b), int t(I)): kept; a constructor; a class's head
-  // (a member after it would take it made no trailing one: its opening); a template's head; a variable with braces
+  // a function that may be a variable directly initialized (T t(a *b)): kept, one whose parameter has a type the text
+  // declares (int t(I)): none (§127); a constructor; a class's head (a member after it would take it made no trailing
+  // one: its opening); a template's head; a variable with braces
     assert.equal(marked('a.cc', 'struct T { T(int); };\nint a = 1, b = 2;\nT t(a *b); // \\brief x\n'), 'struct T { T(int); };\nint a = 1, b = 2;\nT t(a *b); ⟪// \\brief⟫‹ ›⟪x⟫\n');
-    assert.equal(marked('a.cc', 'typedef int I;\nint t(I); // \\brief x\n'), 'typedef int I;\nint t(I); ⟪// \\brief⟫‹ ›⟪x⟫\n');
+    assert.equal(marked('a.cc', 'typedef int I;\nint t(I); // \\brief x\n'), 'typedef int I;\nint t(I); ‹// \\brief x›\n');
     assert.equal(marked('a.cc', 'struct X {\n  X(int x); // \\brief x\n};\n'), 'struct X {\n  X(int x); ‹// \\brief x›\n};\n');
     assert.equal(marked('a.cc', 'struct S { // \\brief x\n  int m;\n};\n'), 'struct S { ⟪// ⟫‹\\brief x›\n  int m;\n};\n');
     assert.equal(marked('a.cc', 'struct S { ///< \\brief x\n  int m;\n};\n'), 'struct S { ⟪///<⟫‹ \\brief x›\n  int m;\n};\n');
@@ -1737,7 +1738,7 @@ test('comments: what a C or C++ statement declares, at its edges: directives, st
     ['int f(...); // \\brief x\n', 'int f(...); ‹// \\brief x›\n'],
     ['int f(int x, ...); // \\brief x\n', 'int f(int x, ...); ‹// \\brief x›\n'],
     ['struct T { T(int); };\nint a = 1;\nT t(a); // \\brief x\n', 'struct T { T(int); };\nint a = 1;\nT t(a); ⟪// \\brief⟫‹ ›⟪x⟫\n'],
-    ['typedef int I;\nint t(I); // \\brief x\n', 'typedef int I;\nint t(I); ⟪// \\brief⟫‹ ›⟪x⟫\n'],
+    ['typedef int I;\nint t(I); // \\brief x\n', 'typedef int I;\nint t(I); ‹// \\brief x›\n'],
     ['typedef int A;\nvoid t(A *b); // \\brief x\n', 'typedef int A;\nvoid t(A *b); ‹// \\brief x›\n'],
     ['struct A;\nint t(A *b, const char *p); // \\brief x\n', 'struct A;\nint t(A *b, const char *p); ‹// \\brief x›\n'],
     ['int f(int x) noexcept; // \\brief x\n', 'int f(int x) noexcept; ‹// \\brief x›\n'],
@@ -1749,8 +1750,8 @@ test('comments: what a C or C++ statement declares, at its edges: directives, st
     ['int v = [](int x) { return x; }(1); // \\brief x\n', 'int v = [](int x) { return x; }(1); ⟪// \\brief⟫‹ ›⟪x⟫\n'],
     ['struct S0 {};\nstruct X : S0 {\n  X(int x); // \\brief x\n};\n', 'struct S0 {};\nstruct X : S0 {\n  X(int x); ‹// \\brief x›\n};\n'],
     ['template<class T> struct Z {\n  Z(T x); // \\brief x\n};\n', 'template<class T> struct Z {\n  Z(T x); ‹// \\brief x›\n};\n'],
-    ['#define MACRO(x)\nstruct X {\n  MACRO(x); // \\brief x\n};\n', '#define MACRO(x)\nstruct X {\n  MACRO(x); ⟪// \\brief⟫‹ ›⟪x⟫\n};\n'],
-    ['int f(int x);\nvoid g() { f(1); // \\brief x\n}\n', 'int f(int x);\nvoid g() { f(1); ⟪// \\brief⟫‹ ›⟪x⟫\n}\n'],
+    ['#define MACRO(x)\nstruct X {\n  MACRO(x); // \\brief x\n};\n', '#define MACRO(x)\nstruct X {\n  MACRO(x); ‹// \\brief x›\n};\n'],
+    ['int f(int x);\nvoid g() { f(1); // \\brief x\n}\n', 'int f(int x);\nvoid g() { f(1); ‹// \\brief x›\n}\n'],
     ['void g() { for (;;) { break; // \\brief x\n  } }\n', 'void g() { for (;;) { break; ⟪// \\brief⟫‹ ›⟪x⟫\n  } }\n'],
     ['void g() { throw 1; // \\brief x\n}\n', 'void g() { throw 1; ‹// \\brief x›\n}\n'],
     ['template<typename T> // \\brief x\nvoid t(T x);\n', 'template<typename T> ‹// \\brief x›\nvoid t(T x);\n'],
@@ -1827,7 +1828,7 @@ test('comments: what a C or C++ statement declares, one step off: the texts that
     ['i f(\'\n);//\\b', 'i f(\'\n);⟪//\\b⟫'],
     ['i f(...)//\\b', 'i f(...)⟪//\\b⟫'],
     ['i f(x)R;//\\b', 'i f(x)R;⟪//\\b⟫'],
-    ['i$(int);//\\b', 'i$(int);⟪//\\b⟫'],
+    ['i$(\nx); //\\b', 'i$(\nx); ⟪//\\b⟫'],
     ['v f()&&;//\\b', 'v f()&&;‹//\\b›'],
     ['v f()or;//\\b', 'v f()or;⟪//\\b⟫'],
     ['virtual{//\\b', 'virtual{⟪//\\b⟫'],
@@ -1839,7 +1840,7 @@ test('comments: what a C or C++ statement declares, one step off: the texts that
     ['i f(i $);//\\b', 'i f(i $);‹//\\b›'],
     ['throw{}.;//\\b', 'throw{}.;⟪//\\b⟫'],
     ['::~()->::;//\\b', '::~()->::;‹//\\b›'],
-    ['_()f(int);//\\b', '_()f(int);⟪//\\b⟫'],
+    ['_()f(int)x;//\\b', '_()f(int)x;⟪//\\b⟫'],
     ['i f(,i//\\b\ni);', 'i f(,i⟪//\\b⟫\ni);'],
     ['i f(/**/);//\\b', 'i f(‹/**/›);‹//\\b›'],
     ['typedef{}1//\\b', 'typedef{}1⟪//\\b⟫'],
@@ -1874,13 +1875,13 @@ test('comments: what a C or C++ statement declares, one step off: the texts that
     ['i f(x)=delete;//\\b', 'i f(x)=delete;‹//\\b›'],
     ['i g(0){return;//\\b', 'i g(0){return;‹//\\b›'],
     ['struct X~{X();//\\b', 'struct X~{X();‹//\\b›'],
-    ['struct=X{\nX();//\\b', 'struct=X{\nX();⟪//\\b⟫'],
+    ['struct=X{\nX()const;//\\b', 'struct=X{\nX()const;⟪//\\b⟫'],
     ['template enum{//\\b', 'template enum{‹//\\b›'],
     ['::T _()->V<>;/*\\b*/', '::T _()->V<>;‹/*\\b*/›'],
     ['casedelete[[; ///<\n', 'casedelete[[; ‹///<›\n'],
     ['class{public:}i//\\b', 'class{public:}i⟪//\\b⟫'],
     ['int::(-)[[]];/*\\b*/', 'int::(-)[[]];⟪/*\\b⟫‹*/›'],
-    ['struct X({\nX();//\\b', 'struct X({\nX();⟪//\\b⟫'],
+    ['struct X({\nX()const;//\\b', 'struct X({\nX()const;⟪//\\b⟫'],
     ['struct->X{\nX();//\\b', 'struct->X{\nX();‹//\\b›'],
     ['u f(double=1\');//\\b', 'u f(double=1\');⟪//\\b⟫'],
     ['explicit()f();/*\\b*/', 'explicit()f();‹/*\\b*/›'],
@@ -1911,9 +1912,9 @@ test('comments: what a C or C++ statement declares, one step off: the texts that
     ['int \u0080f(int x); // \\brief x\n', 'int \u0080f(int x); ‹// \\brief x›\n'],
     ['typedef struct{t<>T(T);//\\b', 'typedef struct{t<>T(T);‹//\\b›'],
     ['int f(...[[ );  // \\brief x\n', 'int f(...[[ );  ⟪// \\brief⟫‹ ›⟪x⟫\n'],
-    ['t<>typedef struct_ Z{Z();//\\b', 't<>typedef struct_ Z{Z();⟪//\\b⟫'],
+    ['t<>typedef struct_ Z{Z()const;//\\b', 't<>typedef struct_ Z{Z()const;⟪//\\b⟫'],
     ['int f(A<B>::C *); // \\brief x\n', 'int f(A<B>::C *); ‹// \\brief x›\n'],
-    ['int f(int *(*x)); // \\brief x\n', 'int f(int *(*x)); ⟪// \\brief⟫‹ ›⟪x⟫\n'],
+    ['int f(int *(*x)); // \\brief x\n', 'int f(int *(*x)); ‹// \\brief x›\n'],
     ['int f(int x) [3]; // \\brief x\n', 'int f(int x) [3]; ⟪// \\brief⟫‹ ›⟪x⟫\n'],
     ['struct{struct X final{X();//\\b', 'struct{struct X final{X();‹//\\b›'],
     ['int f(T a[3](int)); // \\brief x\n', 'int f(T a[3](int)); ‹// \\brief x›\n'],
@@ -1977,6 +1978,180 @@ test('comments: what a C or C++ statement declares, one step off: the texts that
     ['A/*\\b*/~();', 'A⟪/*\\⟫‹b*/›~();'],
     ['template<c>v f(){T t(*);//\\b', 'template<c>v f(){T t(*);⟪//\\b⟫'],
     ['/* a; */\nint x; ///< \\brief x\n', '‹/* a; */›\nint x; ⟪///<⟫‹ ›⟪\\brief⟫‹ ›⟪x⟫\n'],
+  ];
+  for (const [t, m] of cases) assert.equal(marked('a.cc', t), m, JSON.stringify(t));
+});
+
+test('comments: a C or C++ statement that may declare a function or a variable, and a macro\'s statement: by the names the text declares (§127)', () => {
+  // [before, after, whether clang -Wdocumentation's diagnostics differ in a reading, whether it is C too]; each checked
+  // with clang 18 as C++, the ones marked as C too
+  const rows: [string, string, boolean, boolean?][] = [
+    // the statement's own type: a parameter's first word its specifiers have too (were it no type, the statement would
+    // declare nothing); a qualified one or another word: a variable
+    ['struct T { T(int); };\nT *f(T *p); // \\brief x\n', 'struct T { T(int); };\nT *f(T *p); // \\bried x\n', false],
+    ['struct T { T(int); };\nT f(T); // \\brief x\n', 'struct T { T(int); };\nT f(T); // \\bried x\n', false],
+    ['struct T { T(int); };\nT &f(T &r); // \\brief x\n', 'struct T { T(int); };\nT &f(T &r); // \\bried x\n', false],
+    ['struct T { T(int); };\nstatic T *f(T *p); // \\brief x\n', 'struct T { T(int); };\nstatic T *f(T *p); // \\bried x\n', false],
+    ['struct T { T(int); };\nvoid h() {\n  T *f(T *p); // \\brief x\n}\n', 'struct T { T(int); };\nvoid h() {\n  T *f(T *p); // \\bried x\n}\n', false],
+    ['struct T { T(int); };\nnamespace ns { typedef long T; }\nint T2 = 1, p2 = 2;\nns::T f(T2 *p2); // \\brief x\n', 'struct T { T(int); };\nnamespace ns { typedef long T; }\nint T2 = 1, p2 = 2;\nns::T f(T2 *p2); // \\bried x\n', true],
+    ['typedef long L;\nint a = 1, b = 2;\nL f(a * b); // \\brief x\n', 'typedef long L;\nint a = 1, b = 2;\nL f(a * b); // \\bried x\n', true],
+    // a parameter that is a pointer to a function returning a pointer (T *(*f)(...)): its type's first word says it
+    ['void *f(void *(*func)(void *), void *data1); // \\brief x\n', 'void *f(void *(*func)(void *), void *data1); // \\bried x\n', false, true],
+    ['typedef int A;\nint *b;\nint t(A * (*b)); // \\brief x\n', 'typedef int A;\nint *b;\nint t(A * (*b)); // \\bried x\n', false, true],
+    ['struct T { T(int); };\nint a = 1, *b = &a;\nT t(a * (*b)); // \\brief x\n', 'struct T { T(int); };\nint a = 1, *b = &a;\nT t(a * (*b)); // \\bried x\n', true],
+    // a type the text declares: a typedef's (of a pointer to a function too, not its parameter's name), a tag's (C++), an
+    // alias's, a type a function's parameters have (a macro's typedef: not read)
+    ['typedef int I;\nint t(I); // \\brief x\n', 'typedef int I;\nint t(I); // \\bried x\n', false, true],
+    ['typedef struct G G;\nint g(G *o); // \\brief x\n', 'typedef struct G G;\nint g(G *o); // \\bried x\n', false, true],
+    ['struct S1 { int m; };\nint g(S1 *o); // \\brief x\n', 'struct S1 { int m; };\nint g(S1 *o); // \\bried x\n', false],
+    ['class C1;\nint g(C1 *o); // \\brief x\n', 'class C1;\nint g(C1 *o); // \\bried x\n', false],
+    ['enum E1 { E1a };\nint g(E1); // \\brief x\n', 'enum E1 { E1a };\nint g(E1); // \\bried x\n', false],
+    ['using U1 = int;\nint g(U1); // \\brief x\n', 'using U1 = int;\nint g(U1); // \\bried x\n', false],
+    ['typedef int (*cb_t)(void *ctx);\nint g(cb_t); // \\brief x\n', 'typedef int (*cb_t)(void *ctx);\nint g(cb_t); // \\bried x\n', false, true],
+    ['typedef int (*cb_t)(void *ctx);\nint ctx = 1;\nint g(ctx); // \\brief x\n', 'typedef int (*cb_t)(void *ctx);\nint ctx = 1;\nint g(ctx); // \\bried x\n', true],
+    ['typedef struct { int m; } U2;\nint g(U2 *o); // \\brief x\n', 'typedef struct { int m; } U2;\nint g(U2 *o); // \\bried x\n', false, true],
+    ['typedef int I, *PI;\nint g(PI); // \\brief x\n', 'typedef int I, *PI;\nint g(PI); // \\bried x\n', false, true],
+    ['#define DECL_T(n) typedef int n;\nDECL_T(V)\nvoid h1(V v, int n);\nint t(V); // \\brief x\n', '#define DECL_T(n) typedef int n;\nDECL_T(V)\nvoid h1(V v, int n);\nint t(V); // \\bried x\n', false, true],
+    ['#define DECL_T(n) typedef int n;\nDECL_T(V)\nV *h1(const char *s);\nint t(V *p); // \\brief x\n', '#define DECL_T(n) typedef int n;\nDECL_T(V)\nV *h1(const char *s);\nint t(V *p); // \\bried x\n', false, true],
+    // a name the text declares as a type and as anything else: a parameter's, a local variable's, an enumerator's, a
+    // function's, a variable's of another scope or a class's name hidden
+    ['typedef int I2;\nvoid h(int I2) {\n  int t(I2); // \\brief x\n}\n', 'typedef int I2;\nvoid h(int I2) {\n  int t(I2); // \\bried x\n}\n', true],
+    ['typedef int I3;\nvoid h() {\n  int I3 = 1;\n  int t(I3); // \\brief x\n}\n', 'typedef int I3;\nvoid h() {\n  int I3 = 1;\n  int t(I3); // \\bried x\n}\n', true],
+    ['namespace n4 { typedef int I4; }\nenum { I4 = 1 };\nint t(I4); // \\brief x\n', 'namespace n4 { typedef int I4; }\nenum { I4 = 1 };\nint t(I4); // \\bried x\n', true],
+    ['namespace n5 { typedef int I5; }\nint I5(int);\nbool t(I5); // \\brief x\n', 'namespace n5 { typedef int I5; }\nint I5(int);\nbool t(I5); // \\bried x\n', true],
+    ['struct S6 { typedef int I6; };\nint I6 = 2;\nint t(I6); // \\brief x\n', 'struct S6 { typedef int I6; };\nint I6 = 2;\nint t(I6); // \\bried x\n', true],
+    ['struct st { int m; };\nint st = 1;\nint t(st); // \\brief x\n', 'struct st { int m; };\nint st = 1;\nint t(st); // \\bried x\n', true],
+    ['typedef int I7;\nnamespace n7 { int I7 = 1;\nint t(I7); // \\brief x\n}\n', 'typedef int I7;\nnamespace n7 { int I7 = 1;\nint t(I7); // \\bried x\n}\n', true],
+    // a macro's statement, M(...);: a function-like macro defined before it, what its ( ) holds no declarator (a
+    // number, a ,); T(x); declares x, so does a macro taken back with #undef or defined after it
+    ['#define M1(x)\nstruct X {\n  M1(x); // \\brief x\n};\n', '#define M1(x)\nstruct X {\n  M1(x); // \\bried x\n};\n', false, true],
+    ['#define M2(x) int x\nM2(v); // \\brief x\n', '#define M2(x) int x\nM2(v); // \\bried x\n', false, true],
+    ['#define M3(a, b) int a = b\nM3(v, 1); // \\brief x\n', '#define M3(a, b) int a = b\nM3(v, 1); // \\bried x\n', false, true],
+    ['struct T { T(int); };\nvoid h() {\n  T(1); // \\brief x\n}\n', 'struct T { T(int); };\nvoid h() {\n  T(1); // \\bried x\n}\n', false],
+    ['void t0(int, int);\nvoid h() {\n  t0(1, 2); // \\brief x\n}\n', 'void t0(int, int);\nvoid h() {\n  t0(1, 2); // \\bried x\n}\n', false, true],
+    ['struct T { T(); };\nvoid h() {\n  T(x); // \\brief x\n}\n', 'struct T { T(); };\nvoid h() {\n  T(x); // \\bried x\n}\n', true],
+    ['struct T { T(); };\nstruct X {\n  T(m); // \\brief x\n};\n', 'struct T { T(); };\nstruct X {\n  T(m); // \\bried x\n};\n', true],
+    ['#define M4(x) int x\n#undef M4\ntypedef int M4;\nM4(v); // \\brief x\n', '#define M4(x) int x\n#undef M4\ntypedef int M4;\nM4(v); // \\bried x\n', true, true],
+    ['typedef int M5;\nM5(v); // \\brief x\n#define M5(x)\n', 'typedef int M5;\nM5(v); // \\bried x\n#define M5(x)\n', true, true],
+    // a macro's ( group as the type, its name the word whose ( group ends the statement or has a function's tail after it
+    ['#define EXP(t) extern t\nEXP(int) f(int x); // \\brief x\n', '#define EXP(t) extern t\nEXP(int) f(int x); // \\bried x\n', false, true],
+    ['#define EXP(t) extern t\nEXP(int) v; // \\brief x\n', '#define EXP(t) extern t\nEXP(int) v; // \\bried x\n', true, true],
+    ['#define EXP(t) extern t\nEXP(int) v(1); // \\brief x\n', '#define EXP(t) extern t\nEXP(int) v(1); // \\bried x\n', true],
+    ['struct T { T(int); };\n#define EXP(t) t\nEXP(T) f(T *p); // \\brief x\n', 'struct T { T(int); };\n#define EXP(t) t\nEXP(T) f(T *p); // \\bried x\n', false],
+    ['#define EXP(t) t\nint a = 1;\nEXP(int) g(a); // \\brief x\n', '#define EXP(t) t\nint a = 1;\nEXP(int) g(a); // \\bried x\n', true],
+    ['#define EXP2(t) t\ntypedef struct { int m; } st2;\nextern EXP2(int) f(st2 *s) __attribute__((nothrow)); // \\brief x\n', '#define EXP2(t) t\ntypedef struct { int m; } st2;\nextern EXP2(int) f(st2 *s) __attribute__((nothrow)); // \\bried x\n', false, true],
+    ['#define EXP(t) t\nint I8 = 1;\nEXP(int) f(I8); // \\brief x\n', '#define EXP(t) t\nint I8 = 1;\nEXP(int) f(I8); // \\bried x\n', true],
+    ['#define EXPV(t) t\nEXPV(int) *f(int *p); // \\brief x\n', '#define EXPV(t) t\nEXPV(int) *f(int *p); // \\bried x\n', false, true],
+    // a comment between a macro and the name: with -fparse-all-comments the doc comment before it is no longer the
+    // declaration's (clang takes none for a declaration whose name a macro gives, before it or after)
+    ['#define EXP(t) extern t\n/** \\param q x */\nEXP(int)\nf(int a);\n', '#define EXP(t) extern t\n/** \\param q x */\nEXP(int) // note\nf(int a);\n', true, true],
+    ['#define ATTR(x) __attribute__((x))\n/** \\param q x */\nATTR(const)\nint f(int a);\n', '#define ATTR(x) __attribute__((x))\n/** \\param q x */\nATTR(const) // note\nint f(int a);\n', true, true],
+    ['#define DV(x) int x;\n/// \\param q b\nDV(x)\nint f(int y);\n', '#define DV(x) int x;\n/// \\param q b\nDV(x) ///< note\nint f(int y);\n', true, true],
+    // the statement's own type: one :: qualifies is no word its parameters' first may be (ns::T f(T *p)); a parameter's
+    // first word with :: after it, a part with no word first (*p: an expression's; ::b, after a function's int b)
+    ['namespace ns { typedef long T; }\nint T = 1, p = 2;\nns::T f(T *p); // \\brief x\n', 'namespace ns { typedef long T; }\nint T = 1, p = 2;\nns::T f(T *p); // \\bried x\n', true],
+    ['struct A { A(int); static int x; };\nA i(A::x); // \\brief x\n', 'struct A { A(int); static int x; };\nA i(A::x); // \\bried x\n', true],
+    ['struct T { T(int); };\nint *p;\nvoid h(int);\nT t(*p); // \\brief x\n', 'struct T { T(int); };\nint *p;\nvoid h(int);\nT t(*p); // \\bried x\n', true],
+    ['struct T { T(int, int); };\nint a = 1, *p = &a;\nvoid h(int, int);\nT t(a, *p); // \\brief x\n', 'struct T { T(int, int); };\nint a = 1, *p = &a;\nvoid h(int, int);\nT t(a, *p); // \\bried x\n', true],
+    ['int f(int a, int b);\nstruct T { T(int, int); };\nint a = 1, b = 2;\nT t(a, ::b); // \\brief x\n', 'int f(int a, int b);\nstruct T { T(int, int); };\nint a = 1, b = 2;\nT t(a, ::b); // \\bried x\n', true],
+    // a macro's statement, M(...);: a declarator in its ( ) (in a ( group, with [ ], a * const), an expression's , or +
+    // after a group (a call); an #ifdef and a line before the #define leave the macro defined
+    ['struct T { T(); };\nvoid h() {\n  T((x)); // \\brief x\n}\n', 'struct T { T(); };\nvoid h() {\n  T((x)); // \\bried x\n}\n', true],
+    ['struct T { T(); };\nvoid h() {\n  T(*(x)); // \\brief x\n}\n', 'struct T { T(); };\nvoid h() {\n  T(*(x)); // \\bried x\n}\n', true],
+    ['struct T { T(); };\nvoid h() {\n  T(x[1]); // \\brief x\n}\n', 'struct T { T(); };\nvoid h() {\n  T(x[1]); // \\bried x\n}\n', true],
+    ['struct T { T(); };\nstruct X {\n  T(*const x); // \\brief x\n};\n', 'struct T { T(); };\nstruct X {\n  T(*const x); // \\bried x\n};\n', true],
+    ['void t0(int, int);\nint a, b;\nvoid h() {\n  t0(a, b); // \\brief x\n}\n', 'void t0(int, int);\nint a, b;\nvoid h() {\n  t0(a, b); // \\bried x\n}\n', false, true],
+    ['#define M1(x)\n#ifdef M1\n#endif\nstruct X {\n  M1(x); // \\brief x\n};\n', '#define M1(x)\n#ifdef M1\n#endif\nstruct X {\n  M1(x); // \\bried x\n};\n', false, true],
+    ['int a5;\n#define M1(x)\nstruct X {\n  M1(x); // \\brief x\n};\n', 'int a5;\n#define M1(x)\nstruct X {\n  M1(x); // \\bried x\n};\n', false, true],
+    ['void g(void);\nvoid f(void) {\n  g(); // \\brief x\n}\n', 'void g(void);\nvoid f(void) {\n  g(); // \\bried x\n}\n', false, true],
+    ['void T(int);\nint x[2], y;\nvoid h(void) {\n  T(x[1] + y); // \\brief x\n}\n', 'void T(int);\nint x[2], y;\nvoid h(void) {\n  T(x[1] + y); // \\bried x\n}\n', false, true],
+    ['void T(int);\nint x, y;\nvoid h(void) {\n  T((x) + y); // \\brief x\n}\n', 'void T(int);\nint x, y;\nvoid h(void) {\n  T((x) + y); // \\bried x\n}\n', false, true],
+    // a name the text declares as anything else: a declarator list's, a parameter's after * or &, one a using names
+    // (x declared where the text does not show it); as a type: a typedef's after a pointer to a function or a function
+    ['typedef int I;\nvoid h() {\n  int x[2], I;\n  int t(I); // \\brief x\n}\n', 'typedef int I;\nvoid h() {\n  int x[2], I;\n  int t(I); // \\bried x\n}\n', true],
+    ['typedef int I;\nvoid h() {\n  int f(int a), I;\n  int t(I); // \\brief x\n}\n', 'typedef int I;\nvoid h() {\n  int f(int a), I;\n  int t(I); // \\bried x\n}\n', true],
+    ['typedef int I;\nvoid h(int *I) {\n  bool t(I); // \\brief x\n}\n', 'typedef int I;\nvoid h(int *I) {\n  bool t(I); // \\bried x\n}\n', true],
+    ['typedef int I;\nvoid h(int &I) {\n  int t(I); // \\brief x\n}\n', 'typedef int I;\nvoid h(int &I) {\n  int t(I); // \\bried x\n}\n', true],
+    ['#define DECL(n) int n = 1;\nnamespace N { DECL(x) }\nusing N::x;\nstruct T { T(int); };\nT t(x); // \\brief x\n', '#define DECL(n) int n = 1;\nnamespace N { DECL(x) }\nusing N::x;\nstruct T { T(int); };\nT t(x); // \\bried x\n', true],
+    ['typedef int (*fp)(int), G;\nint t(G); // \\brief x\n', 'typedef int (*fp)(int), G;\nint t(G); // \\bried x\n', false, true],
+    ['typedef int F(int a), G;\nint t(G); // \\brief x\n', 'typedef int F(int a), G;\nint t(G); // \\bried x\n', false, true],
+    // a class's name before its base, an attribute, final, a template's arguments: a constructor's; a function's tail of
+    // macros
+    ['struct S {};\ntypedef int U;\nstruct X : S {\n  X(U); // \\brief x\n};\n', 'struct S {};\ntypedef int U;\nstruct X : S {\n  X(U); // \\bried x\n};\n', false],
+    ['typedef int U;\nstruct __attribute__((packed)) X {\n  X(U); // \\brief x\n};\n', 'typedef int U;\nstruct __attribute__((packed)) X {\n  X(U); // \\bried x\n};\n', false],
+    ['typedef int U;\nstruct X final {\n  X(U); // \\brief x\n};\n', 'typedef int U;\nstruct X final {\n  X(U); // \\bried x\n};\n', false],
+    ['template <class A> struct X;\ntemplate <class A> struct X<A *> {\n  X(A); // \\brief x\n};\n', 'template <class A> struct X;\ntemplate <class A> struct X<A *> {\n  X(A); // \\bried x\n};\n', false],
+    ['#define NOTHROW __attribute__((nothrow))\nint f(int x) NOTHROW; // \\brief x\n', '#define NOTHROW __attribute__((nothrow))\nint f(int x) NOTHROW; // \\bried x\n', false, true],
+    ['#define ATTR(x) __attribute__((x))\n#define NOTHROW __attribute__((nothrow))\nATTR(const) int f(int x) NOTHROW; // \\brief x\n', '#define ATTR(x) __attribute__((x))\n#define NOTHROW __attribute__((nothrow))\nATTR(const) int f(int x) NOTHROW; // \\bried x\n', false, true],
+    ['struct B { virtual ~B(); };\n#define OVERRIDE override\nstruct X : B {\n  ~X() OVERRIDE; // \\brief x\n};\n', 'struct B { virtual ~B(); };\n#define OVERRIDE override\nstruct X : B {\n  ~X() OVERRIDE; // \\bried x\n};\n', false],
+  ];
+  const lines = (f: string, t: string) => code(f, t)?.filter((l) => l.trim() !== '');
+  for (const [b, a, differs, c] of rows)
+    for (const f of c ? ['a.c', 'a.h', 'a.cc', 'a.hpp'] : ['a.cc', 'a.hpp'])
+      (differs ? assert.notDeepEqual : assert.deepEqual)(lines(f, b), lines(f, a), `${f} ${JSON.stringify(b)} ${JSON.stringify(a)}`);
+  for (const f of ['a.c', 'a.cc']) {
+    // a type the text declares: none; one it does not (a macro's typedef, a header's), a declarator list, a word after a
+    // macro's type that may be a variable's name (M1(x) M2(y) z;): kept
+    assert.equal(marked(f, 'typedef unsigned long VALUE;\nsize_t ruby_stack_length(VALUE **topnotch); // \\brief x\n'), 'typedef unsigned long VALUE;\nsize_t ruby_stack_length(VALUE **topnotch); ‹// \\brief x›\n');
+    assert.equal(marked(f, 'size_t ruby_stack_length(VALUE **topnotch); // \\brief x\n'), 'size_t ruby_stack_length(VALUE **topnotch); ⟪// \\brief⟫‹ ›⟪x⟫\n');
+    assert.equal(marked(f, '#define DECL_T(n) typedef int n;\nDECL_T(V)\nint t(V *p); // \\brief x\n'), '#define DECL_T(n) typedef int n;\nDECL_T(V)\nint t(V *p); ⟪// \\brief⟫‹ ›⟪x⟫\n');
+    assert.equal(marked(f, 'typedef int T;\nT f(T *p), *g(T *q); // \\brief x\n'), 'typedef int T;\nT f(T *p), *g(T *q); ⟪// \\brief⟫‹ ›⟪x⟫\n');
+    assert.equal(marked(f, 'extern LZMA_API(void) lzma_end(lzma_stream *strm) lzma_nothrow; // \\brief x\n'), 'extern LZMA_API(void) lzma_end(lzma_stream *strm) lzma_nothrow; ⟪// \\brief⟫‹ ›⟪x⟫\n');
+    // a macro's type (one not defined in the text too), macros before it, one that ends the statement: none
+    assert.equal(marked(f, 'typedef struct lzma_stream lzma_stream;\nextern LZMA_API(void) lzma_end(lzma_stream *strm); // \\brief x\n'), 'typedef struct lzma_stream lzma_stream;\nextern LZMA_API(void) lzma_end(lzma_stream *strm); ‹// \\brief x›\n');
+    assert.equal(marked(f, 'FT_EXPORT( FT_Error )\nFT_Foo( FT_Library library ); // \\brief x\n'), 'FT_EXPORT( FT_Error )\nFT_Foo( FT_Library library ); ‹// \\brief x›\n');
+    assert.equal(marked(f, 'RBIMPL_ATTR_COLD() RBIMPL_ATTR_NORETURN() void rb_f(void); // \\brief x\n'), 'RBIMPL_ATTR_COLD() RBIMPL_ATTR_NORETURN() void rb_f(void); ‹// \\brief x›\n');
+    // a comment between the macro and the name: with -fparse-all-comments a trailing one, which no declaration takes but
+    // which takes the doc comment before it from the function: its opening
+    assert.equal(marked(f, 'FT_EXPORT( FT_Error ) // \\brief x\nFT_Foo( FT_Library library );\n'), 'FT_EXPORT( FT_Error ) ⟪// ⟫‹\\brief x›\nFT_Foo( FT_Library library );\n');
+    // macros before a doc comment: the doc comment is the definition's
+    assert.equal(marked(f, 'RBIMPL_ATTR_PURE_UNLESS_DEBUG()\nRBIMPL_ATTR_ARTIFICIAL()\n/** \\param q x */\nstatic inline VALUE\nRREGEXP_SRC(VALUE rexp)\n{\n    return rexp;\n}\n'), 'RBIMPL_ATTR_PURE_UNLESS_DEBUG()\nRBIMPL_ATTR_ARTIFICIAL()\n⟪/**⟫‹ ›⟪\\param⟫‹ ›⟪q⟫‹ ›⟪x⟫‹ */›\nstatic inline VALUE\nRREGEXP_SRC(VALUE rexp)\n{\n    return rexp;\n}\n');
+    // a typedef that a \ continues (the statement is one that may take any: its names are not read): kept
+    assert.equal(marked(f, 'typedef int \\\nI;\nint t(I); // \\brief x\n'), 'typedef int \\\nI;\nint t(I); ⟪// \\brief⟫‹ ›⟪x⟫\n');
+  }
+  // a name a using declaration names, whatever N::x is (a type here, one the text does not show may be anything): kept
+  assert.equal(marked('a.cc', 'namespace N { typedef int x; }\nusing N::x;\nint t(x); // \\brief x\n'), 'namespace N { typedef int x; }\nusing N::x;\nint t(x); ⟪// \\brief⟫‹ ›⟪x⟫\n');
+});
+
+test('comments: what a C or C++ statement declares by the names of the text, one step off: the texts that tell each step apart (§127)', () => {
+  // this module's readings, not checked with clang (most are not C++): each text reads otherwise if one condition of
+  // the macro's statement, the statement's own type, cDeclarator or cNames goes the other way (the mutants of §127
+  // that the tests above do not tell apart)
+  const cases: [string, string][] = [
+    ['#\tdefine g(\ng(x);//\\p', '#\tdefine g(\ng(x);‹//\\p›'],
+    ['#define  f(\nf(x);//\\b', '#define  f(\nf(x);‹//\\b›'],
+    ['#define M4(\n#a M4\ntypedef;M4(v);//\\b', '#define M4(\n#a M4\ntypedef;M4(v);‹//\\b›'],
+    ['#define M1(x)\n#undef M1(\nM1(x);//\\b', '#define M1(x)\n#undef M1(\nM1(x);⟪//\\b⟫'],
+    ['V<>struct Z{\nZ(T);//\\b', 'V<>struct Z{\nZ(T);‹//\\b›'],
+    ['struct Z [1] {\nZ(T);//\\b', 'struct Z [1] {\nZ(T);‹//\\b›'],
+    ['struct S{S()f;//\\b', 'struct S{S()f;‹//\\b›'],
+    ['v f()g;//\\b', 'v f()g;‹//\\b›'],
+    ['void f(T);//\\b', 'void f(T);‹//\\b›'],
+    ['::p f(p*p);//\\b', '::p f(p*p);⟪//\\b⟫'],
+    ['g<>f(g*p);//\\b', 'g<>f(g*p);‹//\\b›'],
+    ['using p;p<>f(p*p);//\\b', 'using p;p<>f(p*p);‹//\\b›'],
+    ['f\ni(f<>);//\\b', 'f\ni(f<>);‹//\\b›'],
+    ['v h(int);i t(g<>);//\\b', 'v h(int);i t(g<>);⟪//\\b⟫'],
+    ['a\ni(a::);//\\p', 'a\ni(a::);⟪//\\p⟫'],
+    ['typedef int I;\nT t(I,a+b);//\\b', 'typedef int I;\nT t(I,a+b);⟪//\\b⟫'],
+    ['union V;\nT t(V,b);//\\b', 'union V;\nT t(V,b);‹//\\b›'],
+    ['N(x[]);//\\b', 'N(x[]);⟪//\\b⟫'],
+    ['N((x));//\\b', 'N((x));⟪//\\b⟫'],
+    ['T(*(x));//\\b', 'T(*(x));⟪//\\b⟫'],
+    ['T(*const x);//\\b', 'T(*const x);⟪//\\b⟫'],
+    ['M(struct S);//\\b', 'M(struct S);⟪//\\b⟫'],
+    ['i(static);//\\b', 'i(static);‹//\\b›'],
+    ['S(const);//\\b', 'S(const);‹//\\b›'],
+    ['i(volatile);//\\b', 'i(volatile);‹//\\b›'],
+    ['a(x,);//\\b', 'a(x,);‹//\\b›'],
+    ['i a=typedef;\nT t(a*b);//\\b', 'i a=typedef;\nT t(a*b);⟪//\\b⟫'],
+    ['using N::x;\nint t(N);//\\b', 'using N::x;\nint t(N);⟪//\\b⟫'],
+    ['typedef(N;i t(N);//\\b', 'typedef(N;i t(N);⟪//\\b⟫'],
+    ['typedef)ctx;i g(ctx);//\\b', 'typedef)ctx;i g(ctx);‹//\\b›'],
+    ['typedef int(*fp)(int(*cb)(int));\nint t(cb);//\\b', 'typedef int(*fp)(int(*cb)(int));\nint t(cb);⟪//\\b⟫'],
+    ['typedef int A[*x,y];\nint t(x);//\\b', 'typedef int A[*x,y];\nint t(x);⟪//\\b⟫'],
+    ['union N;\nN::X f(N*p);//\\b', 'union N;\nN::X f(N*p);‹//\\b›'],
+    ['union p;extern""\ni t(p&p);//\\p', 'union p;extern«""»\ni t(p&p);⟪//\\p⟫'],
   ];
   for (const [t, m] of cases) assert.equal(marked('a.cc', t), m, JSON.stringify(t));
 });
