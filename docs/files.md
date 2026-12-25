@@ -74,7 +74,7 @@ scripts/check.mjs  `npm run check`: lint、tsrs、tsc、ppr でのテスト（fa
 scripts/mutation.mjs  `npm run mutation`: mutator で src/*.ts の mutation tests を流す。引数なしなら origin/main からの変更（なければ HEAD から）、ほかの引数は mutator にそのまま渡す。Node 24 より古ければ終了コード 1（102）
 mutation/       mutator のための Vitest の構成（vitest.config.ts）。`node:test` を node-test.ts（Vitest の test、skip、todo、timeout）に向ける。vitest-setup.ts は、テストのファイルが終わるたびに、そのファイルの一時ディレクトリを消す（Vitest はプロセスを殺し、exit の処理が走らない、102）
 mutator.config.json  mutator の構成: src/**/*.ts を変え、mutation/vitest.config.ts の Vitest で流す（102）
-mutator.accepted.json  意味が変わらないと見た mutant と、その理由（`npx mutator accept`）。mutator はこれを Ignored にする（102）。src/risk.ts の 2 個と、src/comments.ts の 186 個（105、107、110、115、120、121、122、123、124、125、126）
+mutator.accepted.json  意味が変わらないと見た mutant と、その理由（`npx mutator accept`）。mutator はこれを Ignored にする（102）。src/risk.ts の 2 個と、src/comments.ts の 199 個（105、107、110、115、120、121、122、123、124、125、126、127）
 LICENSE         MIT
 AGENTS.md       エージェント向けの道案内: 「通った」の定義（`npm run check`）、どこに何があるか、変更の作法、チェックを正直に通す規則。CLAUDE.md は `@AGENTS.md` だけ（84）
 fixtures/       各ランナーのサンプル（gen.mjs で生成。CPU を使う仕事量が決まっている）。shop/ はカバレッジを比べる小さなページ（手書き、13）。bench/ は node:test と vitest を直接走らせたときと比べる 40 ファイル × 10 件（bench/gen.mjs、16）。cargo/ は cargo test の crate（17）。flaky/ は 7 つのランナー（node:test、pytest、cargo test、Playwright、moon test、OCaml の自前の TAP、go test）の 36 件で、10 件が既知の率で落ちる（正解は truth.json、18、29、31。原因の行も、35）。realworld/ は本屋のモノレポ（Rust、Go、TypeScript、Python、Playwright と共有の contracts/、42）
